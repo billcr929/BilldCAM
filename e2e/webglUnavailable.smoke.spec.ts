@@ -67,7 +67,7 @@ test('opens into a usable Sketch and says each 3D view is unavailable', async ({
   await openApp(page, '/')
   const sketchTab = page.getByRole('tab', { name: 'Sketch', exact: true })
   await expect(sketchTab).toHaveAttribute('aria-selected', 'true')
-  await expect(page.getByText("PureCutCNC couldn't start on this device")).toHaveCount(0)
+  await expect(page.getByText("BilldCAM couldn't start on this device")).toHaveCount(0)
 
   // Sketch does real work without WebGL. The GPU layer is the default since
   // issue #1087, so a fresh profile here exercises the automatic fallback: a

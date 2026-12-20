@@ -196,7 +196,7 @@ export const statusBar = {
 }
 
 export const aboutDialog = {
-  root: (page: Page) => page.getByRole('dialog', { name: 'About PureCutCNC' }),
+  root: (page: Page) => page.getByRole('dialog', { name: 'About BilldCAM' }),
   title: (page: Page) => aboutDialog.root(page).locator('.dialog-title'),
   productName: (page: Page) => aboutDialog.root(page).locator('.about-name'),
 }
