@@ -137,7 +137,7 @@ export const appShellDe: Record<keyof typeof appShellEn, string> = {
   'appShell.generation.backend': 'Berechnung',
   'appShell.generation.menuAria': 'Einstellungen zur Werkzeugweg-Berechnung',
   'appShell.generation.display': 'Anzeige',
-  'appShell.status.about': 'Über PureCutCNC',
+  'appShell.status.about': 'Über BilldCAM',
   'appShell.status.shellMode': 'Shell-Modus (nur Entwicklung)',
 
   // ── Tablet ──

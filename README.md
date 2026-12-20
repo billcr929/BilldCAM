@@ -1,194 +1,87 @@
-# PureCutCNC
+# BilldCAM
 
-`PureCutCNC` is a browser-based 2.5D CAD / CAM workspace for designing parts, defining machining operations, previewing toolpaths, and checking the result in 3D and simulation before export. The core focus is 2.5D, but the app also handles 3D surface machining of imported meshes (rough and finish passes). The [product contract](PROJECT.md) also includes rotary 4th-axis machining (wrapped around a bar, and indexed 3+1) and experimental plasma cutting as additions before 1.0.
+BilldCAM is free, open-source design and toolpath software for hobby and
+small-shop CNC routers. You draw or import a part, choose how to cut it
+(pockets, profiles with tabs, V-carving, drilling and more), watch a
+simulation of the cut, and save G-code for your machine.
 
-The durable product scope, supported surfaces, terminology, and CNC safety
-contract are defined in [`PROJECT.md`](PROJECT.md). Contributors and AI agents
-should start at [`INDEX.md`](INDEX.md) and follow [`AGENTS.md`](AGENTS.md).
+It is made by [I Billd This](https://github.com/billcr929) as a free
+alternative to paid sign-making and woodworking CAM programs.
 
-It is aimed at the kind of work where you want one place to:
+## What BilldCAM stands for
 
-- draw or import geometry
-- organize features into machinable shapes
-- assign operations such as pockets, contours, carving, and V-carving
-- inspect the toolpath strategy visually
-- export the result when it looks right
+- **Fully open.** Every line of code is public under the Apache License 2.0.
+  Anyone can use it, for free, for any purpose, including commercial work.
+  There is no paid version and no locked features.
+- **Offline.** BilldCAM is a desktop app for Windows, Mac and Linux. It does not
+  need an internet connection, an account or a subscription, and it collects no
+  usage data. Your projects stay on your computer.
+- **Tested before it cuts.** The cutting code is checked by thousands of
+  automated tests, including tests that measure the material each toolpath
+  actually removes and tests that feed the G-code to real controller software.
 
-## What You Can Do
+## Built on PureCutCNC
 
-### Sketch geometry
+BilldCAM is a fork of [PureCutCNC](https://github.com/PureCutCNC/purecutcnc),
+created by Franja (Frank) Povazanj. Its toolpath engine, simulation and
+post-processors (the parts that decide how your machine moves) come from
+PureCutCNC, and BilldCAM keeps them. Thank you, Frank.
 
-Create and edit geometry directly in the `Sketch` view:
+PureCutCNC's copyright notices are kept in every file, and the
+[NOTICE](NOTICE) file records what BilldCAM took from it. If PureCutCNC helps
+you, consider supporting it too.
 
-- rectangles, circles, polygons, splines, and composite profiles
-- text features with built-in vector fonts
-- tabs and clamps
-- backdrop images for tracing
+## What it can do today
 
-The sketch workflow includes:
+BilldCAM currently works the way PureCutCNC does:
 
-- grid snapping
-- feature / point / line / midpoint / center snapping
-- marquee selection
-- move, copy, resize, rotate, and offset transforms
-- direct sketch editing with point add / delete / move and corner fillets
-- on-canvas measurements while drawing and editing
+- Draw shapes, add text, or import SVG, DXF, PDF, STEP, STL and Vectric files.
+- Toolpaths: pocketing (with islands, rest machining and finish passes),
+  inside/outside profiles with tabs and lead-ins, V-carving (including
+  flat-bottom), drilling (plain, peck and chip-break), 3D roughing and
+  finishing of imported models, rotary 4th-axis, and experimental plasma.
+- Preview toolpaths in 2D and 3D, and run a material-removal simulation.
+- Export G-code for GRBL, grblHAL, LinuxCNC, Mach3, UCCNC, ShopBot and others,
+  or convert an existing Vectric, Fusion 360, Mastercam or SheetCAM post.
 
-### Import geometry
+## What's coming
 
-Import source geometry and continue working with it as native sketch features:
+BilldCAM's own work starts with the drawing side:
 
-- SVG import
-- DXF import
+- Sketch-style dimensions and constraints you can edit later, plus reference
+  dimensions.
+- Fillets and chamfers applied to many corners at once that stay editable.
+- One-click inlays.
+- A bridge from Fusion 360 for sheet-goods projects.
 
-Imported geometry can then be transformed, assigned operations, and used like hand-drawn features.
+Ideas and bug reports are welcome in
+[GitHub Issues](https://github.com/billcr929/BilldCAM/issues).
 
-### Import 3D models
+## Safety
 
-Import STL, OBJ, and STEP models to drive 3D surface machining:
+Preview and simulation help you catch mistakes, but they do not guarantee a
+job is safe to run. You are responsible for your machine, stock, workholding,
+tools, feeds and speeds. Always check a new job with an air cut or in scrap
+first. See [PROJECT.md](PROJECT.md) for the engineering safety rules the code
+follows.
 
-- STL import (binary and ASCII)
-- OBJ import
-- STEP import (`.step` / `.stp`): tessellated at a surface tolerance you choose, with the units the file declares; each solid becomes its own model feature
-- axis orientation swaps for parts authored in a different up-axis
-- automatic silhouette extraction so the mesh appears as a sketch feature you can position, transform, and use as a region
+## For developers
 
-Imported meshes participate in `Surface Rough` and `Surface Finish` operations and are visible in both the 3D preview and the simulation view.
-
-### Convert an external CAM post-processor
-
-A standalone command-line converter turns an existing Visual Mill, Vectric/
-Estlcam, ArtCAM, ECam, SheetCAM, Autodesk HSM/Inventor, or Mastercam
-post-processor file into a PureCutCNC machine definition, when the source's
-relevant behavior can be represented exactly:
-
-```bash
-npm run convert-post-processor -- --input <file> --output <file>.json
-```
-
-It never runs the vendor file's own scripting language, and it always
-produces a full report of exactly what was and wasn't carried over. See
-[`src/postProcessorConverter/README.md`](src/postProcessorConverter/README.md)
-for flags, supported formats, and worked examples, or
-[`planning/Post_Processor_Converter_Design.md`](planning/Post_Processor_Converter_Design.md)
-for the report contract and safety details. Review the output in the app's
-advanced machine-definition editor before use.
-
-### Work with text
-
-Text is handled as an editable feature rather than exploded letter geometry.
-
-Current text support includes:
-
-- single-line text
-- skeleton and outline text styles
-- built-in font selection
-- shared operation and Z settings across the text feature
-- transform support through a text frame
-
-### Define CAM operations
-
-Operations are created from selected geometry and managed in the CAM panel.
-
-Current operation set includes:
-
-- Pocket Rough
-- Pocket Finish
-- Surface Rough — rough clearing of an imported 3D mesh
-- Surface Finish — finish pass on an imported 3D mesh (parallel and waterline patterns)
-- Edge Route (inside / outside)
-- Follow Line
-- V-Carve (offset and skeleton modes)
-- Drilling (simple, peck, dwell, chip-breaking)
-
-The toolpath system supports things such as:
-
-- multiple operation targets
-- tabs and clamps
-- parallel and offset-style pocket / surface patterns
-- tool selection and feeds
-- operation visibility and selection
-- toolpath debugging for selected operations where needed
-
-### Inspect the result before export
-
-The app provides three main working views:
-
-- `Sketch`
-  - author geometry
-  - inspect selected toolpaths in 2D
-  - check snapping, ordering, and direction
-- `3D View`
-  - preview model geometry and toolpaths in 3D
-  - inspect entry / exit and path direction
-- `Simulation`
-  - replay toolpaths against stock
-  - verify that pockets, tabs, islands, and carving behavior match expectations
-
-## Typical Workflow
-
-1. Start a new project and define stock.
-2. Draw geometry, import SVG / DXF, or place a backdrop image for tracing.
-3. Organize and edit features until the sketch matches the intended part.
-4. Add CAM operations from the selected geometry.
-5. Tune tooling, stepdown, stepover, pattern, and operation parameters.
-6. Check the result in `Sketch`, `3D View`, and `Simulation`.
-7. Export once the toolpaths look correct.
-
-## Current Focus
-
-`PureCutCNC` is under active development. The core workflow is already usable, but the project is still evolving in areas such as:
-
-- additional font support and text workflows
-- deeper DXF coverage
-- more toolpath optimization
-- richer simulation tooling
-- more advanced carving and finishing workflows
-
-## Build And Run
-
-### Requirements
-
-- Node.js 20+ is recommended
-- npm
-
-### Install dependencies
+You need Node.js 20 or newer and npm.
 
 ```bash
-npm install
+npm install          # install dependencies
+npm run dev          # run in a browser at the printed local URL
+npm test             # run the automated tests
+npm run build        # lint, type-check, test and build
+npm run tauri:dev    # run as a desktop app (needs Rust and Tauri's prerequisites)
 ```
 
-### Run the development server
+Contributors and AI agents should start at [INDEX.md](INDEX.md). Many of the
+developer documents still describe PureCutCNC's own process and will be
+updated for BilldCAM over time.
 
-```bash
-npm run dev
-```
+## License
 
-Vite will print a local URL, typically:
-
-```text
-http://localhost:5173
-```
-
-### Create a production build
-
-```bash
-npm run build
-```
-
-The build includes the active-document check, lint, icon generation, TypeScript,
-structural tests, and the Vite production build. Documentation-only changes can
-run `npm run docs:check` first for faster feedback.
-
-### Preview the production build locally
-
-```bash
-npm run preview
-```
-
-## CNC Safety
-
-Preview and simulation are verification aids, not guarantees that a job is safe
-to run. The operator is responsible for the machine, stock, workholding, tool,
-controller setup, feeds/speeds, and physical test procedure. See
-[`PROJECT.md`](PROJECT.md) for the engineering safety contract.
+BilldCAM is licensed under the [Apache License 2.0](LICENSE). See
+[NOTICE](NOTICE) for attribution, including third-party components.

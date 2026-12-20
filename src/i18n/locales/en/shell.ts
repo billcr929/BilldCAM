@@ -116,7 +116,7 @@ export const shellEn = {
   'language.current': 'Language: {name}',
   'language.customHeading': 'Custom languages',
   'mobileBlocker.eyebrow': 'Desktop browser only',
-  'mobileBlocker.title': 'PureCutCNC is not supported on phones.',
+  'mobileBlocker.title': 'BilldCAM is not supported on phones.',
   'mobileBlocker.body': 'The browser app is designed for a desktop-sized workspace and does not behave well on phone screens. Use a desktop browser or install a desktop build for macOS, Windows, or Linux.',
   'mobileBlocker.downloads': 'Desktop downloads',
   'mobileBlocker.website': 'Project website',

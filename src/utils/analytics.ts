@@ -14,25 +14,11 @@
  * limitations under the License.
  */
 
-import { isDesktop } from '../platform'
-
-const GOATCOUNTER_SCRIPT_ID = 'goatcounter-count'
-const GOATCOUNTER_ENDPOINT = 'https://purecutcnc.goatcounter.com/count'
-const GOATCOUNTER_SRC = 'https://gc.zgo.at/count.js'
-
+/**
+ * BilldCAM collects no usage analytics. PureCutCNC's web build loaded a
+ * GoatCounter page-view counter here; BilldCAM is offline-first, so this is a
+ * deliberate no-op. The function is kept so callers stay unchanged.
+ */
 export function installAnalytics(): void {
-  if (typeof document === 'undefined' || isDesktop) {
-    return
-  }
-
-  if (document.getElementById(GOATCOUNTER_SCRIPT_ID)) {
-    return
-  }
-
-  const script = document.createElement('script')
-  script.id = GOATCOUNTER_SCRIPT_ID
-  script.async = true
-  script.src = GOATCOUNTER_SRC
-  script.dataset.goatcounter = GOATCOUNTER_ENDPOINT
-  document.head.append(script)
+  // Intentionally empty: no analytics in BilldCAM.
 }

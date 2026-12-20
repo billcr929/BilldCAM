@@ -122,7 +122,7 @@ unranked for nine weeks. Converting a list into cards does not convert it into
 decisions.
 
 Five rules. Four are enforced by
-[`.github/workflows/backlog-hygiene.yml`](.github/workflows/backlog-hygiene.yml)
+[`.github/disabled-workflows/backlog-hygiene.yml`](.github/disabled-workflows/backlog-hygiene.yml)
 (logic in [`scripts/backlog-hygiene.ts`](scripts/backlog-hygiene.ts)), so they
 hold whether or not anyone is paying attention.
 

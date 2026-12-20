@@ -82,12 +82,12 @@ pub fn run() {
       let copy_i       = MenuItem::with_id(app, "copy",        "Copy",             true, Some("CmdOrCtrl+C"))?;
       let cut_i        = MenuItem::with_id(app, "cut",         "Cut",              true, Some("CmdOrCtrl+X"))?;
       let paste_i      = MenuItem::with_id(app, "paste",       "Paste",            true, Some("CmdOrCtrl+V"))?;
-      let quit_i       = MenuItem::with_id(app, "quit",        "Quit PureCutCNC",  true, Some("CmdOrCtrl+Q"))?;
+      let quit_i       = MenuItem::with_id(app, "quit",        "Quit BilldCAM",  true, Some("CmdOrCtrl+Q"))?;
 
       // App menu "About" opens the in-app dialog via a "menu" event (not the OS
       // about panel) so it can show the same rich content as the web build:
       // description, links, license, and a support section.
-      let about_i = MenuItem::with_id(app, "about", "About PureCutCNC", true, None::<&str>)?;
+      let about_i = MenuItem::with_id(app, "about", "About BilldCAM", true, None::<&str>)?;
 
       // Update items. "Check for Updates…" is a separate, user-initiated action
       // handled by the frontend.
@@ -110,7 +110,7 @@ pub fn run() {
 
       // macOS app menu — must be the FIRST submenu; macOS replaces its label
       // with the running app name automatically.
-      let app_menu = Submenu::with_id_and_items(app, "app", "PureCutCNC", true, &[
+      let app_menu = Submenu::with_id_and_items(app, "app", "BilldCAM", true, &[
         &about_i,
         &check_updates_i,
         &channel_menu,

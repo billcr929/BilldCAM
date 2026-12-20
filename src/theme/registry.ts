@@ -488,7 +488,7 @@ export function parseThemeImport(json: string): ThemeValidationResult {
   }
   const record = parsed as Record<string, unknown>
   if (record.format !== THEME_EXPORT_FORMAT) {
-    return { error: `Not a PureCutCNC theme file (missing "format": "${THEME_EXPORT_FORMAT}").` }
+    return { error: `Not a BilldCAM theme file (missing "format": "${THEME_EXPORT_FORMAT}").` }
   }
   if (record.schemaVersion !== CUSTOM_THEME_SCHEMA_VERSION) {
     return {

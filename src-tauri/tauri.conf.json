@@ -1,8 +1,8 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "PureCutCNC",
+  "productName": "BilldCAM",
   "version": "../package.json",
-  "identifier": "com.purecutcnc.purecutcnc",
+  "identifier": "com.billdcam.billdcam",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "PureCutCNC",
+        "title": "BilldCAM",
         "width": 1280,
         "height": 800,
         "resizable": true,

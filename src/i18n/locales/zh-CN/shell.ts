@@ -117,7 +117,7 @@ export const shellZhCN: Record<keyof typeof shellEn, string> = {
   'language.current': '语言：{name}',
   'language.customHeading': '自定义语言',
   'mobileBlocker.eyebrow': '仅支持桌面浏览器',
-  'mobileBlocker.title': 'PureCutCNC 不支持在手机上使用。',
+  'mobileBlocker.title': 'BilldCAM 不支持在手机上使用。',
   'mobileBlocker.body': '浏览器版应用专为桌面尺寸的工作区设计，在手机屏幕上表现不佳。请使用桌面浏览器，或安装适用于 macOS、Windows 或 Linux 的桌面版。',
   'mobileBlocker.downloads': '桌面版下载',
   'mobileBlocker.website': '项目网站',

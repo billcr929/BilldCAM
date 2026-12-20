@@ -360,7 +360,7 @@ export function createProjectLifecycleSlice(
       }
       const rawVersion = (parsed as { version?: string } | null)?.version
       const versionWarning = isProjectVersionNewerThanSupported(rawVersion)
-        ? `This project was created with a newer version of PureCutCNC (file format ${rawVersion}; this build supports up to ${LATEST_PROJECT_VERSION}). It will still open, but newer features may be missing or display incorrectly.`
+        ? `This project was created with a newer version of BilldCAM (file format ${rawVersion}; this build supports up to ${LATEST_PROJECT_VERSION}). It will still open, but newer features may be missing or display incorrectly.`
         : null
       // Decode owns the rescue seam: a legacy file's extra machines are stored
       // in My Machines before the project is compacted, and stay in the project
@@ -398,7 +398,7 @@ export function createProjectLifecycleSlice(
         dirty: Boolean(options?.markDirty) || decoded.convertedLegacy || migratedMachineLibrary,
         loadWarning: joinWarnings(
           versionWarning ?? (decoded.convertedLegacy
-            ? `This legacy project was converted in memory to file format ${normalized.version}. The original file is unchanged until you save. Files saved in ${normalized.version} are not compatible with older PureCutCNC builds.`
+            ? `This legacy project was converted in memory to file format ${normalized.version}. The original file is unchanged until you save. Files saved in ${normalized.version} are not compatible with older BilldCAM builds.`
             : null),
           machineMovedToLibrary
             ? 'Machine definitions moved to the application library. This project now stores only its selected machine; any custom machines it no longer stores were added to My Machines. The original file is unchanged until you save.'

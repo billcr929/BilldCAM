@@ -49,7 +49,7 @@ async function runDesktopUpdateCheck(): Promise<void> {
     case 'up-to-date':
       await message(
         `You're on the latest ${channel} version (${result.current}).`,
-        { title: 'PureCutCNC', kind: 'info' }
+        { title: 'BilldCAM', kind: 'info' }
       )
       break
     case 'update-available': {
@@ -68,13 +68,13 @@ async function runDesktopUpdateCheck(): Promise<void> {
           ? 'No stable release has been published yet. Switch the update channel to ' +
               'Snapshot to check for pre-release builds.'
           : 'No snapshot build is available to check right now.',
-        { title: 'PureCutCNC', kind: 'info' }
+        { title: 'BilldCAM', kind: 'info' }
       )
       break
     case 'error':
       await message(
         `Couldn't check for updates.\n\n${result.message}`,
-        { title: 'PureCutCNC', kind: 'warning' }
+        { title: 'BilldCAM', kind: 'warning' }
       )
       break
   }
@@ -100,7 +100,7 @@ export interface DesktopIntegrationOptions {
   exportMenuLabel: string
   /** Called when the native "Print Design…" menu item is triggered. */
   onPrintDesign: () => void
-  /** Called when the native "About PureCutCNC" menu item is triggered. */
+  /** Called when the native "About BilldCAM" menu item is triggered. */
   onShowAbout: () => void
 }
 
@@ -184,8 +184,8 @@ export function useDesktopIntegration({ onExportGcode, exportMenuLabel, onPrintD
       ? (fileNameOf(filePath).replace(/\.camj$/, '') || projectName)
       : projectName
     const title = dirty
-      ? `\u2022 ${baseName} \u2014 PureCutCNC`
-      : `${baseName} \u2014 PureCutCNC`
+      ? `\u2022 ${baseName} \u2014 BilldCAM`
+      : `${baseName} \u2014 BilldCAM`
 
     document.title = title
 

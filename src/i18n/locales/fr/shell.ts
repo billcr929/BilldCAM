@@ -111,7 +111,7 @@ export const shellFr: Record<keyof typeof shellEn, string> = {
   'language.current': 'Langue : {name}',
   'language.customHeading': 'Langues personnalisées',
   'mobileBlocker.eyebrow': 'Navigateur de bureau uniquement',
-  'mobileBlocker.title': 'PureCutCNC n’est pas pris en charge sur les téléphones.',
+  'mobileBlocker.title': 'BilldCAM n’est pas pris en charge sur les téléphones.',
   'mobileBlocker.body': 'L’application web est conçue pour un espace de travail de bureau et fonctionne mal sur les écrans de téléphone. Utilisez un navigateur de bureau ou installez une version de bureau pour macOS, Windows ou Linux.',
   'mobileBlocker.downloads': 'Téléchargements de bureau',
   'mobileBlocker.website': 'Site du projet',

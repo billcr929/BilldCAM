@@ -150,7 +150,7 @@ export const dialogsZhCN: Record<keyof typeof dialogsEn, string> = {
   'dialogs.importGeometry.tessellatingStep': '正在对 STEP 模型进行网格化',
 
   // ── Import Geometry: format labels ──
-  'dialogs.importGeometry.formatLabel.camj': 'PureCutCNC 项目',
+  'dialogs.importGeometry.formatLabel.camj': 'BilldCAM 项目',
   'dialogs.importGeometry.formatLabel.unknown': '未知',
 
   // ── Import Geometry: import-complete alert ──
@@ -402,7 +402,7 @@ export const dialogsZhCN: Record<keyof typeof dialogsEn, string> = {
   'dialogs.machineEditor.invalidJson': '无效的 JSON 语法',
   'dialogs.machineEditor.diagnosticsTitle': '机床模板问题',
   'dialogs.machineEditor.diagnosticsHint': '必须先修正下面每一行，才能导出此机床。行号从每个模板的开头算起。',
-  'dialogs.machineEditor.opensbpNote': '此机床导出 ShopBot 零件文件。整个程序由 PureCutCNC 生成，因此这里没有可编辑的 G 代码指令或模板。轴映射、数字格式和圆弧支持位于“高级”中。',
+  'dialogs.machineEditor.opensbpNote': '此机床导出 ShopBot 零件文件。整个程序由 BilldCAM 生成，因此这里没有可编辑的 G 代码指令或模板。轴映射、数字格式和圆弧支持位于“高级”中。',
   'dialogs.machineEditor.rotary': '旋转轴',
   'dialogs.machineEditor.rotaryNone': '无',
   'dialogs.machineEditor.rotaryBarX': '棒料沿 X',
@@ -499,7 +499,7 @@ export const dialogsZhCN: Record<keyof typeof dialogsEn, string> = {
   'dialogs.machineManager.saveToMyMachines': '保存到“我的机床”',
   'dialogs.machineManager.projectCopyHint': '此机床随项目一起保存。即使它不在您的机床库中，仍可用于导出。',
   'dialogs.machineManager.comparisonTitle': '此项目使用的副本与库中不同',
-  'dialogs.machineManager.comparisonBodyBuiltin': '项目中“{name}”的副本与本版本 PureCutCNC 的内置定义不同。更新它可能会改变导出的 G 代码。',
+  'dialogs.machineManager.comparisonBodyBuiltin': '项目中“{name}”的副本与本版本 BilldCAM 的内置定义不同。更新它可能会改变导出的 G 代码。',
   'dialogs.machineManager.comparisonBodyCustom': '项目中“{name}”的副本与您保存在“我的机床”中的副本不同。更新它可能会改变导出的 G 代码。',
   'dialogs.machineManager.comparisonFields': '差异：{fields}',
   'dialogs.machineManager.field.id': '标识符',
@@ -661,7 +661,7 @@ export const dialogsZhCN: Record<keyof typeof dialogsEn, string> = {
   'dialogs.importProject.previewAlt': '内嵌项目预览',
   'dialogs.importProject.sheetsCount': '张板材',
   'dialogs.importProject.layersCount': '个图层',
-  'dialogs.importProject.skippedToolpathsNote': '已跳过刀具路径（{size}）— 请在 PureCutCNC 中为您的机床重新创建加工操作。',
+  'dialogs.importProject.skippedToolpathsNote': '已跳过刀具路径（{size}）— 请在 BilldCAM 中为您的机床重新创建加工操作。',
   'dialogs.importProject.sizeKb': '{value} KB',
   'dialogs.importProject.sizeMb': '{value} MB',
   'dialogs.importProject.sheetLabel': '要导入的板材',
@@ -696,8 +696,8 @@ export const dialogsZhCN: Record<keyof typeof dialogsEn, string> = {
   'dialogs.importProject.finding.reliefsResampled': '混合分辨率 3D 浮雕已按 {step} {unit} 板材网格合成，以控制在 16M 单元格限制内。',
   'dialogs.importProject.finding.reliefsUnsupportedModel': '已跳过 {count} 个使用不受支持的 Vectric 池格式的 3D 模型。',
   'dialogs.importProject.finding.levelCropOmitted': '层级边界裁剪 (LevelEffectCrop) 未应用于合成 3D 浮雕；请检查浮雕边界。',
-  'dialogs.importProject.finding.toolpathsSkipped': '未导入 Vectric 刀具路径（{size}）；请在 PureCutCNC 中为您的机床创建加工操作。',
-  'dialogs.importProject.finding.tabsConverted': '已转换 {count} 个轮廓桥接（3D 斜坡桥接映射为 PureCutCNC 平滑桥接）。切削前请检查桥接宽度、高度和位置。',
+  'dialogs.importProject.finding.toolpathsSkipped': '未导入 Vectric 刀具路径（{size}）；请在 BilldCAM 中为您的机床创建加工操作。',
+  'dialogs.importProject.finding.tabsConverted': '已转换 {count} 个轮廓桥接（3D 斜坡桥接映射为 BilldCAM 平滑桥接）。切削前请检查桥接宽度、高度和位置。',
   'dialogs.importProject.finding.tabsRotaryUnsupported': '旋转轴板材不支持轮廓桥接，已省略。',
   'dialogs.importProject.finding.bottomSetupMapped': '该板材包含底面几何；已映射为手动翻转分度的底面设置。加工前请确认翻转轴与零点参考。',
   'dialogs.importProject.finding.otherSheetsOmitted': '文件包含 {sheetCount} 张板材；仅导入了“{sheetName}”。请再次运行“导入项目”以导入其他板材。',

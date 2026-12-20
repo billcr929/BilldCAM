@@ -8,7 +8,7 @@ description: Write the Manual impact section every PureCutCNC PR description car
 The user manual lives in a separate repo, `PureCutCNC/purecutcnc.github.io`,
 and nothing else tells it when the app changes (#818). You write a **Manual
 impact** section in the description of every PR into `main`; when it merges,
-[`manual-impact.yml`](../../../.github/workflows/manual-impact.yml) opens an
+[`manual-impact.yml`](../../../.github/disabled-workflows/manual-impact.yml) opens an
 issue in the docs repo from that section **as merged**, with the merge commit.
 The `manual-impact-check` job fails the PR while the section is missing or
 malformed.

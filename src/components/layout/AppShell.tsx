@@ -963,7 +963,7 @@ export function AppShell({
             onClick={onShowAbout}
             title={t('appShell.status.about')}
           >
-            PureCutCNC{appVersion ? ` ${appVersion}` : ''}
+            BilldCAM{appVersion ? ` ${appVersion}` : ''}
           </button>
         )}
         {__PC_TEST_SEAM__ && (

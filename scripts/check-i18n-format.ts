@@ -315,7 +315,7 @@ const SENTENCE_CASE_TERMS = new Set([
   'S-curve', 'S-link',
   'Z-up', 'Y-up',
   // Product, vendor, platform, and language names.
-  'PureCutCNC', 'Tauri', 'GRBL', 'FluidNC', 'LinuxCNC', 'Marlin', 'ShopBot',
+  'PureCutCNC', 'BilldCAM', 'Franja', 'Frank', 'Povazanj', 'Tauri', 'GRBL', 'FluidNC', 'LinuxCNC', 'Marlin', 'ShopBot',
   'Windows', 'Linux', 'macOS', 'Chrome', 'Firefox', 'Safari',
   'WebGL2', 'BCP-47', 'Apache-2.0',
   'English', 'German', 'French', 'Spanish', 'Chinese', 'Simplified', 'Traditional',

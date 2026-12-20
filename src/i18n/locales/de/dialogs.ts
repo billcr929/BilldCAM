@@ -144,7 +144,7 @@ export const dialogsDe: Record<keyof typeof dialogsEn, string> = {
   'dialogs.importGeometry.tessellatingStep': 'STEP-Modell wird trianguliert',
 
   // ── Import Geometry: format labels (descriptive, not acronyms) ──
-  'dialogs.importGeometry.formatLabel.camj': 'PureCutCNC-Projekt',
+  'dialogs.importGeometry.formatLabel.camj': 'BilldCAM-Projekt',
   'dialogs.importGeometry.formatLabel.unknown': 'Unbekannt',
 
   // ── Import Geometry: import-complete alert ──
@@ -396,7 +396,7 @@ export const dialogsDe: Record<keyof typeof dialogsEn, string> = {
   'dialogs.machineEditor.invalidJson': 'Ungültige JSON-Syntax',
   'dialogs.machineEditor.diagnosticsTitle': 'Probleme mit dem Maschinen-Template',
   'dialogs.machineEditor.diagnosticsHint': 'Korrigieren Sie jede Zeile unten, bevor diese Maschine exportiert werden kann. Die Zeilennummern zählen ab dem Anfang jedes Templates.',
-  'dialogs.machineEditor.opensbpNote': 'Diese Maschine exportiert ShopBot-Teiledateien. PureCutCNC schreibt das gesamte Programm, daher gibt es hier keine G-Code-Befehle oder Vorlagen zu bearbeiten. Achszuordnung, Zahlenformat und Bogenunterstützung finden Sie unter „Erweitert“.',
+  'dialogs.machineEditor.opensbpNote': 'Diese Maschine exportiert ShopBot-Teiledateien. BilldCAM schreibt das gesamte Programm, daher gibt es hier keine G-Code-Befehle oder Vorlagen zu bearbeiten. Achszuordnung, Zahlenformat und Bogenunterstützung finden Sie unter „Erweitert“.',
   'dialogs.machineEditor.rotary': 'Drehachse',
   'dialogs.machineEditor.rotaryNone': 'Keine',
   'dialogs.machineEditor.rotaryBarX': 'Stange in X-Richtung',
@@ -493,7 +493,7 @@ export const dialogsDe: Record<keyof typeof dialogsEn, string> = {
   'dialogs.machineManager.saveToMyMachines': 'In „Meine Maschinen“ speichern',
   'dialogs.machineManager.projectCopyHint': 'Diese Maschine ist im Projekt gespeichert. Sie bleibt für den Export nutzbar, auch wenn sie nicht in Ihrer Bibliothek ist.',
   'dialogs.machineManager.comparisonTitle': 'Dieses Projekt verwendet eine abweichende Kopie',
-  'dialogs.machineManager.comparisonBodyBuiltin': 'Die Projektkopie von „{name}“ unterscheidet sich von der integrierten Definition dieser PureCutCNC-Version. Eine Aktualisierung kann den exportierten G-Code ändern.',
+  'dialogs.machineManager.comparisonBodyBuiltin': 'Die Projektkopie von „{name}“ unterscheidet sich von der integrierten Definition dieser BilldCAM-Version. Eine Aktualisierung kann den exportierten G-Code ändern.',
   'dialogs.machineManager.comparisonBodyCustom': 'Die Projektkopie von „{name}“ unterscheidet sich von Ihrer gespeicherten Kopie in „Meine Maschinen“. Eine Aktualisierung kann den exportierten G-Code ändern.',
   'dialogs.machineManager.comparisonFields': 'Unterschiede: {fields}',
   'dialogs.machineManager.field.id': 'Kennung',
@@ -655,7 +655,7 @@ export const dialogsDe: Record<keyof typeof dialogsEn, string> = {
   'dialogs.importProject.previewAlt': 'Eingebettete Projektvorschau',
   'dialogs.importProject.sheetsCount': 'Blatt/Blätter',
   'dialogs.importProject.layersCount': 'Ebene(n)',
-  'dialogs.importProject.skippedToolpathsNote': 'Werkzeugwege ({size}) werden übersprungen — erstellen Sie Operationen in PureCutCNC für Ihre Maschine.',
+  'dialogs.importProject.skippedToolpathsNote': 'Werkzeugwege ({size}) werden übersprungen — erstellen Sie Operationen in BilldCAM für Ihre Maschine.',
   'dialogs.importProject.sizeKb': '{value} KB',
   'dialogs.importProject.sizeMb': '{value} MB',
   'dialogs.importProject.sheetLabel': 'Zu importierendes Blatt',
@@ -690,8 +690,8 @@ export const dialogsDe: Record<keyof typeof dialogsEn, string> = {
   'dialogs.importProject.finding.reliefsResampled': '3D-Reliefs mit gemischter Auflösung wurden auf ein {step} {unit}-Blattraster zusammengesetzt, um das 16M-Zellen-Limit einzuhalten.',
   'dialogs.importProject.finding.reliefsUnsupportedModel': '{count} 3D-Modell(e) mit einem nicht unterstützten Vectric-Poolformat übersprungen.',
   'dialogs.importProject.finding.levelCropOmitted': 'Ebenen-Zuschnitt (LevelEffectCrop) wird auf zusammengesetzte 3D-Reliefs nicht angewendet; prüfen Sie die Reliefgrenzen.',
-  'dialogs.importProject.finding.toolpathsSkipped': 'Vectric-Werkzeugwege ({size}) werden nicht importiert; erstellen Sie Operationen in PureCutCNC für Ihre Maschine.',
-  'dialogs.importProject.finding.tabsConverted': '{count} Kontur-Haltesteg(e) konvertiert (3D-Rampenstege werden als weiche PureCutCNC-Haltestege abgebildet). Prüfen Sie Breite, Höhe und Position vor dem Fräsen.',
+  'dialogs.importProject.finding.toolpathsSkipped': 'Vectric-Werkzeugwege ({size}) werden nicht importiert; erstellen Sie Operationen in BilldCAM für Ihre Maschine.',
+  'dialogs.importProject.finding.tabsConverted': '{count} Kontur-Haltesteg(e) konvertiert (3D-Rampenstege werden als weiche BilldCAM-Haltestege abgebildet). Prüfen Sie Breite, Höhe und Position vor dem Fräsen.',
   'dialogs.importProject.finding.tabsRotaryUnsupported': 'Kontur-Haltestege werden auf Rotationsblättern nicht unterstützt und wurden ausgelassen.',
   'dialogs.importProject.finding.bottomSetupMapped': 'Das Blatt enthält Geometrie auf der Unterseite; als Unterseiten-Setup mit manuellem Wenden angelegt. Prüfen Sie Wendeachse und Nullpunkt vor der Bearbeitung.',
   'dialogs.importProject.finding.otherSheetsOmitted': 'Die Datei enthält {sheetCount} Blätter; es wurde nur „{sheetName}“ importiert. Führen Sie „Projekt importieren“ erneut für weitere Blätter aus.',

@@ -111,7 +111,7 @@ export const shellEs: Record<keyof typeof shellEn, string> = {
   'language.current': 'Idioma: {name}',
   'language.customHeading': 'Idiomas personalizados',
   'mobileBlocker.eyebrow': 'Sólo navegador de escritorio',
-  'mobileBlocker.title': 'PureCutCNC no es compatible con teléfonos.',
+  'mobileBlocker.title': 'BilldCAM no es compatible con teléfonos.',
   'mobileBlocker.body': 'La aplicación del navegador está diseñada para un espacio de trabajo del tamaño de una computadora de escritorio y no se comporta bien en las pantallas de los teléfonos. Utilice un navegador de escritorio o instale una versión de escritorio para macOS, Windows o Linux.',
   'mobileBlocker.downloads': 'Descargas de escritorio',
   'mobileBlocker.website': 'Sitio web del proyecto',

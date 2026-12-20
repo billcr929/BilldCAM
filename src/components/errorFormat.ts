@@ -57,8 +57,8 @@ export function renderErrorHTML(error: unknown, info?: string): string {
         </details>
         <div class="app-error-actions">
           <button type="button" onclick="window.location.reload()">${translate('viewport.error.reload')}</button>
-          <a href="https://purecutcnc.github.io/downloads.html">${translate('viewport.error.desktopDownloads')}</a>
-          <a href="https://purecutcnc.github.io/">${translate('viewport.error.projectWebsite')}</a>
+          <a href="https://github.com/billcr929/BilldCAM/releases">${translate('viewport.error.desktopDownloads')}</a>
+          <a href="https://github.com/billcr929/BilldCAM">${translate('viewport.error.projectWebsite')}</a>
         </div>
       </div>
     </main>

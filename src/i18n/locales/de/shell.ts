@@ -116,7 +116,7 @@ export const shellDe: Record<keyof typeof shellEn, string> = {
   'language.current': 'Sprache: {name}',
   'language.customHeading': 'Eigene Sprachen',
   'mobileBlocker.eyebrow': 'Nur Desktop-Browser',
-  'mobileBlocker.title': 'PureCutCNC wird auf Telefonen nicht unterstützt.',
+  'mobileBlocker.title': 'BilldCAM wird auf Telefonen nicht unterstützt.',
   'mobileBlocker.body': 'Die Browser-App ist für einen Arbeitsbereich in Desktop-Größe ausgelegt und funktioniert auf Telefon-Bildschirmen nicht gut. Verwenden Sie einen Desktop-Browser oder installieren Sie eine Desktop-Version für macOS, Windows oder Linux.',
   'mobileBlocker.downloads': 'Desktop-Downloads',
   'mobileBlocker.website': 'Projekt-Website',

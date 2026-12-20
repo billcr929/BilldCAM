@@ -20,7 +20,7 @@ and its assertion in `runPerfGate(name, () => { ... })` from
 prints one skip line and measures nothing, so every correctness and
 counted-work assertion around it still runs. `npm run test:perf` runs each file
 that calls `runPerfGate` alone, with the flag set, and
-`.github/workflows/perf-gates-nightly.yml` does that on `main` every night and
+`.github/disabled-workflows/perf-gates-nightly.yml` does that on `main` every night and
 opens an issue when a gate fails.
 
 Why: in the month to 2026-12-08, one ratio (`arcReconstruction.test.ts`, at

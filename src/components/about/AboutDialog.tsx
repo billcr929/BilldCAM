@@ -25,10 +25,10 @@ interface AboutDialogProps {
   onClose: () => void
 }
 
-const REPO_URL = 'https://github.com/PureCutCNC/purecutcnc'
-const RELEASES_URL = 'https://github.com/PureCutCNC/purecutcnc/releases'
-const SITE_URL = 'https://purecutcnc.github.io'
-const LICENSE_URL = 'https://github.com/PureCutCNC/purecutcnc/blob/main/LICENSE'
+const REPO_URL = 'https://github.com/billcr929/BilldCAM'
+const RELEASES_URL = 'https://github.com/billcr929/BilldCAM/releases'
+const SITE_URL = 'https://github.com/billcr929/BilldCAM'
+const LICENSE_URL = 'https://github.com/billcr929/BilldCAM/blob/main/LICENSE'
 const SPONSOR_URL = 'https://buymeacoffee.com/purecutcnc'
 
 function formatDate(iso?: string): string | null {
@@ -107,7 +107,7 @@ export function AboutDialog({ onClose }: AboutDialogProps) {
 
         <div className="dialog-body dialog-body--about">
           <div className="about-heading">
-            <span className="about-name">PureCutCNC</span>
+            <span className="about-name">BilldCAM</span>
             <span className="about-version">{versionLabel}</span>
           </div>
 

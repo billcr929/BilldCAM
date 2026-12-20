@@ -1,6 +1,6 @@
 {
-  "name": "PureCutCNC",
-  "short_name": "PureCutCNC",
+  "name": "BilldCAM",
+  "short_name": "BilldCAM",
   "description": "Browser-based 2.5D CAD/CAM for CNC hobbyists.",
   "start_url": "/",
   "scope": "/",

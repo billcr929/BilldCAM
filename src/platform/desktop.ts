@@ -33,7 +33,7 @@ export const desktopPlatform: PlatformApi = {
   async openProjectFile(): Promise<OpenProjectResult | null> {
     const path = await open({
       defaultPath: rememberedFolder('project') ?? undefined,
-      filters: [{ name: 'PureCutCNC project', extensions: ['camj'] }],
+      filters: [{ name: 'BilldCAM project', extensions: ['camj'] }],
       multiple: false,
     })
     if (!path) return null
@@ -53,7 +53,7 @@ export const desktopPlatform: PlatformApi = {
       const base = suggestedName.replace(/\.camj$/, '')
       targetPath = await save({
         defaultPath: saveDefaultPath('project', `${base}.camj`),
-        filters: [{ name: 'PureCutCNC project', extensions: ['camj'] }],
+        filters: [{ name: 'BilldCAM project', extensions: ['camj'] }],
       })
     }
 
@@ -122,7 +122,7 @@ export const desktopPlatform: PlatformApi = {
   async pickImportFile(): Promise<File | null> {
     const path = await open({
       defaultPath: rememberedFolder('file') ?? undefined,
-      filters: [{ name: 'PureCutCNC import', extensions: [...SUPPORTED_IMPORT_EXTENSIONS] }],
+      filters: [{ name: 'BilldCAM import', extensions: [...SUPPORTED_IMPORT_EXTENSIONS] }],
       multiple: false,
     })
     if (!path) return null
@@ -139,9 +139,9 @@ export const desktopPlatform: PlatformApi = {
   },
 
   async confirmDiscardChanges(): Promise<boolean> {
-    // "PureCutCNC" is the product name, deliberately untranslated.
+    // "BilldCAM" is the product name, deliberately untranslated.
     return confirm(translate('platform.confirmDiscard'), {
-      title: 'PureCutCNC',
+      title: 'BilldCAM',
       kind: 'warning',
     })
   },

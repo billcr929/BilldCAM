@@ -142,7 +142,7 @@ export const appShellEn = {
   'appShell.generation.backend': 'Compute',
   'appShell.generation.menuAria': 'Toolpath generation settings',
   'appShell.generation.display': 'Display',
-  'appShell.status.about': 'About PureCutCNC',
+  'appShell.status.about': 'About BilldCAM',
   'appShell.status.shellMode': 'Shell mode (dev only)',
 
   // ── Tablet ──

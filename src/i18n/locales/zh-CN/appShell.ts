@@ -143,7 +143,7 @@ export const appShellZhCN: Record<keyof typeof appShellEn, string> = {
   'appShell.generation.backend': '计算',
   'appShell.generation.menuAria': '刀具路径生成设置',
   'appShell.generation.display': '显示',
-  'appShell.status.about': '关于 PureCutCNC',
+  'appShell.status.about': '关于 BilldCAM',
   'appShell.status.shellMode': 'Shell 模式（仅开发环境）',
 
   // ── Tablet ──

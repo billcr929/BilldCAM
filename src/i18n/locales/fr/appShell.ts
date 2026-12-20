@@ -104,7 +104,7 @@ export const appShellFr: Record<keyof typeof appShellEn, string> = {
   'appShell.generation.backend': 'Calcul',
   'appShell.generation.menuAria': 'Paramètres de génération des parcours',
   'appShell.generation.display': 'Affichage',
-  'appShell.status.about': 'À propos de PureCutCNC',
+  'appShell.status.about': 'À propos de BilldCAM',
   'appShell.status.shellMode': 'Mode shell (développement seulement)',
   'appShell.tablet.rotatePrompt': 'Faites pivoter votre appareil en mode paysage',
   'appShell.empty.camPanel': 'Les opérations FAO et les parcours d’outil sont prévus pour la phase 4.',

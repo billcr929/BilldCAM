@@ -104,7 +104,7 @@ export const appShellEs: Record<keyof typeof appShellEn, string> = {
   'appShell.generation.backend': 'Cálculo',
   'appShell.generation.menuAria': 'Ajustes de generación de trayectorias',
   'appShell.generation.display': 'Visualización',
-  'appShell.status.about': 'Acerca de PureCutCNC',
+  'appShell.status.about': 'Acerca de BilldCAM',
   'appShell.status.shellMode': 'Modo Shell (solo para desarrolladores)',
   'appShell.tablet.rotatePrompt': 'Gire su dispositivo al modo horizontal',
   'appShell.empty.camPanel': 'Las operaciones CAM y las trayectorias de herramientas están programadas para la Fase 4.',

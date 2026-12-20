@@ -25,8 +25,8 @@ export function UnsupportedMobileScreen() {
         <h1>{t('mobileBlocker.title')}</h1>
         <p>{t('mobileBlocker.body')}</p>
         <div className="unsupported-mobile-actions">
-          <a href="https://purecutcnc.github.io/downloads.html">{t('mobileBlocker.downloads')}</a>
-          <a href="https://purecutcnc.github.io/">{t('mobileBlocker.website')}</a>
+          <a href="https://github.com/billcr929/BilldCAM/releases">{t('mobileBlocker.downloads')}</a>
+          <a href="https://github.com/billcr929/BilldCAM">{t('mobileBlocker.website')}</a>
         </div>
       </div>
     </main>

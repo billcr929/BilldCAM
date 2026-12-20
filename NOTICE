@@ -1,3 +1,19 @@
+BilldCAM (https://github.com/billcr929/BilldCAM)
+Copyright 2026 BilldCAM contributors
+
+BilldCAM is a fork of PureCutCNC. It is distributed under the Apache License,
+Version 2.0 (see LICENSE), the same license as PureCutCNC.
+
+BilldCAM began as an unmodified copy of PureCutCNC's main branch on
+19 December 2026 (commit ce85b7b0218cef95297e533893f5ae2ef78465a6). Files
+changed since then have been modified by BilldCAM contributors; the full
+record of every change is the project's git history. PureCutCNC's original
+copyright notices are kept in every file that carries them.
+
+--------------------------------------------------------------------------------
+Original PureCutCNC notice, kept as required by the Apache License 2.0:
+--------------------------------------------------------------------------------
+
 PureCutCNC (https://github.com/PureCutCNC)
 Copyright 2026 Franja (Frank) Povazanj
 
