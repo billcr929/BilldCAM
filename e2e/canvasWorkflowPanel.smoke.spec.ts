@@ -298,16 +298,19 @@ test('blank templates create projects with their entered stock dimensions (issue
   await expect(ui.statusBar.stockDimensions(app.page)).toContainText('8')
 })
 
-test('stock summary opens editable Stock properties from pointer and keyboard (issue #809)', async ({ app, ui }) => {
+test('stock summary opens Job setup from pointer and keyboard (issue #809, BilldCAM #2)', async ({ app, ui }) => {
   const stockDimensions = ui.statusBar.stockDimensions(app.page)
+  const dialog = app.page.getByTestId('job-setup-dialog')
 
   await stockDimensions.click()
-  await expect(ui.properties.panel(app.page)).toContainText('Width')
-  await expect(ui.properties.panel(app.page)).toContainText('Thickness')
+  await expect(dialog).toBeVisible()
+  await expect(dialog.locator('#job-setup-width')).toBeVisible()
+  await expect(dialog.locator('#job-setup-thickness')).toBeVisible()
+  await app.page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
 
-  await ui.tree.projectRow(app.page).click()
   await stockDimensions.focus()
   await app.page.keyboard.press('Enter')
-  await expect(ui.properties.panel(app.page)).toContainText('Width')
-  await expect(ui.properties.panel(app.page)).toContainText('Thickness')
+  await expect(dialog).toBeVisible()
+  await expect(dialog.locator('#job-setup-thickness')).toBeVisible()
 })

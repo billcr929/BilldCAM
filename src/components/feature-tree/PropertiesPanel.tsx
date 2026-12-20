@@ -34,6 +34,7 @@ import { getStockBounds, isRoundStock, profileExceedsStock, profileHasSelfInters
 import type { SketchProfile, StockAxis, TabShape } from '../../types/project'
 import { barLength, isBarStock, isSquareStock } from '../../types/barStock'
 import { useProjectStore } from '../../store/projectStore'
+import { originFollowingStock } from '../../store/helpers/originAnchor'
 import { originAfterStockEdit, resizeRoundStock, resizeSquareStock } from '../../store/helpers/stockShape'
 import { defaultRoundWorkholding, isRoundWorkholding, roundWorkholdingDiameter } from '../../store/helpers/roundWorkholding'
 import {
@@ -625,10 +626,15 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
       setStockAndOrigin(next, originAfterStockEdit(project.origin, project.stock, next))
     }
 
+    // A zero on a corner, edge middle or centre, or on the top or bottom of
+    // the material, follows a resize, so G-code keeps its zero where the user put it.
+    const commitBlockStock = (next: typeof project.stock) =>
+      setStockAndOrigin(next, originFollowingStock(project.origin, project.stock, next, { keepZ: Boolean(project.bands) }))
+
     const thicknessField = <StockThicknessField
       key={`stock-thickness-${width}-${height}-${project.stock.thickness}`}
       project={project} minimum={minimumLength}
-      onCommit={next => setStock({ ...project.stock, thickness: next })} />
+      onCommit={next => commitBlockStock({ ...project.stock, thickness: next })} />
 
     const canShape = milling && !round && !square
     return (
@@ -782,7 +788,7 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
                   units={units}
                   min={minimumPanelSpan}
                   onCommit={(next) => {
-                    setStock({ ...project.stock, profile: rectProfile(bounds.minX, bounds.minY, next, height) })
+                    commitBlockStock({ ...project.stock, profile: rectProfile(bounds.minX, bounds.minY, next, height) })
                   }}
                 />
               </label>
@@ -794,7 +800,7 @@ export const PropertiesPanel = memo(function PropertiesPanel({ onEditModelPlacem
                   units={units}
                   min={minimumPanelSpan}
                   onCommit={(next) => {
-                    setStock({ ...project.stock, profile: rectProfile(bounds.minX, bounds.minY, width, next) })
+                    commitBlockStock({ ...project.stock, profile: rectProfile(bounds.minX, bounds.minY, width, next) })
                   }}
                 />
               </label>

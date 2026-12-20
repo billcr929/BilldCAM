@@ -24,6 +24,10 @@ import { useToolbarState } from './useToolbarState'
 import type { SnapToolbarProps, ToolbarProps } from './shared'
 import { AppearanceControl } from '../AppearanceControl'
 import { LanguageControl } from '../LanguageControl'
+import { useJobSetupStore } from '../../project/jobSetupStore'
+import { useI18n } from '../../../i18n/i18nContext'
+import { isRoundStock } from '../../../types/project'
+import { isSquareStock } from '../../../types/barStock'
 
 export function GlobalToolbar({
   onZoomToModel,
@@ -38,6 +42,10 @@ export function GlobalToolbar({
   onToggleSnapMode,
 }: ToolbarProps & SnapToolbarProps) {
   const toolbar = useToolbarState(onZoomToModel, onImportComplete, onExportModel, onPrintDesign)
+  const { t } = useI18n()
+  const openJobSetup = useJobSetupStore((s) => s.openJobSetup)
+  // Bars keep their own Properties panel; Job Setup sizes a block.
+  const blockStock = !isRoundStock(toolbar.project.stock) && !isSquareStock(toolbar.project.stock)
 
   return (
     <>
@@ -51,6 +59,13 @@ export function GlobalToolbar({
           setEditingName={toolbar.setEditingName}
           setProjectName={toolbar.setProjectName}
         />
+        {blockStock && (
+          <div className="toolbar-group">
+            <button className="toolbar-btn toolbar-job-setup" type="button" data-testid="toolbar-job-setup" onClick={openJobSetup}>
+              {t('dialogs.jobSetup.title')}
+            </button>
+          </div>
+        )}
         <GlobalActions
           historyLengthPast={toolbar.historyLengthPast}
           historyLengthFuture={toolbar.historyLengthFuture}

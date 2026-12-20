@@ -43,6 +43,8 @@ import '../../styles/layout.css'
 import { useI18n } from '../../i18n/i18nContext'
 import { resolvedProjectFeatures } from '../../store/helpers/resolveFeatures'
 import { UnitConversionDialog } from '../project/UnitConversionDialog'
+import { JobSetupDialogHost } from '../project/JobSetupDialog'
+import { useJobSetupStore } from '../project/jobSetupStore'
 import { UnitConversionContext } from '../project/UnitConversionContext'
 import { ImportProjectDialog } from '../project/ImportProjectDialog'
 
@@ -367,6 +369,7 @@ export function AppShell({
     setUnits,
     selectStock,
   } = useProjectStore()
+  const openJobSetup = useJobSetupStore((s) => s.openJobSetup)
   const requestUnitConversion = useCallback((toUnits: Project['meta']['units']) => {
     if (toUnits !== project.meta.units) setPendingUnits(toUnits)
   }, [project.meta.units])
@@ -843,6 +846,10 @@ export function AppShell({
           title={t('appShell.status.editStockDimensions')}
           aria-label={t('appShell.status.editStockDimensions')}
           onClick={() => {
+            if (!isRoundStock(project.stock) && !isSquareStock(project.stock)) {
+              openJobSetup()
+              return
+            }
             selectStock()
             if (tabletShell) {
               setLeftDrawerOpen(true)
@@ -973,6 +980,7 @@ export function AppShell({
 
       <CommandNoticeToast />
       <TextEditDialogHost />
+      <JobSetupDialogHost />
 
         </div>
       </ExpandedPanelContext.Provider>
