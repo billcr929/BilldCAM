@@ -16,6 +16,7 @@
 
 import { useProjectStore } from '../../../store/projectStore'
 import { GlobalActions } from './GlobalActions'
+import { ToolbarActionButton } from './primitives'
 import { MeasureActions } from './MeasureActions'
 import { ProjectNameControl } from './ProjectNameControl'
 import { SnapActions } from './SnapActions'
@@ -61,9 +62,7 @@ export function GlobalToolbar({
         />
         {blockStock && (
           <div className="toolbar-group">
-            <button className="toolbar-btn toolbar-job-setup" type="button" data-testid="toolbar-job-setup" onClick={openJobSetup}>
-              {t('dialogs.jobSetup.title')}
-            </button>
+            <ToolbarActionButton icon="stock" command="job-setup" label={t('dialogs.jobSetup.title')} onClick={openJobSetup} />
           </div>
         )}
         <GlobalActions

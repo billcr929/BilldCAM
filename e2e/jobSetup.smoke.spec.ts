@@ -44,7 +44,7 @@ function stockSize(project: StockSnapshot): { width: number; height: number } {
 
 test('Job Setup previews draft changes and applies stock and zero on OK', async ({ app }) => {
   const { page } = app
-  await page.getByTestId('toolbar-job-setup').click()
+  await page.locator('[data-command="job-setup"]').click()
   const dialog = page.getByTestId('job-setup-dialog')
   await expect(dialog).toBeVisible()
 
@@ -101,7 +101,7 @@ test('Job Setup Cancel leaves the job unchanged and an anchored zero follows a n
   expect(cancelled.meta.units).toBe(before.meta.units)
 
   // Changing only the thickness keeps Z zero on top of the material.
-  await page.getByTestId('toolbar-job-setup').click()
+  await page.locator('[data-command="job-setup"]').click()
   await page.locator('#job-setup-thickness').fill('1.5')
   await page.getByTestId('job-setup-ok').click()
   const after = await snapshot(page)
@@ -111,7 +111,7 @@ test('Job Setup Cancel leaves the job unchanged and an anchored zero follows a n
 
 test('Job Setup converts the drafts when the units change', async ({ app }) => {
   const { page } = app
-  await page.getByTestId('toolbar-job-setup').click()
+  await page.locator('[data-command="job-setup"]').click()
   await page.getByTestId('job-setup-units-mm').click()
   await expect(page.locator('#job-setup-width')).toHaveValue('101.6')
   await expect(page.locator('#job-setup-thickness')).toHaveValue('19.05')

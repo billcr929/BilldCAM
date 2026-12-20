@@ -3867,8 +3867,3 @@
 .job-setup-preview__label-y { fill: var(--job-axis-y); }
 .job-setup-preview__label-z { fill: var(--accent); }
 .job-setup-preview__zero { fill: var(--job-axis-x); stroke: var(--on-accent); stroke-width: 2; }
-
-.toolbar-job-setup {
-  font-weight: 600;
-  white-space: nowrap;
-}

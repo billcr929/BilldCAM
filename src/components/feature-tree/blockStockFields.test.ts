@@ -32,16 +32,23 @@ const panel = readFileSync(resolve(here, 'PropertiesPanel.tsx'), 'utf8')
 
 assert.ok(!/defaultStock\(/.test(panel), 'the Properties panel must never rebuild the stock with defaultStock')
 
-for (const field of ['color: event.target.value', 'visible: event.target.checked', 'thickness: next']) {
+for (const field of ['color: event.target.value', 'visible: event.target.checked']) {
   assert.ok(
     panel.includes(`setStock({ ...project.stock, ${field} })`),
     `the stock ${field.split(':')[0]} edit keeps the rest of the stock`,
   )
 }
 
+// Size edits go through `commitBlockStock`, which also keeps an anchored
+// origin on its spot (BilldCAM #2); the stock itself is still spread, not rebuilt.
+assert.ok(
+  panel.includes('commitBlockStock({ ...project.stock, thickness: next })'),
+  'the stock thickness edit keeps the rest of the stock',
+)
+
 for (const size of ['next, height', 'width, next']) {
   assert.ok(
-    panel.includes(`setStock({ ...project.stock, profile: rectProfile(bounds.minX, bounds.minY, ${size}) })`),
+    panel.includes(`commitBlockStock({ ...project.stock, profile: rectProfile(bounds.minX, bounds.minY, ${size}) })`),
     `a block width/height edit keeps the stock's corner (${size})`,
   )
 }
