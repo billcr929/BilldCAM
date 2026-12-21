@@ -11,7 +11,7 @@ import { scaleAbout, stretchAbout, translate } from '../core/editCommands';
 import { arcThrough, dist, sub, type Box, type Vec } from '../core/geometry';
 import { curveEnds, curvePointIds, type BilldDocument } from '../core/model';
 import type { AddCurves } from '../core/sketchCommands';
-import { connectedChain, findLoops, regionAt, shapeAndInside, type Region } from '../core/regions';
+import { connectedChain, findLoops, loopAt, regionAt, shapeAndInside, type Region } from '../core/regions';
 import {
   curveAt,
   boundsOf,
@@ -365,8 +365,10 @@ export function SketchView2D(props: Props) {
       drawAreas(ctx, cam, size, regions, selection, hoverArea);
     }
     // Picked areas show their outline as picked too; the area under the cursor shows its outline as hovered.
-    const lit = new Set([...selection, ...selectedCurveIds()]);
+    const lit = new Set([...selection, ...selectedCurveIds(), ...(camOverlay?.shapeIds ?? [])]);
     const hoverIds = new Set<string>();
+    // Picking a stock shape: the shape under the cursor shows as hovered.
+    if (camPick?.kind === 'shape' && hover) for (const id of loopAt(findLoops(doc, true), hover.world, (PICK_PX * 1.5) / cam.scale)?.curveIds ?? []) hoverIds.add(id);
     if (tool === 'select' && !dragCmd) {
       if (hover?.curveId) hoverIds.add(hover.curveId);
       else if (hover?.areaKey) for (const id of regions.find((r) => r.key === hover.areaKey)?.outer.curveIds ?? []) hoverIds.add(id);

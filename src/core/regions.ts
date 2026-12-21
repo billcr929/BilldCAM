@@ -11,7 +11,7 @@
 // Curves that cross without sharing a point don't split each other yet; that
 // comes with Trim.
 
-import { angleOf, dist, sub, type Vec } from './geometry';
+import { angleOf, dist, distToSegment, sub, type Vec } from './geometry';
 import { curveEnds, type BilldDocument } from './model';
 import { curvePolyline, resolveCurve, visibleCurves, type ResolvedCurve } from './sketchQuery';
 
@@ -85,6 +85,16 @@ function endpoints(doc: BilldDocument, c: ResolvedCurve): [string, string] | nul
 }
 
 /** Closed loops on the shown layers, or on every layer (`all`) for building, which ignores hiding. */
+/**
+ * The closed shape at a click: one whose outline is within `tol`, else the
+ * smallest one around the point.
+ */
+export function loopAt(loops: readonly Loop[], p: Vec, tol: number): Loop | undefined {
+  const near = (poly: readonly Vec[]) => poly.some((a, i) => distToSegment(p, a, poly[(i + 1) % poly.length]!) <= tol);
+  const smallest = (ls: Loop[]) => ls.sort((a, b) => a.area - b.area)[0];
+  return smallest(loops.filter((l) => near(l.polygon))) ?? smallest(loops.filter((l) => pointInPolygon(p, l.polygon)));
+}
+
 export function findLoops(doc: BilldDocument, all = false): Loop[] {
   const curves = all ? Object.values(doc.sketch.curves).map((c) => resolveCurve(doc.sketch, c)) : visibleCurves(doc);
   const loops: Loop[] = [];

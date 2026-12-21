@@ -6,7 +6,7 @@ import type { Level, StepKind } from '../core/model';
 import type { DepthMode } from '../views/depthColors';
 import { BuildBar, type BuildTarget, type FaceSlot } from './BuildBar';
 import { DepthControl } from './DepthControl';
-import { findLoops, findRegions } from '../core/regions';
+import { findLoops, findRegions, loopAt, pointInPolygon } from '../core/regions';
 import { pickableCurves } from '../core/sketchQuery';
 import { AREA } from '../views/SketchView2D';
 import { DEFAULT_OPTIONS, isDrawTool, type ToolId, type ToolOptions } from '../views/tools';
@@ -18,9 +18,8 @@ import { LeftPanel } from './LeftPanel';
 import { IMPORT_ACCEPT, importCommand } from './importFile';
 import { OffsetBar, type Side } from './OffsetBar';
 import { distToCurve, resolveCurve } from '../core/sketchQuery';
-import { pointInPolygon } from '../core/regions';
 import { formatLength } from '../core/units';
-import { distToSegment, type Vec } from '../core/geometry';
+import type { Vec } from '../core/geometry';
 import { SelectionBar } from './SelectionBar';
 import type { AddCurves } from '../core/sketchCommands';
 import { MenuBar, type Menu } from './MenuBar';
@@ -132,8 +131,11 @@ export function App() {
     const box = stockDraft ? (typeof draftBox === 'string' ? null : draftBox) : plan && typeof plan.stock !== 'string' ? plan.stock : null;
     if (!box && !plan) return null;
     const paths = stockDraft || !plan ? [] : [...plan.rows, ...plan.proposals].filter((r) => !r.toolpath || r.toolpath.enabled).map((r) => ({ moves: r.moves, on: r.spec.key === pickedRow }));
-    return { stock: box, zero: box ? [box.zero.x, box.zero.y] : null, paths };
-  }, [stockDraft, draftBox, plan, pickedRow]);
+    // While setting up stock from a shape, that shape shows as picked.
+    const size = stockDraft?.size;
+    const shapeIds = size?.kind === 'shape' ? findLoops(doc, true).find((l) => l.key === size.key)?.curveIds ?? [] : [];
+    return { stock: box, zero: box ? [box.zero.x, box.zero.y] : null, paths, shapeIds };
+  }, [doc, stockDraft, draftBox, plan, pickedRow]);
   const cam3d = useMemo((): Cam3D | null => {
     if (!camOverlay) return null;
     const box = stockDraft ? (typeof draftBox === 'string' ? null : draftBox) : plan && typeof plan.stock !== 'string' ? plan.stock : null;
@@ -310,11 +312,7 @@ export function App() {
         kind: 'shape',
         onShape: (p, tol) => {
           // A shape whose outline was clicked, else the smallest one around the click.
-          const loops = findLoops(doc, true);
-          const near = (poly: readonly Vec[]) => poly.some((a, i) => distToSegment(p, a, poly[(i + 1) % poly.length]!) <= tol);
-          const hit =
-            loops.filter((l) => near(l.polygon)).sort((a, b) => a.area - b.area)[0] ??
-            loops.filter((l) => pointInPolygon(p, l.polygon)).sort((a, b) => a.area - b.area)[0];
+          const hit = loopAt(findLoops(doc, true), p, tol);
           if (!hit) return showError('Click a closed shape');
           const margin = stockDraft.size.kind === 'shape' ? stockDraft.size.margin : 0.5 * MM_PER_INCH;
           setStockDraft({ ...stockDraft, size: { kind: 'shape', key: hit.key, margin } });

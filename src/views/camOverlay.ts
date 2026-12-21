@@ -13,6 +13,8 @@ export interface CamOverlay {
   readonly zero: Vec | null;
   /** Toolpaths to draw; `on` ones are drawn stronger (the row picked in the panel). */
   readonly paths: readonly { readonly moves: readonly Move[]; readonly on: boolean }[];
+  /** Curves of the shape the stock is sized from, drawn as picked. */
+  readonly shapeIds?: readonly string[];
 }
 
 /** Picking for the CAM panel: a point (snapping to the sketch and extra spots), or a rectangle dragged out. */
