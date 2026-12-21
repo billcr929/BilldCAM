@@ -112,6 +112,109 @@ export interface BuildStep {
   readonly enabled: boolean;
 }
 
+/** A cutter in the tool library. */
+export interface Tool {
+  readonly id: string;
+  readonly name: string;
+  readonly type: 'flat' | 'vbit';
+  /** mm */
+  readonly diameter: number;
+  /** V-bits only: the included angle, degrees. */
+  readonly angle?: number;
+  readonly flutes: number;
+  /** The number used in tool-change G-code (T1, T2 …). */
+  readonly number: number;
+}
+
+/** How hard a material pushes one tool. */
+export interface ToolCut {
+  readonly toolId: string;
+  readonly rpm: number;
+  /** mm/min */
+  readonly feed: number;
+  /** mm/min */
+  readonly plunge: number;
+  /** mm per pass */
+  readonly stepdown: number;
+  /** Fraction of the tool diameter, 0.05 to 0.9. */
+  readonly stepover: number;
+}
+
+/**
+ * A material entry: which bits to use and how hard to push each one.
+ * The job keeps its own copy, so it cuts the same after the database changes.
+ */
+export interface Material {
+  readonly id: string;
+  readonly name: string;
+  readonly pocketTool: string;
+  readonly profileTool: string;
+  readonly tools: readonly Tool[];
+  readonly cuts: readonly ToolCut[];
+  /** mm, length of material each tab leaves along the cut. */
+  readonly tabWidth: number;
+  /** mm, how tall each tab is. */
+  readonly tabHeight: number;
+}
+
+/**
+ * The size of the stock from above. `box` is a rectangle drawn or typed;
+ * `shape` is the box around a closed sketch shape, grown by `margin` on every
+ * side, and follows that shape when the sketch changes.
+ */
+export type StockSize =
+  | { readonly kind: 'box'; readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number }
+  | { readonly kind: 'shape'; readonly key: string; readonly margin: number };
+
+/**
+ * Where X0 Y0 is. `anchor` is a corner, edge middle or centre of the stock
+ * (fx, fy are 0, 0.5 or 1 from the left / front) and stays there when the stock
+ * changes size. `point` is a sketch point and follows it. `xy` is a fixed spot.
+ */
+export type XYZero =
+  | { readonly kind: 'anchor'; readonly fx: 0 | 0.5 | 1; readonly fy: 0 | 0.5 | 1 }
+  | { readonly kind: 'point'; readonly pointId: string }
+  | { readonly kind: 'xy'; readonly x: number; readonly y: number };
+
+export interface Stock {
+  readonly size: StockSize;
+  /** `model` is the height of the tallest part of the model. */
+  readonly thickness: { readonly kind: 'model' } | { readonly kind: 'custom'; /** mm */ readonly t: number };
+  /** When the stock is thicker than the model: model flush with its top or its bottom. */
+  readonly modelAt: 'top' | 'bottom';
+  readonly zZero: 'top' | 'bottom';
+  readonly xyZero: XYZero;
+  /** mm above the stock top that rapid moves travel at. */
+  readonly safeZ: number;
+  readonly material: Material;
+}
+
+/** What a toolpath does. */
+export type OpKind = 'pocket' | 'profileOutside' | 'profileInside';
+
+/**
+ * An accepted toolpath. It is tied to a feature smart CAM found in the model
+ * (by `key`), so its shape and depth follow the model. Settings left unset
+ * follow the stock's material.
+ */
+export interface Toolpath {
+  readonly id: string;
+  /** The feature it cuts; see cam/recognize.ts. */
+  readonly key: string;
+  readonly name: string;
+  readonly op: OpKind;
+  readonly toolId: string;
+  readonly rpm?: number;
+  readonly feed?: number;
+  readonly plunge?: number;
+  readonly stepdown?: number;
+  readonly stepover?: number;
+  readonly direction: 'climb' | 'conventional';
+  /** Profiles only; 0 for no tabs. */
+  readonly tabs: number;
+  readonly enabled: boolean;
+}
+
 export interface BilldDocument {
   /** File format version, bumped when the .billd layout changes. */
   readonly version: 1;
@@ -122,6 +225,10 @@ export interface BilldDocument {
   readonly sketch: Sketch;
   /** The feature list, in build order. */
   readonly steps: readonly BuildStep[];
+  /** Set up by the user from the CAM panel; there is never a default. */
+  readonly stock: Stock | null;
+  /** Accepted toolpaths, in cutting order. */
+  readonly toolpaths: readonly Toolpath[];
   /** Next number used to make ids, so commands stay repeatable. */
   readonly nextId: number;
 }
@@ -146,6 +253,8 @@ export function createDocument(units: Units = 'in'): BilldDocument {
     activeLayerId: 'L1',
     sketch: { points: {}, curves: {} },
     steps: [],
+    stock: null,
+    toolpaths: [],
     nextId: 2,
   };
 }

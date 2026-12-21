@@ -1,0 +1,315 @@
+import { describe, expect, it } from 'vitest';
+import type { BilldDocument } from '../core/model';
+import { buildModel, topView } from '../core/solid';
+import { pointInPolygon } from '../core/regions';
+import { findLoops } from '../core/regions';
+import { SCALE, areaMm2 } from './clip';
+import { postJob, simPrograms } from './export';
+import { planCam, proposalFor, type CamPlan } from './plan';
+import { camModel, recognize } from './recognize';
+import { resolveStock, type StockBox } from './stock';
+import { createGrid, heightAt, simulate, type SimGrid } from './sim';
+import { IN, centredStock, coasterWayA, coasterWayB, rectCommand, run } from './testJobs';
+import { createDocument } from '../core/model';
+
+const r4 = (v: number) => Math.round(v * 1e4) / 1e4;
+
+/** Stock set and every proposal accepted, as a user pressing OK would. */
+function accepted(doc: BilldDocument): BilldDocument {
+  const plan = planCam(doc);
+  if (!plan.proposals.length) return doc;
+  return run(doc, { type: 'acceptToolpaths', toolpaths: plan.proposals.map((p) => p.spec) });
+}
+
+/** The model's top at a point, or null where there is no part. */
+const tops = new WeakMap<BilldDocument, ReturnType<typeof topView>>();
+function modelTop(doc: BilldDocument, x: number, y: number): number | null {
+  if (!tops.has(doc)) tops.set(doc, topView(camModel(doc)));
+  const level = tops.get(doc)!.find((l) => l.shapes.some((s) => pointInPolygon([x, y], s.outer) && !s.holes.some((h) => pointInPolygon([x, y], h))));
+  return level ? level.z : null;
+}
+
+function simulateJob(doc: BilldDocument, cell = 0.25): { grid: SimGrid; plan: CamPlan; stock: StockBox } {
+  const plan = planCam(doc);
+  const stock = plan.stock as StockBox;
+  const job = postJob(doc, plan, 'test');
+  if (typeof job === 'string') throw new Error(job);
+  const grid = createGrid(stock, stock.bottom, stock.top, cell);
+  const res = simulate(grid, simPrograms(job), stock.zero);
+  if (typeof res === 'string') throw new Error(res);
+  return { grid, plan, stock };
+}
+
+describe('stock', () => {
+  it('needs a stock setup', () => {
+    expect(planCam(coasterWayA()).stock).toBe('Set up stock first');
+  });
+
+  it('puts the model flush with the top of a thicker board by default, zero on the top', () => {
+    const doc = run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN, { thickness: { kind: 'custom', t: 0.75 * IN } }) });
+    const s = resolveStock(doc, buildModel(doc)) as StockBox;
+    expect([r4(s.bottom), r4(s.top), r4(s.zero.z), r4(s.safe)]).toEqual([r4(-0.25 * IN), r4(0.5 * IN), r4(0.5 * IN), r4(0.7 * IN)]);
+  });
+
+  it('refuses stock thinner than the model', () => {
+    const doc = run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN, { thickness: { kind: 'custom', t: 0.25 * IN } }) });
+    expect(resolveStock(doc, buildModel(doc))).toBe('The stock is thinner than the model');
+  });
+
+  it('keeps X/Y zero on its corner when the stock is sized from a shape', () => {
+    const base = coasterWayA();
+    const outer = findLoops(base, true).sort((a, b) => b.area - a.area)[0]!.key;
+    const doc = run(base, {
+      type: 'setStock',
+      stock: centredStock(1, { size: { kind: 'shape', key: outer, margin: 0.5 * IN }, xyZero: { kind: 'anchor', fx: 0, fy: 0 }, zZero: 'bottom' }),
+    });
+    const s = resolveStock(doc, buildModel(doc)) as StockBox;
+    expect([r4(s.minX), r4(s.maxY), r4(s.zero.x), r4(s.zero.y), r4(s.zero.z)]).toEqual([r4(-2.5 * IN), r4(2.5 * IN), r4(-2.5 * IN), r4(-2.5 * IN), 0]);
+  });
+});
+
+describe('smart CAM finds the coaster’s features', () => {
+  const summary = (doc: BilldDocument) => {
+    const model = camModel(doc);
+    const stock = resolveStock(doc, model) as StockBox;
+    return recognize(doc, model, stock).map((f) => ({ kind: f.kind, top: r4(f.top), bottom: r4(f.bottom), area: Math.round(areaMm2(f.region)), through: f.through }));
+  };
+
+  it('built from faces (way A): a pocket and the outline', () => {
+    const doc = run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN) });
+    const model = camModel(doc);
+    const f = recognize(doc, model, resolveStock(doc, model) as StockBox);
+    expect(f.map((x) => [x.kind, x.name])).toEqual([
+      ['pocket', 'Pocket 1'],
+      ['outline', 'Extrude 1 outline'],
+    ]);
+    expect(summary(doc)).toEqual([
+      { kind: 'pocket', top: 12.7, bottom: 7.62, area: 5351, through: false },
+      { kind: 'outline', top: 12.7, bottom: 0, area: 8106, through: true },
+    ]);
+  });
+
+  it('built by heights (way B): the same pocket and outline', () => {
+    const a = run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN) });
+    const b = run(coasterWayB(), { type: 'setStock', stock: centredStock(5 * IN) });
+    expect(summary(b)).toEqual(summary(a));
+  });
+
+  it('way A and way B cut exactly the same moves', () => {
+    const moves = (doc: BilldDocument) => planCam(accepted(run(doc, { type: 'setStock', stock: centredStock(5 * IN) }))).rows.map((r) => r.moves);
+    expect(moves(coasterWayB())).toEqual(moves(coasterWayA()));
+  });
+
+  it('adds a surfacing pass when the model sits at the bottom of a thicker board', () => {
+    const doc = run(coasterWayA(), {
+      type: 'setStock',
+      stock: centredStock(5 * IN, { thickness: { kind: 'custom', t: 0.75 * IN }, modelAt: 'bottom' }),
+    });
+    expect(summary(doc).map((f) => [f.kind, f.top, f.bottom])).toEqual([
+      ['surface', 19.05, 12.7],
+      ['pocket', 19.05, 7.62],
+      ['outline', 19.05, 0],
+    ]);
+  });
+
+  it('finds a through hole and a pocket inside a pocket', () => {
+    let doc = run(createDocument('in'), rectCommand(-50, -30, 50, 30), rectCommand(-40, -20, 0, 20), rectCommand(-30, -10, -10, 10), rectCommand(15, -10, 35, 10));
+    const loops = findLoops(doc, true).sort((a, b) => b.area - a.area);
+    const [part, big, , small] = loops.map((l) => l.key) as [string, string, string, string];
+    const tiny = loops[2]!.key;
+    doc = run(
+      doc,
+      { type: 'addStep', kind: 'extrude', profiles: [{ kind: 'shape', key: part }], start: { kind: 'sketch' }, go: { kind: 'distance', d: 18 } },
+      { type: 'addStep', kind: 'cut', profiles: [{ kind: 'shape', key: big }], start: { kind: 'top' }, go: { kind: 'distance', d: 5 } },
+      { type: 'addStep', kind: 'cut', profiles: [{ kind: 'shape', key: tiny }], start: { kind: 'top' }, go: { kind: 'distance', d: 4 } },
+      { type: 'addStep', kind: 'cut', profiles: [{ kind: 'shape', key: small }], start: { kind: 'top' }, go: { kind: 'through' } },
+      { type: 'setStock', stock: centredStock(120) },
+    );
+    expect(summary(doc).map((f) => [f.kind, f.top, f.bottom, f.area])).toEqual([
+      ['pocket', 18, 13, 1600],
+      ['pocket', 13, 9, 400],
+      ['hole', 18, 0, 400],
+      ['outline', 18, 0, 6000],
+    ]);
+    const model = camModel(doc);
+    expect(recognize(doc, model, resolveStock(doc, model) as StockBox).map((f) => f.name)).toEqual(['Pocket 1', 'Pocket 2', 'Cutout 1', 'Extrude 1 outline']);
+  });
+});
+
+describe('proposals', () => {
+  it('proposes a pocket and an outside profile with 4 tabs, with the material’s bits', () => {
+    const plan = planCam(run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN) }));
+    expect(plan.rows).toEqual([]);
+    expect(plan.proposals.map((p) => [p.spec.name, p.spec.op, p.tool?.name, p.spec.tabs, p.error])).toEqual([
+      ['Pocket 1', 'pocket', '1/4" Flat End Mill', 0, null],
+      ['Extrude 1 outline', 'profileOutside', '1/4" Flat End Mill', 4, null],
+    ]);
+  });
+
+  it('keeps accepted toolpaths tied to their feature and flags them when it is gone', () => {
+    let doc = accepted(run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN) }));
+    expect(planCam(doc).proposals).toEqual([]);
+    doc = run(doc, { type: 'deleteStep', id: doc.steps[1]!.id });
+    const plan = planCam(doc);
+    expect(plan.rows.map((r) => [r.spec.name, r.error])).toEqual([
+      ['Pocket 1', 'What it cut is gone from the model'],
+      ['Extrude 1 outline', null],
+    ]);
+    expect(postJob(doc, plan, 'x')).toBe('Pocket 1: What it cut is gone from the model');
+  });
+
+  it('follows a depth change without being accepted again', () => {
+    let doc = accepted(run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN) }));
+    doc = run(doc, { type: 'updateStep', id: doc.steps[1]!.id, go: { kind: 'distance', d: 0.25 * IN } });
+    const plan = planCam(doc);
+    expect(plan.proposals).toEqual([]);
+    expect(r4(Math.min(...plan.rows[0]!.moves.map((m) => m.z)))).toBe(r4(0.25 * IN));
+  });
+
+  it('says when a bit is too big', () => {
+    const doc = run(createDocument('in'), rectCommand(-20, -20, 20, 20), rectCommand(-2, -10, 2, 10));
+    const loops = findLoops(doc, true).sort((a, b) => b.area - a.area);
+    const d2 = run(
+      doc,
+      { type: 'addStep', kind: 'extrude', profiles: [{ kind: 'shape', key: loops[0]!.key }], start: { kind: 'sketch' }, go: { kind: 'distance', d: 10 } },
+      { type: 'addStep', kind: 'cut', profiles: [{ kind: 'shape', key: loops[1]!.key }], start: { kind: 'top' }, go: { kind: 'distance', d: 3 } },
+      { type: 'setStock', stock: centredStock(60) },
+    );
+    expect(planCam(d2).proposals[0]!.error).toBe('The bit is too big to fit');
+  });
+
+  it('proposes from the material it is given', () => {
+    const doc = run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN) });
+    const f = planCam(doc).features[0]!;
+    expect(proposalFor(f, { ...doc.stock!.material, pocketTool: 'em125' }).toolId).toBe('em125');
+  });
+});
+
+describe('cutting the coaster, checked by simulating the G-code', () => {
+  const doc = accepted(run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN) }));
+  const { grid, stock } = simulateJob(doc);
+  const tabHeight = doc.stock!.material.tabHeight;
+
+  it('never cuts into the part', () => {
+    let worst = Infinity;
+    for (let j = 0; j < grid.ny; j++)
+      for (let i = 0; i < grid.nx; i++) {
+        const x = grid.x0 + i * grid.cell;
+        const y = grid.y0 + j * grid.cell;
+        const top = modelTop(doc, x, y);
+        if (top === null) continue;
+        // The outline's edge cells straddle the wall; skip the last 0.3 mm.
+        if (Math.hypot(x, y) > 2 * IN - 0.3) continue;
+        worst = Math.min(worst, grid.h[j * grid.nx + i]! - top);
+      }
+    expect(worst).toBeGreaterThan(-0.01);
+  });
+
+  it('clears the whole pocket to its floor', () => {
+    let worst = 0;
+    for (let j = 0; j < grid.ny; j++)
+      for (let i = 0; i < grid.nx; i++) {
+        const x = grid.x0 + i * grid.cell;
+        const y = grid.y0 + j * grid.cell;
+        if (Math.hypot(x, y) > 1.625 * IN - 0.3) continue;
+        worst = Math.max(worst, grid.h[j * grid.nx + i]! - 0.3 * IN);
+      }
+    expect(worst).toBeLessThan(0.01);
+  });
+
+  it('leaves the ring at full height', () => {
+    expect(heightAt(grid, 1.8 * IN, 0)).toBeCloseTo(0.5 * IN, 5);
+  });
+
+  it('cuts all the way round, through the stock except at four tabs', () => {
+    // Sample the middle of the cut slot all the way round.
+    const rMid = 2 * IN + 0.125 * IN;
+    const heights: number[] = [];
+    for (let k = 0; k < 720; k++) {
+      const a = (k / 720) * 2 * Math.PI;
+      heights.push(heightAt(grid, rMid * Math.cos(a), rMid * Math.sin(a))!);
+    }
+    const through = heights.filter((h) => Math.abs(h - stock.bottom) < 1e-3).length;
+    const tabbed = heights.filter((h) => Math.abs(h - (stock.bottom + tabHeight)) < 1e-3).length;
+    expect(through + tabbed).toBe(720);
+    // Four separate tab runs.
+    let runs = 0;
+    heights.forEach((h, k) => {
+      const prev = heights[(k + 719) % 720]!;
+      if (Math.abs(h - stock.bottom) > 1e-3 && Math.abs(prev - stock.bottom) < 1e-3) runs++;
+    });
+    expect(runs).toBe(4);
+  });
+
+  it('leaves the stock outside the cut alone', () => {
+    expect(heightAt(grid, 2.45 * IN, 2.45 * IN)).toBeCloseTo(stock.top, 5);
+  });
+});
+
+describe('pockets with corners and islands', () => {
+  function pocketJob() {
+    // A 100 x 60 part with an L-shaped pocket around a 10 x 10 island.
+    let doc = run(createDocument('mm'), rectCommand(-50, -30, 50, 30), {
+      type: 'addCurves',
+      points: [
+        { x: -40, y: -20 },
+        { x: 40, y: -20 },
+        { x: 40, y: 0 },
+        { x: 0, y: 0 },
+        { x: 0, y: 20 },
+        { x: -40, y: 20 },
+      ],
+      curves: [0, 1, 2, 3, 4, 5].map((i) => ({ kind: 'line' as const, a: i, b: (i + 1) % 6 })),
+    }, rectCommand(-25, -10, -15, 0));
+    const loops = findLoops(doc, true).sort((a, b) => b.area - a.area);
+    doc = run(
+      doc,
+      { type: 'addStep', kind: 'extrude', profiles: [{ kind: 'shape', key: loops[0]!.key }], start: { kind: 'sketch' }, go: { kind: 'distance', d: 12 } },
+      { type: 'addStep', kind: 'cut', profiles: [{ kind: 'area', key: loops[1]!.key, holes: [loops[2]!.key] }], start: { kind: 'top' }, go: { kind: 'distance', d: 6 } },
+      { type: 'setStock', stock: centredStock(110) },
+    );
+    return accepted(doc);
+  }
+
+  it('clears every spot the bit can reach and never gouges', () => {
+    const doc = pocketJob();
+    const { grid } = simulateJob(doc, 0.2);
+    const r = 0.125 * IN;
+    let gouge = 0;
+    let left = 0;
+    for (let j = 0; j < grid.ny; j++)
+      for (let i = 0; i < grid.nx; i++) {
+        const x = grid.x0 + i * grid.cell;
+        const y = grid.y0 + j * grid.cell;
+        if (Math.abs(x) > 49.7 || Math.abs(y) > 29.7) continue;
+        const top = modelTop(doc, x, y)!;
+        const h = grid.h[j * grid.nx + i]!;
+        gouge = Math.min(gouge, h - top);
+        // Away from inside corners (where a round bit can't reach), the pocket must be at its floor.
+        const inPocket = top < 11;
+        const nearCorner = [[40, 0], [0, 0], [0, 20], [-40, 20], [-40, -20], [40, -20]].some(([cx, cy]) => Math.hypot(x - cx!, y - cy!) < r + 0.5);
+        if (inPocket && !nearCorner) left = Math.max(left, h - top);
+      }
+    expect(gouge).toBeGreaterThan(-0.01);
+    expect(left).toBeLessThan(0.01);
+  });
+
+  it('keeps every cutting move inside the area shrunk by the bit radius', () => {
+    const plan = planCam(pocketJob());
+    const pocketRow = plan.rows.find((r) => r.spec.op === 'pocket')!;
+    const r = pocketRow.tool!.diameter / 2;
+    for (const m of pocketRow.moves) {
+      if (m.kind === 'rapid' || m.z > 12) continue;
+      const inside = m.x >= -40 + r - 0.01 && m.x <= 40 - r + 0.01 && m.y >= -20 + r - 0.01 && m.y <= 20 - r + 0.01;
+      expect(inside).toBe(true);
+      // Never closer to the island than the bit radius.
+      const dx = Math.max(-25 - m.x, 0, m.x + 15);
+      const dy = Math.max(-10 - m.y, 0, m.y - 0);
+      expect(Math.hypot(dx, dy)).toBeGreaterThan(r - 0.01);
+    }
+  });
+});
+
+describe('clip helpers', () => {
+  it('works in micrometres', () => expect(SCALE).toBe(1000));
+});

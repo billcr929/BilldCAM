@@ -1,0 +1,132 @@
+// Commands for the CAM panel: stock setup and accepted toolpaths.
+
+import type { BilldDocument, Material, Stock, Toolpath } from './model';
+
+export type ToolpathSpec = Omit<Toolpath, 'id'>;
+export type ToolpathPatch = Partial<Omit<Toolpath, 'id' | 'key'>>;
+
+export type CamCommand =
+  | { readonly type: 'setStock'; readonly stock: Stock }
+  | { readonly type: 'clearStock' }
+  /** Accept smart CAM proposals; they are placed in cutting order. */
+  | { readonly type: 'acceptToolpaths'; readonly toolpaths: readonly ToolpathSpec[] }
+  | { readonly type: 'updateToolpath'; readonly id: string; readonly patch: ToolpathPatch }
+  | { readonly type: 'deleteToolpath'; readonly id: string };
+
+type Result = { ok: true; doc: BilldDocument } | { ok: false; error: string };
+
+const pos = (v: number) => Number.isFinite(v) && v > 0;
+
+export function checkMaterial(m: Material): string | null {
+  if (!m.name.trim()) return 'Material has no name';
+  const ids = new Set(m.tools.map((t) => t.id));
+  for (const t of m.tools) if (!pos(t.diameter)) return `${t.name}: diameter must be more than zero`;
+  if (!ids.has(m.pocketTool) || !ids.has(m.profileTool)) return 'Material names a bit that is not in its list';
+  for (const c of m.cuts) {
+    if (!ids.has(c.toolId)) return 'Material names a bit that is not in its list';
+    const err = checkCut(c);
+    if (err) return err;
+  }
+  if (!pos(m.tabWidth) || !pos(m.tabHeight)) return 'Tab size must be more than zero';
+  return null;
+}
+
+function checkCut(c: { rpm?: number; feed?: number; plunge?: number; stepdown?: number; stepover?: number }): string | null {
+  if (c.rpm !== undefined && !pos(c.rpm)) return 'Spindle speed must be more than zero';
+  if (c.feed !== undefined && !pos(c.feed)) return 'Feed rate must be more than zero';
+  if (c.plunge !== undefined && !pos(c.plunge)) return 'Plunge rate must be more than zero';
+  if (c.stepdown !== undefined && !pos(c.stepdown)) return 'Pass depth must be more than zero';
+  if (c.stepover !== undefined && !(Number.isFinite(c.stepover) && c.stepover >= 0.05 && c.stepover <= 0.9)) return 'Stepover must be 5% to 90%';
+  return null;
+}
+
+export function checkStock(doc: BilldDocument, s: Stock): string | null {
+  const z = s.size;
+  if (z.kind === 'box') {
+    if (![z.minX, z.minY, z.maxX, z.maxY].every(Number.isFinite)) return 'Stock size is not a number';
+    if (z.maxX - z.minX <= 0 || z.maxY - z.minY <= 0) return 'Stock width and length must be more than zero';
+  } else if (z.kind === 'shape') {
+    if (!Number.isFinite(z.margin) || z.margin < 0) return 'Margin can’t be less than zero';
+  } else return 'Unknown stock size';
+  if (s.thickness.kind === 'custom' && !pos(s.thickness.t)) return 'Thickness must be more than zero';
+  if (s.modelAt !== 'top' && s.modelAt !== 'bottom') return 'Model position must be top or bottom';
+  if (s.zZero !== 'top' && s.zZero !== 'bottom') return 'Z zero must be top or bottom';
+  const xy = s.xyZero;
+  if (xy.kind === 'anchor') {
+    if (![0, 0.5, 1].includes(xy.fx) || ![0, 0.5, 1].includes(xy.fy)) return 'X/Y zero is not a corner, edge or centre';
+  } else if (xy.kind === 'point') {
+    if (!doc.sketch.points[xy.pointId]) return 'X/Y zero point is not in the sketch';
+  } else if (xy.kind === 'xy') {
+    if (!Number.isFinite(xy.x) || !Number.isFinite(xy.y)) return 'X/Y zero is not a number';
+  } else return 'Unknown X/Y zero';
+  if (!(Number.isFinite(s.safeZ) && s.safeZ > 0)) return 'Safe Z must be more than zero';
+  return checkMaterial(s.material);
+}
+
+function checkToolpath(doc: BilldDocument, t: ToolpathPatch): string | null {
+  if (t.name !== undefined && !t.name.trim()) return 'Name is empty';
+  if (t.op !== undefined && t.op !== 'pocket' && t.op !== 'profileOutside' && t.op !== 'profileInside') return 'Unknown operation';
+  if (t.toolId !== undefined && !doc.stock?.material.tools.some((x) => x.id === t.toolId)) return 'That bit is not in the material’s list';
+  if (t.direction !== undefined && t.direction !== 'climb' && t.direction !== 'conventional') return 'Direction must be climb or conventional';
+  if (t.tabs !== undefined && !(Number.isInteger(t.tabs) && t.tabs >= 0 && t.tabs <= 32)) return 'Tabs must be a whole number from 0 to 32';
+  return checkCut(t);
+}
+
+const RANK: Record<Toolpath['op'], number> = { pocket: 0, profileInside: 1, profileOutside: 2 };
+
+/** Pockets first, then inside profiles, then outside profiles, so the part stays held until the end. */
+export function cuttingOrder(list: readonly Toolpath[]): Toolpath[] {
+  return list
+    .map((t, i) => ({ t, i }))
+    .sort((a, b) => RANK[a.t.op] - RANK[b.t.op] || a.i - b.i)
+    .map((x) => x.t);
+}
+
+export function applyCamCommand(doc: BilldDocument, cmd: CamCommand): Result {
+  switch (cmd.type) {
+    case 'setStock': {
+      const err = checkStock(doc, cmd.stock);
+      if (err) return { ok: false, error: err };
+      // A bit the new material doesn't have falls back to the material's own choice.
+      const ids = new Set(cmd.stock.material.tools.map((t) => t.id));
+      const toolpaths = doc.toolpaths.map((t) =>
+        ids.has(t.toolId) ? t : { ...t, toolId: t.op === 'pocket' ? cmd.stock.material.pocketTool : cmd.stock.material.profileTool },
+      );
+      return { ok: true, doc: { ...doc, stock: cmd.stock, toolpaths } };
+    }
+    case 'clearStock':
+      if (!doc.stock) return { ok: true, doc };
+      return { ok: true, doc: { ...doc, stock: null } };
+    case 'acceptToolpaths': {
+      if (!doc.stock) return { ok: false, error: 'Set up stock first' };
+      if (cmd.toolpaths.length === 0) return { ok: false, error: 'Nothing to accept' };
+      let next = doc.nextId;
+      const added: Toolpath[] = [];
+      const keys = new Set(doc.toolpaths.map((t) => t.key));
+      for (const spec of cmd.toolpaths) {
+        const err = checkToolpath(doc, spec);
+        if (err) return { ok: false, error: err };
+        if (keys.has(spec.key)) return { ok: false, error: `${spec.name} already has a toolpath` };
+        keys.add(spec.key);
+        added.push({ ...spec, id: `T${next++}` });
+      }
+      return { ok: true, doc: { ...doc, toolpaths: cuttingOrder([...doc.toolpaths, ...added]), nextId: next } };
+    }
+    case 'updateToolpath': {
+      const t = doc.toolpaths.find((x) => x.id === cmd.id);
+      if (!t) return { ok: false, error: 'That toolpath is gone' };
+      const err = checkToolpath(doc, cmd.patch);
+      if (err) return { ok: false, error: err };
+      const patch: Record<string, unknown> = { ...cmd.patch };
+      if (patch.name !== undefined) patch.name = (patch.name as string).trim();
+      // A patch value of undefined means "follow the material again".
+      const updated = { ...t, ...patch } as Toolpath;
+      for (const k of Object.keys(patch)) if (patch[k] === undefined) delete (updated as unknown as Record<string, unknown>)[k];
+      const list = doc.toolpaths.map((x) => (x.id === t.id ? updated : x));
+      return { ok: true, doc: { ...doc, toolpaths: cmd.patch.op ? cuttingOrder(list) : list } };
+    }
+    case 'deleteToolpath':
+      if (!doc.toolpaths.some((t) => t.id === cmd.id)) return { ok: false, error: 'That toolpath is gone' };
+      return { ok: true, doc: { ...doc, toolpaths: doc.toolpaths.filter((t) => t.id !== cmd.id) } };
+  }
+}

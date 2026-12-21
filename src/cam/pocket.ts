@@ -1,0 +1,161 @@
+// Pocket clearing: rings offset inward from the walls, cut from the middle out
+// so the last ring of every pass runs along the walls and leaves them clean.
+//
+// Each pass: plunge in the middle, cut each ring, step out to the next ring
+// along a straight move that stays inside the area the tool may be in, and
+// finish on the wall ring. The next pass starts from there. Nothing ever goes
+// outside the area shrunk by the tool radius, so walls can't be gouged.
+
+import { PointInPolygonResult, areaPaths, pointInPolygon, type Path64, type Paths64 } from 'clipper2-ts';
+import { MIN_AREA, SCALE, areaMm2, meet, minus, offset, pieces, simplifyLoops, sweptByLoops } from './clip';
+import { APPROACH, passDepths, type MoveList, type Pt } from './moves';
+
+export interface CutParams {
+  /** Tool radius, mm. */
+  readonly r: number;
+  /** Distance between rings, mm. */
+  readonly stepover: number;
+  /** Deepest single pass, mm. */
+  readonly stepdown: number;
+  /** Climb: the material is on the tool's left as it moves (spindle turning clockwise). */
+  readonly climb: boolean;
+}
+
+interface Loop {
+  pts: Pt[];
+  /** Order to cut in: larger first. */
+  rank: number;
+}
+
+const toPts = (p: Path64): Pt[] => p.map((q) => [q.x / SCALE, q.y / SCALE] as const);
+
+/** Outer walls have material outside; island walls have it inside. Material goes on the left for climb. */
+function orient(path: Path64, isHole: boolean, climb: boolean): Pt[] {
+  const ccw = areaPaths([path]) > 0;
+  const wantCcw = isHole ? climb : !climb;
+  const pts = toPts(path);
+  return ccw === wantCcw ? pts : pts.reverse();
+}
+
+/** True when a point is inside the area (on the edge counts). */
+export function insideArea(area: Paths64, x: number, y: number): boolean {
+  const pt = { x: Math.round(x * SCALE), y: Math.round(y * SCALE) };
+  let n = 0;
+  for (const path of area) {
+    const r = pointInPolygon(pt, path);
+    if (r === PointInPolygonResult.IsOn) return true;
+    if (r === PointInPolygonResult.IsInside) n++;
+  }
+  return n % 2 === 1;
+}
+
+/** True when the straight move from a to b stays inside the area. */
+export function segmentInside(area: Paths64, a: Pt, b: Pt): boolean {
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const n = Math.max(1, Math.ceil(len / 0.25));
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    if (!insideArea(area, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)) return false;
+  }
+  return true;
+}
+
+/** Start a closed loop at its point nearest p. */
+function rotateTo(pts: Pt[], p: Pt): Pt[] {
+  let best = 0;
+  let bd = Infinity;
+  pts.forEach((q, i) => {
+    const d = (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2;
+    if (d < bd) {
+      bd = d;
+      best = i;
+    }
+  });
+  return [...pts.slice(best), ...pts.slice(0, best)];
+}
+
+/** The rings of one pass, in cutting order, or why the area can't be pocketed. */
+export function pocketRings(region: Paths64, p: CutParams): { loops: Pt[][]; allowed: Paths64 } | string {
+  const allowed = offset(region, -p.r);
+  if (areaMm2(allowed) < MIN_AREA) return 'The bit is too big to fit';
+  const loops: Loop[] = [];
+  for (let k = 0; ; k++) {
+    const ring = k === 0 ? allowed : offset(allowed, -k * p.stepover);
+    if (areaMm2(ring) < 1e-6) break;
+    for (const piece of pieces(ring)) simplifyLoops(piece).forEach((path, i) => loops.push({ pts: orient(path, i > 0, p.climb), rank: k }));
+    if (k > 10000) return 'Too many rings';
+  }
+  // Corners the rings miss (where an offset pinches off) get a ring of their own.
+  const reach = offset(allowed, p.r);
+  const swept = sweptByLoops(
+    loops.map((l) => l.pts.map(([x, y]) => ({ x: Math.round(x * SCALE), y: Math.round(y * SCALE) }))),
+    p.r,
+  );
+  const left = pieces(minus(reach, swept)).filter((piece) => areaMm2(piece) > 0.01);
+  for (const piece of left) {
+    const touch = meet(offset(piece, p.r - 0.02), allowed);
+    for (const tp of pieces(touch)) simplifyLoops(tp).forEach((path, i) => loops.push({ pts: orient(path, i > 0, p.climb), rank: 0.5 }));
+  }
+  loops.sort((a, b) => b.rank - a.rank);
+  // Within one rank, go to the nearest ring next.
+  const ordered: Pt[][] = [];
+  let at: Pt | null = null;
+  let i = 0;
+  while (i < loops.length) {
+    let j = i;
+    while (j < loops.length && loops[j]!.rank === loops[i]!.rank) j++;
+    const group = loops.slice(i, j);
+    while (group.length) {
+      let best = 0;
+      if (at) {
+        let bd = Infinity;
+        group.forEach((l, gi) => {
+          for (const q of l.pts) {
+            const d = (q[0] - at![0]) ** 2 + (q[1] - at![1]) ** 2;
+            if (d < bd) {
+              bd = d;
+              best = gi;
+            }
+          }
+        });
+      }
+      const l = group.splice(best, 1)[0]!;
+      const pts: Pt[] = at ? rotateTo(l.pts, at) : l.pts;
+      ordered.push(pts);
+      at = pts[0]!;
+    }
+    i = j;
+  }
+  return { loops: ordered, allowed };
+}
+
+/** Clear `region` from `top` down to `bottom`. Returns why it can't, or null. */
+export function pocket(region: Paths64, top: number, bottom: number, p: CutParams, out: MoveList): string | null {
+  const rings = pocketRings(region, p);
+  if (typeof rings === 'string') return rings;
+  const { loops, allowed } = rings;
+  const linkArea = offset(allowed, 0.005);
+  for (const z of passDepths(top, bottom, p.stepdown)) {
+    loops.forEach((pts, i) => {
+      const start = pts[0]!;
+      const here: Pt = [out.x, out.y];
+      const canLink = !Number.isNaN(out.z) && out.z < out.safe - 1e-9 && segmentInside(linkArea, here, start);
+      if (i === 0 && canLink) {
+        out.cut(start[0], start[1]);
+        out.plunge(z);
+      } else if (i === 0) {
+        out.travelTo(start[0], start[1], top + APPROACH);
+        out.plunge(z);
+      } else if (canLink) {
+        out.cut(start[0], start[1], z);
+      } else {
+        out.travelTo(start[0], start[1], top + APPROACH);
+        out.plunge(z);
+      }
+      for (let k = 1; k < pts.length; k++) out.cut(pts[k]![0], pts[k]![1], z);
+      out.cut(start[0], start[1], z);
+    });
+  }
+  out.retract();
+  return null;
+}
