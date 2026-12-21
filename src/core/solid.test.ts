@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { applyCommand, type Command } from './commands';
 import { createDocument, type BilldDocument } from './model';
 import { signedArea } from './regions';
-import { buildModel, modelFaces, topView, type Shape } from './solid';
+import { buildModel, faceAt, modelFaces, topView, type Shape } from './solid';
 import { deepFreeze } from './store';
 
 function run(doc: BilldDocument, ...cmds: Command[]): BilldDocument {
@@ -55,6 +55,7 @@ const wayA = run(
     profiles: [{ kind: 'shape', key: LETTERS }],
     start: { kind: 'value', stepId: S2, value: 'bottom' },
     go: { kind: 'distance', d: 0.1 * IN },
+    wallAngle: 0,
   },
 );
 
@@ -102,10 +103,81 @@ describe('build steps', () => {
         start: { kind: 'value', stepId: S1, value: 'top' },
         go: { kind: 'distance', d: 0.2 * IN },
       },
-      { type: 'addStep', kind: 'carve', profiles: [{ kind: 'shape', key: LETTERS }], start: { kind: 'height', z: 0.3 * IN }, go: { kind: 'distance', d: 0.1 * IN } },
+      {
+        type: 'addStep',
+        kind: 'carve',
+        profiles: [{ kind: 'shape', key: LETTERS }],
+        start: { kind: 'height', z: 0.3 * IN },
+        go: { kind: 'distance', d: 0.1 * IN },
+        wallAngle: 0,
+      },
     );
     expect(wayB.steps.map((s) => s.name)).toEqual(['Extrude 1', 'Extrude 2', 'Carve 1']);
     expect(fromAbove(wayB)).toEqual(fromAbove(wayA));
+  });
+
+  it('carves with sloped walls and a flat floor where the area is wide enough', () => {
+    // The 20 x 10 mm rectangle, 2.54 mm deep at 30°: the floor is the rectangle shrunk by 2.54 × tan 30°.
+    const doc = run(
+      sketch,
+      { type: 'addStep', kind: 'extrude', profiles: [{ kind: 'shape', key: OUTER }], start: { kind: 'sketch' }, go: { kind: 'distance', d: 10 } },
+      { type: 'addStep', kind: 'carve', profiles: [{ kind: 'shape', key: LETTERS }], start: { kind: 'top' }, go: { kind: 'distance', d: 2.54 } },
+    );
+    expect(doc.steps[1]!.wallAngle).toBe(30);
+    expect(values(doc)[1]).toEqual([10, 7.46, null]);
+    const view = topView(buildModel(doc));
+    const floor = view.find((l) => Math.abs(l.z - 7.46) < 1e-6)!;
+    const inset = 2.54 * Math.tan(Math.PI / 6);
+    const want = (20 - 2 * inset) * (10 - 2 * inset);
+    // Within 2%: the slope is built in 0.1 mm layers, and the floor's corners are rounded the way a bit leaves them.
+    expect(Math.abs(floor.shapes.reduce((a, s) => a + shapeArea(s), 0) - want) / want).toBeLessThan(0.02);
+    // Every layer of the slope is narrower than the one above it.
+    expect(view.length).toBeGreaterThan(20);
+  });
+
+  it('stops a sloped carve early where the area is too narrow to reach the floor', () => {
+    // A 2 mm wide slot at 30° closes at 1 / tan 30° = 1.73 mm deep, short of the 3 mm asked for.
+    const slot = run(sketch, {
+      type: 'addCurves',
+      points: [{ x: 20, y: 20 }, { x: 40, y: 20 }, { x: 40, y: 22 }, { x: 20, y: 22 }],
+      curves: [
+        { kind: 'line', a: 0, b: 1 },
+        { kind: 'line', a: 1, b: 2 },
+        { kind: 'line', a: 2, b: 3 },
+        { kind: 'line', a: 3, b: 0 },
+      ],
+    });
+    const key = Object.keys(slot.sketch.curves).filter((id) => !sketch.sketch.curves[id]).sort().join(',');
+    const doc = run(
+      slot,
+      { type: 'addStep', kind: 'extrude', profiles: [{ kind: 'shape', key: OUTER }], start: { kind: 'sketch' }, go: { kind: 'distance', d: 10 } },
+      { type: 'addStep', kind: 'carve', profiles: [{ kind: 'shape', key }], start: { kind: 'top' }, go: { kind: 'distance', d: 3 } },
+    );
+    const lowest = Math.min(...topView(buildModel(doc)).map((l) => l.z));
+    expect(10 - lowest).toBeGreaterThan(1.6);
+    expect(10 - lowest).toBeLessThan(1.8);
+  });
+
+  it('refuses a wall angle that is too steep', () => {
+    const r = applyCommand(sketch, {
+      type: 'addStep',
+      kind: 'carve',
+      profiles: [{ kind: 'shape', key: LETTERS }],
+      start: { kind: 'sketch' },
+      go: { kind: 'distance', d: 1 },
+      wallAngle: 90,
+    });
+    expect(r.ok).toBe(false);
+  });
+
+  it('finds the face under a click, as a step value', () => {
+    // On the ring: Extrude 1 top. In the pocket: Pocket 1 floor. In the letters: Carve 1 floor.
+    expect(faceAt(wayA, [1.9 * IN, 0])).toEqual({ kind: 'value', stepId: S1, value: 'top' });
+    expect(faceAt(wayA, [1 * IN, 1 * IN * 0.5])).toEqual({ kind: 'value', stepId: S2, value: 'bottom' });
+    expect(faceAt(wayA, [0, 0])).toEqual({ kind: 'value', stepId: S3, value: 'bottom' });
+    // Looking only at the steps above Carve 1, the letters are still at the top.
+    expect(faceAt(wayA, [0, 0], 2)).toEqual({ kind: 'value', stepId: S1, value: 'top' });
+    expect(faceAt(wayA, [5 * IN, 0])).toBeNull();
   });
 
   it('cuts through to the bottom and calls it a cutout', () => {

@@ -150,6 +150,9 @@ function parseSteps(raw: unknown): BuildStep[] {
     else if (isObject(g) && g.kind === 'upTo') go = { kind: 'upTo', level: level(g.level) };
     else if (isObject(g) && g.kind === 'through') go = { kind: 'through' };
     else throw bad();
-    return { id: s.id, name: s.name, autoName: s.autoName !== false, kind: s.kind, profiles, start, go, enabled: s.enabled !== false };
+    const step: BuildStep = { id: s.id, name: s.name, autoName: s.autoName !== false, kind: s.kind, profiles, start, go, enabled: s.enabled !== false };
+    if (s.kind !== 'carve') return step;
+    const a = num(s.wallAngle) && s.wallAngle >= 0 && s.wallAngle < 89 ? s.wallAngle : 30;
+    return { ...step, wallAngle: a };
   });
 }

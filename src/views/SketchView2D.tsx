@@ -82,6 +82,8 @@ interface Props {
   onBuild?(kind: 'extrude' | 'cut' | 'carve'): void;
   /** A build step is open: clicks only pick shapes and areas for it, so no resize handles. */
   picking?: boolean;
+  /** Set while a face is being picked: a left click reports where it landed instead of selecting. */
+  onPickPoint?(world: Vec): void;
   /** Depth shading: the model seen from above, each flat area at its height. */
   depth?: { mode: DepthMode; levels: readonly { z: number; shapes: readonly Shape[] }[] } | null;
   ref?: Ref<ViewHandle>;
@@ -488,6 +490,10 @@ export function SketchView2D(props: Props) {
     }
     if (e.button !== 0 || !cam) return;
     const { world, screen } = toWorld(e);
+    if (props.onPickPoint) {
+      props.onPickPoint(world);
+      return;
+    }
     if (tool !== 'select') {
       const s = snapAt(world);
       click(cursorPick(s) ?? { p: s.p, pointId: s.pointId });
@@ -703,8 +709,9 @@ export function SketchView2D(props: Props) {
     return b ? handleSpots(b).find((x) => dist(x.s, hover.screen) <= PICK_PX + 1)?.h ?? null : null;
   })();
   const handleCursor = (h: Handle) => (h.hx === 0 ? 'ns-resize' : h.hy === 0 ? 'ew-resize' : h.hx === h.hy ? 'nesw-resize' : 'nwse-resize');
-  const cursor =
-    tool === 'select'
+  const cursor = props.onPickPoint
+    ? 'crosshair'
+    : tool === 'select'
       ? dragCmd
         ? 'grabbing'
         : overHandle

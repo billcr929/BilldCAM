@@ -100,7 +100,7 @@ export function buildSolid(model: BuiltModel): THREE.Group {
         if (n.z > 0 === cap.up) tri(pa, pb, pc);
         else tri(pa, pc, pb);
       }
-      for (const loop of [sh.outer, ...sh.holes]) loopEdges(loop, cap.z);
+      if (cap.edge) for (const loop of [sh.outer, ...sh.holes]) loopEdges(loop, cap.z);
     }
   }
   for (const wall of faces.walls) {
@@ -116,7 +116,7 @@ export function buildSolid(model: BuiltModel): THREE.Group {
         const d1 = [p[0] - prev[0], p[1] - prev[1]];
         const d2 = [q[0] - p[0], q[1] - p[1]];
         const cos = (d1[0]! * d2[0]! + d1[1]! * d2[1]!) / (Math.hypot(d1[0]!, d1[1]!) * Math.hypot(d2[0]!, d2[1]!) || 1);
-        if (cos < Math.cos((25 * Math.PI) / 180)) edges.push(p[0], p[1], wall.z0, p[0], p[1], wall.z1);
+        if (wall.edge && cos < Math.cos((25 * Math.PI) / 180)) edges.push(p[0], p[1], wall.z0, p[0], p[1], wall.z1);
       });
     }
   }

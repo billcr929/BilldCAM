@@ -136,3 +136,6 @@ select.fld { padding: 0 4px; }
 .depth-row { display: flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
 .depth-swatch { width: 14px; height: 14px; border-radius: 3px; border: 1px solid rgba(0,0,0,.15); }
 .depth-scale { height: 8px; border-radius: 3px; }
+.opt-label { font-size: 12px; font-weight: 600; color: #3B4450; }
+.face-pick { min-width: 96px; }
+.face-pick.on { border-color: #177274; color: #177274; background: #E3F1F1; }

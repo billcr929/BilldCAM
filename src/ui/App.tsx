@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { applyCommand, type Command } from '../core/commands';
 import { profilesFromSelection, selectionFromProfiles } from '../core/picks';
-import { buildModel, topView } from '../core/solid';
-import type { StepKind } from '../core/model';
+import { buildModel, faceAt, topView } from '../core/solid';
+import type { Level, StepKind } from '../core/model';
 import type { DepthMode } from '../views/depthColors';
-import { BuildBar, type BuildTarget } from './BuildBar';
+import { BuildBar, type BuildTarget, type FaceSlot } from './BuildBar';
 import { DepthControl } from './DepthControl';
 import { findLoops, findRegions } from '../core/regions';
 import { pickableCurves } from '../core/sketchQuery';
@@ -51,6 +51,9 @@ export function App() {
   const [build, setBuild] = useState<BuildTarget | null>(null);
   const [buildPreview, setBuildPreview] = useState<Command | null>(null);
   const [depthMode, setDepthMode] = useState<DepthMode>('off');
+  /** The build bar box waiting for a face click, and the last face clicked. */
+  const [facePick, setFacePick] = useState<FaceSlot | null>(null);
+  const [pickedFace, setPickedFace] = useState<{ slot: FaceSlot; level: Level; n: number } | null>(null);
   /** The selection set when a step was opened for editing; while it is unchanged the step keeps its own picks. */
   const editSelection = useRef<ReadonlySet<string> | null>(null);
   const view2d = useRef<ViewHandle>(null);
@@ -95,7 +98,9 @@ export function App() {
     const id = buildPreview.type === 'updateStep' ? buildPreview.id : previewDoc.steps[previewDoc.steps.length - 1]?.id;
     return shownModel.steps.find((r) => r.id === id)?.error ?? null;
   }, [previewDoc, buildPreview, shownModel]);
-  const depthLevels = useMemo(() => (depthMode === 'off' ? [] : topView(shownModel)), [depthMode, shownModel]);
+  // While a face is being picked, shade depths so the faces can be told apart.
+  const shownDepth: DepthMode = facePick && depthMode === 'off' ? 'grey' : depthMode;
+  const depthLevels = useMemo(() => (shownDepth === 'off' ? [] : topView(shownModel)), [shownDepth, shownModel]);
   const editingStep = build?.stepId ? doc.steps.find((s) => s.id === build.stepId) : undefined;
   const buildProfiles = useMemo(() => {
     if (editingStep && editSelection.current === rawSelection) return editingStep.profiles;
@@ -105,6 +110,26 @@ export function App() {
   useEffect(() => {
     if (build?.stepId && !editingStep) setBuild(null);
   }, [build, editingStep]);
+  useEffect(() => {
+    if (!build) setFacePick(null);
+  }, [build]);
+
+  /** Steps above this index can be started from or gone to. */
+  const buildIndex = editingStep ? doc.steps.indexOf(editingStep) : doc.steps.length;
+  const pickFace = (level: Level | null) => {
+    if (!facePick) return;
+    if (!level) return showError('Nothing is built there');
+    setPickedFace((p) => ({ slot: facePick, level, n: (p?.n ?? 0) + 1 }));
+    setFacePick(null);
+  };
+  // In the feature list while picking: an extrude gives its top, a cut or carve its floor.
+  const pickStepFace = (id: string) => {
+    const i = doc.steps.findIndex((s) => s.id === id);
+    const s = doc.steps[i];
+    if (!s) return;
+    if (i >= buildIndex) return showError(`${s.name} comes after this step`);
+    pickFace({ kind: 'value', stepId: s.id, value: s.kind === 'extrude' ? 'top' : 'bottom' });
+  };
 
   const openBuild = (kind: StepKind) => {
     setOffsetOpen(false);
@@ -225,6 +250,8 @@ export function App() {
         home();
       } else if (!mod && e.key === 'Escape' && offsetOpen) {
         setOffsetOpen(false);
+      } else if (!mod && e.key === 'Escape' && facePick) {
+        setFacePick(null);
       } else if (!mod && e.key === 'Escape' && build) {
         setBuild(null);
       } else if (!mod && (e.key === 'Delete' || e.key === 'Backspace')) {
@@ -325,7 +352,7 @@ export function App() {
           doc={doc}
           results={model.steps}
           editingStep={build?.stepId ?? null}
-          onEditStep={editStep}
+          onEditStep={(id) => (facePick ? pickStepFace(id) : editStep(id))}
           open={leftOpen}
           onToggle={() => setLeftOpen((o) => !o)}
           dispatch={store.dispatch}
@@ -356,7 +383,8 @@ export function App() {
               }}
               onBuild={openBuild}
               picking={build !== null}
-              depth={depthMode === 'off' ? null : { mode: depthMode, levels: depthLevels }}
+              onPickPoint={facePick ? (p) => pickFace(faceAt(doc, p, buildIndex)) : undefined}
+              depth={shownDepth === 'off' ? null : { mode: shownDepth, levels: depthLevels }}
             />
           </div>
           {seen3d && (
@@ -386,8 +414,10 @@ export function App() {
             <BuildBar
               key={build.stepId ?? `new-${build.kind}`}
               doc={doc}
-              model={model}
               target={build}
+              picking={facePick}
+              onPicking={setFacePick}
+              picked={pickedFace}
               profiles={buildProfiles}
               onPreview={setBuildPreview}
               previewError={previewError}
@@ -401,7 +431,7 @@ export function App() {
             />
           )}
           {view === '2d' && (
-            <DepthControl mode={depthMode} onMode={setDepthMode} levels={depthLevels} units={doc.units} />
+            <DepthControl mode={shownDepth} onMode={setDepthMode} levels={depthLevels} units={doc.units} />
           )}
           {view === '2d' && !offsetOpen && !build && tool === 'select' && selectedCurves.size > 0 && (
             <SelectionBar doc={doc} selection={selectedCurves} count={selection.size} dispatch={store.dispatch} onError={showError} />

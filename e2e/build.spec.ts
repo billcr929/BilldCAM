@@ -72,7 +72,13 @@ test('builds the coaster: extrude, pocket, carve from the pocket floor', async (
 
   await clickAt(page, 0, 0.1); // inside the rectangle
   await page.getByRole('button', { name: 'Carve', exact: true }).click();
-  await build(page).getByLabel('Start from').selectOption({ label: 'Pocket 1 floor' });
+  // Start from a face: click Face, then click the pocket floor in the 2D view.
+  await build(page).getByRole('button', { name: 'Face', exact: true }).click();
+  await expect(build(page).getByLabel('Start face')).toHaveText('Click a face…');
+  await clickAt(page, 1, 1);
+  await expect(build(page).getByLabel('Start face')).toHaveText('Pocket 1 floor');
+  await expect(build(page).getByLabel('Wall angle')).toHaveValue('30');
+  await build(page).getByLabel('Wall angle').fill('0');
   await build(page).getByLabel('Distance').fill('0.1');
   await build(page).getByRole('button', { name: 'OK' }).click();
 
@@ -125,4 +131,23 @@ test('turns a step off, renames it, and shows a red step when its shape is delet
   await clickAt(page, 2, 0);
   await page.keyboard.press('Delete');
   await expect(features(page).getByTestId('step-Extrude 1')).toContainText('pick again');
+});
+
+test('carves with sloped walls, starting from a face picked in the feature list', async ({ page }) => {
+  await drawCoaster(page);
+  await clickAt(page, 2, 0);
+  await page.getByRole('button', { name: 'Extrude', exact: true }).click();
+  await build(page).getByRole('button', { name: 'OK' }).click();
+  await clickAt(page, 0, 0.1);
+  await page.getByRole('button', { name: 'Carve', exact: true }).click();
+  await build(page).getByRole('button', { name: 'Face', exact: true }).click();
+  await features(page).getByRole('button', { name: /^Extrude 1 / }).click();
+  await expect(build(page).getByLabel('Start face')).toHaveText('Extrude 1 top');
+  await build(page).getByLabel('Distance').fill('0.1');
+  await build(page).getByRole('button', { name: 'OK' }).click();
+  const doc = await page.evaluate(() => (window as unknown as { billdcam: { getDocument(): { steps: { wallAngle?: number; start: unknown }[] } } }).billdcam.getDocument());
+  expect(doc.steps[1]).toMatchObject({ wallAngle: 30, start: { kind: 'value', value: 'top' } });
+  // The sloped walls show as many depths from the top down to 0.100".
+  await page.getByRole('button', { name: 'Greyscale' }).click();
+  await expect(page.getByLabel('Depth legend')).toContainText('0.100"');
 });

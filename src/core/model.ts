@@ -103,6 +103,12 @@ export interface BuildStep {
   readonly profiles: readonly Profile[];
   readonly start: StartFrom;
   readonly go: Go;
+  /**
+   * Carves only: how far the walls lean in from upright, in degrees, as a V-bit
+   * cuts them (30° for a 60° bit). 0 gives upright walls. The floor is flat
+   * where the area is wide enough to reach it.
+   */
+  readonly wallAngle?: number;
   readonly enabled: boolean;
 }
 

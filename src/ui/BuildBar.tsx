@@ -1,11 +1,12 @@
 // Extrude, Cut or Carve the picked shapes and areas: "start from X, go Y".
-// The result shows in both views until OK.
+// Start and To can be a face of the model, picked by clicking it in the 2D
+// view or in the feature list. The result shows in both views until OK.
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Command } from '../core/commands';
 import type { BilldDocument, BuildStep, Go, Level, Profile, StartFrom, StepKind } from '../core/model';
-import type { BuiltModel } from '../core/solid';
-import { formatLength, parseLength, type Units } from '../core/units';
+import { DEFAULT_WALL_ANGLE } from '../core/stepCommands';
+import { formatLength, parseLength, parseNumber, type Units } from '../core/units';
 
 export interface BuildTarget {
   /** The step being changed, or null for a new one. */
@@ -13,12 +14,19 @@ export interface BuildTarget {
   readonly kind: StepKind;
 }
 
+/** Which box a face click fills in. */
+export type FaceSlot = 'start' | 'to';
+
 interface Props {
   doc: BilldDocument;
-  model: BuiltModel;
   target: BuildTarget;
   /** What the step works on, from the current selection. */
   profiles: readonly Profile[];
+  /** The box waiting for a face click, if any. */
+  picking: FaceSlot | null;
+  onPicking(slot: FaceSlot | null): void;
+  /** The last face clicked: applied to the box that was waiting. `n` counts clicks. */
+  picked: { slot: FaceSlot; level: Level; n: number } | null;
   onPreview(cmd: Command | null): void;
   /** Why the previewed step can't be built, if it can't. */
   previewError?: string | null;
@@ -38,43 +46,61 @@ const DEFAULT_GO: Record<Units, Record<StepKind, string>> = {
   mm: { extrude: '12', cut: '6', carve: '3' },
 };
 
-const defaultStart = (kind: StepKind): string => (kind === 'extrude' ? 'sketch' : 'top');
-
-/** A value another step holds, as a select option: "value:S4:bottom". */
-const valueKey = (l: { stepId: string; value: 'top' | 'bottom' }) => `value:${l.stepId}:${l.value}`;
-
-function startKey(s: StartFrom): string {
-  return s.kind === 'value' ? valueKey(s) : s.kind;
-}
+type StartMode = 'sketch' | 'top' | 'height' | 'face';
+const defaultStart = (kind: StepKind): StartMode => (kind === 'extrude' ? 'sketch' : 'top');
 
 export function valueLabel(step: BuildStep, value: 'top' | 'bottom'): string {
   if (value === 'top') return `${step.name} top`;
-  return `${step.name} ${step.kind === 'cut' ? 'floor' : 'bottom'}`;
+  return `${step.name} ${step.kind === 'extrude' ? 'bottom' : 'floor'}`;
 }
 
-export function BuildBar({ doc, model, target, profiles, onPreview, previewError, onApply, onClose }: Props) {
+function levelLabel(doc: BilldDocument, l: Level): string {
+  if (l.kind === 'height') return `Height ${formatLength(l.z, doc.units)}`;
+  const s = doc.steps.find((x) => x.id === l.stepId);
+  return s ? valueLabel(s, l.value) : 'Missing step';
+}
+
+export function BuildBar(props: Props) {
+  const { doc, target, profiles, picking, onPicking, picked, onPreview, previewError, onApply, onClose } = props;
   const editing = target.stepId ? doc.steps.find((s) => s.id === target.stepId) : undefined;
-  const index = editing ? doc.steps.indexOf(editing) : doc.steps.length;
   const len = (mm: number) => formatLength(mm, doc.units, false);
+  const startOf = (s: StartFrom | undefined): StartMode => (!s ? defaultStart(target.kind) : s.kind === 'value' ? 'face' : s.kind);
 
   const [kind, setKind] = useState<StepKind>(editing?.kind ?? target.kind);
-  const [start, setStart] = useState(editing ? startKey(editing.start) : defaultStart(target.kind));
+  const [start, setStart] = useState<StartMode>(startOf(editing?.start));
   const [startZ, setStartZ] = useState(editing?.start.kind === 'height' ? len(editing.start.z) : '0');
+  const [startFace, setStartFace] = useState<Level | null>(editing?.start.kind === 'value' ? editing.start : null);
   const [goKind, setGoKind] = useState<Go['kind']>(editing?.go.kind ?? 'distance');
   const [dist, setDist] = useState(editing?.go.kind === 'distance' ? len(editing.go.d) : DEFAULT_GO[doc.units][target.kind]);
-  const [upTo, setUpTo] = useState(editing?.go.kind === 'upTo' ? (editing.go.level.kind === 'height' ? 'height' : valueKey(editing.go.level)) : 'height');
-  const [upToZ, setUpToZ] = useState(editing?.go.kind === 'upTo' && editing.go.level.kind === 'height' ? len(editing.go.level.z) : '');
+  const editTo = editing?.go.kind === 'upTo' ? editing.go.level : null;
+  const [toMode, setToMode] = useState<'height' | 'face'>(editTo?.kind === 'value' ? 'face' : 'height');
+  const [toZ, setToZ] = useState(editTo?.kind === 'height' ? len(editTo.z) : '');
+  const [toFace, setToFace] = useState<Level | null>(editTo?.kind === 'value' ? editTo : null);
+  const [angle, setAngle] = useState(String(editing?.wallAngle ?? DEFAULT_WALL_ANGLE));
 
-  // Values of the steps above this one that can be started from or gone to.
-  const values = useMemo(() => {
-    const out: { key: string; label: string }[] = [];
-    doc.steps.slice(0, index).forEach((s, i) => {
-      if (model.steps[i]?.error) return;
-      out.push({ key: valueKey({ stepId: s.id, value: 'top' }), label: valueLabel(s, 'top') });
-      out.push({ key: valueKey({ stepId: s.id, value: 'bottom' }), label: valueLabel(s, 'bottom') });
-    });
-    return out;
-  }, [doc.steps, index, model.steps]);
+  // A face clicked in the 2D view or the feature list fills the box that was waiting for it.
+  const pickCount = picked?.n;
+  const firstPick = useRef(pickCount);
+  useEffect(() => {
+    // A click from before this bar opened belongs to an earlier step.
+    if (!picked || picked.n === firstPick.current) return;
+    if (picked.slot === 'start') {
+      if (picked.level.kind === 'height') {
+        setStart('height');
+        setStartZ(formatLength(picked.level.z, doc.units, false));
+      } else {
+        setStart('face');
+        setStartFace(picked.level);
+      }
+    } else if (picked.level.kind === 'height') {
+      setToMode('height');
+      setToZ(formatLength(picked.level.z, doc.units, false));
+    } else {
+      setToMode('face');
+      setToFace(picked.level);
+    }
+    // Only a new click counts, not a re-render.
+  }, [pickCount]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pickKind = (k: StepKind) => {
     // A new step's start and distance follow the kind until they are changed.
@@ -83,36 +109,50 @@ export function BuildBar({ doc, model, target, profiles, onPreview, previewError
     if (k === 'extrude' && goKind === 'through') setGoKind('distance');
     setKind(k);
   };
+  const pickStart = (m: StartMode) => {
+    setStart(m);
+    onPicking(m === 'face' && !startFace ? 'start' : null);
+  };
 
   const result = useMemo((): Command | string => {
     if (profiles.length === 0) return 'No shapes or areas selected';
-    const level = (key: string, z: string): Level | string => {
-      if (key === 'height') {
-        const v = parseLength(z, doc.units);
-        return v === null ? 'Height is not a number' : { kind: 'height', z: v };
-      }
-      const [, stepId, value] = key.split(':');
-      return { kind: 'value', stepId: stepId!, value: value === 'top' ? 'top' : 'bottom' };
+    const height = (z: string): Level | string => {
+      const v = parseLength(z, doc.units);
+      return v === null ? 'Height is not a number' : { kind: 'height', z: v };
     };
     let s: StartFrom;
     if (start === 'sketch' || start === 'top') s = { kind: start };
-    else {
-      const l = level(start, startZ);
+    else if (start === 'face') {
+      if (!startFace) return 'Click a face to start from';
+      s = startFace;
+    } else {
+      const l = height(startZ);
       if (typeof l === 'string') return l;
       s = l;
     }
     let go: Go;
     if (goKind === 'distance') {
       const d = parseLength(dist, doc.units);
-      if (d === null || d <= 0) return 'Distance must be more than zero';
+      if (d === null || d <= 0) return `${kind === 'extrude' ? 'Height' : 'Depth'} must be more than zero`;
       go = { kind: 'distance', d };
     } else if (goKind === 'upTo') {
-      const l = level(upTo, upToZ);
+      let l: Level | string;
+      if (toMode === 'face') {
+        if (!toFace) return 'Click a face to go to';
+        l = toFace;
+      } else l = height(toZ);
       if (typeof l === 'string') return l;
       go = { kind: 'upTo', level: l };
     } else go = { kind: 'through' };
-    return editing ? { type: 'updateStep', id: editing.id, kind, profiles, start: s, go } : { type: 'addStep', kind, profiles, start: s, go };
-  }, [profiles, start, startZ, goKind, dist, upTo, upToZ, kind, editing, doc.units]);
+    let wallAngle: number | undefined;
+    if (kind === 'carve') {
+      const a = parseNumber(angle.replace('°', ''));
+      if (a === null || a < 0 || a >= 89) return 'Wall angle must be from 0° to less than 89°';
+      wallAngle = a;
+    }
+    const spec = { kind, profiles, start: s, go, ...(wallAngle !== undefined ? { wallAngle } : {}) };
+    return editing ? { type: 'updateStep', id: editing.id, ...spec } : { type: 'addStep', ...spec };
+  }, [profiles, start, startZ, startFace, goKind, dist, toMode, toZ, toFace, kind, angle, editing, doc.units]);
 
   useEffect(() => {
     onPreview(typeof result === 'string' ? null : result);
@@ -128,10 +168,22 @@ export function BuildBar({ doc, model, target, profiles, onPreview, previewError
       apply();
     } else if (e.key === 'Escape') {
       e.preventDefault();
-      onClose();
+      if (picking) onPicking(null);
+      else onClose();
     }
   };
   const up = kind === 'extrude';
+  const faceButton = (slot: FaceSlot, face: Level | null) => (
+    <button
+      className={'btn small face-pick' + (picking === slot ? ' on' : '')}
+      aria-label={slot === 'start' ? 'Start face' : 'To face'}
+      aria-pressed={picking === slot}
+      onClick={() => onPicking(picking === slot ? null : slot)}
+    >
+      {picking === slot ? 'Click a face…' : face ? levelLabel(doc, face) : 'Pick face'}
+    </button>
+  );
+  const error = typeof result === 'string' ? (picking ? null : result) : previewError;
 
   return (
     <div className="tool-opts" role="group" aria-label="Build" onKeyDown={keys}>
@@ -145,43 +197,72 @@ export function BuildBar({ doc, model, target, profiles, onPreview, previewError
         ))}
       </div>
       <span className="opts-sep" />
-      <label>
-        Start
-        <select className="fld" aria-label="Start from" value={start} onChange={(e) => setStart(e.target.value)}>
-          <option value="sketch">Sketch</option>
-          <option value="top">Top</option>
-          <option value="height">Height</option>
-          {values.map((v) => (
-            <option key={v.key} value={v.key}>
-              {v.label}
-            </option>
-          ))}
-        </select>
-      </label>
+      <span className="opt-label">Start</span>
+      <div className="seg-group" role="group" aria-label="Start from">
+        {(['sketch', 'top', 'height', 'face'] as const).map((m) => (
+          <button key={m} className={'seg' + (start === m ? ' on' : '')} aria-pressed={start === m} onClick={() => pickStart(m)}>
+            {m === 'sketch' ? 'Sketch' : m === 'top' ? 'Top' : m === 'height' ? 'Height' : 'Face'}
+          </button>
+        ))}
+      </div>
       {start === 'height' && <input className="fld num" aria-label="Start height" value={startZ} onChange={(e) => setStartZ(e.target.value)} />}
+      {start === 'face' && faceButton('start', startFace)}
+      <span className="opts-sep" />
       <label>
         {up ? 'Up' : 'Down'}
-        <select className="fld" aria-label="Go" value={goKind} onChange={(e) => setGoKind(e.target.value as Go['kind'])}>
-          <option value="distance">Distance</option>
+        <select
+          className="fld"
+          aria-label="Go"
+          value={goKind}
+          onChange={(e) => {
+            setGoKind(e.target.value as Go['kind']);
+            if (picking === 'to') onPicking(null);
+          }}
+        >
+          <option value="distance">{up ? 'Height' : 'Depth'}</option>
           <option value="upTo">To</option>
           {!up && <option value="through">Through</option>}
         </select>
       </label>
-      {goKind === 'distance' && <input className="fld num" aria-label="Distance" autoFocus value={dist} onChange={(e) => setDist(e.target.value)} onFocus={(e) => e.target.select()} />}
+      {goKind === 'distance' && (
+        <input className="fld num" aria-label="Distance" autoFocus value={dist} onChange={(e) => setDist(e.target.value)} onFocus={(e) => e.target.select()} />
+      )}
       {goKind === 'upTo' && (
         <>
-          <select className="fld" aria-label="To" value={upTo} onChange={(e) => setUpTo(e.target.value)}>
-            <option value="height">Height</option>
-            {values.map((v) => (
-              <option key={v.key} value={v.key}>
-                {v.label}
-              </option>
-            ))}
-          </select>
-          {upTo === 'height' && <input className="fld num" aria-label="To height" value={upToZ} onChange={(e) => setUpToZ(e.target.value)} />}
+          <div className="seg-group" role="group" aria-label="To">
+            <button
+              className={'seg' + (toMode === 'height' ? ' on' : '')}
+              aria-pressed={toMode === 'height'}
+              onClick={() => {
+                setToMode('height');
+                onPicking(null);
+              }}
+            >
+              Height
+            </button>
+            <button
+              className={'seg' + (toMode === 'face' ? ' on' : '')}
+              aria-pressed={toMode === 'face'}
+              onClick={() => {
+                setToMode('face');
+                onPicking(toFace ? null : 'to');
+              }}
+            >
+              Face
+            </button>
+          </div>
+          {toMode === 'height' && <input className="fld num" aria-label="To height" value={toZ} onChange={(e) => setToZ(e.target.value)} />}
+          {toMode === 'face' && faceButton('to', toFace)}
         </>
       )}
-      {(typeof result === 'string' || previewError) && <span className="opts-error">{typeof result === 'string' ? result : previewError}</span>}
+      {kind === 'carve' && (
+        <label>
+          Wall angle
+          <input className="fld num" aria-label="Wall angle" value={angle} onChange={(e) => setAngle(e.target.value)} onFocus={(e) => e.target.select()} />
+          °
+        </label>
+      )}
+      {error && <span className="opts-error">{error}</span>}
       <span className="opts-sep" />
       <button className="btn small pri" disabled={typeof result === 'string'} onClick={apply}>
         OK
