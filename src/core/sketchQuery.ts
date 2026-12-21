@@ -142,7 +142,7 @@ export function curvesInBox(curves: readonly ResolvedCurve[], a: Vec, b: Vec, wi
     .map((c) => c.id);
 }
 
-export type SnapKind = 'end' | 'mid' | 'center' | 'quad' | 'grid' | 'handle';
+export type SnapKind = 'end' | 'mid' | 'center' | 'quad' | 'grid' | 'handle' | 'origin';
 
 export interface SnapTarget {
   readonly kind: SnapKind;
@@ -153,7 +153,8 @@ export interface SnapTarget {
 
 /** Every point a cursor can snap to on the shown layers. */
 export function snapTargets(doc: BilldDocument): SnapTarget[] {
-  const out: SnapTarget[] = [];
+  // The origin (X0 Y0) is always a snap point.
+  const out: SnapTarget[] = [{ kind: 'origin', p: [0, 0] }];
   const seen = new Set<string>();
   const point = (kind: SnapKind, id: string) => {
     if (seen.has(id)) return;

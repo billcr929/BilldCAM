@@ -9,7 +9,11 @@ import { CamPanel } from './CamPanel';
 import { Icon } from './icons';
 import { LeftPanel } from './LeftPanel';
 import { IMPORT_ACCEPT, importCommand } from './importFile';
-import { OffsetBar } from './OffsetBar';
+import { OffsetBar, type Side } from './OffsetBar';
+import { distToCurve, resolveCurve } from '../core/sketchQuery';
+import { pointInPolygon } from '../core/regions';
+import { formatLength } from '../core/units';
+import type { Vec } from '../core/geometry';
 import { SelectionBar } from './SelectionBar';
 import type { AddCurves } from '../core/sketchCommands';
 import { MenuBar, type Menu } from './MenuBar';
@@ -35,6 +39,8 @@ export function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [offsetOpen, setOffsetOpen] = useState(false);
   const [ghost, setGhost] = useState<AddCurves | null>(null);
+  const [offsetDistance, setOffsetDistance] = useState('');
+  const [offsetSide, setOffsetSide] = useState<Side>('out');
   const view2d = useRef<ViewHandle>(null);
   const importInput = useRef<HTMLInputElement>(null);
   const view3d = useRef<View3DHandle>(null);
@@ -74,7 +80,6 @@ export function App() {
   const pickTool = (id: string) => {
     if (id === 'off') {
       if (offsetOpen) return setOffsetOpen(false);
-      if (selectedCurves.size === 0) return showError('Select closed shapes to offset');
       setTool('select');
       setOffsetOpen(true);
       return;
@@ -91,6 +96,20 @@ export function App() {
       if (view !== '2d') show('2d');
     }
     setTool(id);
+  };
+  // Dragging on the canvas while Offset is open: the distance is how far the pointer is
+  // from the nearest selected curve, and the side is Inside when the pointer is inside a shape.
+  const offsetDrag = (p: Vec) => {
+    let best = Infinity;
+    let inside = false;
+    for (const id of selectedCurves) {
+      const c = doc.sketch.curves[id];
+      if (c) best = Math.min(best, distToCurve(resolveCurve(doc.sketch, c), p));
+    }
+    for (const l of loops) if (l.curveIds.every((id) => selectedCurves.has(id)) && pointInPolygon(p, l.polygon)) inside = true;
+    if (!isFinite(best) || best <= 0) return;
+    setOffsetDistance(formatLength(best, doc.units, false));
+    setOffsetSide(inside ? 'in' : 'out');
   };
   const toolDone = useCallback(() => setTool('select'), []);
 
@@ -241,6 +260,12 @@ export function App() {
               dispatch={store.dispatch}
               onError={showError}
               onToolDone={toolDone}
+              offsetMode={offsetOpen}
+              onOffsetDrag={offsetDrag}
+              onOffset={() => {
+                setTool('select');
+                setOffsetOpen(true);
+              }}
             />
           </div>
           {seen3d && (
@@ -251,6 +276,10 @@ export function App() {
           {view === '2d' && offsetOpen && (
             <OffsetBar
               doc={doc}
+              distance={offsetDistance}
+              side={offsetSide}
+              onDistance={setOffsetDistance}
+              onSide={setOffsetSide}
               curveIds={selectedCurves}
               loops={loops}
               onPreview={setGhost}

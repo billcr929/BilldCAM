@@ -45,7 +45,7 @@ describe('sketch queries', () => {
   it('skips hidden layers and does not pick locked ones', () => {
     const hidden = run(doc, { type: 'setLayerVisible', id: 'L1', visible: false });
     expect(visibleCurves(hidden)).toHaveLength(0);
-    expect(snapTargets(hidden)).toHaveLength(0);
+    expect(snapTargets(hidden)).toEqual([{ kind: 'origin', p: [0, 0] }]);
     const locked = run(doc, { type: 'setLayerLocked', id: 'L1', locked: true });
     expect(visibleCurves(locked)).toHaveLength(3);
     expect(pickableCurves(locked)).toHaveLength(0);
@@ -60,6 +60,8 @@ describe('sketch queries', () => {
     expect(snap(t, [35.2, 0.2], 1, null).kind).toBe('quad');
     expect(snap(t, [52.4, 13.1], 1, 6.35)).toEqual({ kind: 'grid', p: [50.8, 12.7] });
     expect(snap(t, [52.4, 13.1], 1, null)).toEqual({ kind: 'grid', p: [52.4, 13.1] });
+    // The origin, even with nothing drawn there.
+    expect(snap(snapTargets(createDocument()), [0.4, -0.3], 1, 6.35)).toEqual({ kind: 'origin', p: [0, 0] });
   });
 
   it('prefers a sketch point over a midpoint at the same spot', () => {

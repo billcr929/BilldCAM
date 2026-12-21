@@ -145,7 +145,7 @@ test('shows the sketch in 3D', async ({ page }) => {
   await expect(page.getByTestId('view-3d')).toBeVisible();
 });
 
-test('clicks areas between circles, and double-clicks a shape to take what is inside', async ({ page }) => {
+test('clicks areas, double-clicks a chain, Alt-clicks a shape to take what is inside', async ({ page }) => {
   // The coaster: a 4" circle with a 3 1/4" circle inside, and a square off to the side.
   await page.keyboard.press('c');
   await clickAt(page, 4, 6);
@@ -166,9 +166,15 @@ test('clicks areas between circles, and double-clicks a shape to take what is in
   await clickAt(page, 4, 6);
   await expect(page.getByRole('group', { name: 'Selection' })).toContainText('1 selected');
 
-  // Double-click the outer circle: it and the circle inside, not the square.
+  // Double-click the square's edge: its whole chain of four lines.
+  const [sx, sy] = await at(page, 9, 8);
+  await page.mouse.dblclick(sx, sy);
+  await expect(page.getByRole('group', { name: 'Selection' })).toContainText('4 selected');
+  // Alt-click the outer circle: it and the circle inside, not the square.
   const [x, y] = await at(page, 6, 6);
-  await page.mouse.dblclick(x, y);
+  await page.keyboard.down('Alt');
+  await page.mouse.click(x, y);
+  await page.keyboard.up('Alt');
   await expect(page.getByRole('group', { name: 'Selection' })).toContainText('2 selected');
   await page.keyboard.press('Delete');
   const doc = await getDoc(page);
@@ -240,4 +246,57 @@ test('imports an SVG onto its own layer', async ({ page }) => {
   expect(Object.values(doc.sketch.curves).map((c) => c.kind).sort()).toEqual(['circle', 'line', 'line', 'line', 'line']);
   await page.keyboard.press('Control+z');
   await expect(page.getByText('sign.svg', { exact: true })).toHaveCount(0);
+});
+
+test('right-click menu selects inside and deletes', async ({ page }) => {
+  await page.keyboard.press('c');
+  await clickAt(page, 4, 6);
+  await page.getByLabel('Diameter').fill('4');
+  await page.getByLabel('Diameter').press('Enter');
+  await clickAt(page, 4, 6);
+  await page.getByLabel('Diameter').fill('2');
+  await page.getByLabel('Diameter').press('Enter');
+  await page.keyboard.press('Escape');
+  const [x, y] = await at(page, 6, 6);
+  await page.mouse.click(x, y, { button: 'right' });
+  await page.getByRole('menuitem', { name: /Select inside/ }).click();
+  await expect(page.getByRole('group', { name: 'Selection' })).toContainText('2 selected');
+  await page.mouse.click(x, y, { button: 'right' });
+  await page.getByRole('menuitem', { name: /Delete/ }).click();
+  expect(Object.keys((await getDoc(page)).sketch.curves)).toHaveLength(0);
+});
+
+test('snaps to the origin', async ({ page }) => {
+  await page.keyboard.press('l');
+  // Just off the origin, between grid lines: it lands exactly on 0,0.
+  await clickAt(page, 0.04, 0.03);
+  await clickAt(page, 3, 0);
+  await page.keyboard.press('Escape');
+  const pts = Object.values((await getDoc(page)).sketch.points);
+  expect(pts).toContainEqual(expect.objectContaining({ x: 0, y: 0 }));
+});
+
+test('opens Offset with nothing picked, picks a shape, then drags the distance', async ({ page }) => {
+  await page.keyboard.press('c');
+  await clickAt(page, 4, 6);
+  await page.getByLabel('Diameter').fill('4');
+  await page.getByLabel('Diameter').press('Enter');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('o');
+  await expect(page.getByRole('group', { name: 'Offset' })).toContainText('No shapes selected');
+  await clickAt(page, 6, 6);
+  await expect(page.getByRole('group', { name: 'Offset' })).not.toContainText('No shapes selected');
+  // Drag from the circle inward to 1/2" inside: snaps to the grid.
+  const [x0, y0] = await at(page, 6, 6);
+  const [x1, y1] = await at(page, 5.5, 6);
+  await page.mouse.move(x0, y0);
+  await page.mouse.down();
+  await page.mouse.move((x0 + x1) / 2, y0, { steps: 4 });
+  await page.mouse.move(x1, y1, { steps: 4 });
+  await page.mouse.up();
+  await expect(page.getByLabel('Distance')).toHaveValue('0.500');
+  await expect(page.getByRole('button', { name: 'Inside' })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Apply' }).click();
+  const radii = Object.values((await getDoc(page)).sketch.curves).map((c) => c.r! / 25.4);
+  expect(radii[1]).toBeCloseTo(1.5, 9);
 });

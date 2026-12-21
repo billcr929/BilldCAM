@@ -11,7 +11,7 @@ import { translate } from '../core/editCommands';
 import { arcThrough, dist, sub, type Vec } from '../core/geometry';
 import { curveEnds, curvePointIds, type BilldDocument } from '../core/model';
 import type { AddCurves } from '../core/sketchCommands';
-import { findLoops, regionAt, shapeAndInside, type Region } from '../core/regions';
+import { connectedChain, findLoops, regionAt, shapeAndInside, type Region } from '../core/regions';
 import {
   curveAt,
   curvesInBox,
@@ -67,6 +67,11 @@ interface Props {
   onError(message: string): void;
   /** Esc with nothing in progress: go back to Select. */
   onToolDone(): void;
+  /** Offset is open: a drag sets its distance (cursor position in mm), a click still picks shapes. */
+  offsetMode?: boolean;
+  onOffsetDrag?(world: Vec): void;
+  /** Right-click menu actions the app carries out. */
+  onOffset?(): void;
   ref?: Ref<ViewHandle>;
 }
 
@@ -87,10 +92,13 @@ interface Hover {
 type Press =
   | { kind: 'box'; screen: Vec; world: Vec }
   | { kind: 'point'; screen: Vec; world: Vec; pointId: string; moved: boolean }
-  | { kind: 'move'; screen: Vec; world: Vec; grab: Vec; ids: string[]; moved: boolean };
+  | { kind: 'move'; screen: Vec; world: Vec; grab: Vec; ids: string[]; moved: boolean }
+  | { kind: 'offset'; screen: Vec; world: Vec; moved: boolean };
 
 export function SketchView2D(props: Props) {
   const { doc, tool, options, onOptions, selection, regions, ghost, snapToGrid, onSelect, dispatch, onError, onToolDone, ref } = props;
+  const { offsetMode, onOffsetDrag, onOffset } = props;
+  const [menu, setMenu] = useState<{ x: number; y: number; curveId: string | null } | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fieldRefs = useRef<(HTMLInputElement | null)[]>([]);
   const [size, setSize] = useState<Size>({ width: 0, height: 0 });
@@ -101,7 +109,8 @@ export function SketchView2D(props: Props) {
   const [fields, setFields] = useState<Record<string, string>>({});
   /** A move or point drag in progress: the command it will send on release. */
   const [dragCmd, setDragCmd] = useState<Command | null>(null);
-  const drag = useRef<{ x: number; y: number } | null>(null);
+  /** A pan in progress. A right button that never moves opens the menu instead. */
+  const drag = useRef<{ x: number; y: number; button: number; startX: number; startY: number } | null>(null);
   const press = useRef<Press | null>(null);
   const spaceDown = useRef(false);
   const chainStart = useRef<Vec | null>(null);
@@ -173,6 +182,10 @@ export function SketchView2D(props: Props) {
     const typing = (e: KeyboardEvent) => e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
     const down = (e: KeyboardEvent) => {
       if (typing(e)) return;
+      if (e.key === 'Escape' && menu) {
+        setMenu(null);
+        return;
+      }
       if (e.code === 'Space') spaceDown.current = true;
       if (e.key === 'Enter' && tool === 'curve') {
         finishCurve(picks);
@@ -351,10 +364,11 @@ export function SketchView2D(props: Props) {
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const panButton = e.button === 1 || e.button === 2 || (e.button === 0 && spaceDown.current);
     e.currentTarget.focus();
+    setMenu(null);
     if (panButton) {
       e.preventDefault();
       e.currentTarget.setPointerCapture(e.pointerId);
-      drag.current = { x: e.clientX, y: e.clientY };
+      drag.current = { x: e.clientX, y: e.clientY, button: e.button, startX: e.clientX, startY: e.clientY };
       return;
     }
     if (e.button !== 0 || !cam) return;
@@ -368,9 +382,11 @@ export function SketchView2D(props: Props) {
     const tol = PICK_PX / cam.scale;
     const grab = grabs.reduce<SnapTarget | null>((best, g) => (dist(g.p, world) <= tol && (!best || dist(g.p, world) < dist(best.p, world)) ? g : best), null);
     const hit = curveAt(pickable, world, tol);
-    if (grab?.pointId && !e.shiftKey) {
+    if (offsetMode && !e.shiftKey) {
+      press.current = { kind: 'offset', screen, world, moved: false };
+    } else if (grab?.pointId && !e.shiftKey && !e.altKey) {
       press.current = { kind: 'point', screen, world, pointId: grab.pointId, moved: false };
-    } else if (hit && !e.shiftKey) {
+    } else if (hit && !e.shiftKey && !e.altKey) {
       const ids = selection.has(hit.id) ? selectedCurveIds() : [hit.id];
       press.current = { kind: 'move', screen, world, grab: snapAt(world).p, ids, moved: false };
     } else {
@@ -383,7 +399,7 @@ export function SketchView2D(props: Props) {
     if (d) {
       const dx = e.clientX - d.x;
       const dy = e.clientY - d.y;
-      drag.current = { x: e.clientX, y: e.clientY };
+      drag.current = { ...d, x: e.clientX, y: e.clientY };
       setCam((c) => (c ? pan(c, dx, dy) : c));
       return;
     }
@@ -393,6 +409,13 @@ export function SketchView2D(props: Props) {
     if (pr) {
       const far = pr.kind === 'box' ? dist(pr.screen, screen) > DRAG_PX : pr.kind === 'point' || pr.kind === 'move' ? pr.moved || dist(pr.screen, screen) > DRAG_PX : false;
       if (pr.kind === 'box' && far) setBox({ from: pr.world, to: world });
+      if (pr.kind === 'offset' && (pr.moved || dist(pr.screen, screen) > DRAG_PX)) {
+        pr.moved = true;
+        const s = snapAt(world);
+        onOffsetDrag?.(s.p);
+        setHover({ world, screen, snapped: s, curveId: null, areaKey: null });
+        return;
+      }
       if (pr.kind === 'point' && far) {
         pr.moved = true;
         const s = snapAt(world, targets.filter((t) => t.pointId !== pr.pointId && !(t.kind === 'mid' || t.kind === 'quad')));
@@ -421,9 +444,16 @@ export function SketchView2D(props: Props) {
   };
 
   const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (drag.current) {
+    const pd = drag.current;
+    if (pd) {
       e.currentTarget.releasePointerCapture(e.pointerId);
       drag.current = null;
+      // A right click that didn't pan: the shape menu.
+      if (pd.button === 2 && Math.hypot(e.clientX - pd.startX, e.clientY - pd.startY) <= DRAG_PX && tool === 'select' && cam) {
+        const { world, screen } = toWorld(e);
+        const hit = curveAt(pickable, world, PICK_PX / cam.scale)?.id ?? regionAt(pickableRegions, world)?.outer.curveIds[0] ?? null;
+        if (hit || selection.size > 0) setMenu({ x: screen[0], y: screen[1], curveId: hit });
+      }
       return;
     }
     const pr = press.current;
@@ -432,6 +462,7 @@ export function SketchView2D(props: Props) {
     e.currentTarget.releasePointerCapture(e.pointerId);
 
     // A finished drag: send the one command for the whole drag.
+    if (pr.kind === 'offset' && pr.moved) return;
     if ((pr.kind === 'point' || pr.kind === 'move') && pr.moved) {
       const cmd = dragCmd;
       setDragCmd(null);
@@ -444,6 +475,12 @@ export function SketchView2D(props: Props) {
     }
 
     const { world } = toWorld(e);
+    // Alt-click: the shape and everything inside it.
+    if (e.altKey && !box) {
+      const hit = curveAt(pickable, world, PICK_PX / cam.scale)?.id ?? regionAt(pickableRegions, world)?.outer.curveIds[0];
+      if (hit) selectWith(insideOf(hit), e.shiftKey);
+      return;
+    }
     let ids: string[];
     if (box) {
       ids = curvesInBox(pickable, box.from, box.to, box.to[0] >= box.from[0], 0.5 / cam.scale);
@@ -467,16 +504,47 @@ export function SketchView2D(props: Props) {
     if (tool === 'line') cancelShape();
     if (tool === 'curve') finishCurve(picks);
     if (tool !== 'select' || !cam) return;
-    // Double-click a shape (its line or its area): the shape and everything inside it.
+    // Double-click a line: every line joined to it (the chain).
     const r = e.currentTarget.getBoundingClientRect();
     const world = screenToWorld(cam, size, e.clientX - r.left, e.clientY - r.top);
     const hit = curveAt(pickable, world, PICK_PX / cam.scale);
-    const curveId = hit?.id ?? regionAt(pickableRegions, world)?.outer.curveIds[0];
-    if (!curveId) return;
-    const ok = new Set(pickable.map((c) => c.id));
-    const ids = shapeAndInside(doc, findLoops(doc), curveId).filter((id) => ok.has(id));
-    onSelect(e.shiftKey ? new Set([...selection, ...ids]) : new Set(ids));
+    if (!hit) return;
+    selectWith(chainOf(hit.id), e.shiftKey);
   };
+
+  const pickableIds = () => new Set(pickable.map((c) => c.id));
+  const chainOf = (curveId: string) => connectedChain(doc, curveId).filter((id) => pickableIds().has(id));
+  const insideOf = (curveId: string) => shapeAndInside(doc, findLoops(doc), curveId).filter((id) => pickableIds().has(id));
+  const selectWith = (ids: string[], add: boolean) => onSelect(add ? new Set([...selection, ...ids]) : new Set(ids));
+
+  const menuItems: { label: string; key?: string; run(): void }[] = [];
+  if (menu?.curveId) {
+    const id = menu.curveId;
+    menuItems.push(
+      { label: 'Select chain', key: 'Double-click', run: () => selectWith(chainOf(id), false) },
+      { label: 'Select inside', key: 'Alt+click', run: () => selectWith(insideOf(id), false) },
+    );
+  }
+  if (menu) {
+    // Menu actions work on what is picked, or on the shape under the cursor if nothing is.
+    const target = () => {
+      if (menu.curveId && !selection.has(menu.curveId) && ![...selection].some((s) => s.startsWith(AREA))) onSelect(new Set([menu.curveId]));
+    };
+    menuItems.push(
+      { label: 'Offset…', key: 'O', run: () => (target(), onOffset?.()) },
+      {
+        label: 'Delete',
+        key: 'Del',
+        run: () => {
+          const ids = selection.size > 0 ? selectedCurveIds() : menu.curveId ? [menu.curveId] : [];
+          if (ids.length === 0) return;
+          const err = dispatch({ type: 'deleteCurves', ids });
+          if (err) onError(err);
+          else onSelect(new Set());
+        },
+      },
+    );
+  }
 
   const cursor = tool === 'select' ? (dragCmd ? 'grabbing' : hover?.curveId || hover?.areaKey ? 'pointer' : 'default') : 'crosshair';
   const hints = tool !== 'select' && picks.length === 1 && hover ? currentValues(tool, picks[0]!.p, hover.snapped?.p ?? hover.world) : {};
@@ -502,6 +570,25 @@ export function SketchView2D(props: Props) {
         onDoubleClick={onDoubleClick}
         onContextMenu={(e) => e.preventDefault()}
       />
+      {menu && menuItems.length > 0 && (
+        <div className="menu ctx-menu" role="menu" style={{ left: menu.x, top: menu.y }} onPointerDown={(e) => e.stopPropagation()}>
+          {menuItems.map((m) => (
+            <button
+              key={m.label}
+              className="menu-item"
+              role="menuitem"
+              onClick={() => {
+                setMenu(null);
+                m.run();
+              }}
+            >
+              <span className="check" />
+              <span className="label">{m.label}</span>
+              {m.key && <span className="shortcut">{m.key}</span>}
+            </button>
+          ))}
+        </div>
+      )}
       {tool !== 'select' && (toolFields.length > 0 || tool === 'poly') && (
         <div className="tool-opts" role="group" aria-label="Sizes">
           {tool === 'poly' && (
@@ -773,6 +860,13 @@ function drawSnap(ctx: CanvasRenderingContext2D, [x, y]: Vec, kind: SnapTarget['
     ctx.lineTo(x - r, y + r);
     ctx.closePath();
   } else if (kind === 'center') ctx.arc(x, y, r, 0, 2 * Math.PI);
+  else if (kind === 'origin') {
+    ctx.arc(x, y, r + 1, 0, 2 * Math.PI);
+    ctx.moveTo(x - r - 4, y);
+    ctx.lineTo(x + r + 4, y);
+    ctx.moveTo(x, y - r - 4);
+    ctx.lineTo(x, y + r + 4);
+  }
   else {
     ctx.moveTo(x, y - r);
     ctx.lineTo(x + r, y);

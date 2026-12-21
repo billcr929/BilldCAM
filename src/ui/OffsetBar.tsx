@@ -7,8 +7,14 @@ import type { Loop } from '../core/regions';
 import type { AddCurves } from '../core/sketchCommands';
 import { parseLength } from '../core/units';
 
+export type Side = 'out' | 'in';
+
 interface Props {
   doc: BilldDocument;
+  distance: string;
+  side: Side;
+  onDistance(text: string): void;
+  onSide(side: Side): void;
   curveIds: ReadonlySet<string>;
   loops: readonly Loop[];
   onPreview(cmd: AddCurves | null): void;
@@ -16,13 +22,13 @@ interface Props {
   onClose(): void;
 }
 
-export function OffsetBar({ doc, curveIds, loops, onPreview, onApply, onClose }: Props) {
-  const [distance, setDistance] = useState('');
-  const [side, setSide] = useState<'out' | 'in'>('out');
+// Distance and side live in App so a drag on the canvas can set them too.
+export function OffsetBar({ doc, distance, side, onDistance: setDistance, onSide: setSide, curveIds, loops, onPreview, onApply, onClose }: Props) {
   const [corners, setCorners] = useState<Corners>('round');
 
   const result = useMemo(() => {
     const d = parseLength(distance, doc.units);
+    if (curveIds.size === 0) return 'No shapes selected';
     if (!distance.trim()) return null;
     if (d === null || d <= 0) return 'Distance must be more than zero';
     return offsetSelection(doc, [...curveIds], loops, side === 'out' ? d : -d, corners);
