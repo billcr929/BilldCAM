@@ -93,10 +93,18 @@ export function resolveCut(spec: ToolpathSpec, m: Material): { tool: Tool; cut: 
   const plunge = pick('plunge');
   const stepdown = pick('stepdown');
   const stepover = pick('stepover');
-  if (rpm === undefined || feed === undefined || plunge === undefined || stepdown === undefined || stepover === undefined) {
-    return `${m.name} has no feeds for ${tool.name}`;
-  }
-  return { tool, cut: { rpm, feed, plunge, stepdown, stepover } };
+  // Nothing is filled in for the user: a missing number stops the toolpath.
+  const missing = [
+    [rpm, 'spindle speed'],
+    [feed, 'feed'],
+    [plunge, 'plunge'],
+    [stepdown, 'pass depth'],
+    [stepover, 'stepover'],
+  ]
+    .filter(([v, name]) => v === undefined && (name !== 'stepover' || spec.op === 'pocket'))
+    .map(([, name]) => name as string);
+  if (missing.length) return `Enter ${missing.join(', ')} for ${tool.name}`;
+  return { tool, cut: { rpm: rpm!, feed: feed!, plunge: plunge!, stepdown: stepdown!, stepover: stepover ?? 0.4 } };
 }
 
 function planRow(feature: CamFeature | null, toolpath: Toolpath | null, spec: ToolpathSpec, m: Material, stock: StockBox): PlannedRow {

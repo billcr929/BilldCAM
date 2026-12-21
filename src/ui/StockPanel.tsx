@@ -4,7 +4,7 @@
 import type { BilldDocument, Stock, XYZero } from '../core/model';
 import { formatLength, type Units } from '../core/units';
 import { MATERIALS } from '../cam/materials';
-import { LengthField, Seg } from './fields';
+import { CutFields, LengthField, Seg } from './fields';
 
 export type StockPick = 'rect' | 'shape' | 'zero';
 
@@ -207,6 +207,24 @@ export function StockPanel(props: Props) {
             ))}
           </select>
         </div>
+        {draft.material.tools.map((t) => {
+          const cut = draft.material.cuts.find((c) => c.toolId === t.id) ?? { toolId: t.id };
+          return (
+            <div key={t.id} className="bit-block">
+              <div className="strong">{t.name}</div>
+              <CutFields
+                units={u}
+                value={cut}
+                pocket
+                prefix={t.name}
+                onChange={(k, v) => {
+                  const cuts = [...draft.material.cuts.filter((c) => c.toolId !== t.id), { ...cut, [k]: v }];
+                  set({ material: { ...draft.material, cuts } });
+                }}
+              />
+            </div>
+          );
+        })}
         <div className="form-row">
           <span className="form-label">Safe Z</span>
           <LengthField label="Safe Z" mm={draft.safeZ} units={u} onValue={(v) => v > 0 && set({ safeZ: v })} />

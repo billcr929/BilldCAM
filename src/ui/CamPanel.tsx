@@ -8,7 +8,7 @@ import type { ToolpathPatch } from '../core/camCommands';
 import { formatLength } from '../core/units';
 import { OPS_FOR } from '../cam/recognize';
 import { formatTime, totalSeconds, type CamPlan, type PlannedRow } from '../cam/plan';
-import { FeedField, LengthField, NumField, Seg } from './fields';
+import { CutFields, NumField, Seg } from './fields';
 import { Icon } from './icons';
 import { zeroName } from './StockPanel';
 
@@ -234,13 +234,20 @@ export function CamPanel(props: Props) {
   );
 }
 
+const CUT_KEYS = ['rpm', 'feed', 'plunge', 'stepdown', 'stepover'] as const;
+/** A toolpath's own numbers, leaving out the ones it doesn't set. */
+function defined(tp: Toolpath): Partial<Record<(typeof CUT_KEYS)[number], number>> {
+  const out: Partial<Record<(typeof CUT_KEYS)[number], number>> = {};
+  for (const k of CUT_KEYS) if (tp[k] !== undefined) out[k] = tp[k];
+  return out;
+}
+
 function Settings({ doc, row, tp, send }: { doc: BilldDocument; row: PlannedRow; tp: Toolpath; send(cmd: Command): boolean }) {
   const u = doc.units;
   const m = doc.stock!.material;
-  const cut = row.cut;
+  const base = m.cuts.find((c) => c.toolId === tp.toolId) ?? {};
   const patch = (p: ToolpathPatch) => send({ type: 'updateToolpath', id: tp.id, patch: p });
   const isProfile = tp.op !== 'pocket';
-  const mark = (k: keyof Toolpath) => (tp[k] !== undefined ? ' changed' : '');
   return (
     <div className="tp-settings form">
       <div className="form-row">
@@ -253,36 +260,7 @@ function Settings({ doc, row, tp, send }: { doc: BilldDocument; row: PlannedRow;
           ))}
         </select>
       </div>
-      {cut && (
-        <>
-          <div className="form-row">
-            <span className={'form-label' + mark('rpm')}>Spindle</span>
-            <NumField label="Spindle speed" value={String(Math.round(cut.rpm))} read={(t) => Number(t) || null} onValue={(v) => patch({ rpm: v })} />
-            <span className="muted">rpm</span>
-          </div>
-          <div className="form-row">
-            <span className={'form-label' + mark('feed')}>Feed</span>
-            <FeedField label="Feed rate" mmPerMin={cut.feed} units={u} onValue={(v) => patch({ feed: v })} />
-            <span className="muted">{u === 'in' ? 'in/min' : 'mm/min'}</span>
-          </div>
-          <div className="form-row">
-            <span className={'form-label' + mark('plunge')}>Plunge</span>
-            <FeedField label="Plunge rate" mmPerMin={cut.plunge} units={u} onValue={(v) => patch({ plunge: v })} />
-            <span className="muted">{u === 'in' ? 'in/min' : 'mm/min'}</span>
-          </div>
-          <div className="form-row">
-            <span className={'form-label' + mark('stepdown')}>Pass depth</span>
-            <LengthField label="Pass depth" mm={cut.stepdown} units={u} onValue={(v) => patch({ stepdown: v })} />
-            {tp.op === 'pocket' && (
-              <>
-                <span className={'form-label' + mark('stepover')}>Stepover</span>
-                <NumField label="Stepover" value={String(Math.round(cut.stepover * 100))} read={(t) => (Number(t.replace('%', '')) || NaN) / 100} onValue={(v) => patch({ stepover: v })} />
-                <span className="muted">%</span>
-              </>
-            )}
-          </div>
-        </>
-      )}
+      <CutFields units={u} value={{ ...base, ...defined(tp) }} changed={(k) => tp[k] !== undefined} pocket={tp.op === 'pocket'} onChange={(k, v) => patch({ [k]: v })} />
       <div className="form-row">
         <span className="form-label">Direction</span>
         <Seg
@@ -307,7 +285,7 @@ function Settings({ doc, row, tp, send }: { doc: BilldDocument; row: PlannedRow;
       <div className="form-row">
         {(['rpm', 'feed', 'plunge', 'stepdown', 'stepover'] as const).some((k) => tp[k] !== undefined) && (
           <button className="btn small" onClick={() => patch({ rpm: undefined, feed: undefined, plunge: undefined, stepdown: undefined, stepover: undefined })}>
-            Use material values
+            Use stock values
           </button>
         )}
         <span className="grow" />

@@ -176,3 +176,4 @@ select.fld { padding: 0 4px; }
 .tp-settings { padding: 4px 8px 10px 32px; }
 .btn.on { border-color: #177274; color: #177274; background: #E3F1F1; }
 .modal-foot.gap { gap: 8px; }
+.bit-block { display: flex; flex-direction: column; gap: 6px; padding: 8px 0; border-top: 1px solid #EEF0F2; }

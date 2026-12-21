@@ -8,6 +8,7 @@ import { postJob, simPrograms } from './export';
 import { planCam, proposalFor, type CamPlan } from './plan';
 import { camModel, recognize } from './recognize';
 import { resolveStock, type StockBox } from './stock';
+import { MATERIALS } from './materials';
 import { createGrid, heightAt, simulate, type SimGrid } from './sim';
 import { IN, centredStock, coasterWayA, coasterWayB, rectCommand, run } from './testJobs';
 import { createDocument } from '../core/model';
@@ -144,6 +145,22 @@ describe('proposals', () => {
       ['Pocket 1', 'pocket', '1/4" Flat End Mill', 0, null],
       ['Extrude 1 outline', 'profileOutside', '1/4" Flat End Mill', 4, null],
     ]);
+  });
+
+  it('ships no cutting numbers: a toolpath with none set says what to enter, and no G-code is written', () => {
+    for (const m of MATERIALS) expect(m.cuts).toEqual([]);
+    const stock = centredStock(5 * IN, { material: MATERIALS[0]! });
+    const doc = accepted(run(coasterWayA(), { type: 'setStock', stock }));
+    const plan = planCam(doc);
+    expect(plan.rows.map((r) => r.error)).toEqual([
+      'Enter spindle speed, feed, plunge, pass depth, stepover for 1/4" Flat End Mill',
+      'Enter spindle speed, feed, plunge, pass depth for 1/4" Flat End Mill',
+    ]);
+    expect(postJob(doc, plan, 'x')).toMatch(/^Pocket 1: Enter /);
+    // Numbers typed on the toolpath itself are enough.
+    const tp = doc.toolpaths[1]!;
+    const d2 = run(doc, { type: 'updateToolpath', id: tp.id, patch: { rpm: 18000, feed: 1500, plunge: 500, stepdown: 3 } });
+    expect(planCam(d2).rows[1]!.error).toBeNull();
   });
 
   it('keeps accepted toolpaths tied to their feature and flags them when it is gone', () => {

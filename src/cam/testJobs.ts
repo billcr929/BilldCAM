@@ -2,7 +2,7 @@
 // script and the browser tests build exactly the same jobs.
 
 import { applyCommand, type Command } from '../core/commands';
-import { createDocument, type BilldDocument, type Stock } from '../core/model';
+import { createDocument, type BilldDocument, type Material, type Stock } from '../core/model';
 import { MATERIALS } from './materials';
 
 export const IN = 25.4;
@@ -16,7 +16,17 @@ export function run(doc: BilldDocument, ...cmds: Command[]): BilldDocument {
   return doc;
 }
 
-export const HARD_MAPLE = MATERIALS.find((m) => m.id === 'hard-maple')!;
+/**
+ * Hard maple with numbers typed in, as a user would in stock setup (BilldCAM
+ * ships none). The same numbers as the test discs Bill cut.
+ */
+export const HARD_MAPLE: Material = {
+  ...MATERIALS.find((m) => m.id === 'hard-maple')!,
+  cuts: [
+    { toolId: 'em250', rpm: 18000, feed: 60 * IN, plunge: 20 * IN, stepdown: 0.125 * IN, stepover: 0.4 },
+    { toolId: 'em125', rpm: 18000, feed: 40 * IN, plunge: 12 * IN, stepdown: 0.0625 * IN, stepover: 0.4 },
+  ],
+};
 
 /** The test-disc stock: 5" x 5" centred on the sketch origin, zero at the centre and the top. */
 export function centredStock(size: number, over: Partial<Stock> = {}): Stock {

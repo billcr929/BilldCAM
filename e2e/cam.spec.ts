@@ -65,6 +65,13 @@ test('cuts the coaster: stock setup, show and OK, simulate, Mach3 G-code', async
   await expect(setup.getByLabel('Length')).toHaveValue('5.000');
   await setup.getByRole('button', { name: 'Centre' }).click();
   await expect(setup.getByLabel('Material')).toHaveValue('hard-maple');
+  // BilldCAM ships no cutting numbers; the user types their own for each bit.
+  const bit = '1/4" Flat End Mill';
+  await expect(setup.getByLabel(`${bit} feed rate`)).toHaveValue('');
+  for (const [box, v] of [['spindle speed', '18000'], ['feed rate', '60'], ['plunge rate', '20'], ['pass depth', '0.125'], ['stepover', '40']]) {
+    await setup.getByLabel(`${bit} ${box}`).fill(v);
+    await setup.getByLabel(`${bit} ${box}`).press('Enter');
+  }
   await setup.getByRole('button', { name: 'OK' }).click();
   await expect(page.getByTestId('stock-summary')).toContainText('5.000" × 5.000" × 0.500"');
   await expect(page.getByTestId('stock-summary')).toContainText('Z zero top · X/Y centre');
@@ -130,6 +137,9 @@ test('saves the job with its stock and toolpaths, and opens it again', async ({ 
   await cam(page).getByRole('button', { name: 'Set up' }).click();
   await page.getByRole('group', { name: 'Stock setup' }).getByRole('button', { name: 'OK' }).click();
   await cam(page).getByRole('button', { name: 'OK' }).click();
+  // No cutting numbers entered: the toolpaths say so and no G-code can be saved.
+  await expect(cam(page).getByText('Enter spindle speed, feed, plunge, pass depth for 1/4" Flat End Mill')).toBeVisible();
+  await expect(cam(page).getByRole('button', { name: 'Save G-code' })).toBeDisabled();
   const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')]);
   expect(download.suggestedFilename()).toBe('job.billd');
   const path = (await download.path())!;

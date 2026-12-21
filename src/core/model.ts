@@ -126,18 +126,21 @@ export interface Tool {
   readonly number: number;
 }
 
-/** How hard a material pushes one tool. */
+/**
+ * How hard to push one tool in one material. BilldCAM ships no numbers: the
+ * user types their own, and a value left empty stops G-code from being saved.
+ */
 export interface ToolCut {
   readonly toolId: string;
-  readonly rpm: number;
+  readonly rpm?: number;
   /** mm/min */
-  readonly feed: number;
+  readonly feed?: number;
   /** mm/min */
-  readonly plunge: number;
+  readonly plunge?: number;
   /** mm per pass */
-  readonly stepdown: number;
+  readonly stepdown?: number;
   /** Fraction of the tool diameter, 0.05 to 0.9. */
-  readonly stepover: number;
+  readonly stepover?: number;
 }
 
 /**

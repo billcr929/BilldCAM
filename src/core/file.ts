@@ -17,6 +17,7 @@ import {
   type StartFrom,
   type Stock,
   type Tool,
+  type ToolCut,
   type Toolpath,
 } from './model';
 import { dist } from './geometry';
@@ -197,8 +198,14 @@ function parseStock(raw: unknown, doc: BilldDocument): Stock | null {
     return { id: t.id, name: t.name, type: t.type as Tool['type'], diameter: t.diameter, flutes: t.flutes, number: t.number, ...(num(t.angle) ? { angle: t.angle } : {}) };
   });
   const cuts = m.cuts.map((c) => {
-    if (!isObject(c) || typeof c.toolId !== 'string' || !num(c.rpm) || !num(c.feed) || !num(c.plunge) || !num(c.stepdown) || !num(c.stepover)) throw bad();
-    return { toolId: c.toolId, rpm: c.rpm, feed: c.feed, plunge: c.plunge, stepdown: c.stepdown, stepover: c.stepover };
+    if (!isObject(c) || typeof c.toolId !== 'string') throw bad();
+    const out: Record<string, unknown> = { toolId: c.toolId };
+    for (const k of ['rpm', 'feed', 'plunge', 'stepdown', 'stepover'] as const) {
+      if (c[k] === undefined) continue;
+      if (!num(c[k])) throw bad();
+      out[k] = c[k];
+    }
+    return out as unknown as ToolCut;
   });
   const stock: Stock = {
     size,
