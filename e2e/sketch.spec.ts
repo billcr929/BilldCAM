@@ -1,0 +1,146 @@
+import { expect, test, type Page } from '@playwright/test';
+
+// Drawing tests. The 2D view opens on a 12" x 12" area from the origin, so
+// inches are turned into screen positions with the same fit the app uses.
+
+let errors: string[] = [];
+
+test.beforeEach(async ({ page }) => {
+  errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await page.goto('/');
+  await expect(page.getByTestId('view-2d')).toBeVisible();
+});
+
+test.afterEach(() => {
+  expect(errors, 'errors in the page').toEqual([]);
+});
+
+interface Doc {
+  sketch: { points: Record<string, { x: number; y: number }>; curves: Record<string, { kind: string; r?: number; layerId: string }> };
+}
+
+const getDoc = (page: Page) => page.evaluate(() => (window as unknown as { billdcam: { getDocument(): Doc } }).billdcam.getDocument());
+
+/** Screen position of a point given in inches, for the home view. */
+async function at(page: Page, xIn: number, yIn: number): Promise<[number, number]> {
+  const box = (await page.getByTestId('view-2d').boundingBox())!;
+  const side = 12 * 25.4;
+  const scale = Math.min((box.width - 80) / side, (box.height - 80) / side);
+  return [box.x + box.width / 2 + (xIn * 25.4 - side / 2) * scale, box.y + box.height / 2 - (yIn * 25.4 - side / 2) * scale];
+}
+
+async function clickAt(page: Page, xIn: number, yIn: number) {
+  const [x, y] = await at(page, xIn, yIn);
+  await page.mouse.move(x, y);
+  await page.mouse.click(x, y);
+}
+
+test('draws a rectangle on the grid, then undoes it', async ({ page }) => {
+  await page.getByRole('button', { name: 'Rectangle' }).click();
+  await clickAt(page, 1, 1);
+  await clickAt(page, 5, 3);
+  const doc = await getDoc(page);
+  const pts = Object.values(doc.sketch.points).map((p) => [p.x / 25.4, p.y / 25.4]);
+  expect(pts).toHaveLength(4);
+  for (const [x, y] of pts) {
+    expect([1, 5]).toContainEqual(Number(x!.toFixed(6)));
+    expect([1, 3]).toContainEqual(Number(y!.toFixed(6)));
+  }
+  await page.keyboard.press('Control+z');
+  expect(Object.keys((await getDoc(page)).sketch.curves)).toHaveLength(0);
+});
+
+test('draws a closed chain of lines that share their corners', async ({ page }) => {
+  await page.keyboard.press('l');
+  await expect(page.getByRole('button', { name: 'Line' })).toHaveAttribute('aria-pressed', 'true');
+  await clickAt(page, 1, 1);
+  await clickAt(page, 4, 1);
+  await clickAt(page, 4, 4);
+  await clickAt(page, 1, 1); // back on the start: closes and ends the chain
+  await clickAt(page, 8, 8); // starts a new chain, adds nothing yet
+  const doc = await getDoc(page);
+  expect(Object.keys(doc.sketch.curves)).toHaveLength(3);
+  expect(Object.keys(doc.sketch.points)).toHaveLength(3);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('draws concentric circles that share a centre', async ({ page }) => {
+  await page.keyboard.press('c');
+  await clickAt(page, 6, 6);
+  await clickAt(page, 8, 6);
+  await clickAt(page, 6, 6); // snaps to the first circle's centre
+  await clickAt(page, 7.5, 6);
+  const doc = await getDoc(page);
+  const radii = Object.values(doc.sketch.curves).map((c) => c.r! / 25.4);
+  expect(radii[0]).toBeCloseTo(2, 6);
+  expect(radii[1]).toBeCloseTo(1.5, 6);
+  expect(Object.keys(doc.sketch.points)).toHaveLength(1);
+});
+
+test('draws an arc and a polygon', async ({ page }) => {
+  await page.getByRole('button', { name: 'Arc' }).click();
+  await clickAt(page, 2, 2);
+  await clickAt(page, 6, 2);
+  await clickAt(page, 4, 4);
+  await page.getByRole('button', { name: 'Polygon' }).click();
+  await page.getByLabel('Sides').fill('8');
+  await clickAt(page, 9, 9);
+  await clickAt(page, 10, 9);
+  const doc = await getDoc(page);
+  const kinds = Object.values(doc.sketch.curves).map((c) => c.kind);
+  expect(kinds.filter((k) => k === 'arc')).toHaveLength(1);
+  expect(kinds.filter((k) => k === 'line')).toHaveLength(8);
+});
+
+test('selects by click, Shift-click and box, then deletes', async ({ page }) => {
+  await page.keyboard.press('r');
+  await clickAt(page, 1, 1);
+  await clickAt(page, 3, 3);
+  await page.keyboard.press('c');
+  await clickAt(page, 8, 8);
+  await clickAt(page, 9, 8);
+  await page.keyboard.press('Escape');
+
+  // Click the rectangle's bottom edge, Shift-click the circle, delete both.
+  await clickAt(page, 2, 1);
+  const [cx, cy] = await at(page, 9, 8);
+  await page.keyboard.down('Shift');
+  await page.mouse.click(cx, cy);
+  await page.keyboard.up('Shift');
+  await page.keyboard.press('Delete');
+  let doc = await getDoc(page);
+  expect(Object.keys(doc.sketch.curves)).toHaveLength(3);
+
+  // Box from left to right around the rest of the rectangle picks it all.
+  const [x0, y0] = await at(page, 0.5, 3.5);
+  const [x1, y1] = await at(page, 3.5, 0.5);
+  await page.mouse.move(x0, y0);
+  await page.mouse.down();
+  await page.mouse.move(x1, y1, { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.press('Delete');
+  doc = await getDoc(page);
+  expect(Object.keys(doc.sketch.curves)).toHaveLength(0);
+  expect(Object.keys(doc.sketch.points)).toHaveLength(0);
+});
+
+test('will not draw on a locked layer', async ({ page }) => {
+  const row = page.getByTestId('layer-L1');
+  await row.hover();
+  await row.getByRole('button', { name: 'Lock Layer 1' }).click();
+  await page.keyboard.press('r');
+  await expect(page.getByRole('status')).toContainText('Layer 1 is locked');
+  await expect(page.getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('shows the sketch in 3D', async ({ page }) => {
+  await page.keyboard.press('c');
+  await clickAt(page, 6, 6);
+  await clickAt(page, 8, 6);
+  await page.getByRole('button', { name: '3D', exact: true }).click();
+  await expect(page.getByTestId('view-3d')).toBeVisible();
+});

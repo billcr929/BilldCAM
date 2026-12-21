@@ -113,3 +113,9 @@ button:focus-visible, input:focus-visible { outline: 2px solid #177274; outline-
 .modal { width: 360px; background: #fff; border-radius: 8px; padding: 20px; box-shadow: 0 12px 40px rgba(20,24,30,.2); }
 .modal p { margin: 12px 0 0; line-height: 1.5; }
 .modal-foot { display: flex; justify-content: flex-end; margin-top: 16px; }
+
+/* Sketch tool options and messages over the canvas */
+.tool-opts { position: absolute; left: 16px; top: 16px; display: flex; gap: 12px; align-items: center; padding: 6px 10px; background: #fff; border: 1px solid #D9DDE3; border-radius: 6px; box-shadow: 0 2px 8px rgba(20,24,30,.08); }
+.tool-opts label { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: #3B4450; }
+.fld.num { width: 64px; }
+.toast { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); padding: 8px 14px; background: #1E2124; color: #fff; border-radius: 6px; font-size: 12px; box-shadow: 0 4px 16px rgba(20,24,30,.2); }

@@ -3,6 +3,7 @@
 // It is pure: same document + same command = same result, nothing mutated.
 
 import { LAYER_COLORS, type BilldDocument, type Layer, findLayer } from './model';
+import { addCurves, deleteCurves, withoutLayerCurves, type AddCurves, type DeleteCurves } from './sketchCommands';
 import type { Units } from './units';
 
 export type Command =
@@ -14,7 +15,9 @@ export type Command =
   | { type: 'setLayerLocked'; id: string; locked: boolean }
   | { type: 'setActiveLayer'; id: string }
   | { type: 'moveLayer'; id: string; toIndex: number }
-  | { type: 'removeLayer'; id: string };
+  | { type: 'removeLayer'; id: string }
+  | AddCurves
+  | DeleteCurves;
 
 export type CommandResult =
   | { ok: true; doc: BilldDocument }
@@ -104,7 +107,13 @@ export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
       if (activeLayerId === cmd.id) {
         activeLayerId = (layers[Math.min(index, layers.length - 1)] as Layer).id;
       }
-      return { ok: true, doc: { ...doc, layers, activeLayerId } };
+      return { ok: true, doc: { ...doc, layers, activeLayerId, sketch: withoutLayerCurves(doc.sketch, cmd.id) } };
+    }
+
+    case 'addCurves':
+    case 'deleteCurves': {
+      const r = cmd.type === 'addCurves' ? addCurves(doc, cmd) : deleteCurves(doc, cmd);
+      return r.ok ? r : fail(doc, r.error);
     }
   }
   return fail(doc, `Unknown command ${(cmd as { type?: unknown }).type}`);

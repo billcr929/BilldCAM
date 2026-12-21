@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { pickableCurves } from '../core/sketchQuery';
+import { DEFAULT_OPTIONS, isDrawTool, type ToolId, type ToolOptions } from '../views/tools';
 import { ModelView3D, type View3DHandle } from '../views/ModelView3D';
 import { SketchView2D, type ViewHandle } from '../views/SketchView2D';
 import { CamPanel } from './CamPanel';
 import { Icon } from './icons';
 import { LeftPanel } from './LeftPanel';
 import { MenuBar, type Menu } from './MenuBar';
-import { TOOLS, Toolbar, type ViewMode } from './Toolbar';
+import { ENABLED_TOOLS, TOOLS, Toolbar, type ViewMode } from './Toolbar';
 import { useDocument, useStore } from './useStore';
 
 declare const __APP_VERSION__: string;
@@ -20,6 +22,11 @@ export function App() {
   const [camOpen, setCamOpen] = useState(true);
   const [seen3d, setSeen3d] = useState(false);
   const [about, setAbout] = useState(false);
+  const [tool, setTool] = useState<ToolId>('select');
+  const [options, setOptions] = useState<ToolOptions>(DEFAULT_OPTIONS);
+  const [rawSelection, setSelection] = useState<ReadonlySet<string>>(new Set());
+  const [snapToGrid, setSnapToGrid] = useState(true);
+  const [toast, setToast] = useState<string | null>(null);
   const view2d = useRef<ViewHandle>(null);
   const view3d = useRef<View3DHandle>(null);
 
@@ -27,6 +34,47 @@ export function App() {
     setView(v);
     if (v === '3d') setSeen3d(true);
   };
+  // Selection is view state. Drop anything that was deleted, hidden or locked.
+  const pickable = useMemo(() => pickableCurves(doc), [doc]);
+  const selection = useMemo(() => {
+    const ok = new Set(pickable.map((c) => c.id));
+    const kept = [...rawSelection].filter((id) => ok.has(id));
+    return kept.length === rawSelection.size ? rawSelection : new Set(kept);
+  }, [rawSelection, pickable]);
+
+  const showError = useCallback((message: string) => setToast(message), []);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const pickTool = (id: string) => {
+    if (id !== 'select' && !isDrawTool(id)) return;
+    if (id !== 'select') {
+      const layer = doc.layers.find((l) => l.id === doc.activeLayerId);
+      if (layer && (layer.locked || !layer.visible)) {
+        showError(`${layer.name} is ${layer.locked ? 'locked' : 'hidden'}`);
+        return;
+      }
+      setSelection(new Set());
+      if (view !== '2d') show('2d');
+    }
+    setTool(id);
+  };
+  const toolDone = useCallback(() => setTool('select'), []);
+
+  const deleteSelection = () => {
+    if (selection.size === 0) return;
+    const err = store.dispatch({ type: 'deleteCurves', ids: [...selection] });
+    if (err) showError(err);
+    else setSelection(new Set());
+  };
+  const selectAll = () => {
+    setTool('select');
+    setSelection(new Set(pickable.map((c) => c.id)));
+  };
+
   const home = () => (view === '2d' ? view2d.current?.home() : view3d.current?.home());
 
   useEffect(() => {
@@ -40,9 +88,18 @@ export function App() {
       } else if (mod && (key === 'y' || (key === 'z' && e.shiftKey))) {
         e.preventDefault();
         store.redo();
+      } else if (mod && key === 'a') {
+        e.preventDefault();
+        selectAll();
       } else if (!mod && e.key === 'Home') {
         e.preventDefault();
         home();
+      } else if (!mod && (e.key === 'Delete' || e.key === 'Backspace')) {
+        e.preventDefault();
+        deleteSelection();
+      } else if (!mod && !e.altKey && e.key.length === 1) {
+        const t = TOOLS.find((x) => x.key?.toLowerCase() === key && ENABLED_TOOLS.has(x.id));
+        if (t) pickTool(t.id);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -64,6 +121,9 @@ export function App() {
       items: [
         { label: 'Undo', shortcut: 'Ctrl+Z', disabled: !store.canUndo(), onSelect: store.undo },
         { label: 'Redo', shortcut: 'Ctrl+Y', disabled: !store.canRedo(), onSelect: store.redo },
+        { separator: true, label: '' },
+        { label: 'Select all', shortcut: 'Ctrl+A', onSelect: selectAll },
+        { label: 'Delete', shortcut: 'Del', disabled: selection.size === 0, onSelect: deleteSelection },
       ],
     },
     {
@@ -72,6 +132,7 @@ export function App() {
         { label: '2D', checked: view === '2d', onSelect: () => show('2d') },
         { label: '3D', checked: view === '3d', onSelect: () => show('3d') },
         { label: 'Home view', shortcut: 'Home', onSelect: home },
+        { label: 'Snap to grid', checked: snapToGrid, onSelect: () => setSnapToGrid((v) => !v) },
         { separator: true, label: '' },
         { label: 'Side panel', checked: leftOpen, onSelect: () => setLeftOpen((o) => !o) },
         { label: 'CAM panel', checked: camOpen, onSelect: () => setCamOpen((o) => !o) },
@@ -79,7 +140,13 @@ export function App() {
     },
     {
       label: 'Sketch',
-      items: TOOLS.filter((t) => t.id !== 'select').map((t) => ({ label: t.label, disabled: true })),
+      items: TOOLS.filter((t) => t.id !== 'select').map((t) => ({
+        label: t.label,
+        shortcut: t.key,
+        checked: tool === t.id,
+        disabled: !ENABLED_TOOLS.has(t.id),
+        onSelect: () => pickTool(t.id),
+      })),
     },
     { label: 'Help', items: [{ label: 'About BilldCAM', onSelect: () => setAbout(true) }] },
   ];
@@ -93,16 +160,52 @@ export function App() {
         units={doc.units}
         onUnits={(units) => store.dispatch({ type: 'setUnits', units })}
       />
-      <Toolbar tool="select" view={view} camOpen={camOpen} onView={show} onToggleCam={() => setCamOpen((o) => !o)} />
+      <Toolbar tool={tool} onTool={pickTool} view={view} camOpen={camOpen} onView={show} onToggleCam={() => setCamOpen((o) => !o)} />
       <div className="main">
         <LeftPanel doc={doc} open={leftOpen} onToggle={() => setLeftOpen((o) => !o)} dispatch={store.dispatch} />
         <main className="canvas-area">
           <div className="view" style={{ display: view === '2d' ? 'block' : 'none' }}>
-            <SketchView2D doc={doc} ref={view2d} />
+            <SketchView2D
+              doc={doc}
+              ref={view2d}
+              tool={tool}
+              options={options}
+              selection={selection}
+              snapToGrid={snapToGrid}
+              onSelect={setSelection}
+              dispatch={store.dispatch}
+              onError={showError}
+              onToolDone={toolDone}
+            />
           </div>
           {seen3d && (
             <div className="view" style={{ display: view === '3d' ? 'block' : 'none' }}>
               <ModelView3D doc={doc} ref={view3d} />
+            </div>
+          )}
+          {view === '2d' && tool === 'poly' && (
+            <div className="tool-opts">
+              <label>
+                Sides
+                <input
+                  className="fld num"
+                  type="number"
+                  min={3}
+                  max={64}
+                  step={1}
+                  aria-label="Sides"
+                  value={options.sides}
+                  onChange={(e) => {
+                    const n = Math.round(Number(e.target.value));
+                    if (n >= 3 && n <= 64) setOptions((o) => ({ ...o, sides: n }));
+                  }}
+                />
+              </label>
+            </div>
+          )}
+          {toast && (
+            <div className="toast" role="status">
+              {toast}
             </div>
           )}
           <div className="view-buttons">

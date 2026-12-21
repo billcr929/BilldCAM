@@ -11,6 +11,15 @@ There is one model: the `BilldDocument` in `src/core/model.ts`. It is the single
 
 What is *not* in the model: camera position, zoom, which view is showing, which panels are open. That is view state and lives in the views or `src/ui/App.tsx`.
 
+## The sketch
+
+Everything drawn lives in `doc.sketch` (`src/core/model.ts`): a table of **points** and a table of **curves** (line, arc, circle) that refer to points by id. Curves that meet share one point, so a rectangle is 4 points and 4 lines. This is what lets later stages find closed areas, drag a corner, and hand the sketch to the constraint solver.
+
+- Arcs always run counter-clockwise from `start` to `end`; the radius is the centre-to-start distance.
+- Each curve belongs to a layer. Deleting a layer deletes its curves. Points no curve uses are removed automatically.
+- `src/core/sketchQuery.ts` answers questions about the sketch (hit testing, box select, snap points, bounds) for both views.
+- `src/views/tools.ts` turns the user's clicks into an `addCurves` command. Selection, the tool in use and snaps are view state, not saved.
+
 ## Units
 
 The model stores every length in millimetres. Units (`in` / `mm`, default inches) only change how numbers are shown and typed (`src/core/units.ts`).
