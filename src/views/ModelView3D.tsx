@@ -13,6 +13,8 @@ import { MM_PER_INCH } from '../core/units';
 import { theme } from '../ui/theme';
 
 export type ViewPreset = 'top' | 'front' | 'iso';
+/** Perspective shows depth; orthographic keeps parallel walls parallel (true sizes from the top or front). */
+export type Projection = 'perspective' | 'orthographic';
 
 export interface View3DHandle {
   home(): void;
@@ -23,13 +25,16 @@ interface Props {
   doc: BilldDocument;
   /** The solid built from the doc's feature list. */
   model: BuiltModel;
+  projection: Projection;
   ref?: Ref<View3DHandle>;
 }
 
 interface Scene {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
-  camera: THREE.PerspectiveCamera;
+  camera: THREE.PerspectiveCamera | THREE.OrthographicCamera;
+  persp: THREE.PerspectiveCamera;
+  ortho: THREE.OrthographicCamera;
   controls: OrbitControls;
   grid: THREE.Group;
   sketch: THREE.Group;
@@ -39,9 +44,21 @@ interface Scene {
 
 // The empty job's working area: 12" x 12" with the origin in the middle, matching the 2D home view.
 const AREA = 12 * MM_PER_INCH;
+const FOV = 35;
+/** Half the visible height per unit of distance from the target, for the perspective camera. */
+const HALF_PER_DIST = Math.tan(((FOV / 2) * Math.PI) / 180);
+
+/** Fit the orthographic frustum to a view `half` tall (half height) at this aspect ratio. */
+function setOrthoSize(c: THREE.OrthographicCamera, half: number, aspect: number) {
+  c.top = half;
+  c.bottom = -half;
+  c.left = -half * aspect;
+  c.right = half * aspect;
+  c.updateProjectionMatrix();
+}
 
 /** Look at the model (or the empty working area) from above, the front, or at an angle. */
-export function placeCamera(camera: THREE.PerspectiveCamera, controls: OrbitControls, preset: ViewPreset, model?: BuiltModel) {
+export function placeCamera(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera, controls: OrbitControls, preset: ViewPreset, model?: BuiltModel) {
   const b = model ? modelBounds(model) : null;
   const target = b ? new THREE.Vector3((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2) : new THREE.Vector3(0, 0, 0);
   // Far enough back that the model's widest side fills about two thirds of the view.
@@ -50,6 +67,11 @@ export function placeCamera(camera: THREE.PerspectiveCamera, controls: OrbitCont
   const dir =
     preset === 'top' ? new THREE.Vector3(0, -0.0001, 1) : preset === 'front' ? new THREE.Vector3(0, -1, 0.0001) : new THREE.Vector3(-0.7, -1, 0.75);
   camera.position.copy(target).addScaledVector(dir.normalize(), d);
+  if (camera instanceof THREE.OrthographicCamera) {
+    // Show the same area the perspective camera would at its target.
+    camera.zoom = 1;
+    setOrthoSize(camera, d * HALF_PER_DIST, (camera.right - camera.left) / (camera.top - camera.bottom) || 1);
+  }
   controls.target.copy(target);
   controls.update();
 }
@@ -180,7 +202,34 @@ function buildGrid(units: BilldDocument['units']): THREE.Group {
   return group;
 }
 
-export function ModelView3D({ doc, model, ref }: Props) {
+/**
+ * Swap `from` for `to`, keeping the view: same position, direction and visible size at the target.
+ * Perspective size comes from the distance; orthographic size from the frustum and zoom.
+ */
+export function switchCamera(
+  from: THREE.PerspectiveCamera | THREE.OrthographicCamera,
+  to: THREE.PerspectiveCamera | THREE.OrthographicCamera,
+  target: THREE.Vector3,
+  aspect: number,
+) {
+  const dir = from.position.clone().sub(target);
+  const dist = dir.length() || 1;
+  const half =
+    from instanceof THREE.OrthographicCamera ? (from.top - from.bottom) / 2 / from.zoom : dist * HALF_PER_DIST;
+  to.up.copy(from.up);
+  if (to instanceof THREE.OrthographicCamera) {
+    to.position.copy(from.position);
+    to.zoom = 1;
+    setOrthoSize(to, half, aspect);
+  } else {
+    to.position.copy(target).addScaledVector(dir.normalize(), half / HALF_PER_DIST);
+    to.aspect = aspect;
+    to.updateProjectionMatrix();
+  }
+  to.lookAt(target);
+}
+
+export function ModelView3D({ doc, model, projection, ref }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<Scene | null>(null);
   const modelRef = useRef(model);
@@ -205,8 +254,10 @@ export function ModelView3D({ doc, model, ref }: Props) {
     sun.position.set(-300, -500, 800);
     scene.add(sun);
 
-    const camera = new THREE.PerspectiveCamera(35, 1, 1, 100000);
+    const camera = new THREE.PerspectiveCamera(FOV, 1, 1, 100000);
     camera.up.set(0, 0, 1);
+    const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, -100000, 100000);
+    ortho.up.set(0, 0, 1);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
     controls.zoomToCursor = true;
@@ -216,11 +267,13 @@ export function ModelView3D({ doc, model, ref }: Props) {
       renderer,
       scene,
       camera,
+      persp: camera,
+      ortho,
       controls,
       grid: new THREE.Group(),
       sketch: new THREE.Group(),
       solid: new THREE.Group(),
-      render: () => renderer.render(scene, camera),
+      render: () => renderer.render(scene, s.camera),
     };
     sceneRef.current = s;
     framed.current = modelBounds(modelRef.current) !== null;
@@ -234,6 +287,7 @@ export function ModelView3D({ doc, model, ref }: Props) {
       renderer.setSize(w, h);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      setOrthoSize(ortho, (ortho.top - ortho.bottom) / 2, w / h);
       s.render();
     };
     const ro = new ResizeObserver(resize);
@@ -248,6 +302,19 @@ export function ModelView3D({ doc, model, ref }: Props) {
       sceneRef.current = null;
     };
   }, []);
+
+  // Switch between perspective and orthographic, keeping what is on screen.
+  useEffect(() => {
+    const s = sceneRef.current;
+    if (!s) return;
+    const next = projection === 'orthographic' ? s.ortho : s.persp;
+    if (next === s.camera) return;
+    switchCamera(s.camera, next, s.controls.target, s.persp.aspect);
+    s.camera = next;
+    s.controls.object = next;
+    s.controls.update();
+    s.render();
+  }, [projection]);
 
   // Redraw from the model whenever it changes.
   useEffect(() => {

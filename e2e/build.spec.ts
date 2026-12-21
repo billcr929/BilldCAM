@@ -103,6 +103,15 @@ test('builds the coaster: extrude, pocket, carve from the pocket floor', async (
 
   await page.getByRole('button', { name: '3D', exact: true }).click();
   await expect(page.getByTestId('view-3d')).toBeVisible();
+  // Top view is orthographic, so straight walls look straight from above.
+  const ortho = page.getByRole('button', { name: 'Orthographic' });
+  const persp = page.getByRole('button', { name: 'Perspective' });
+  await expect(persp).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
+  await expect(ortho).toHaveAttribute('aria-pressed', 'true');
+  await persp.click();
+  await expect(persp).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('view-3d')).toBeVisible();
 });
 
 test('turns a step off, renames it, and shows a red step when its shape is deleted', async ({ page }) => {

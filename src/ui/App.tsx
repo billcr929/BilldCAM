@@ -10,7 +10,7 @@ import { findLoops, findRegions } from '../core/regions';
 import { pickableCurves } from '../core/sketchQuery';
 import { AREA } from '../views/SketchView2D';
 import { DEFAULT_OPTIONS, isDrawTool, type ToolId, type ToolOptions } from '../views/tools';
-import { ModelView3D, type View3DHandle } from '../views/ModelView3D';
+import { ModelView3D, type Projection, type View3DHandle } from '../views/ModelView3D';
 import { SketchView2D, type ViewHandle } from '../views/SketchView2D';
 import { CamPanel } from './CamPanel';
 import { Icon } from './icons';
@@ -35,6 +35,7 @@ export function App() {
 
   // View state: how things are shown on screen. Not part of the model, not saved in the job.
   const [view, setView] = useState<ViewMode>('2d');
+  const [projection, setProjection] = useState<Projection>('perspective');
   const [leftOpen, setLeftOpen] = useState(true);
   const [camOpen, setCamOpen] = useState(true);
   const [seen3d, setSeen3d] = useState(false);
@@ -390,7 +391,7 @@ export function App() {
           </div>
           {seen3d && (
             <div className="view" style={{ display: view === '3d' ? 'block' : 'none' }}>
-              <ModelView3D doc={previewDoc ?? doc} model={shownModel} ref={view3d} />
+              <ModelView3D doc={previewDoc ?? doc} model={shownModel} projection={projection} ref={view3d} />
             </div>
           )}
           {view === '2d' && offsetOpen && (
@@ -445,10 +446,34 @@ export function App() {
           <div className="view-buttons">
             {view === '3d' && (
               <>
-                <button className="btn small" onClick={() => view3d.current?.setView('top')}>
+                <div className="seg-group" role="group" aria-label="Projection">
+                  {(['perspective', 'orthographic'] as const).map((p) => (
+                    <button
+                      key={p}
+                      className={'seg' + (projection === p ? ' on' : '')}
+                      aria-pressed={projection === p}
+                      onClick={() => setProjection(p)}
+                    >
+                      {p === 'perspective' ? 'Perspective' : 'Orthographic'}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  className="btn small"
+                  onClick={() => {
+                    setProjection('orthographic');
+                    view3d.current?.setView('top');
+                  }}
+                >
                   Top
                 </button>
-                <button className="btn small" onClick={() => view3d.current?.setView('front')}>
+                <button
+                  className="btn small"
+                  onClick={() => {
+                    setProjection('orthographic');
+                    view3d.current?.setView('front');
+                  }}
+                >
                   Front
                 </button>
                 <button className="btn small" onClick={() => view3d.current?.setView('iso')}>
