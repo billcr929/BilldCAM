@@ -384,7 +384,7 @@ export function App() {
           )}
           {build && (
             <BuildBar
-              key={`${build.stepId ?? 'new'}`}
+              key={build.stepId ?? `new-${build.kind}`}
               doc={doc}
               model={model}
               target={build}
