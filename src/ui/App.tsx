@@ -20,7 +20,7 @@ import { OffsetBar, type Side } from './OffsetBar';
 import { distToCurve, resolveCurve } from '../core/sketchQuery';
 import { pointInPolygon } from '../core/regions';
 import { formatLength } from '../core/units';
-import type { Vec } from '../core/geometry';
+import { distToSegment, type Vec } from '../core/geometry';
 import { SelectionBar } from './SelectionBar';
 import type { AddCurves } from '../core/sketchCommands';
 import { MenuBar, type Menu } from './MenuBar';
@@ -307,14 +307,15 @@ export function App() {
     }
     if (stockPick === 'shape') {
       return {
-        kind: 'point',
-        snaps: [],
-        onPoint: (t) => {
-          // The smallest closed shape around the click.
-          const hit = findLoops(doc, true)
-            .filter((l) => pointInPolygon(t.p, l.polygon))
-            .sort((a, b) => a.area - b.area)[0];
-          if (!hit) return showError('Click inside a closed shape');
+        kind: 'shape',
+        onShape: (p, tol) => {
+          // A shape whose outline was clicked, else the smallest one around the click.
+          const loops = findLoops(doc, true);
+          const near = (poly: readonly Vec[]) => poly.some((a, i) => distToSegment(p, a, poly[(i + 1) % poly.length]!) <= tol);
+          const hit =
+            loops.filter((l) => near(l.polygon)).sort((a, b) => a.area - b.area)[0] ??
+            loops.filter((l) => pointInPolygon(p, l.polygon)).sort((a, b) => a.area - b.area)[0];
+          if (!hit) return showError('Click a closed shape');
           const margin = stockDraft.size.kind === 'shape' ? stockDraft.size.margin : 0.5 * MM_PER_INCH;
           setStockDraft({ ...stockDraft, size: { kind: 'shape', key: hit.key, margin } });
           setStockPick(null);
@@ -724,7 +725,11 @@ export function App() {
                 modelHeight={draftModel ? modelHeight(draftModel) : null}
                 shapeName={stockDraft.size.kind === 'shape' ? shapeName(stockDraft.size.key) : null}
                 picking={stockPick}
-                onPicking={setStockPick}
+                onPicking={(p) => {
+                  // Picks happen in the 2D view.
+                  if (p && view !== '2d') show('2d');
+                  setStockPick(p);
+                }}
                 onDraft={setStockDraft}
                 existing={!!doc.stock}
                 onRemove={() => {

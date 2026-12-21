@@ -511,6 +511,10 @@ export function SketchView2D(props: Props) {
       camPick.onPoint(snapAt(world, [...targets, ...camPick.snaps]));
       return;
     }
+    if (camPick?.kind === 'shape') {
+      camPick.onShape(world, (PICK_PX * 1.5) / cam.scale);
+      return;
+    }
     if (camPick?.kind === 'rect') {
       e.currentTarget.setPointerCapture(e.pointerId);
       press.current = { kind: 'camRect', screen, world: snapAt(world).p };

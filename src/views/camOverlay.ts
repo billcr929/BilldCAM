@@ -18,6 +18,8 @@ export interface CamOverlay {
 /** Picking for the CAM panel: a point (snapping to the sketch and extra spots), or a rectangle dragged out. */
 export type CamPick =
   | { readonly kind: 'point'; readonly snaps: readonly SnapTarget[]; onPoint(t: SnapTarget): void }
+  /** Click a closed shape, on its outline or inside it. `tol` is a few pixels in mm. */
+  | { readonly kind: 'shape'; onShape(p: Vec, tol: number): void }
   | { readonly kind: 'rect'; onRect(a: Vec, b: Vec): void };
 
 export const STOCK_COLOR = '#B07A3B';

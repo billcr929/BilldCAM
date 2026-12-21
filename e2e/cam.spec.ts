@@ -154,3 +154,27 @@ test('saves the job with its stock and toolpaths, and opens it again', async ({ 
   await expect(cam(page).getByText('Extrude 1 outline')).toBeVisible();
   await expect(cam(page).getByText('New')).toHaveCount(0);
 });
+
+test('From shape: picks a shape by clicking its outline or inside it', async ({ page }) => {
+  await buildCoaster(page);
+  await page.keyboard.press('r');
+  await clickAt(page, -3, -3);
+  await clickAt(page, 3, 3);
+  await page.keyboard.press('Escape');
+  await cam(page).getByRole('button', { name: 'Set up' }).click();
+  const setup = page.getByRole('group', { name: 'Stock setup' });
+  await setup.getByRole('button', { name: 'Rectangle' }).click();
+  await expect(setup.getByRole('button', { name: 'Draw' })).toBeVisible();
+  // From shape switches straight away and waits for a click.
+  await setup.getByRole('button', { name: 'From shape' }).click();
+  await expect(setup.getByRole('button', { name: 'From shape' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(setup.getByRole('button', { name: 'Pick shape' })).toHaveAttribute('aria-pressed', 'true');
+  // A click on the coaster's outline picks the coaster, not the rectangle around it.
+  await clickAt(page, 2, 0);
+  await expect(setup.getByText('Circle 4.000" × 4.000"')).toBeVisible();
+  await expect(setup.getByLabel('Width')).toHaveValue('5.000');
+  // A click inside the rectangle, outside the coaster, picks the rectangle.
+  await setup.getByRole('button', { name: 'Pick shape' }).click();
+  await clickAt(page, 2.5, 2.5);
+  await expect(setup.getByLabel('Width')).toHaveValue('7.000');
+});

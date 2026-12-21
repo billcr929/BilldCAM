@@ -49,7 +49,8 @@ export function StockPanel(props: Props) {
   const set = (patch: Partial<Stock>) => onDraft({ ...draft, ...patch });
   const rect = typeof box === 'string' ? null : box;
   const thick = rect ? rect.top - rect.bottom : null;
-  const sizeMode = draft.size.kind;
+  // Picking a shape shows From shape straight away, before the click.
+  const sizeMode = picking === 'shape' ? 'shape' : picking === 'rect' ? 'box' : draft.size.kind;
   const pickBtn = (p: StockPick, text: string) => (
     <button className={'btn small face-pick' + (picking === p ? ' on' : '')} aria-pressed={picking === p} onClick={() => onPicking(picking === p ? null : p)}>
       {text}
@@ -79,7 +80,10 @@ export function StockPanel(props: Props) {
               ['shape', 'From shape'],
             ]}
             onChange={(m) => {
-              if (m === 'box' && rect) set({ size: { kind: 'box', minX: rect.minX, minY: rect.minY, maxX: rect.maxX, maxY: rect.maxY } });
+              if (m === 'box') {
+                onPicking(null);
+                if (rect) set({ size: { kind: 'box', minX: rect.minX, minY: rect.minY, maxX: rect.maxX, maxY: rect.maxY } });
+              }
               if (m === 'shape') onPicking('shape');
             }}
           />
