@@ -3,6 +3,8 @@
 // It is pure: same document + same command = same result, nothing mutated.
 
 import { LAYER_COLORS, type BilldDocument, type Layer, findLayer } from './model';
+import { movePoints, transformCurves, type MovePoints, type TransformCurves } from './editCommands';
+import { addCurves, deleteCurves, withoutLayerCurves, type AddCurves, type DeleteCurves } from './sketchCommands';
 import type { Units } from './units';
 
 export type Command =
@@ -14,7 +16,13 @@ export type Command =
   | { type: 'setLayerLocked'; id: string; locked: boolean }
   | { type: 'setActiveLayer'; id: string }
   | { type: 'moveLayer'; id: string; toIndex: number }
-  | { type: 'removeLayer'; id: string };
+  | { type: 'removeLayer'; id: string }
+  | AddCurves
+  | DeleteCurves
+  | TransformCurves
+  | MovePoints
+  /** Add geometry read from a file on a new layer, as one undo step. */
+  | { type: 'importSketch'; layerName: string; points: AddCurves['points']; curves: AddCurves['curves'] };
 
 export type CommandResult =
   | { ok: true; doc: BilldDocument }
@@ -104,7 +112,26 @@ export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
       if (activeLayerId === cmd.id) {
         activeLayerId = (layers[Math.min(index, layers.length - 1)] as Layer).id;
       }
-      return { ok: true, doc: { ...doc, layers, activeLayerId } };
+      return { ok: true, doc: { ...doc, layers, activeLayerId, sketch: withoutLayerCurves(doc.sketch, cmd.id) } };
+    }
+
+    case 'addCurves':
+    case 'deleteCurves': {
+      const r = cmd.type === 'addCurves' ? addCurves(doc, cmd) : deleteCurves(doc, cmd);
+      return r.ok ? r : fail(doc, r.error);
+    }
+
+    case 'importSketch': {
+      const withLayer = applyCommand(doc, { type: 'addLayer', name: cmd.layerName });
+      if (!withLayer.ok) return withLayer;
+      const r = addCurves(withLayer.doc, { type: 'addCurves', points: cmd.points, curves: cmd.curves });
+      return r.ok ? r : fail(doc, r.error);
+    }
+
+    case 'transformCurves':
+    case 'movePoints': {
+      const r = cmd.type === 'transformCurves' ? transformCurves(doc, cmd) : movePoints(doc, cmd);
+      return r.ok ? r : fail(doc, r.error);
     }
   }
   return fail(doc, `Unknown command ${(cmd as { type?: unknown }).type}`);

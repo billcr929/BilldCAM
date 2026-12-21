@@ -3,3 +3,10 @@ https://github.com/billcr929/BilldCAM
 
 Code copied or adapted from other projects keeps its original license and is
 credited here when it is added.
+
+SVG and DXF import (src/import/svg.ts, dxf.ts, normalize.ts, types.ts)
+  Copied from PureCutCNC, https://github.com/PureCutCNC/purecutcnc
+  Copyright 2026 Franja (Frank) Povazanj
+  Licensed under the Apache License, Version 2.0.
+  Changes: text import removed, trimmed to the geometry helpers BilldCAM uses,
+  and pointed at a small profile type in src/import/profile.ts.

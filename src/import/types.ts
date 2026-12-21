@@ -1,0 +1,75 @@
+/**
+ * Copyright 2026 Franja (Frank) Povazanj
+ * Modified for BilldCAM, 2026: trimmed to the SVG and DXF types.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import type { SketchProfile, Units } from './profile'
+
+export type ImportSourceType = 'svg' | 'dxf' | 'stl' | 'obj' | 'step' | '3dclip' | 'camj'
+
+/** Accepted file extensions; `stp` is the other spelling of `step`. */
+export const SUPPORTED_IMPORT_EXTENSIONS = ['svg', 'dxf', 'stl', 'obj', 'step', 'stp', '3dclip', 'camj'] as const
+export const SUPPORTED_IMPORT_ACCEPT = '.' + SUPPORTED_IMPORT_EXTENSIONS.join(',.')
+
+/** Geometry import mode — how the importer assigns feature roles. */
+export type ImportGeometryMode = 'auto' | 'paths' | 'solid-regions'
+
+export interface ImportedShape {
+  name: string
+  sourceType: ImportSourceType
+  layerName: string | null
+  profile: SketchProfile
+  /** SVG paint intent: element has visible fill (including inherited). */
+  hasFill?: boolean
+  /** SVG paint intent: element has visible stroke (including inherited). */
+  hasStroke?: boolean
+}
+
+export interface ImportInspection {
+  detectedUnits: Units | null
+  sourceUnitScale: number
+  unitsReliable: boolean
+  summary: string
+  warnings: string[]
+  /** Layer names present in the file, sorted. Empty for formats without layers (SVG). */
+  layers: string[]
+}
+
+export interface ImportParseResult {
+  shapes: ImportedShape[]
+  warnings: string[]
+}
+
+export interface ImportContext {
+  fileName: string
+  targetUnits: Units
+  sourceUnits?: Units
+  sourceUnitScale?: number
+  joinTolerance?: number
+  allowCrossLayerJoins?: boolean
+  /**
+   * When set, only shapes whose layerName is in this list are imported.
+   * Shapes with a null layerName are always included regardless of this filter.
+   */
+  layerFilter?: string[] | null
+}
+
+export function detectImportSourceType(fileName: string): ImportSourceType | null {
+  const lowerName = fileName.toLowerCase()
+  for (const ext of SUPPORTED_IMPORT_EXTENSIONS) {
+    if (lowerName.endsWith('.' + ext)) return ext === 'stp' ? 'step' : ext
+  }
+  return null
+}

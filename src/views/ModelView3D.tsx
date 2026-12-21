@@ -6,6 +6,7 @@ import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { BilldDocument } from '../core/model';
+import { curvePolyline, visibleCurves } from '../core/sketchQuery';
 import { MM_PER_INCH } from '../core/units';
 import { theme } from '../ui/theme';
 
@@ -27,6 +28,7 @@ interface Scene {
   camera: THREE.PerspectiveCamera;
   controls: OrbitControls;
   grid: THREE.Group;
+  sketch: THREE.Group;
   render(): void;
 }
 
@@ -41,6 +43,28 @@ export function placeCamera(camera: THREE.PerspectiveCamera, controls: OrbitCont
   camera.position.copy(TARGET).addScaledVector(dir.normalize(), d);
   controls.target.copy(TARGET);
   controls.update();
+}
+
+/** The sketch, drawn as lines on the Z = 0 plane in each layer's colour. */
+function buildSketch(doc: BilldDocument): THREE.Group {
+  const group = new THREE.Group();
+  const colors = new Map(doc.layers.map((l) => [l.id, l.color]));
+  for (const c of visibleCurves(doc)) {
+    const pts = curvePolyline(c, 0.02).map((p) => new THREE.Vector3(p[0], p[1], 0.1));
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: colors.get(c.layerId) ?? theme.text }));
+    line.renderOrder = 2;
+    group.add(line);
+  }
+  return group;
+}
+
+function disposeGroup(group: THREE.Group) {
+  group.traverse((o) => {
+    if (o instanceof THREE.Line) {
+      o.geometry.dispose();
+      (o.material as THREE.Material).dispose();
+    }
+  });
 }
 
 function buildGrid(units: BilldDocument['units']): THREE.Group {
@@ -105,6 +129,7 @@ export function ModelView3D({ doc, ref }: Props) {
       camera,
       controls,
       grid: new THREE.Group(),
+      sketch: new THREE.Group(),
       render: () => renderer.render(scene, camera),
     };
     sceneRef.current = s;
@@ -137,15 +162,12 @@ export function ModelView3D({ doc, ref }: Props) {
   useEffect(() => {
     const s = sceneRef.current;
     if (!s) return;
-    s.scene.remove(s.grid);
-    s.grid.traverse((o) => {
-      if (o instanceof THREE.Line) {
-        o.geometry.dispose();
-        (o.material as THREE.Material).dispose();
-      }
-    });
+    s.scene.remove(s.grid, s.sketch);
+    disposeGroup(s.grid);
+    disposeGroup(s.sketch);
     s.grid = buildGrid(doc.units);
-    s.scene.add(s.grid);
+    s.sketch = buildSketch(doc);
+    s.scene.add(s.grid, s.sketch);
     // Stage 4 adds the solid built from the model's features here.
     s.render();
   }, [doc]);

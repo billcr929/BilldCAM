@@ -21,3 +21,34 @@ export function formatLength(mm: number, units: Units, withUnit = true): string 
   if (!withUnit) return clean;
   return units === 'in' ? `${clean}"` : `${clean} mm`;
 }
+
+/**
+ * Read a typed length in the user's units and return mm, or null if it isn't one.
+ * Accepts decimals (1.5), fractions (3/4, 1 1/2, 1-1/2) and an explicit unit
+ * that overrides the job's: 2", 2in, 50mm, 5cm.
+ */
+export function parseLength(text: string, units: Units): number | null {
+  let t = text.trim().toLowerCase();
+  let u: Units | 'cm' = units;
+  const unit = /(mm|cm|in|"|inch|inches)$/.exec(t);
+  if (unit) {
+    const s = unit[1]!;
+    u = s === 'mm' ? 'mm' : s === 'cm' ? 'cm' : 'in';
+    t = t.slice(0, -s.length).trim();
+  }
+  const v = parseNumber(t);
+  if (v === null) return null;
+  return u === 'cm' ? v * 10 : toMm(v, u);
+}
+
+/** A plain number, a fraction, or a whole number and a fraction. */
+export function parseNumber(text: string): number | null {
+  const t = text.trim();
+  if (/^[-+]?(\d+\.?\d*|\.\d+)$/.test(t)) return Number(t);
+  const m = /^([-+])?(?:(\d+)[\s-]+)?(\d+)\s*\/\s*(\d+)$/.exec(t);
+  if (!m) return null;
+  const den = Number(m[4]);
+  if (den === 0) return null;
+  const v = Number(m[2] ?? 0) + Number(m[3]) / den;
+  return m[1] === '-' ? -v : v;
+}

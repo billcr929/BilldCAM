@@ -4,25 +4,27 @@ export type ViewMode = '2d' | '3d';
 
 export interface Tool {
   id: string;
+  /** Single key that picks the tool. */
+  key?: string;
   label: string;
   icon: IconName;
   /** Draw a divider before this tool. */
   group?: boolean;
 }
 
-// Drawing and modelling tools arrive in stages 3 and 4; until then they are shown but off.
+// Tools not built yet are shown but off; they arrive in later stages.
 export const TOOLS: Tool[] = [
-  { id: 'select', label: 'Select', icon: 'select' },
-  { id: 'line', label: 'Line', icon: 'line', group: true },
-  { id: 'arc', label: 'Arc', icon: 'arc' },
-  { id: 'circle', label: 'Circle', icon: 'circle' },
-  { id: 'rect', label: 'Rectangle', icon: 'rect' },
-  { id: 'poly', label: 'Polygon', icon: 'poly' },
-  { id: 'curve', label: 'Curve', icon: 'curve' },
+  { id: 'select', key: 'S', label: 'Select', icon: 'select' },
+  { id: 'line', key: 'L', label: 'Line', icon: 'line', group: true },
+  { id: 'arc', key: 'A', label: 'Arc', icon: 'arc' },
+  { id: 'circle', key: 'C', label: 'Circle', icon: 'circle' },
+  { id: 'rect', key: 'R', label: 'Rectangle', icon: 'rect' },
+  { id: 'poly', key: 'P', label: 'Polygon', icon: 'poly' },
+  { id: 'curve', key: 'U', label: 'Curve', icon: 'curve' },
   { id: 'text', label: 'Text', icon: 'text' },
   { id: 'dim', label: 'Dimension', icon: 'dim', group: true },
   { id: 'con', label: 'Constrain', icon: 'con' },
-  { id: 'off', label: 'Offset', icon: 'off' },
+  { id: 'off', key: 'O', label: 'Offset', icon: 'off' },
   { id: 'fil', label: 'Fillet', icon: 'fil' },
   { id: 'trim', label: 'Trim', icon: 'trim' },
   { id: 'ext', label: 'Extrude', icon: 'ext', group: true },
@@ -30,23 +32,30 @@ export const TOOLS: Tool[] = [
   { id: 'carve', label: 'Carve', icon: 'carve' },
 ];
 
-export const ENABLED_TOOLS = new Set(['select']);
+export const ENABLED_TOOLS = new Set(['select', 'line', 'arc', 'circle', 'rect', 'poly', 'curve', 'off']);
 
 interface Props {
   tool: string;
   view: ViewMode;
+  onTool(id: string): void;
   camOpen: boolean;
   onView(view: ViewMode): void;
   onToggleCam(): void;
 }
 
-export function Toolbar({ tool, view, camOpen, onView, onToggleCam }: Props) {
+export function Toolbar({ tool, view, camOpen, onTool, onView, onToggleCam }: Props) {
   return (
     <div className="toolbar" role="toolbar" aria-label="Tools">
       {TOOLS.map((t) => (
         <span key={t.id} className="tool-slot">
           {t.group && <span className="tool-sep" />}
-          <button className={'tb' + (tool === t.id ? ' on' : '')} disabled={!ENABLED_TOOLS.has(t.id)} aria-pressed={tool === t.id}>
+          <button
+            className={'tb' + (tool === t.id ? ' on' : '')}
+            disabled={!ENABLED_TOOLS.has(t.id)}
+            aria-pressed={tool === t.id}
+            title={t.key ? `${t.label} (${t.key})` : t.label}
+            onClick={() => onTool(t.id)}
+          >
             <Icon name={t.icon} size={20} width={1.7} />
             <span>{t.label}</span>
           </button>
