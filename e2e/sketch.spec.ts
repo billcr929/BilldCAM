@@ -144,3 +144,67 @@ test('shows the sketch in 3D', async ({ page }) => {
   await page.getByRole('button', { name: '3D', exact: true }).click();
   await expect(page.getByTestId('view-3d')).toBeVisible();
 });
+
+test('clicks areas between circles, and double-clicks a shape to take what is inside', async ({ page }) => {
+  // The coaster: a 4" circle with a 3 1/4" circle inside, and a square off to the side.
+  await page.keyboard.press('c');
+  await clickAt(page, 4, 6);
+  await page.getByLabel('Diameter').fill('4');
+  await page.getByLabel('Diameter').press('Enter');
+  await clickAt(page, 4, 6);
+  await page.getByLabel('Diameter').fill('3 1/4');
+  await page.getByLabel('Diameter').press('Enter');
+  await page.keyboard.press('r');
+  await clickAt(page, 8, 8);
+  await clickAt(page, 10, 10);
+  await page.keyboard.press('Escape');
+
+  // Click in the ring: one area, its outline is the big circle.
+  await clickAt(page, 4, 7.9);
+  await expect(page.getByRole('group', { name: 'Selection' })).toContainText('1 selected');
+  // Click in the middle: the inner disc.
+  await clickAt(page, 4, 6);
+  await expect(page.getByRole('group', { name: 'Selection' })).toContainText('1 selected');
+
+  // Double-click the outer circle: it and the circle inside, not the square.
+  const [x, y] = await at(page, 6, 6);
+  await page.mouse.dblclick(x, y);
+  await expect(page.getByRole('group', { name: 'Selection' })).toContainText('2 selected');
+  await page.keyboard.press('Delete');
+  const doc = await getDoc(page);
+  expect(Object.values(doc.sketch.curves).map((c) => c.kind)).toEqual(['line', 'line', 'line', 'line']);
+});
+
+test('offsets a circle inward, the coaster wall', async ({ page }) => {
+  await page.keyboard.press('c');
+  await clickAt(page, 4, 6);
+  await page.getByLabel('Diameter').fill('4');
+  await page.getByLabel('Diameter').press('Enter');
+  await page.keyboard.press('Escape');
+  await clickAt(page, 6, 6);
+  await page.getByRole('button', { name: 'Offset' }).click();
+  await page.getByLabel('Distance').fill('0.375');
+  await page.getByRole('button', { name: 'Inside' }).click();
+  await page.getByRole('button', { name: 'Apply' }).click();
+  await expect(page.getByRole('group', { name: 'Offset' })).toHaveCount(0);
+  const radii = Object.values((await getDoc(page)).sketch.curves).map((c) => c.r! / 25.4);
+  expect(radii[0]).toBeCloseTo(2, 9);
+  expect(radii[1]).toBeCloseTo(1.625, 9);
+});
+
+test('offsets a rectangle outward with round corners, as one undo step', async ({ page }) => {
+  await page.keyboard.press('r');
+  await clickAt(page, 2, 2);
+  await clickAt(page, 6, 4);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('o');
+  await page.getByLabel('Distance').fill('1/2');
+  await page.getByLabel('Distance').press('Enter');
+  let kinds = Object.values((await getDoc(page)).sketch.curves).map((c) => c.kind);
+  expect(kinds.filter((k) => k === 'arc')).toHaveLength(4);
+  expect(kinds).toHaveLength(12);
+  await page.keyboard.press('Control+z');
+  kinds = Object.values((await getDoc(page)).sketch.curves).map((c) => c.kind);
+  expect(kinds).toHaveLength(4);
+});

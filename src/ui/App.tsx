@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { findLoops, findRegions } from '../core/regions';
 import { pickableCurves } from '../core/sketchQuery';
+import { AREA } from '../views/SketchView2D';
 import { DEFAULT_OPTIONS, isDrawTool, type ToolId, type ToolOptions } from '../views/tools';
 import { ModelView3D, type View3DHandle } from '../views/ModelView3D';
 import { SketchView2D, type ViewHandle } from '../views/SketchView2D';
 import { CamPanel } from './CamPanel';
 import { Icon } from './icons';
 import { LeftPanel } from './LeftPanel';
+import { OffsetBar } from './OffsetBar';
 import { SelectionBar } from './SelectionBar';
+import type { AddCurves } from '../core/sketchCommands';
 import { MenuBar, type Menu } from './MenuBar';
 import { ENABLED_TOOLS, TOOLS, Toolbar, type ViewMode } from './Toolbar';
 import { useDocument, useStore } from './useStore';
@@ -28,6 +32,8 @@ export function App() {
   const [rawSelection, setSelection] = useState<ReadonlySet<string>>(new Set());
   const [snapToGrid, setSnapToGrid] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
+  const [offsetOpen, setOffsetOpen] = useState(false);
+  const [ghost, setGhost] = useState<AddCurves | null>(null);
   const view2d = useRef<ViewHandle>(null);
   const view3d = useRef<View3DHandle>(null);
 
@@ -37,11 +43,24 @@ export function App() {
   };
   // Selection is view state. Drop anything that was deleted, hidden or locked.
   const pickable = useMemo(() => pickableCurves(doc), [doc]);
+  const loops = useMemo(() => findLoops(doc), [doc]);
+  const regions = useMemo(() => findRegions(loops), [loops]);
   const selection = useMemo(() => {
     const ok = new Set(pickable.map((c) => c.id));
+    for (const r of regions) if (r.outer.curveIds.every((id) => ok.has(id))) ok.add(AREA + r.key);
     const kept = [...rawSelection].filter((id) => ok.has(id));
     return kept.length === rawSelection.size ? rawSelection : new Set(kept);
-  }, [rawSelection, pickable]);
+  }, [rawSelection, pickable, regions]);
+  // Curves the selection stands for: picked curves plus the outlines of picked areas.
+  const selectedCurves = useMemo(() => {
+    const ids = new Set<string>();
+    const byKey = new Map(regions.map((r) => [r.key, r]));
+    for (const id of selection) {
+      if (id.startsWith(AREA)) for (const c of byKey.get(id.slice(AREA.length))?.outer.curveIds ?? []) ids.add(c);
+      else ids.add(id);
+    }
+    return ids;
+  }, [selection, regions]);
 
   const showError = useCallback((message: string) => setToast(message), []);
   useEffect(() => {
@@ -51,7 +70,15 @@ export function App() {
   }, [toast]);
 
   const pickTool = (id: string) => {
+    if (id === 'off') {
+      if (offsetOpen) return setOffsetOpen(false);
+      if (selectedCurves.size === 0) return showError('Select closed shapes to offset');
+      setTool('select');
+      setOffsetOpen(true);
+      return;
+    }
     if (id !== 'select' && !isDrawTool(id)) return;
+    setOffsetOpen(false);
     if (id !== 'select') {
       const layer = doc.layers.find((l) => l.id === doc.activeLayerId);
       if (layer && (layer.locked || !layer.visible)) {
@@ -66,8 +93,8 @@ export function App() {
   const toolDone = useCallback(() => setTool('select'), []);
 
   const deleteSelection = () => {
-    if (selection.size === 0) return;
-    const err = store.dispatch({ type: 'deleteCurves', ids: [...selection] });
+    if (selectedCurves.size === 0) return;
+    const err = store.dispatch({ type: 'deleteCurves', ids: [...selectedCurves] });
     if (err) showError(err);
     else setSelection(new Set());
   };
@@ -95,6 +122,8 @@ export function App() {
       } else if (!mod && e.key === 'Home') {
         e.preventDefault();
         home();
+      } else if (!mod && e.key === 'Escape' && offsetOpen) {
+        setOffsetOpen(false);
       } else if (!mod && (e.key === 'Delete' || e.key === 'Backspace')) {
         e.preventDefault();
         deleteSelection();
@@ -124,7 +153,7 @@ export function App() {
         { label: 'Redo', shortcut: 'Ctrl+Y', disabled: !store.canRedo(), onSelect: store.redo },
         { separator: true, label: '' },
         { label: 'Select all', shortcut: 'Ctrl+A', onSelect: selectAll },
-        { label: 'Delete', shortcut: 'Del', disabled: selection.size === 0, onSelect: deleteSelection },
+        { label: 'Delete', shortcut: 'Del', disabled: selectedCurves.size === 0, onSelect: deleteSelection },
       ],
     },
     {
@@ -161,7 +190,7 @@ export function App() {
         units={doc.units}
         onUnits={(units) => store.dispatch({ type: 'setUnits', units })}
       />
-      <Toolbar tool={tool} onTool={pickTool} view={view} camOpen={camOpen} onView={show} onToggleCam={() => setCamOpen((o) => !o)} />
+      <Toolbar tool={offsetOpen ? 'off' : tool} onTool={pickTool} view={view} camOpen={camOpen} onView={show} onToggleCam={() => setCamOpen((o) => !o)} />
       <div className="main">
         <LeftPanel doc={doc} open={leftOpen} onToggle={() => setLeftOpen((o) => !o)} dispatch={store.dispatch} />
         <main className="canvas-area">
@@ -173,6 +202,8 @@ export function App() {
               options={options}
               onOptions={setOptions}
               selection={selection}
+              regions={regions}
+              ghost={ghost}
               snapToGrid={snapToGrid}
               onSelect={setSelection}
               dispatch={store.dispatch}
@@ -185,8 +216,22 @@ export function App() {
               <ModelView3D doc={doc} ref={view3d} />
             </div>
           )}
-          {view === '2d' && tool === 'select' && selection.size > 0 && (
-            <SelectionBar doc={doc} selection={selection} dispatch={store.dispatch} onError={showError} />
+          {view === '2d' && offsetOpen && (
+            <OffsetBar
+              doc={doc}
+              curveIds={selectedCurves}
+              loops={loops}
+              onPreview={setGhost}
+              onClose={() => setOffsetOpen(false)}
+              onApply={(cmd) => {
+                const err = store.dispatch(cmd);
+                if (err) showError(err);
+                else setOffsetOpen(false);
+              }}
+            />
+          )}
+          {view === '2d' && !offsetOpen && tool === 'select' && selectedCurves.size > 0 && (
+            <SelectionBar doc={doc} selection={selectedCurves} dispatch={store.dispatch} onError={showError} />
           )}
           {toast && (
             <div className="toast" role="status">
