@@ -6,6 +6,7 @@ import { SketchView2D, type ViewHandle } from '../views/SketchView2D';
 import { CamPanel } from './CamPanel';
 import { Icon } from './icons';
 import { LeftPanel } from './LeftPanel';
+import { SelectionBar } from './SelectionBar';
 import { MenuBar, type Menu } from './MenuBar';
 import { ENABLED_TOOLS, TOOLS, Toolbar, type ViewMode } from './Toolbar';
 import { useDocument, useStore } from './useStore';
@@ -170,6 +171,7 @@ export function App() {
               ref={view2d}
               tool={tool}
               options={options}
+              onOptions={setOptions}
               selection={selection}
               snapToGrid={snapToGrid}
               onSelect={setSelection}
@@ -183,25 +185,8 @@ export function App() {
               <ModelView3D doc={doc} ref={view3d} />
             </div>
           )}
-          {view === '2d' && tool === 'poly' && (
-            <div className="tool-opts">
-              <label>
-                Sides
-                <input
-                  className="fld num"
-                  type="number"
-                  min={3}
-                  max={64}
-                  step={1}
-                  aria-label="Sides"
-                  value={options.sides}
-                  onChange={(e) => {
-                    const n = Math.round(Number(e.target.value));
-                    if (n >= 3 && n <= 64) setOptions((o) => ({ ...o, sides: n }));
-                  }}
-                />
-              </label>
-            </div>
+          {view === '2d' && tool === 'select' && selection.size > 0 && (
+            <SelectionBar doc={doc} selection={selection} dispatch={store.dispatch} onError={showError} />
           )}
           {toast && (
             <div className="toast" role="status">

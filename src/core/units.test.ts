@@ -19,3 +19,21 @@ describe('units', () => {
     expect(formatLength(-0.001, 'mm')).toBe('0.00 mm');
   });
 });
+
+describe('typed lengths', () => {
+  it('reads decimals, fractions and units', async () => {
+    const { parseLength, parseNumber } = await import('./units');
+    expect(parseLength('1.5', 'in')).toBeCloseTo(38.1);
+    expect(parseLength('3/4', 'in')).toBeCloseTo(19.05);
+    expect(parseLength('1 1/2', 'in')).toBeCloseTo(38.1);
+    expect(parseLength('1-1/2"', 'mm')).toBeCloseTo(38.1);
+    expect(parseLength('50mm', 'in')).toBe(50);
+    expect(parseLength('5 cm', 'in')).toBe(50);
+    expect(parseLength('.25', 'in')).toBeCloseTo(6.35);
+    expect(parseLength('abc', 'in')).toBeNull();
+    expect(parseLength('1/0', 'in')).toBeNull();
+    expect(parseLength('', 'in')).toBeNull();
+    expect(parseNumber('-45')).toBe(-45);
+    expect(parseNumber('-1/2')).toBe(-0.5);
+  });
+});

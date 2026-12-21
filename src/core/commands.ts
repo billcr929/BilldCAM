@@ -3,6 +3,7 @@
 // It is pure: same document + same command = same result, nothing mutated.
 
 import { LAYER_COLORS, type BilldDocument, type Layer, findLayer } from './model';
+import { movePoints, transformCurves, type MovePoints, type TransformCurves } from './editCommands';
 import { addCurves, deleteCurves, withoutLayerCurves, type AddCurves, type DeleteCurves } from './sketchCommands';
 import type { Units } from './units';
 
@@ -17,7 +18,9 @@ export type Command =
   | { type: 'moveLayer'; id: string; toIndex: number }
   | { type: 'removeLayer'; id: string }
   | AddCurves
-  | DeleteCurves;
+  | DeleteCurves
+  | TransformCurves
+  | MovePoints;
 
 export type CommandResult =
   | { ok: true; doc: BilldDocument }
@@ -113,6 +116,12 @@ export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
     case 'addCurves':
     case 'deleteCurves': {
       const r = cmd.type === 'addCurves' ? addCurves(doc, cmd) : deleteCurves(doc, cmd);
+      return r.ok ? r : fail(doc, r.error);
+    }
+
+    case 'transformCurves':
+    case 'movePoints': {
+      const r = cmd.type === 'transformCurves' ? transformCurves(doc, cmd) : movePoints(doc, cmd);
       return r.ok ? r : fail(doc, r.error);
     }
   }

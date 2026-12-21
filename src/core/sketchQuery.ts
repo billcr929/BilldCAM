@@ -197,13 +197,18 @@ export function pointAt(sketch: Sketch, p: Vec): string | undefined {
 
 /** Exact bounding box of all shown curves, or null when nothing is drawn. */
 export function sketchBounds(doc: BilldDocument): Box | null {
+  return boundsOf(visibleCurves(doc));
+}
+
+/** Exact bounding box of some curves, or null for none. */
+export function boundsOf(curves: readonly ResolvedCurve[]): Box | null {
   let box: Box | null = null;
   const grow = (p: Vec) => {
     box = box
       ? { minX: Math.min(box.minX, p[0]), minY: Math.min(box.minY, p[1]), maxX: Math.max(box.maxX, p[0]), maxY: Math.max(box.maxY, p[1]) }
       : { minX: p[0], minY: p[1], maxX: p[0], maxY: p[1] };
   };
-  for (const c of visibleCurves(doc)) {
+  for (const c of curves) {
     if (c.kind === 'line') {
       grow(c.a);
       grow(c.b);
@@ -220,4 +225,23 @@ export function sketchBounds(doc: BilldDocument): Box | null {
     }
   }
   return box;
+}
+
+/** Sketch points a cursor can grab to drag: ends and centres of pickable curves. */
+export function grabPoints(doc: BilldDocument): SnapTarget[] {
+  const ok = new Set(doc.layers.filter((l) => l.visible && !l.locked).map((l) => l.id));
+  const out: SnapTarget[] = [];
+  const seen = new Set<string>();
+  for (const c of Object.values(doc.sketch.curves)) {
+    if (!ok.has(c.layerId)) continue;
+    const grabs: [string, SnapKind][] =
+      c.kind === 'line' ? [[c.a, 'end'], [c.b, 'end']] : c.kind === 'arc' ? [[c.start, 'end'], [c.end, 'end'], [c.center, 'center']] : [[c.center, 'center']];
+    for (const [id, kind] of grabs) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const p = doc.sketch.points[id]!;
+      out.push({ kind, p: [p.x, p.y], pointId: id });
+    }
+  }
+  return out;
 }

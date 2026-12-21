@@ -144,3 +144,78 @@ export function readout(tool: DrawTool, picks: readonly Pick[], cursor: Vec, uni
   }
 }
 
+
+/** A size the user can type while drawing. Lengths are mm, angles degrees. */
+export interface ToolField {
+  readonly key: 'length' | 'angle' | 'width' | 'height' | 'diameter' | 'radius';
+  readonly label: string;
+  readonly kind: 'length' | 'angle';
+}
+
+export const TOOL_FIELDS: Readonly<Record<DrawTool, readonly ToolField[]>> = {
+  line: [
+    { key: 'length', label: 'Length', kind: 'length' },
+    { key: 'angle', label: 'Angle', kind: 'angle' },
+  ],
+  rect: [
+    { key: 'width', label: 'Width', kind: 'length' },
+    { key: 'height', label: 'Height', kind: 'length' },
+  ],
+  circle: [{ key: 'diameter', label: 'Diameter', kind: 'length' }],
+  poly: [{ key: 'radius', label: 'Radius', kind: 'length' }],
+  arc: [],
+};
+
+export type FieldValues = Partial<Record<ToolField['key'], number>>;
+
+/** What each field would be with the cursor where it is, for the grey hints. */
+export function currentValues(tool: DrawTool, p0: Vec, cursor: Vec): FieldValues {
+  const d = dist(p0, cursor);
+  switch (tool) {
+    case 'line': {
+      let a = (Math.atan2(cursor[1] - p0[1], cursor[0] - p0[0]) * 180) / Math.PI;
+      if (a < 0) a += 360;
+      return { length: d, angle: a };
+    }
+    case 'rect':
+      return { width: Math.abs(cursor[0] - p0[0]), height: Math.abs(cursor[1] - p0[1]) };
+    case 'circle':
+      return { diameter: 2 * d };
+    case 'poly':
+      return { radius: d };
+    case 'arc':
+      return {};
+  }
+}
+
+/**
+ * The second click for a shape with typed sizes. Anything not typed comes
+ * from the cursor, which also sets the direction. Null if a size is not positive.
+ */
+export function pickFromValues(tool: DrawTool, p0: Vec, cursor: Vec, values: FieldValues): Pick | null {
+  const cur = currentValues(tool, p0, cursor);
+  const v = { ...cur, ...values };
+  const dirAngle = d2r(cur.angle ?? (Math.atan2(cursor[1] - p0[1], cursor[0] - p0[0]) * 180) / Math.PI);
+  const along = (len: number, angle = dirAngle): Pick => ({ p: [p0[0] + len * Math.cos(angle), p0[1] + len * Math.sin(angle)] });
+  switch (tool) {
+    case 'line':
+      if (!(v.length! > 0)) return null;
+      return along(v.length!, d2r(v.angle ?? 0));
+    case 'rect': {
+      if (!(v.width! > 0 && v.height! > 0)) return null;
+      const sx = cursor[0] < p0[0] ? -1 : 1;
+      const sy = cursor[1] < p0[1] ? -1 : 1;
+      return { p: [p0[0] + sx * v.width!, p0[1] + sy * v.height!] };
+    }
+    case 'circle':
+      if (!(v.diameter! > 0)) return null;
+      return along(v.diameter! / 2, dist(p0, cursor) > 0 ? dirAngle : 0);
+    case 'poly':
+      if (!(v.radius! > 0)) return null;
+      return along(v.radius!, dist(p0, cursor) > 0 ? dirAngle : Math.PI / 2);
+    case 'arc':
+      return null;
+  }
+}
+
+const d2r = (deg: number) => (deg * Math.PI) / 180;

@@ -90,3 +90,32 @@ describe('drawing tools', () => {
     expect(readout('line', picks([0, 0]), [30, 40], 'mm')).toBe('50.00 mm');
   });
 });
+
+describe('typed sizes', () => {
+  it('line: length and angle', async () => {
+    const { pickFromValues } = await import('./tools');
+    const p = pickFromValues('line', [0, 0], [5, 5], { length: 10, angle: 90 })!;
+    expect(p.p[0]).toBeCloseTo(0);
+    expect(p.p[1]).toBeCloseTo(10);
+    // Angle from the cursor when only the length is typed.
+    const q = pickFromValues('line', [0, 0], [5, 0], { length: 10 })!;
+    expect(q.p).toEqual([10, 0]);
+    expect(pickFromValues('line', [0, 0], [5, 0], { length: 0 })).toBeNull();
+  });
+
+  it('rectangle: width and height toward the cursor', async () => {
+    const { pickFromValues } = await import('./tools');
+    expect(pickFromValues('rect', [10, 10], [0, 20], { width: 4, height: 2 })!.p).toEqual([6, 12]);
+    // Only width typed: height follows the cursor.
+    expect(pickFromValues('rect', [10, 10], [0, 20], { width: 4 })!.p).toEqual([6, 20]);
+  });
+
+  it('circle and polygon', async () => {
+    const { pickFromValues, currentValues } = await import('./tools');
+    expect(pickFromValues('circle', [0, 0], [0, 0], { diameter: 101.6 })!.p).toEqual([50.8, 0]);
+    const poly = pickFromValues('poly', [0, 0], [3, 4], { radius: 10 })!;
+    expect(poly.p[0]).toBeCloseTo(6);
+    expect(poly.p[1]).toBeCloseTo(8);
+    expect(currentValues('line', [0, 0], [0, -1]).angle).toBeCloseTo(270);
+  });
+});

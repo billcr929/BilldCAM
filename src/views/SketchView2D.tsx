@@ -1,26 +1,44 @@
 // The 2D view. It only draws the model and sends commands.
 // Pan: middle or right mouse drag, or Space + left drag. Zoom: mouse wheel.
 // Select tool: click, Shift-click, or drag a box (left to right = fully inside,
-// right to left = touching). Drawing tools: click points; Esc cancels.
+// right to left = touching). Drag a curve to move the selection, drag an end
+// or centre point to reshape. Drawing tools: click points, or click once and
+// type sizes; Esc cancels.
 
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
-import { arcThrough, dist, type Vec } from '../core/geometry';
+import { applyCommand, type Command } from '../core/commands';
+import { translate } from '../core/editCommands';
+import { arcThrough, dist, sub, type Vec } from '../core/geometry';
 import type { BilldDocument } from '../core/model';
-import type { Command } from '../core/commands';
 import {
   curveAt,
   curvesInBox,
+  grabPoints,
   pickableCurves,
-  snap,
   sketchBounds,
+  snap,
   snapTargets,
   visibleCurves,
   type ResolvedCurve,
   type SnapTarget,
 } from '../core/sketchQuery';
-import { formatLength } from '../core/units';
+import { formatLength, parseLength, parseNumber } from '../core/units';
 import { chooseGrid, fitBox, homeCamera, pan, screenToWorld, worldToScreen, zoomAt, type Camera2D, type Size } from './camera2d';
-import { buildCommand, clicksNeeded, preview, readout, type Pick, type PreviewShape, type ToolId, type ToolOptions } from './tools';
+import {
+  buildCommand,
+  clicksNeeded,
+  currentValues,
+  pickFromValues,
+  preview,
+  readout,
+  TOOL_FIELDS,
+  type FieldValues,
+  type Pick,
+  type PreviewShape,
+  type ToolField,
+  type ToolId,
+  type ToolOptions,
+} from './tools';
 import { theme } from '../ui/theme';
 
 export interface ViewHandle {
@@ -31,6 +49,7 @@ interface Props {
   doc: BilldDocument;
   tool: ToolId;
   options: ToolOptions;
+  onOptions(options: ToolOptions): void;
   selection: ReadonlySet<string>;
   snapToGrid: boolean;
   onSelect(ids: ReadonlySet<string>): void;
@@ -54,23 +73,45 @@ interface Hover {
   curveId: string | null;
 }
 
-export function SketchView2D({ doc, tool, options, selection, snapToGrid, onSelect, dispatch, onError, onToolDone, ref }: Props) {
+/** What a left-button press in the Select tool turns into once the mouse moves. */
+type Press =
+  | { kind: 'box'; screen: Vec; world: Vec }
+  | { kind: 'point'; screen: Vec; world: Vec; pointId: string; moved: boolean }
+  | { kind: 'move'; screen: Vec; world: Vec; grab: Vec; ids: string[]; moved: boolean };
+
+export function SketchView2D(props: Props) {
+  const { doc, tool, options, onOptions, selection, snapToGrid, onSelect, dispatch, onError, onToolDone, ref } = props;
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const fieldRefs = useRef<(HTMLInputElement | null)[]>([]);
   const [size, setSize] = useState<Size>({ width: 0, height: 0 });
   const [cam, setCam] = useState<Camera2D | null>(null);
   const [picks, setPicks] = useState<Pick[]>([]);
   const [hover, setHover] = useState<Hover | null>(null);
   const [box, setBox] = useState<{ from: Vec; to: Vec } | null>(null);
+  const [fields, setFields] = useState<Record<string, string>>({});
+  /** A move or point drag in progress: the command it will send on release. */
+  const [dragCmd, setDragCmd] = useState<Command | null>(null);
   const drag = useRef<{ x: number; y: number } | null>(null);
-  const press = useRef<{ screen: Vec; world: Vec } | null>(null);
+  const press = useRef<Press | null>(null);
   const spaceDown = useRef(false);
   const chainStart = useRef<Vec | null>(null);
 
+  // While dragging, draw what the model would look like after the drop.
+  const shown = useMemo(() => {
+    if (!dragCmd) return doc;
+    const r = applyCommand(doc, dragCmd);
+    return r.ok ? r.doc : doc;
+  }, [doc, dragCmd]);
+
   const targets = useMemo(() => snapTargets(doc), [doc]);
   const pickable = useMemo(() => pickableCurves(doc), [doc]);
+  const grabs = useMemo(() => grabPoints(doc), [doc]);
 
   // A new tool starts fresh.
-  useEffect(() => setPicks([]), [tool]);
+  useEffect(() => {
+    setPicks([]);
+    setFields({});
+  }, [tool]);
 
   // Track the canvas size.
   useEffect(() => {
@@ -94,27 +135,40 @@ export function SketchView2D({ doc, tool, options, selection, snapToGrid, onSele
   }, [size, doc]);
   useImperativeHandle(ref, () => ({ home }), [home]);
 
+  const toolFields: readonly ToolField[] = tool === 'select' ? [] : TOOL_FIELDS[tool];
+
+  const cancelShape = () => {
+    setPicks([]);
+    setFields({});
+  };
+
   // Keys: Space held = pan with the left button. Esc cancels the current shape, then the tool.
+  // Typing a number after the first click goes into the first size box.
   useEffect(() => {
     const typing = (e: KeyboardEvent) => e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
     const down = (e: KeyboardEvent) => {
       if (typing(e)) return;
       if (e.code === 'Space') spaceDown.current = true;
       if (e.key === 'Escape' || (e.key === 'Enter' && tool === 'line')) {
-        if (picks.length > 0) setPicks([]);
+        if (picks.length > 0) cancelShape();
         else if (e.key === 'Escape') onToolDone();
+      } else if (picks.length > 0 && toolFields.length > 0 && /^[0-9.]$/.test(e.key) && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setFields((f) => ({ ...f, [toolFields[0]!.key]: e.key }));
+        fieldRefs.current[0]?.focus();
       }
     };
     const up = (e: KeyboardEvent) => {
       if (e.code === 'Space') spaceDown.current = false;
     };
-    window.addEventListener('keydown', down);
+    window.addEventListener('keydown', down, true);
     window.addEventListener('keyup', up);
     return () => {
-      window.removeEventListener('keydown', down);
+      window.removeEventListener('keydown', down, true);
       window.removeEventListener('keyup', up);
     };
-  }, [picks, tool, onToolDone]);
+  });
 
   // Wheel zoom needs a non-passive listener so the page does not scroll.
   useEffect(() => {
@@ -130,6 +184,26 @@ export function SketchView2D({ doc, tool, options, selection, snapToGrid, onSele
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
 
+  /** Typed sizes, in mm and degrees; blank or unreadable boxes are left out. */
+  const typedValues = (): FieldValues => {
+    const out: FieldValues = {};
+    for (const f of toolFields) {
+      const text = fields[f.key]?.trim();
+      if (!text) continue;
+      const v = f.kind === 'angle' ? parseNumber(text) : parseLength(text, doc.units);
+      if (v !== null) out[f.key] = v;
+    }
+    return out;
+  };
+
+  /** Where a click at `s` lands, with typed sizes applied. */
+  const cursorPick = (s: SnapTarget): Pick | null => {
+    if (tool === 'select') return null;
+    const typed = typedValues();
+    if (picks.length === 1 && Object.keys(typed).length > 0) return pickFromValues(tool, picks[0]!.p, s.p, typed);
+    return { p: s.p, pointId: s.pointId };
+  };
+
   // Draw.
   useEffect(() => {
     const el = canvasRef.current;
@@ -140,10 +214,10 @@ export function SketchView2D({ doc, tool, options, selection, snapToGrid, onSele
     const ctx = el.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawScene(ctx, cam, size, doc);
-    drawSketch(ctx, cam, size, doc, selection, tool === 'select' ? hover?.curveId ?? null : null);
+    drawScene(ctx, cam, size, shown);
+    drawSketch(ctx, cam, size, shown, selection, tool === 'select' && !dragCmd ? hover?.curveId ?? null : null);
     if (tool !== 'select' && hover) {
-      const cursor = hover.snapped?.p ?? hover.world;
+      const cursor = cursorPick(hover.snapped ?? { kind: 'grid', p: hover.world })?.p ?? hover.snapped?.p ?? hover.world;
       if (picks.length > 0) {
         drawPreview(ctx, cam, size, preview(tool, picks, cursor, options));
         const text = readout(tool, picks, cursor, doc.units);
@@ -151,8 +225,11 @@ export function SketchView2D({ doc, tool, options, selection, snapToGrid, onSele
       }
       if (hover.snapped && hover.snapped.kind !== 'grid') drawSnap(ctx, worldToScreen(cam, size, hover.snapped.p[0], hover.snapped.p[1]), hover.snapped.kind);
     }
+    if (tool === 'select' && hover?.snapped && hover.snapped.kind !== 'grid') {
+      drawSnap(ctx, worldToScreen(cam, size, hover.snapped.p[0], hover.snapped.p[1]), hover.snapped.kind);
+    }
     if (box) drawBox(ctx, cam, size, box.from, box.to);
-  }, [cam, size, doc, selection, hover, picks, tool, options, box]);
+  });
 
   const toWorld = (e: React.PointerEvent<HTMLCanvasElement>): { world: Vec; screen: Vec } => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -160,9 +237,9 @@ export function SketchView2D({ doc, tool, options, selection, snapToGrid, onSele
     return { screen, world: cam ? screenToWorld(cam, size, screen[0], screen[1]) : [0, 0] };
   };
 
-  const snapAt = (world: Vec): SnapTarget => {
+  const snapAt = (world: Vec, among: readonly SnapTarget[] = targets): SnapTarget => {
     if (!cam) return { kind: 'grid', p: world };
-    return snap(targets, world, SNAP_PX / cam.scale, snapToGrid ? chooseGrid(cam.scale, doc.units).minor : null);
+    return snap(among, world, SNAP_PX / cam.scale, snapToGrid ? chooseGrid(cam.scale, doc.units).minor : null);
   };
 
   const click = (pick: Pick) => {
@@ -179,6 +256,7 @@ export function SketchView2D({ doc, tool, options, selection, snapToGrid, onSele
       return;
     }
     const err = dispatch(cmd);
+    setFields({});
     if (err) {
       onError(err);
       setPicks([]);
@@ -189,6 +267,33 @@ export function SketchView2D({ doc, tool, options, selection, snapToGrid, onSele
       const start = chainStart.current;
       setPicks(start && dist(start, pick.p) < 1e-9 ? [] : [pick]);
     } else setPicks([]);
+  };
+
+  /** Enter in a size box: finish the shape with the typed sizes. */
+  const commitTyped = () => {
+    if (tool === 'select' || picks.length !== 1) return;
+    const p0 = picks[0]!.p;
+    const cursor = hover?.snapped?.p ?? hover?.world ?? [p0[0] + 1, p0[1]];
+    const pick = pickFromValues(tool, p0, cursor, typedValues());
+    if (!pick) {
+      onError('Size must be more than zero');
+      return;
+    }
+    click(pick);
+    canvasRef.current?.focus();
+  };
+
+  /** Points of a set of curves, so a drag doesn't snap onto what it is moving. */
+  const movingPoints = (ids: Iterable<string>): Set<string> => {
+    const out = new Set<string>();
+    for (const id of ids) {
+      const c = doc.sketch.curves[id];
+      if (!c) continue;
+      if (c.kind === 'line') out.add(c.a).add(c.b);
+      else if (c.kind === 'arc') out.add(c.center).add(c.start).add(c.end);
+      else out.add(c.center);
+    }
+    return out;
   };
 
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -202,13 +307,23 @@ export function SketchView2D({ doc, tool, options, selection, snapToGrid, onSele
     }
     if (e.button !== 0 || !cam) return;
     const { world, screen } = toWorld(e);
-    if (tool === 'select') {
-      e.currentTarget.setPointerCapture(e.pointerId);
-      press.current = { screen, world };
+    if (tool !== 'select') {
+      const s = snapAt(world);
+      click(cursorPick(s) ?? { p: s.p, pointId: s.pointId });
       return;
     }
-    const s = snapAt(world);
-    click({ p: s.p, pointId: s.pointId });
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const tol = PICK_PX / cam.scale;
+    const grab = grabs.reduce<SnapTarget | null>((best, g) => (dist(g.p, world) <= tol && (!best || dist(g.p, world) < dist(best.p, world)) ? g : best), null);
+    const hit = curveAt(pickable, world, tol);
+    if (grab?.pointId && !e.shiftKey) {
+      press.current = { kind: 'point', screen, world, pointId: grab.pointId, moved: false };
+    } else if (hit && !e.shiftKey) {
+      const ids = selection.has(hit.id) ? [...selection] : [hit.id];
+      press.current = { kind: 'move', screen, world, grab: snapAt(world).p, ids, moved: false };
+    } else {
+      press.current = { kind: 'box', screen, world };
+    }
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -223,7 +338,26 @@ export function SketchView2D({ doc, tool, options, selection, snapToGrid, onSele
     if (!cam) return;
     const { world, screen } = toWorld(e);
     const pr = press.current;
-    if (pr && dist(pr.screen, screen) > DRAG_PX) setBox({ from: pr.world, to: world });
+    if (pr) {
+      const far = pr.kind === 'box' ? dist(pr.screen, screen) > DRAG_PX : pr.kind === 'point' || pr.kind === 'move' ? pr.moved || dist(pr.screen, screen) > DRAG_PX : false;
+      if (pr.kind === 'box' && far) setBox({ from: pr.world, to: world });
+      if (pr.kind === 'point' && far) {
+        pr.moved = true;
+        const s = snapAt(world, targets.filter((t) => t.pointId !== pr.pointId && !(t.kind === 'mid' || t.kind === 'quad')));
+        setDragCmd({ type: 'movePoints', moves: [{ id: pr.pointId, x: s.p[0], y: s.p[1] }] });
+        setHover({ world, screen, snapped: s, curveId: null });
+        return;
+      }
+      if (pr.kind === 'move' && far) {
+        pr.moved = true;
+        const skip = movingPoints(pr.ids);
+        const s = snapAt(world, targets.filter((t) => !(t.pointId && skip.has(t.pointId)) && t.kind !== 'mid' && t.kind !== 'quad'));
+        const [dx, dy] = sub(s.p, pr.grab);
+        setDragCmd({ type: 'transformCurves', ids: pr.ids, m: translate(dx, dy) });
+        setHover({ world, screen, snapped: s, curveId: null });
+        return;
+      }
+    }
     setHover({
       world,
       screen,
@@ -242,6 +376,19 @@ export function SketchView2D({ doc, tool, options, selection, snapToGrid, onSele
     press.current = null;
     if (!pr || !cam) return;
     e.currentTarget.releasePointerCapture(e.pointerId);
+
+    // A finished drag: send the one command for the whole drag.
+    if ((pr.kind === 'point' || pr.kind === 'move') && pr.moved) {
+      const cmd = dragCmd;
+      setDragCmd(null);
+      if (cmd) {
+        const err = dispatch(cmd);
+        if (err) onError(err);
+        else if (pr.kind === 'move') onSelect(new Set(pr.ids));
+      }
+      return;
+    }
+
     const { world } = toWorld(e);
     let ids: string[];
     if (box) {
@@ -262,26 +409,82 @@ export function SketchView2D({ doc, tool, options, selection, snapToGrid, onSele
 
   const onDoubleClick = () => {
     // Double-click ends a chain of lines.
-    if (tool === 'line') setPicks([]);
+    if (tool === 'line') cancelShape();
   };
 
-  const cursor = tool === 'select' ? (hover?.curveId ? 'pointer' : 'default') : 'crosshair';
+  const cursor = tool === 'select' ? (dragCmd ? 'grabbing' : hover?.curveId ? 'pointer' : 'default') : 'crosshair';
+  const hints = tool !== 'select' && picks.length === 1 && hover ? currentValues(tool, picks[0]!.p, hover.snapped?.p ?? hover.world) : {};
+  const hint = (f: ToolField): string => {
+    const v = hints[f.key];
+    if (v === undefined) return '';
+    return f.kind === 'angle' ? `${v.toFixed(1)}°` : formatLength(v, doc.units, false);
+  };
 
   return (
-    <canvas
-      ref={canvasRef}
-      tabIndex={0}
-      data-testid="view-2d"
-      aria-label="2D sketch view"
-      style={{ display: 'block', width: '100%', height: '100%', background: theme.canvas, touchAction: 'none', cursor, outline: 'none' }}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerUp}
-      onPointerLeave={() => setHover(null)}
-      onDoubleClick={onDoubleClick}
-      onContextMenu={(e) => e.preventDefault()}
-    />
+    <>
+      <canvas
+        ref={canvasRef}
+        tabIndex={0}
+        data-testid="view-2d"
+        aria-label="2D sketch view"
+        style={{ display: 'block', width: '100%', height: '100%', background: theme.canvas, touchAction: 'none', cursor, outline: 'none' }}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+        onPointerLeave={() => !press.current && setHover(null)}
+        onDoubleClick={onDoubleClick}
+        onContextMenu={(e) => e.preventDefault()}
+      />
+      {tool !== 'select' && (toolFields.length > 0 || tool === 'poly') && (
+        <div className="tool-opts" role="group" aria-label="Sizes">
+          {tool === 'poly' && (
+            <label>
+              Sides
+              <input
+                className="fld num"
+                type="number"
+                min={3}
+                max={64}
+                step={1}
+                aria-label="Sides"
+                value={options.sides}
+                onChange={(e) => {
+                  const n = Math.round(Number(e.target.value));
+                  if (n >= 3 && n <= 64) onOptions({ ...options, sides: n });
+                }}
+              />
+            </label>
+          )}
+          {toolFields.map((f, i) => (
+            <label key={f.key}>
+              {f.label}
+              <input
+                ref={(el) => {
+                  fieldRefs.current[i] = el;
+                }}
+                className="fld num"
+                aria-label={f.label}
+                placeholder={hint(f)}
+                disabled={picks.length !== 1}
+                value={fields[f.key] ?? ''}
+                onChange={(e) => setFields((v) => ({ ...v, [f.key]: e.target.value }))}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    commitTyped();
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    cancelShape();
+                    canvasRef.current?.focus();
+                  }
+                }}
+              />
+            </label>
+          ))}
+        </div>
+      )}
+    </>
   );
 }
 
