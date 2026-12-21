@@ -10,6 +10,8 @@ test.beforeEach(async ({ page }) => {
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   await page.goto('/');
   await expect(page.getByTestId('view-2d')).toBeVisible();
+  // The tests click in inches on a 12" x 12" area from the origin.
+  await page.evaluate(() => (window as unknown as { billdcam: { fitView(...b: number[]): void } }).billdcam.fitView(0, 0, 12 * 25.4, 12 * 25.4));
 });
 
 test.afterEach(() => {
@@ -137,4 +139,58 @@ test('moves, rotates, scales and flips exactly from the selection bar', async ({
 
   await page.getByRole('button', { name: 'Flip H' }).click();
   expect(inches(await getDoc(page))[0]).toEqual([2, 0]);
+});
+
+test('shows a circle diameter and changes it from the selection bar', async ({ page }) => {
+  await page.keyboard.press('c');
+  await clickAt(page, 4, 4);
+  await clickAt(page, 5, 4);
+  await page.keyboard.press('Escape');
+  await clickAt(page, 5, 4);
+  const dia = page.getByRole('group', { name: 'Selection' }).getByLabel('Diameter');
+  await expect(dia).toHaveValue('2.000');
+  await dia.fill('3');
+  await dia.press('Enter');
+  const doc = await getDoc(page);
+  expect(Object.values(doc.sketch.curves)[0]!.r! / 25.4).toBeCloseTo(1.5);
+  expect(inches(doc)).toEqual([[4, 4]]);
+});
+
+test('drags a circle edge to size it', async ({ page }) => {
+  await page.keyboard.press('c');
+  await clickAt(page, 4, 4);
+  await clickAt(page, 5, 4);
+  await page.keyboard.press('Escape');
+  await dragFrom(page, [5, 4], [6, 4]);
+  const doc = await getDoc(page);
+  expect(Object.values(doc.sketch.curves)[0]!.r! / 25.4).toBeCloseTo(2);
+  expect(inches(doc)).toEqual([[4, 4]]);
+});
+
+test('drags the selection handles to stretch and scale', async ({ page }) => {
+  await page.keyboard.press('r');
+  await clickAt(page, 1, 1);
+  await clickAt(page, 3, 2);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+a');
+  await expect(page.getByRole('group', { name: 'Selection' }).getByLabel('W')).toHaveValue('2.000');
+  // Right-side handle sits just outside the box's right edge, halfway up.
+  const [x, y] = await at(page, 3, 1.5);
+  await page.mouse.move(x + 9, y);
+  await page.mouse.down();
+  const [x2] = await at(page, 5, 1.5);
+  await page.mouse.move(x2 + 9, y, { steps: 8 });
+  await page.mouse.up();
+  expect(inches(await getDoc(page))).toEqual([
+    [1, 1],
+    [1, 2],
+    [5, 2],
+    [5, 1],
+  ].sort((a, b) => a[0]! - b[0]! || a[1]! - b[1]!));
+  await expect(page.getByRole('group', { name: 'Selection' }).getByLabel('W')).toHaveValue('4.000');
+  // Typing a height stretches about the middle.
+  const h = page.getByRole('group', { name: 'Selection' }).getByLabel('H');
+  await h.fill('3');
+  await h.press('Enter');
+  expect(inches(await getDoc(page))[0]).toEqual([1, 0]);
 });

@@ -32,9 +32,9 @@ interface Scene {
   render(): void;
 }
 
-// The empty job's working area: 12" x 12" from the origin, matching the 2D home view.
+// The empty job's working area: 12" x 12" with the origin in the middle, matching the 2D home view.
 const AREA = 12 * MM_PER_INCH;
-const TARGET = new THREE.Vector3(AREA / 2, AREA / 2, 0);
+const TARGET = new THREE.Vector3(0, 0, 0);
 
 export function placeCamera(camera: THREE.PerspectiveCamera, controls: OrbitControls, preset: ViewPreset) {
   const d = AREA * 2.6;
@@ -72,8 +72,8 @@ function buildGrid(units: BilldDocument['units']): THREE.Group {
   // A finite grid around the working area: minor lines every 1" (10 mm), major every 6" (50 mm).
   const minor = units === 'in' ? MM_PER_INCH : 10;
   const major = units === 'in' ? MM_PER_INCH * 6 : 50;
-  const lo = -AREA / 2;
-  const hi = AREA * 1.5;
+  const lo = -AREA;
+  const hi = AREA;
   const mk = (step: number, color: string) => {
     const pts: number[] = [];
     for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-6; v += step) {

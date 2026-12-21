@@ -137,6 +137,12 @@ export function App() {
     setTimeout(() => view2d.current?.home(), 50);
   };
 
+  // For the browser tests: show a known area so they can click at known spots.
+  useEffect(() => {
+    const w = window as unknown as { billdcam?: Record<string, unknown> };
+    if (w.billdcam) w.billdcam.fitView = (minX: number, minY: number, maxX: number, maxY: number) => view2d.current?.fit(minX, minY, maxX, maxY);
+  }, []);
+
   const home = () => (view === '2d' ? view2d.current?.home() : view3d.current?.home());
 
   useEffect(() => {

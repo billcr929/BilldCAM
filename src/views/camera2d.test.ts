@@ -43,11 +43,11 @@ describe('2D camera', () => {
     expect(f.scale).toBeCloseTo(7.2); // (800-80)/100
   });
 
-  it('home view shows 12" from the origin in inches', () => {
+  it('home view puts the origin in the middle and shows 12" across', () => {
     const h = homeCamera(size, 'in');
-    const [x0, y0] = worldToScreen(h, size, 0, 0);
-    expect(x0).toBeGreaterThan(0);
-    expect(y0).toBeLessThan(600);
+    expect(worldToScreen(h, size, 0, 0)).toEqual([size.width / 2, size.height / 2]);
+    const [, top] = worldToScreen(h, size, 0, 6 * 25.4);
+    expect(top).toBeCloseTo(40);
   });
 });
 

@@ -54,10 +54,10 @@ export function fitBox(size: Size, minX: number, minY: number, maxX: number, max
   return { cx: (minX + maxX) / 2, cy: (minY + maxY) / 2, scale };
 }
 
-/** Home view for an empty job: a 12" x 12" (300 mm) area from the origin. */
+/** Home view for an empty job: a 12" x 12" (300 mm) area with the origin in the middle. */
 export function homeCamera(size: Size, units: Units): Camera2D {
-  const side = units === 'in' ? 12 * MM_PER_INCH : 300;
-  return fitBox(size, 0, 0, side, side);
+  const half = (units === 'in' ? 12 * MM_PER_INCH : 300) / 2;
+  return fitBox(size, -half, -half, half, half);
 }
 
 export interface GridSpacing {

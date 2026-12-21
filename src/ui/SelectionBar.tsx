@@ -1,13 +1,14 @@
 // Exact moves for the current selection: move by X/Y, rotate, scale, flip.
 // Turns, scales and flips go about the centre of the selection's box.
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Command } from '../core/commands';
 import { mirrorAbout, rotateAbout, scaleAbout, translate, type Affine } from '../core/editCommands';
 import type { Vec } from '../core/geometry';
 import type { BilldDocument } from '../core/model';
 import { boundsOf, resolveCurve } from '../core/sketchQuery';
-import { parseLength, parseNumber } from '../core/units';
+import { resizeCommand, selectionSize, type SizeField } from '../core/shapeSize';
+import { formatLength, parseLength, parseNumber, type Units } from '../core/units';
 
 interface Props {
   doc: BilldDocument;
@@ -57,6 +58,28 @@ export function SelectionBar({ doc, selection, count, dispatch, onError }: Props
     if (send(scaleAbout(center, k / 100))) setScale('');
   };
 
+  const size = selectionSize(doc, ids);
+  const setSize = (field: SizeField, text: string) => {
+    const mm = parseLength(text, doc.units);
+    if (mm === null) return onError('Not a length');
+    const cmd = resizeCommand(doc, ids, field, mm);
+    if (typeof cmd === 'string') return onError(cmd);
+    const err = dispatch(cmd);
+    if (err) onError(err);
+  };
+  const sizeFields: [SizeField, string, number][] = !size
+    ? []
+    : size.kind === 'circle'
+      ? [['diameter', 'Diameter', size.diameter]]
+      : size.kind === 'arc'
+        ? [['radius', 'Radius', size.radius]]
+        : size.kind === 'line'
+          ? [['length', 'Length', size.length]]
+          : [
+              ['width', 'W', size.width],
+              ['height', 'H', size.height],
+            ];
+
   const enter = (fn: () => void) => (e: React.KeyboardEvent) => {
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -68,6 +91,10 @@ export function SelectionBar({ doc, selection, count, dispatch, onError }: Props
     <div className="tool-opts" role="group" aria-label="Selection">
       <span className="strong">{count} selected</span>
       <span className="opts-sep" />
+      {sizeFields.map(([field, label, mm]) => (
+        <SizeBox key={field} label={label} mm={mm} units={doc.units} onSet={(text) => setSize(field, text)} />
+      ))}
+      {sizeFields.length > 0 && <span className="opts-sep" />}
       <label>
         Move X
         <input className="fld num" aria-label="Move X" value={dx} onChange={(e) => setDx(e.target.value)} onKeyDown={enter(move)} />
@@ -93,5 +120,38 @@ export function SelectionBar({ doc, selection, count, dispatch, onError }: Props
         Flip V
       </button>
     </div>
+  );
+}
+
+/** A box that shows the current size and sets a new one on Enter or when you leave it. */
+function SizeBox({ label, mm, units, onSet }: { label: string; mm: number; units: Units; onSet(text: string): void }) {
+  const shown = formatLength(mm, units, false);
+  const [text, setText] = useState(shown);
+  useEffect(() => setText(shown), [shown]);
+  const commit = () => {
+    if (text.trim() && text.trim() !== shown) onSet(text);
+    else setText(shown);
+  };
+  return (
+    <label>
+      {label}
+      <input
+        className="fld num"
+        aria-label={label}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onFocus={(e) => e.target.select()}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            commit();
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            setText(shown);
+          }
+        }}
+      />
+    </label>
   );
 }
