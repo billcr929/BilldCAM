@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { applyCommand, type Command } from '../core/commands';
 import { profilesFromSelection, selectionFromProfiles } from '../core/picks';
-import { buildModel, faceAt, topView } from '../core/solid';
+import { buildModel, depthLayers, faceAt, topView } from '../core/solid';
 import type { Level, StepKind } from '../core/model';
 import type { DepthMode } from '../views/depthColors';
 import { BuildBar, type BuildTarget, type FaceSlot } from './BuildBar';
@@ -101,6 +101,7 @@ export function App() {
   // While a face is being picked, shade depths so the faces can be told apart.
   const shownDepth: DepthMode = facePick && depthMode === 'off' ? 'grey' : depthMode;
   const depthLevels = useMemo(() => (shownDepth === 'off' ? [] : topView(shownModel)), [shownDepth, shownModel]);
+  const depthPaint = useMemo(() => (shownDepth === 'off' ? [] : depthLayers(shownModel)), [shownDepth, shownModel]);
   const editingStep = build?.stepId ? doc.steps.find((s) => s.id === build.stepId) : undefined;
   const buildProfiles = useMemo(() => {
     if (editingStep && editSelection.current === rawSelection) return editingStep.profiles;
@@ -384,7 +385,7 @@ export function App() {
               onBuild={openBuild}
               picking={build !== null}
               onPickPoint={facePick ? (p) => pickFace(faceAt(doc, p, buildIndex)) : undefined}
-              depth={shownDepth === 'off' ? null : { mode: shownDepth, levels: depthLevels }}
+              depth={shownDepth === 'off' ? null : { mode: shownDepth, levels: depthLevels, layers: depthPaint }}
             />
           </div>
           {seen3d && (

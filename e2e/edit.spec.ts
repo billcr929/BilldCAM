@@ -194,3 +194,25 @@ test('drags the selection handles to stretch and scale', async ({ page }) => {
   await h.press('Enter');
   expect(inches(await getDoc(page))[0]).toEqual([1, 0]);
 });
+
+test('types a size before clicking: the shape starts at the origin', async ({ page }) => {
+  await page.keyboard.press('c');
+  await page.keyboard.type('2'); // jumps into Diameter
+  await page.getByLabel('Diameter').press('Enter');
+  let doc = await getDoc(page);
+  expect(Object.values(doc.sketch.curves)[0]!.r! / 25.4).toBeCloseTo(1);
+  expect(inches(doc)).toEqual([[0, 0]]);
+
+  await page.keyboard.press('r');
+  await page.getByLabel('Width').fill('3');
+  await page.getByLabel('Height').fill('2');
+  await page.getByLabel('Height').press('Enter');
+  doc = await getDoc(page);
+  // The rectangle's corner joins the circle's centre point at the origin.
+  expect(inches(doc)).toEqual([
+    [0, 0],
+    [0, 2],
+    [3, 0],
+    [3, 2],
+  ]);
+});

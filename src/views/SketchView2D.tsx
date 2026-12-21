@@ -20,6 +20,7 @@ import {
   resolveCurve,
   pickableCurves,
   sketchBounds,
+  pointAt,
   snap,
   snapTargets,
   visibleCurves,
@@ -85,7 +86,7 @@ interface Props {
   /** Set while a face is being picked: a left click reports where it landed instead of selecting. */
   onPickPoint?(world: Vec): void;
   /** Depth shading: the model seen from above, each flat area at its height. */
-  depth?: { mode: DepthMode; levels: readonly { z: number; shapes: readonly Shape[] }[] } | null;
+  depth?: { mode: DepthMode; levels: readonly { z: number; shapes: readonly Shape[] }[]; layers: readonly { z: number; shapes: readonly Shape[] }[] } | null;
   ref?: Ref<ViewHandle>;
 }
 
@@ -289,7 +290,7 @@ export function SketchView2D(props: Props) {
       } else if (e.key === 'Escape' || (e.key === 'Enter' && tool === 'line')) {
         if (picks.length > 0) cancelShape();
         else if (e.key === 'Escape') onToolDone();
-      } else if (picks.length > 0 && toolFields.length > 0 && /^[0-9.]$/.test(e.key) && !e.ctrlKey && !e.metaKey) {
+      } else if (picks.length <= 1 && tool !== 'select' && toolFields.length > 0 && /^[0-9.]$/.test(e.key) && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         e.stopImmediatePropagation();
         setFields((f) => ({ ...f, [toolFields[0]!.key]: e.key }));
@@ -352,7 +353,7 @@ export function SketchView2D(props: Props) {
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawScene(ctx, cam, size, shown);
-    if (depth && depth.mode !== 'off') drawDepth(ctx, cam, size, depth.mode, depth.levels);
+    if (depth && depth.mode !== 'off') drawDepth(ctx, cam, size, depth.mode, depth.levels, depth.layers);
     if (!dragCmd) {
       const hoverArea = tool === 'select' && !hover?.curveId ? hover?.areaKey ?? null : null;
       drawAreas(ctx, cam, size, regions, selection, hoverArea);
@@ -410,9 +411,10 @@ export function SketchView2D(props: Props) {
     return snap(among, world, SNAP_PX / cam.scale, snapToGrid ? chooseGrid(cam.scale, doc.units).minor : null);
   };
 
-  const click = (pick: Pick) => {
+  /** A click while drawing. `from` is the clicks so far (the state, unless a typed size placed the first one too). */
+  const click = (pick: Pick, from: readonly Pick[] = picks) => {
     if (tool === 'select') return;
-    const next = [...picks, pick];
+    const next = [...from, pick];
     if (next.length === 1) chainStart.current = pick.p;
     if (tool === 'curve') {
       // A click back on the first point closes the curve and finishes it.
@@ -453,17 +455,22 @@ export function SketchView2D(props: Props) {
     if (err) onError(err);
   };
 
-  /** Enter in a size box: finish the shape with the typed sizes. */
+  /**
+   * Enter in a size box: finish the shape with the typed sizes. With nothing
+   * clicked yet, the shape starts at the origin and goes right and up.
+   */
   const commitTyped = () => {
-    if (tool === 'select' || picks.length !== 1) return;
-    const p0 = picks[0]!.p;
-    const cursor = hover?.snapped?.p ?? hover?.world ?? [p0[0] + 1, p0[1]];
+    if (tool === 'select' || picks.length > 1) return;
+    const first: Pick = picks[0] ?? { p: [0, 0], pointId: pointAt(doc.sketch, [0, 0]) };
+    const p0 = first.p;
+    const cursor = picks.length === 0 ? p0 : (hover?.snapped?.p ?? hover?.world ?? [p0[0] + 1, p0[1]]);
     const pick = pickFromValues(tool, p0, cursor, typedValues());
     if (!pick) {
       onError('Size must be more than zero');
       return;
     }
-    click(pick);
+    if (picks.length === 0) chainStart.current = p0;
+    click(pick, [first]);
     canvasRef.current?.focus();
   };
 
@@ -792,7 +799,7 @@ export function SketchView2D(props: Props) {
                 className="fld num"
                 aria-label={f.label}
                 placeholder={hint(f)}
-                disabled={picks.length !== 1}
+                disabled={picks.length > 1}
                 value={fields[f.key] ?? ''}
                 onChange={(e) => setFields((v) => ({ ...v, [f.key]: e.target.value }))}
                 onKeyDown={(e) => {
@@ -984,13 +991,25 @@ function drawSketch(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, do
   }
 }
 
-/** The model from above, each flat area filled by its depth below the top. */
-function drawDepth(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, mode: Exclude<DepthMode, 'off'>, levels: readonly { z: number; shapes: readonly Shape[] }[]) {
+/**
+ * The model from above, each flat area filled by its depth below the top. The
+ * colour scale runs over the faces you can see (`levels`); painting is done
+ * slab by slab from the bottom up (`layers`), so sloped walls shade smoothly
+ * from the face they start at down to their floor with no gaps.
+ */
+function drawDepth(
+  ctx: CanvasRenderingContext2D,
+  cam: Camera2D,
+  size: Size,
+  mode: Exclude<DepthMode, 'off'>,
+  levels: readonly { z: number; shapes: readonly Shape[] }[],
+  layers: readonly { z: number; shapes: readonly Shape[] }[],
+) {
   if (levels.length === 0) return;
   const top = Math.max(...levels.map((l) => l.z));
   const low = Math.min(...levels.map((l) => l.z));
   ctx.save();
-  for (const l of levels) {
+  for (const l of layers) {
     ctx.beginPath();
     for (const sh of l.shapes) {
       for (const loop of [sh.outer, ...sh.holes]) {

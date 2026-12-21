@@ -340,6 +340,15 @@ export function topView(model: BuiltModel): { readonly z: number; readonly shape
   return out;
 }
 
+/**
+ * For painting the view from above: every slab's whole cross section at the
+ * height of its top, lowest first. Painted in order, each covers what is under
+ * it, so neighbouring depths meet with no gaps between them.
+ */
+export function depthLayers(model: BuiltModel): { readonly z: number; readonly shapes: readonly Shape[] }[] {
+  return model.slabs.filter((s) => s.paths.length).map((s) => ({ z: s.z1, shapes: shapes(ClipType.Union, s.paths, []) }));
+}
+
 /** The step's flat area in mm, for drawing it picked or in a preview. */
 export function stepFootprint(doc: BilldDocument, profiles: readonly Profile[]): Shape[] | string {
   try {
