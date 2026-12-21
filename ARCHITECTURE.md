@@ -1,0 +1,32 @@
+# BilldCAM architecture
+
+## One model, two views
+
+There is one model: the `BilldDocument` in `src/core/model.ts`. It is the single source of truth and is what gets saved in a `.billd` file.
+
+- The 2D view (`src/views/SketchView2D.tsx`) and the 3D view (`src/views/ModelView3D.tsx`) only **draw** the model and **send commands**. They never keep their own copy of anything that belongs in the job.
+- Every change is a `Command` (`src/core/commands.ts`). `applyCommand` is the only code that makes a new document. It is pure: the same document and command always give the same result, and the old document is never changed.
+- `DocumentStore` (`src/core/store.ts`) runs commands, keeps undo/redo history, and tells the views to redraw. It deep-freezes every document it hands out, so a view that tries to edit the model directly fails at once instead of causing a hidden bug.
+- Because the views only send commands, picking things in 3D can be added later without touching the 2D view.
+
+What is *not* in the model: camera position, zoom, which view is showing, which panels are open. That is view state and lives in the views or `src/ui/App.tsx`.
+
+## Units
+
+The model stores every length in millimetres. Units (`in` / `mm`, default inches) only change how numbers are shown and typed (`src/core/units.ts`).
+
+## Folders
+
+| Folder | What it holds | Rules |
+|---|---|---|
+| `src/core` | Model, commands, store, file format, units | No React, no DOM, no three.js. Fully unit-tested. |
+| `src/views` | 2D and 3D views and their camera maths | Read the model, send commands. |
+| `src/ui` | Panels, menus, toolbar, theme | Read the model, send commands. |
+| `e2e` | Browser smoke tests of the whole app | |
+| `src-tauri` | The native Windows window and installer | Kept thin; logic stays in TypeScript. |
+
+## Quality rules
+
+- Every change comes as a small pull request that runs the unit tests, the browser smoke tests and the Windows installer build.
+- New behaviour in `src/core` comes with unit tests. Later stages add golden G-code tests for anything that makes toolpaths.
+- UI is light theme, terse labels, no tips text (see the approved screens).
