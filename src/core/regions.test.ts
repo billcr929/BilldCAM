@@ -119,3 +119,18 @@ describe('double-click selection', () => {
     expect(shapeAndInside(doc, findLoops(doc), 'C5').sort()).toEqual(['C5', 'C6']);
   });
 });
+
+describe('areas with curves', () => {
+  it('a closed smooth curve is an area, and saves and opens', async () => {
+    const { curveCommand } = await import('../views/tools');
+    const { parseDocument, serializeDocument } = await import('./file');
+    const cmd = curveCommand([[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]].map((p) => ({ p: p as [number, number] })));
+    if (typeof cmd === 'string') throw new Error(cmd);
+    const doc = run(createDocument(), cmd);
+    const loops = findLoops(doc);
+    expect(loops).toHaveLength(1);
+    expect(loops[0]!.area).toBeGreaterThan(100);
+    expect(regionAt(findRegions(loops), [5, 5])).not.toBeNull();
+    expect(parseDocument(serializeDocument(doc))).toEqual(doc);
+  });
+});

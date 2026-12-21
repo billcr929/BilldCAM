@@ -10,7 +10,8 @@ export type PointInput = { readonly x: number; readonly y: number } | { readonly
 export type CurveInput =
   | { readonly kind: 'line'; readonly a: number; readonly b: number }
   | { readonly kind: 'arc'; readonly center: number; readonly start: number; readonly end: number }
-  | { readonly kind: 'circle'; readonly center: number; readonly r: number };
+  | { readonly kind: 'circle'; readonly center: number; readonly r: number }
+  | { readonly kind: 'bezier'; readonly a: number; readonly c1: number; readonly c2: number; readonly b: number };
 
 export interface AddCurves {
   readonly type: 'addCurves';
@@ -90,6 +91,13 @@ export function addCurves(doc: BilldDocument, cmd: AddCurves): Result {
       if (!center) return { ok: false, error: 'Circle centre missing' };
       if (!Number.isFinite(c.r) || c.r < MIN_LENGTH) return { ok: false, error: 'Circle has no radius' };
       curves[id] = { id, layerId, kind: 'circle', center, r: c.r };
+    } else if (c.kind === 'bezier') {
+      const [a, c1, c2, b] = [pt(c.a), pt(c.c1), pt(c.c2), pt(c.b)];
+      if (!a || !c1 || !c2 || !b) return { ok: false, error: 'Curve point missing' };
+      if (a === b && c1 === c2) return { ok: false, error: 'Curve has no length' };
+      const span = Math.max(dist(at(a), at(b)), dist(at(a), at(c1)), dist(at(b), at(c2)));
+      if (span < MIN_LENGTH) return { ok: false, error: 'Curve has no length' };
+      curves[id] = { id, layerId, kind: 'bezier', a, c1, c2, b };
     } else {
       return { ok: false, error: `Unknown curve ${(c as { kind?: unknown }).kind}` };
     }

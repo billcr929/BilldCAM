@@ -6,6 +6,8 @@ import {
   angleOf,
   angleOnArc,
   arcPoints,
+  bezierAt,
+  bezierPoints,
   boxOf,
   ccwSweep,
   dist,
@@ -35,7 +37,8 @@ export type ResolvedCurve =
       readonly start: Vec;
       readonly end: Vec;
     }
-  | { readonly id: string; readonly layerId: string; readonly kind: 'circle'; readonly center: Vec; readonly r: number };
+  | { readonly id: string; readonly layerId: string; readonly kind: 'circle'; readonly center: Vec; readonly r: number }
+  | { readonly id: string; readonly layerId: string; readonly kind: 'bezier'; readonly a: Vec; readonly c1: Vec; readonly c2: Vec; readonly b: Vec };
 
 function at(sketch: Sketch, id: string): Vec {
   const p = sketch.points[id];
@@ -59,6 +62,8 @@ export function resolveCurve(sketch: Sketch, c: SketchCurve): ResolvedCurve {
     }
     case 'circle':
       return { id: c.id, layerId: c.layerId, kind: 'circle', center: at(sketch, c.center), r: c.r };
+    case 'bezier':
+      return { id: c.id, layerId: c.layerId, kind: 'bezier', a: at(sketch, c.a), c1: at(sketch, c.c1), c2: at(sketch, c.c2), b: at(sketch, c.b) };
   }
 }
 
@@ -85,6 +90,8 @@ export function curvePolyline(c: ResolvedCurve, tol: number): Vec[] {
       return arcPoints(c.center, c.r, c.a0, c.sweep, tol);
     case 'circle':
       return arcPoints(c.center, c.r, 0, TAU, tol);
+    case 'bezier':
+      return bezierPoints(c.a, c.c1, c.c2, c.b, tol);
   }
 }
 
@@ -96,6 +103,12 @@ export function distToCurve(c: ResolvedCurve, p: Vec): number {
       return distToArc(p, c.center, c.r, c.a0, c.a0 + c.sweep);
     case 'circle':
       return Math.abs(dist(p, c.center) - c.r);
+    case 'bezier': {
+      const pts = bezierPoints(c.a, c.c1, c.c2, c.b, 0.001);
+      let best = Infinity;
+      for (let i = 1; i < pts.length; i++) best = Math.min(best, distToSegment(p, pts[i - 1]!, pts[i]!));
+      return best;
+    }
   }
 }
 
@@ -129,7 +142,7 @@ export function curvesInBox(curves: readonly ResolvedCurve[], a: Vec, b: Vec, wi
     .map((c) => c.id);
 }
 
-export type SnapKind = 'end' | 'mid' | 'center' | 'quad' | 'grid';
+export type SnapKind = 'end' | 'mid' | 'center' | 'quad' | 'grid' | 'handle';
 
 export interface SnapTarget {
   readonly kind: SnapKind;
@@ -161,6 +174,10 @@ export function snapTargets(doc: BilldDocument): SnapTarget[] {
       point('end', c.end);
       point('center', c.center);
       out.push({ kind: 'mid', p: polar(r.center, r.r, r.a0 + r.sweep / 2) });
+    } else if (c.kind === 'bezier' && r.kind === 'bezier') {
+      point('end', c.a);
+      point('end', c.b);
+      out.push({ kind: 'mid', p: bezierAt(r.a, r.c1, r.c2, r.b, 0.5) });
     } else if (c.kind === 'circle' && r.kind === 'circle') {
       point('center', c.center);
       for (let i = 0; i < 4; i++) out.push({ kind: 'quad', p: polar(r.center, r.r, (i * Math.PI) / 2) });
@@ -212,6 +229,8 @@ export function boundsOf(curves: readonly ResolvedCurve[]): Box | null {
     if (c.kind === 'line') {
       grow(c.a);
       grow(c.b);
+    } else if (c.kind === 'bezier') {
+      for (const p of bezierPoints(c.a, c.c1, c.c2, c.b, 0.0005)) grow(p);
     } else {
       const full = c.kind === 'circle';
       if (!full) {
@@ -228,14 +247,20 @@ export function boundsOf(curves: readonly ResolvedCurve[]): Box | null {
 }
 
 /** Sketch points a cursor can grab to drag: ends and centres of pickable curves. */
-export function grabPoints(doc: BilldDocument): SnapTarget[] {
+export function grabPoints(doc: BilldDocument, selected?: ReadonlySet<string>): SnapTarget[] {
   const ok = new Set(doc.layers.filter((l) => l.visible && !l.locked).map((l) => l.id));
   const out: SnapTarget[] = [];
   const seen = new Set<string>();
   for (const c of Object.values(doc.sketch.curves)) {
     if (!ok.has(c.layerId)) continue;
     const grabs: [string, SnapKind][] =
-      c.kind === 'line' ? [[c.a, 'end'], [c.b, 'end']] : c.kind === 'arc' ? [[c.start, 'end'], [c.end, 'end'], [c.center, 'center']] : [[c.center, 'center']];
+      c.kind === 'line'
+        ? [[c.a, 'end'], [c.b, 'end']]
+        : c.kind === 'arc'
+          ? [[c.start, 'end'], [c.end, 'end'], [c.center, 'center']]
+          : c.kind === 'bezier'
+            ? [[c.a, 'end'], [c.b, 'end'], ...(selected?.has(c.id) ? ([[c.c1, 'handle'], [c.c2, 'handle']] as [string, SnapKind][]) : [])]
+            : [[c.center, 'center']];
     for (const [id, kind] of grabs) {
       if (seen.has(id)) continue;
       seen.add(id);

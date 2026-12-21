@@ -131,6 +131,39 @@ export function segmentTouchesBox(a: Vec, b: Vec, box: Box): boolean {
   return true;
 }
 
+/** Point on a cubic Bézier at t (0..1). */
+export function bezierAt(a: Vec, c1: Vec, c2: Vec, b: Vec, t: number): Vec {
+  const u = 1 - t;
+  const k0 = u * u * u;
+  const k1 = 3 * u * u * t;
+  const k2 = 3 * u * t * t;
+  const k3 = t * t * t;
+  return [k0 * a[0] + k1 * c1[0] + k2 * c2[0] + k3 * b[0], k0 * a[1] + k1 * c1[1] + k2 * c2[1] + k3 * b[1]];
+}
+
+/** Points along a cubic Bézier, both ends included, within `tol` of the true curve. */
+export function bezierPoints(a: Vec, c1: Vec, c2: Vec, b: Vec, tol: number): Vec[] {
+  // The control polygon bounds how far the curve strays from its chord; split until flat enough.
+  const out: Vec[] = [a];
+  const split = (p0: Vec, p1: Vec, p2: Vec, p3: Vec, depth: number) => {
+    const flat = Math.max(distToSegment(p1, p0, p3), distToSegment(p2, p0, p3));
+    if (flat <= tol || depth >= 16) {
+      out.push(p3);
+      return;
+    }
+    const m01 = lerp(p0, p1, 0.5);
+    const m12 = lerp(p1, p2, 0.5);
+    const m23 = lerp(p2, p3, 0.5);
+    const m012 = lerp(m01, m12, 0.5);
+    const m123 = lerp(m12, m23, 0.5);
+    const mid = lerp(m012, m123, 0.5);
+    split(p0, m01, m012, mid, depth + 1);
+    split(mid, m123, m23, p3, depth + 1);
+  };
+  split(a, c1, c2, b, 0);
+  return out;
+}
+
 /** Corners of a regular polygon with `sides` sides around `center`, first corner at `corner`. */
 export function polygonCorners(center: Vec, corner: Vec, sides: number): Vec[] {
   const r = dist(center, corner);

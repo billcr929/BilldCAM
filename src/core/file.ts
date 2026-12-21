@@ -89,6 +89,8 @@ function parseSketch(raw: unknown, layerIds: Set<string>): Sketch {
       const at = (id: string): [number, number] => [points[id]!.x, points[id]!.y];
       const r = dist(at(curve.center), at(curve.start));
       if (r <= 0 || Math.abs(dist(at(curve.center), at(curve.end)) - r) > 1e-6 * Math.max(1, r)) throw bad();
+    } else if (c.kind === 'bezier') {
+      curve = { id: key, layerId: c.layerId, kind: 'bezier', a: ref(c.a), c1: ref(c.c1), c2: ref(c.c2), b: ref(c.b) };
     } else if (c.kind === 'circle') {
       if (!num(c.r) || c.r <= 0) throw bad();
       curve = { id: key, layerId: c.layerId, kind: 'circle', center: ref(c.center), r: c.r };

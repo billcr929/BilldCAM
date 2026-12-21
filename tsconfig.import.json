@@ -1,0 +1,24 @@
+{
+  // SVG and DXF readers copied from PureCut CNC (Apache-2.0). They are checked
+  // with their original settings (no noUncheckedIndexedAccess) and kept close
+  // to the original so fixes can be compared with upstream.
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    "composite": true,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "outDir": "node_modules/.tmp/import-types",
+    "tsBuildInfoFile": "node_modules/.tmp/import.tsbuildinfo",
+    "types": []
+  },
+  "include": ["src/import/**/*.ts"]
+}

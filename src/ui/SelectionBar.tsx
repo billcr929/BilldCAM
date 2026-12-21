@@ -12,11 +12,13 @@ import { parseLength, parseNumber } from '../core/units';
 interface Props {
   doc: BilldDocument;
   selection: ReadonlySet<string>;
+  /** How many things are picked (an area counts once), for the label. */
+  count: number;
   dispatch(cmd: Command): string | null;
   onError(message: string): void;
 }
 
-export function SelectionBar({ doc, selection, dispatch, onError }: Props) {
+export function SelectionBar({ doc, selection, count, dispatch, onError }: Props) {
   const [dx, setDx] = useState('');
   const [dy, setDy] = useState('');
   const [angle, setAngle] = useState('');
@@ -64,7 +66,7 @@ export function SelectionBar({ doc, selection, dispatch, onError }: Props) {
 
   return (
     <div className="tool-opts" role="group" aria-label="Selection">
-      <span className="strong">{ids.length} selected</span>
+      <span className="strong">{count} selected</span>
       <span className="opts-sep" />
       <label>
         Move X

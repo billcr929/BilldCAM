@@ -115,6 +115,16 @@ export function movePoints(doc: BilldDocument, cmd: MovePoints): Result {
   // Keep every arc touched by the move a true arc.
   const at = (id: string): Vec => [points[id]!.x, points[id]!.y];
   const set = (id: string, p: Vec) => (points[id] = { id, x: p[0], y: p[1] });
+  // A curve's handle travels with its end, so the curve keeps its shape there.
+  for (const c of touched) {
+    if (c.kind !== 'bezier') continue;
+    for (const [end, handle] of [[c.a, c.c1], [c.b, c.c2]] as const) {
+      if (!moved.has(end) || moved.has(handle)) continue;
+      const d = sub(at(end), [doc.sketch.points[end]!.x, doc.sketch.points[end]!.y]);
+      const h = doc.sketch.points[handle]!;
+      set(handle, add([h.x, h.y], d));
+    }
+  }
   for (const c of touched) {
     if (c.kind !== 'arc') continue;
     const old = (id: string): Vec => [doc.sketch.points[id]!.x, doc.sketch.points[id]!.y];

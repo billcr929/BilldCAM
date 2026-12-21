@@ -208,3 +208,36 @@ test('offsets a rectangle outward with round corners, as one undo step', async (
   kinds = Object.values((await getDoc(page)).sketch.curves).map((c) => c.kind);
   expect(kinds).toHaveLength(4);
 });
+
+test('draws a smooth curve through clicks and closes it on its start', async ({ page }) => {
+  await page.getByRole('button', { name: 'Curve' }).click();
+  await clickAt(page, 2, 2);
+  await clickAt(page, 5, 3);
+  await clickAt(page, 4, 6);
+  await clickAt(page, 1, 5);
+  await clickAt(page, 2, 2); // back on the start
+  let doc = await getDoc(page);
+  expect(Object.values(doc.sketch.curves).map((c) => c.kind)).toEqual(['bezier', 'bezier', 'bezier', 'bezier']);
+  // An open curve, finished with Enter.
+  await clickAt(page, 8, 2);
+  await clickAt(page, 9, 4);
+  await clickAt(page, 10, 2);
+  await page.keyboard.press('Enter');
+  doc = await getDoc(page);
+  expect(Object.keys(doc.sketch.curves)).toHaveLength(6);
+  // Click inside the closed one: it is an area.
+  await page.keyboard.press('Escape');
+  await clickAt(page, 3, 4);
+  await expect(page.getByRole('group', { name: 'Selection' })).toContainText('1 selected');
+});
+
+test('imports an SVG onto its own layer', async ({ page }) => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="3in" height="2in" viewBox="0 0 3 2"><rect x="0.5" y="0.5" width="2" height="1"/><circle cx="1.5" cy="1" r="0.25"/></svg>';
+  await page.getByTestId('import-file').setInputFiles({ name: 'sign.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(svg) });
+  await expect(page.getByRole('status')).toContainText('Imported 2 shapes from sign.svg');
+  await expect(page.getByText('sign.svg', { exact: true })).toBeVisible();
+  const doc = await getDoc(page);
+  expect(Object.values(doc.sketch.curves).map((c) => c.kind).sort()).toEqual(['circle', 'line', 'line', 'line', 'line']);
+  await page.keyboard.press('Control+z');
+  await expect(page.getByText('sign.svg', { exact: true })).toHaveCount(0);
+});

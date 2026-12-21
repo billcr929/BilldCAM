@@ -193,7 +193,7 @@ function selfCrosses(poly: readonly Vec[]): boolean {
 export function closedPath(doc: BilldDocument, curveIds: readonly string[]): Seg[] | null {
   const at = (id: string): Vec => [doc.sketch.points[id]!.x, doc.sketch.points[id]!.y];
   const curves = curveIds.map((id) => doc.sketch.curves[id]);
-  if (curves.length === 0 || curves.some((c) => !c || c.kind === 'circle')) return null;
+  if (curves.length === 0 || curves.some((c) => !c || c.kind === 'circle' || c.kind === 'bezier')) return null;
   const left = new Set(curveIds);
   const first = curves[0]!;
   const ends = (c: NonNullable<(typeof curves)[number]>): [string, string] =>
@@ -282,7 +282,8 @@ export function mergeAdds(cmds: readonly AddCurves[]): AddCurves {
     for (const cv of c.curves) {
       if (cv.kind === 'line') curves.push({ kind: 'line', a: cv.a + base, b: cv.b + base });
       else if (cv.kind === 'arc') curves.push({ kind: 'arc', center: cv.center + base, start: cv.start + base, end: cv.end + base });
-      else curves.push({ kind: 'circle', center: cv.center + base, r: cv.r });
+      else if (cv.kind === 'circle') curves.push({ kind: 'circle', center: cv.center + base, r: cv.r });
+      else curves.push({ kind: 'bezier', a: cv.a + base, c1: cv.c1 + base, c2: cv.c2 + base, b: cv.b + base });
     }
   }
   return { type: 'addCurves', points, curves };
@@ -307,6 +308,7 @@ export function offsetSelection(doc: BilldDocument, curveIds: readonly string[],
   for (const loop of loops) {
     if (loop.curveIds.length === 1 && doc.sketch.curves[loop.curveIds[0]!]?.kind === 'circle') continue;
     if (!loop.curveIds.every((id) => want.has(id)) || loop.curveIds.some((id) => covered.has(id))) continue;
+    if (loop.curveIds.some((id) => doc.sketch.curves[id]?.kind === 'bezier')) return 'Offset of curves comes later; lines and arcs only for now';
     const path = closedPath(doc, loop.curveIds);
     if (!path) continue;
     const out = offsetPath(path, d, corners);

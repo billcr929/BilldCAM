@@ -20,7 +20,9 @@ export type Command =
   | AddCurves
   | DeleteCurves
   | TransformCurves
-  | MovePoints;
+  | MovePoints
+  /** Add geometry read from a file on a new layer, as one undo step. */
+  | { type: 'importSketch'; layerName: string; points: AddCurves['points']; curves: AddCurves['curves'] };
 
 export type CommandResult =
   | { ok: true; doc: BilldDocument }
@@ -116,6 +118,13 @@ export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
     case 'addCurves':
     case 'deleteCurves': {
       const r = cmd.type === 'addCurves' ? addCurves(doc, cmd) : deleteCurves(doc, cmd);
+      return r.ok ? r : fail(doc, r.error);
+    }
+
+    case 'importSketch': {
+      const withLayer = applyCommand(doc, { type: 'addLayer', name: cmd.layerName });
+      if (!withLayer.ok) return withLayer;
+      const r = addCurves(withLayer.doc, { type: 'addCurves', points: cmd.points, curves: cmd.curves });
       return r.ok ? r : fail(doc, r.error);
     }
 

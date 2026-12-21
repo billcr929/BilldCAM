@@ -15,6 +15,9 @@ What is *not* in the model: camera position, zoom, which view is showing, which 
 
 Everything drawn lives in `doc.sketch` (`src/core/model.ts`): a table of **points** and a table of **curves** (line, arc, circle) that refer to points by id. Curves that meet share one point, so a rectangle is 4 points and 4 lines. This is what lets later stages find closed areas, drag a corner, and hand the sketch to the constraint solver.
 
+- Curves are line, arc, circle and cubic Bézier (whose two handles are sketch points too).
+- Areas (`src/core/regions.ts`) are worked out from the sketch whenever it changes and are never saved: closed loops, with the loops directly inside them as holes.
+- Offsets (`src/core/offset.ts`) keep arcs as true arcs and refuse results that would fold over themselves.
 - Arcs always run counter-clockwise from `start` to `end`; the radius is the centre-to-start distance.
 - Each curve belongs to a layer. Deleting a layer deletes its curves. Points no curve uses are removed automatically.
 - `src/core/sketchQuery.ts` answers questions about the sketch (hit testing, box select, snap points, bounds) for both views.
@@ -31,6 +34,7 @@ The model stores every length in millimetres. Units (`in` / `mm`, default inches
 | `src/core` | Model, commands, store, file format, units | No React, no DOM, no three.js. Fully unit-tested. |
 | `src/views` | 2D and 3D views and their camera maths | Read the model, send commands. |
 | `src/ui` | Panels, menus, toolbar, theme | Read the model, send commands. |
+| `src/import` | SVG and DXF readers (copied from PureCutCNC, see NOTICE) and `toSketch.ts`, which turns their shapes into sketch curves | Checked by `tsconfig.import.json` with the original code's settings. Doesn't import from the rest of the app. |
 | `e2e` | Browser smoke tests of the whole app | |
 | `src-tauri` | The native Windows window and installer | Kept thin; logic stays in TypeScript. |
 

@@ -8,6 +8,7 @@ import { SketchView2D, type ViewHandle } from '../views/SketchView2D';
 import { CamPanel } from './CamPanel';
 import { Icon } from './icons';
 import { LeftPanel } from './LeftPanel';
+import { IMPORT_ACCEPT, importCommand } from './importFile';
 import { OffsetBar } from './OffsetBar';
 import { SelectionBar } from './SelectionBar';
 import type { AddCurves } from '../core/sketchCommands';
@@ -35,6 +36,7 @@ export function App() {
   const [offsetOpen, setOffsetOpen] = useState(false);
   const [ghost, setGhost] = useState<AddCurves | null>(null);
   const view2d = useRef<ViewHandle>(null);
+  const importInput = useRef<HTMLInputElement>(null);
   const view3d = useRef<View3DHandle>(null);
 
   const show = (v: ViewMode) => {
@@ -103,6 +105,19 @@ export function App() {
     setSelection(new Set(pickable.map((c) => c.id)));
   };
 
+  const importFile = async (file: File) => {
+    const out = importCommand(await file.text(), file.name);
+    if (typeof out === 'string') return showError(out);
+    const err = store.dispatch(out.cmd);
+    if (err) return showError(err);
+    setTool('select');
+    setSelection(new Set());
+    show('2d');
+    setToast(out.message);
+    // Show the whole drawing once it is in.
+    setTimeout(() => view2d.current?.home(), 50);
+  };
+
   const home = () => (view === '2d' ? view2d.current?.home() : view3d.current?.home());
 
   useEffect(() => {
@@ -116,6 +131,9 @@ export function App() {
       } else if (mod && (key === 'y' || (key === 'z' && e.shiftKey))) {
         e.preventDefault();
         store.redo();
+      } else if (mod && key === 'i') {
+        e.preventDefault();
+        importInput.current?.click();
       } else if (mod && key === 'a') {
         e.preventDefault();
         selectAll();
@@ -144,6 +162,8 @@ export function App() {
         { label: 'Open…', shortcut: 'Ctrl+O', disabled: true },
         { label: 'Save', shortcut: 'Ctrl+S', disabled: true },
         { label: 'Save as…', disabled: true },
+        { separator: true, label: '' },
+        { label: 'Import SVG or DXF…', shortcut: 'Ctrl+I', onSelect: () => importInput.current?.click() },
       ],
     },
     {
@@ -183,6 +203,18 @@ export function App() {
 
   return (
     <div className="app">
+      <input
+        ref={importInput}
+        type="file"
+        accept={IMPORT_ACCEPT}
+        hidden
+        data-testid="import-file"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file) void importFile(file);
+        }}
+      />
       <MenuBar
         menus={menus}
         fileName="Untitled.billd"
@@ -231,7 +263,7 @@ export function App() {
             />
           )}
           {view === '2d' && !offsetOpen && tool === 'select' && selectedCurves.size > 0 && (
-            <SelectionBar doc={doc} selection={selectedCurves} dispatch={store.dispatch} onError={showError} />
+            <SelectionBar doc={doc} selection={selectedCurves} count={selection.size} dispatch={store.dispatch} onError={showError} />
           )}
           {toast && (
             <div className="toast" role="status">

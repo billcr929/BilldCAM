@@ -6,10 +6,10 @@ import { arcThrough, dist, polygonCorners, type Vec } from '../core/geometry';
 import type { AddCurves, CurveInput, PointInput } from '../core/sketchCommands';
 import { formatLength, type Units } from '../core/units';
 
-export type DrawTool = 'line' | 'arc' | 'circle' | 'rect' | 'poly';
+export type DrawTool = 'line' | 'arc' | 'circle' | 'rect' | 'poly' | 'curve';
 export type ToolId = 'select' | DrawTool;
 
-export const DRAW_TOOLS: readonly DrawTool[] = ['line', 'arc', 'circle', 'rect', 'poly'];
+export const DRAW_TOOLS: readonly DrawTool[] = ['line', 'arc', 'circle', 'rect', 'poly', 'curve'];
 
 export function isDrawTool(id: string): id is DrawTool {
   return (DRAW_TOOLS as readonly string[]).includes(id);
@@ -32,11 +32,55 @@ export const DEFAULT_OPTIONS: ToolOptions = { sides: 6 };
 export type PreviewShape =
   | { readonly kind: 'line'; readonly a: Vec; readonly b: Vec }
   | { readonly kind: 'circle'; readonly center: Vec; readonly r: number }
-  | { readonly kind: 'arc3'; readonly start: Vec; readonly end: Vec; readonly through: Vec };
+  | { readonly kind: 'arc3'; readonly start: Vec; readonly end: Vec; readonly through: Vec }
+  | { readonly kind: 'bezier'; readonly a: Vec; readonly c1: Vec; readonly c2: Vec; readonly b: Vec };
 
 /** Clicks needed before the tool makes something. */
 export function clicksNeeded(tool: DrawTool): number {
+  if (tool === 'curve') return Infinity; // finished with Enter, double-click, or a click on its start
   return tool === 'arc' ? 3 : 2;
+}
+
+/**
+ * A smooth curve through points: one Bézier per gap, with handles set so the
+ * curve flows through each point (Catmull-Rom). `closed` joins the last point
+ * back to the first.
+ */
+export function smoothThrough(pts: readonly Vec[], closed: boolean): { a: Vec; c1: Vec; c2: Vec; b: Vec }[] {
+  const n = pts.length;
+  const get = (i: number): Vec => (closed ? pts[((i % n) + n) % n]! : pts[Math.max(0, Math.min(n - 1, i))]!);
+  const out: { a: Vec; c1: Vec; c2: Vec; b: Vec }[] = [];
+  const gaps = closed ? n : n - 1;
+  for (let i = 0; i < gaps; i++) {
+    const p0 = get(i - 1);
+    const p1 = get(i);
+    const p2 = get(i + 1);
+    const p3 = get(i + 2);
+    out.push({
+      a: p1,
+      c1: [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6],
+      c2: [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6],
+      b: p2,
+    });
+  }
+  return out;
+}
+
+/** The command for a smooth curve through the clicks. Closed if the last click is back on the first. */
+export function curveCommand(picks: readonly Pick[]): AddCurves | string {
+  let ps = [...picks];
+  // Drop repeated clicks on the same spot.
+  ps = ps.filter((p, i) => i === 0 || dist(p.p, ps[i - 1]!.p) > 0);
+  const closed = ps.length > 3 && dist(ps[0]!.p, ps[ps.length - 1]!.p) === 0;
+  if (closed) ps = ps.slice(0, -1);
+  if (ps.length < 2) return 'A curve needs two points';
+  const segs = smoothThrough(ps.map((p) => p.p), closed);
+  const points: PointInput[] = ps.map(input);
+  const curves: CurveInput[] = segs.map((s, i) => {
+    points.push({ x: s.c1[0], y: s.c1[1] }, { x: s.c2[0], y: s.c2[1] });
+    return { kind: 'bezier', a: i, c1: points.length - 2, c2: points.length - 1, b: (i + 1) % ps.length };
+  });
+  return { type: 'addCurves', points, curves };
 }
 
 const input = (pick: Pick): PointInput => (pick.pointId ? { id: pick.pointId } : { x: pick.p[0], y: pick.p[1] });
@@ -54,6 +98,9 @@ export function buildCommand(tool: DrawTool, picks: readonly Pick[], opts: ToolO
   const [p0, p1, p2] = picks;
   if (!p0 || !p1) return 'Not enough clicks';
   switch (tool) {
+    case 'curve':
+      return curveCommand(picks);
+
     case 'line':
       if (dist(p0.p, p1.p) === 0) return 'Line has no length';
       return { type: 'addCurves', points: [input(p0), input(p1)], curves: [{ kind: 'line', a: 0, b: 1 }] };
@@ -101,6 +148,11 @@ export function preview(tool: DrawTool, picks: readonly Pick[], cursor: Vec, opt
   const [p0, p1] = picks;
   if (!p0) return [];
   switch (tool) {
+    case 'curve': {
+      const pts = [...picks.map((p) => p.p), cursor].filter((p, i, all) => i === 0 || dist(p, all[i - 1]!) > 0);
+      if (pts.length < 2) return [];
+      return smoothThrough(pts, false).map((s) => ({ kind: 'bezier' as const, ...s }));
+    }
     case 'line':
       return [{ kind: 'line', a: p0.p, b: cursor }];
     case 'rect': {
@@ -128,6 +180,8 @@ export function readout(tool: DrawTool, picks: readonly Pick[], cursor: Vec, uni
   if (!p0) return '';
   const f = (mm: number) => formatLength(mm, units);
   switch (tool) {
+    case 'curve':
+      return '';
     case 'line':
       return f(dist(p0.p, cursor));
     case 'rect':
@@ -164,6 +218,7 @@ export const TOOL_FIELDS: Readonly<Record<DrawTool, readonly ToolField[]>> = {
   circle: [{ key: 'diameter', label: 'Diameter', kind: 'length' }],
   poly: [{ key: 'radius', label: 'Radius', kind: 'length' }],
   arc: [],
+  curve: [],
 };
 
 export type FieldValues = Partial<Record<ToolField['key'], number>>;
@@ -172,6 +227,8 @@ export type FieldValues = Partial<Record<ToolField['key'], number>>;
 export function currentValues(tool: DrawTool, p0: Vec, cursor: Vec): FieldValues {
   const d = dist(p0, cursor);
   switch (tool) {
+    case 'curve':
+      return {};
     case 'line': {
       let a = (Math.atan2(cursor[1] - p0[1], cursor[0] - p0[0]) * 180) / Math.PI;
       if (a < 0) a += 360;
@@ -198,6 +255,8 @@ export function pickFromValues(tool: DrawTool, p0: Vec, cursor: Vec, values: Fie
   const dirAngle = d2r(cur.angle ?? (Math.atan2(cursor[1] - p0[1], cursor[0] - p0[0]) * 180) / Math.PI);
   const along = (len: number, angle = dirAngle): Pick => ({ p: [p0[0] + len * Math.cos(angle), p0[1] + len * Math.sin(angle)] });
   switch (tool) {
+    case 'curve':
+      return null;
     case 'line':
       if (!(v.length! > 0)) return null;
       return along(v.length!, d2r(v.angle ?? 0));

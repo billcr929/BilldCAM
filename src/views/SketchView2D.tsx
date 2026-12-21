@@ -9,7 +9,7 @@ import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState,
 import { applyCommand, type Command } from '../core/commands';
 import { translate } from '../core/editCommands';
 import { arcThrough, dist, sub, type Vec } from '../core/geometry';
-import type { BilldDocument } from '../core/model';
+import { curveEnds, curvePointIds, type BilldDocument } from '../core/model';
 import type { AddCurves } from '../core/sketchCommands';
 import { findLoops, regionAt, shapeAndInside, type Region } from '../core/regions';
 import {
@@ -115,7 +115,7 @@ export function SketchView2D(props: Props) {
 
   const targets = useMemo(() => snapTargets(doc), [doc]);
   const pickable = useMemo(() => pickableCurves(doc), [doc]);
-  const grabs = useMemo(() => grabPoints(doc), [doc]);
+  const grabs = useMemo(() => grabPoints(doc, selection), [doc, selection]);
   // Areas whose outline can be clicked (not on a locked layer).
   const pickableRegions = useMemo(() => {
     const ok = new Set(pickable.map((c) => c.id));
@@ -174,7 +174,9 @@ export function SketchView2D(props: Props) {
     const down = (e: KeyboardEvent) => {
       if (typing(e)) return;
       if (e.code === 'Space') spaceDown.current = true;
-      if (e.key === 'Escape' || (e.key === 'Enter' && tool === 'line')) {
+      if (e.key === 'Enter' && tool === 'curve') {
+        finishCurve(picks);
+      } else if (e.key === 'Escape' || (e.key === 'Enter' && tool === 'line')) {
         if (picks.length > 0) cancelShape();
         else if (e.key === 'Escape') onToolDone();
       } else if (picks.length > 0 && toolFields.length > 0 && /^[0-9.]$/.test(e.key) && !e.ctrlKey && !e.metaKey) {
@@ -282,6 +284,12 @@ export function SketchView2D(props: Props) {
     if (tool === 'select') return;
     const next = [...picks, pick];
     if (next.length === 1) chainStart.current = pick.p;
+    if (tool === 'curve') {
+      // A click back on the first point closes the curve and finishes it.
+      if (next.length > 3 && dist(next[0]!.p, pick.p) === 0) finishCurve(next);
+      else setPicks(next);
+      return;
+    }
     if (next.length < clicksNeeded(tool)) {
       setPicks(next);
       return;
@@ -305,6 +313,16 @@ export function SketchView2D(props: Props) {
     } else setPicks([]);
   };
 
+  /** Add the curve through these clicks. */
+  const finishCurve = (ps: readonly Pick[]) => {
+    setPicks([]);
+    if (ps.length < 2) return;
+    const cmd = buildCommand('curve', ps, options);
+    if (typeof cmd === 'string') return onError(cmd);
+    const err = dispatch(cmd);
+    if (err) onError(err);
+  };
+
   /** Enter in a size box: finish the shape with the typed sizes. */
   const commitTyped = () => {
     if (tool === 'select' || picks.length !== 1) return;
@@ -325,9 +343,7 @@ export function SketchView2D(props: Props) {
     for (const id of ids) {
       const c = doc.sketch.curves[id];
       if (!c) continue;
-      if (c.kind === 'line') out.add(c.a).add(c.b);
-      else if (c.kind === 'arc') out.add(c.center).add(c.start).add(c.end);
-      else out.add(c.center);
+      for (const id of curvePointIds(c)) out.add(id);
     }
     return out;
   };
@@ -447,8 +463,9 @@ export function SketchView2D(props: Props) {
   };
 
   const onDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    // Double-click ends a chain of lines.
+    // Double-click ends a chain of lines, or finishes a curve (the double-click added the last point twice).
     if (tool === 'line') cancelShape();
+    if (tool === 'curve') finishCurve(picks);
     if (tool !== 'select' || !cam) return;
     // Double-click a shape (its line or its area): the shape and everything inside it.
     const r = e.currentTarget.getBoundingClientRect();
@@ -603,6 +620,13 @@ function traceCurve(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, c:
     tracePath(ctx, cam, size, [c.a, c.b]);
     return;
   }
+  if (c.kind === 'bezier') {
+    const s = (p: Vec) => worldToScreen(cam, size, p[0], p[1]);
+    const [ax, ay] = s(c.a);
+    ctx.moveTo(ax, ay);
+    ctx.bezierCurveTo(...s(c.c1), ...s(c.c2), ...s(c.b));
+    return;
+  }
   const [sx, sy] = worldToScreen(cam, size, c.center[0], c.center[1]);
   const r = c.r * cam.scale;
   if (c.kind === 'circle') {
@@ -664,7 +688,30 @@ function drawSketch(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, do
   const seen = new Set<string>();
   for (const c of Object.values(doc.sketch.curves)) {
     if (!selection.has(c.id)) continue;
-    const ids = c.kind === 'line' ? [c.a, c.b] : c.kind === 'arc' ? [c.start, c.end] : [];
+    const ids = curveEnds(c) ?? [];
+    // Curve handles: a line from each end to its control point.
+    if (c.kind === 'bezier') {
+      ctx.save();
+      ctx.strokeStyle = theme.accentLine;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (const [e, h] of [[c.a, c.c1], [c.b, c.c2]] as const) {
+        const pe = doc.sketch.points[e]!;
+        const ph = doc.sketch.points[h]!;
+        tracePath(ctx, cam, size, [[pe.x, pe.y], [ph.x, ph.y]]);
+      }
+      ctx.stroke();
+      for (const h of [c.c1, c.c2]) {
+        const ph = doc.sketch.points[h]!;
+        const [hx, hy] = worldToScreen(cam, size, ph.x, ph.y);
+        ctx.beginPath();
+        ctx.arc(hx, hy, 3.5, 0, 2 * Math.PI);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
     for (const id of ids) {
       if (seen.has(id)) continue;
       seen.add(id);
@@ -695,6 +742,7 @@ function drawPreview(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, s
   ctx.beginPath();
   for (const s of shapes) {
     if (s.kind === 'line') tracePath(ctx, cam, size, [s.a, s.b]);
+    else if (s.kind === 'bezier') traceCurve(ctx, cam, size, { id: '', layerId: '', ...s });
     else if (s.kind === 'circle') {
       traceCurve(ctx, cam, size, { id: '', layerId: '', kind: 'circle', center: s.center, r: s.r });
     } else {

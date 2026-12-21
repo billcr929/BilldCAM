@@ -49,7 +49,16 @@ export interface CircleCurve extends CurveBase {
   readonly r: number;
 }
 
-export type SketchCurve = LineCurve | ArcCurve | CircleCurve;
+/** Cubic Bézier from a to b, shaped by two control points (handles). */
+export interface BezierCurve extends CurveBase {
+  readonly kind: 'bezier';
+  readonly a: string;
+  readonly c1: string;
+  readonly c2: string;
+  readonly b: string;
+}
+
+export type SketchCurve = LineCurve | ArcCurve | CircleCurve | BezierCurve;
 
 /** All drawn geometry. Stored by id; the order of `curves` is drawing order. */
 export interface Sketch {
@@ -105,5 +114,20 @@ export function curvePointIds(c: SketchCurve): string[] {
       return [c.center, c.start, c.end];
     case 'circle':
       return [c.center];
+    case 'bezier':
+      return [c.a, c.c1, c.c2, c.b];
+  }
+}
+
+/** The two ends of a curve, where it can join others. Circles have none. */
+export function curveEnds(c: SketchCurve): [string, string] | null {
+  switch (c.kind) {
+    case 'line':
+    case 'bezier':
+      return [c.a, c.b];
+    case 'arc':
+      return [c.start, c.end];
+    case 'circle':
+      return null;
   }
 }

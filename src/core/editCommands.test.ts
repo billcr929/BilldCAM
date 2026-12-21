@@ -133,3 +133,16 @@ describe('dragging points', () => {
     expect(xy(base, 'P2')).toEqual([0, 0]);
   });
 });
+
+describe('curves', () => {
+  it('a curve handle follows its end when the end is dragged', () => {
+    const doc = run(createDocument(), {
+      type: 'addCurves',
+      points: [{ x: 0, y: 0 }, { x: 5, y: 5 }, { x: 15, y: 5 }, { x: 20, y: 0 }],
+      curves: [{ kind: 'bezier', a: 0, c1: 1, c2: 2, b: 3 }],
+    });
+    const moved = run(doc, { type: 'movePoints', moves: [{ id: 'P2', x: 1, y: -1 }] });
+    expect(xy(moved, 'P3')).toEqual([6, 4]);
+    expect(xy(moved, 'P4')).toEqual([15, 5]);
+  });
+});

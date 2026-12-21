@@ -119,3 +119,32 @@ describe('typed sizes', () => {
     expect(currentValues('line', [0, 0], [0, -1]).angle).toBeCloseTo(270);
   });
 });
+
+describe('curve tool', () => {
+  it('makes a smooth open curve through the clicks', async () => {
+    const { curveCommand, smoothThrough } = await import('./tools');
+    const doc = (() => {
+      const cmd = curveCommand(picks([0, 0], [10, 10], [20, 0]));
+      if (typeof cmd === 'string') throw new Error(cmd);
+      return applyCommand(createDocument(), cmd);
+    })();
+    expect(doc.ok).toBe(true);
+    if (!doc.ok) return;
+    const curves = Object.values(doc.doc.sketch.curves);
+    expect(curves.map((c) => c.kind)).toEqual(['bezier', 'bezier']);
+    // Smooth through the middle point: the handles either side line up.
+    const s = smoothThrough([[0, 0], [10, 10], [20, 0]], false);
+    const into: [number, number] = [10 - s[0]!.c2[0], 10 - s[0]!.c2[1]];
+    const out: [number, number] = [s[1]!.c1[0] - 10, s[1]!.c1[1] - 10];
+    expect(into[0] * out[1] - into[1] * out[0]).toBeCloseTo(0, 12);
+  });
+
+  it('closes when the last click is on the first point', async () => {
+    const { curveCommand } = await import('./tools');
+    const cmd = curveCommand(picks([0, 0], [10, 0], [10, 10], [0, 10], [0, 0]));
+    if (typeof cmd === 'string') throw new Error(cmd);
+    expect(cmd.curves).toHaveLength(4);
+    expect(cmd.curves[3]).toMatchObject({ kind: 'bezier', b: 0 });
+    expect(curveCommand(picks([1, 1]))).toBe('A curve needs two points');
+  });
+});

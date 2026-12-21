@@ -12,7 +12,7 @@
 // comes with Trim.
 
 import { angleOf, dist, sub, type Vec } from './geometry';
-import type { BilldDocument } from './model';
+import { curveEnds, type BilldDocument } from './model';
 import { curvePolyline, visibleCurves, type ResolvedCurve } from './sketchQuery';
 
 export interface Loop {
@@ -81,10 +81,7 @@ function leaveAngle(pts: Vec[]): number {
 
 function endpoints(doc: BilldDocument, c: ResolvedCurve): [string, string] | null {
   const raw = doc.sketch.curves[c.id];
-  if (!raw) return null;
-  if (raw.kind === 'line') return [raw.a, raw.b];
-  if (raw.kind === 'arc') return [raw.start, raw.end];
-  return null;
+  return raw ? curveEnds(raw) : null;
 }
 
 export function findLoops(doc: BilldDocument): Loop[] {
@@ -221,7 +218,7 @@ export function connectedChain(doc: BilldDocument, curveId: string): string[] {
   const shown = new Set(visibleCurves(doc).map((c) => c.id));
   for (const c of Object.values(doc.sketch.curves)) {
     if (!shown.has(c.id)) continue;
-    const pts = c.kind === 'line' ? [c.a, c.b] : c.kind === 'arc' ? [c.start, c.end] : [];
+    const pts = curveEnds(c) ?? [];
     for (const p of pts) byPoint.set(p, [...(byPoint.get(p) ?? []), c.id]);
   }
   const seen = new Set([curveId]);
@@ -229,7 +226,7 @@ export function connectedChain(doc: BilldDocument, curveId: string): string[] {
   while (todo.length) {
     const c = doc.sketch.curves[todo.pop()!];
     if (!c) continue;
-    const pts = c.kind === 'line' ? [c.a, c.b] : c.kind === 'arc' ? [c.start, c.end] : [];
+    const pts = curveEnds(c) ?? [];
     for (const p of pts) {
       for (const n of byPoint.get(p) ?? []) {
         if (seen.has(n)) continue;
