@@ -1,0 +1,146 @@
+import { readFileSync } from 'node:fs';
+import { expect, test, type Page } from '@playwright/test';
+
+// Stage 5: the coaster (without text) from sketch to G-code. Draw, extrude,
+// pocket, set up stock, OK the proposed toolpaths, simulate, save G-code.
+
+let errors: string[] = [];
+
+test.beforeEach(async ({ page }) => {
+  errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await page.goto('/');
+  await expect(page.getByTestId('view-2d')).toBeVisible();
+  await page.evaluate(() => (window as unknown as { billdcam: { fitView(...b: number[]): void } }).billdcam.fitView(-6 * 25.4, -6 * 25.4, 6 * 25.4, 6 * 25.4));
+});
+
+test.afterEach(() => {
+  expect(errors, 'errors in the page').toEqual([]);
+});
+
+async function at(page: Page, xIn: number, yIn: number): Promise<[number, number]> {
+  const box = (await page.getByTestId('view-2d').boundingBox())!;
+  const side = 12 * 25.4;
+  const scale = Math.min((box.width - 80) / side, (box.height - 80) / side);
+  return [box.x + box.width / 2 + xIn * 25.4 * scale, box.y + box.height / 2 - yIn * 25.4 * scale];
+}
+async function clickAt(page: Page, xIn: number, yIn: number) {
+  const [x, y] = await at(page, xIn, yIn);
+  await page.mouse.move(x, y);
+  await page.mouse.click(x, y);
+}
+
+const build = (page: Page) => page.getByRole('group', { name: 'Build' });
+const cam = (page: Page) => page.getByRole('complementary', { name: 'CAM panel' });
+
+/** The coaster without text: a 4" disc, 0.5" thick, with a 3.25" pocket 0.2" deep. */
+async function buildCoaster(page: Page) {
+  await page.keyboard.press('c');
+  await clickAt(page, 0, 0);
+  await clickAt(page, 2, 0);
+  await clickAt(page, 0, 0);
+  await page.getByLabel('Diameter').fill('3.25');
+  await page.getByLabel('Diameter').press('Enter');
+  await page.keyboard.press('Escape');
+  await clickAt(page, 2, 0);
+  await page.getByRole('button', { name: 'Extrude', exact: true }).click();
+  await build(page).getByRole('button', { name: 'OK' }).click();
+  await clickAt(page, 0.5, 0.5);
+  await page.getByRole('button', { name: 'Cut', exact: true }).click();
+  await build(page).getByLabel('Distance').fill('0.2');
+  await build(page).getByRole('button', { name: 'OK' }).click();
+}
+
+test('cuts the coaster: stock setup, show and OK, simulate, Mach3 G-code', async ({ page }) => {
+  await buildCoaster(page);
+  await expect(cam(page).getByText('Set up stock first')).toBeVisible();
+  await expect(cam(page).getByRole('button', { name: 'Save G-code' })).toBeDisabled();
+
+  // Stock setup starts from the outline plus 1/2"; nothing is saved until OK.
+  await cam(page).getByRole('button', { name: 'Set up' }).click();
+  const setup = page.getByRole('group', { name: 'Stock setup' });
+  await expect(setup.getByText('Circle 4.000" × 4.000"')).toBeVisible();
+  await expect(setup.getByLabel('Width')).toHaveValue('5.000');
+  await expect(setup.getByLabel('Length')).toHaveValue('5.000');
+  await setup.getByRole('button', { name: 'Centre' }).click();
+  await expect(setup.getByLabel('Material')).toHaveValue('hard-maple');
+  await setup.getByRole('button', { name: 'OK' }).click();
+  await expect(page.getByTestId('stock-summary')).toContainText('5.000" × 5.000" × 0.500"');
+  await expect(page.getByTestId('stock-summary')).toContainText('Z zero top · X/Y centre');
+
+  // Smart CAM proposes a pocket and the outline; OK accepts them.
+  await expect(cam(page).getByText('Pocket 1')).toBeVisible();
+  await expect(cam(page).getByText('Extrude 1 outline')).toBeVisible();
+  await expect(cam(page).getByLabel('Operation for Pocket 1')).toHaveValue('pocket');
+  await expect(cam(page).getByLabel('Operation for Extrude 1 outline')).toHaveValue('profileOutside');
+  await cam(page).getByRole('button', { name: 'OK' }).click();
+  await expect(cam(page).getByText('New')).toHaveCount(0);
+  await expect(page.getByTestId('cam-total')).not.toHaveText('Total 0:00');
+
+  // Settings: four tabs on the outline.
+  await cam(page).getByRole('button', { name: 'Settings for Extrude 1 outline' }).click();
+  await expect(cam(page).getByLabel('Tabs')).toHaveValue('4');
+  await expect(cam(page).getByLabel('Feed rate')).toHaveValue('60.0');
+
+  // Simulate shows the cut in 3D.
+  await cam(page).getByRole('button', { name: 'Simulate' }).click();
+  await expect(page.getByTestId('view-3d')).toBeVisible();
+  await expect(cam(page).getByRole('button', { name: 'Stop' })).toBeVisible();
+  await cam(page).getByRole('button', { name: 'Stop' }).click();
+
+  // Save G-code: one bit, so one Mach3 file. It matches the golden file the unit tests check.
+  const [download] = await Promise.all([page.waitForEvent('download'), cam(page).getByRole('button', { name: 'Save G-code' }).click()]);
+  expect(download.suggestedFilename()).toBe('job-1-1-4in-flat-end-mill.tap');
+  const text = readFileSync((await download.path())!, 'utf8');
+  const golden = readFileSync('src/cam/golden/coaster-inch.tap', 'utf8');
+  expect(text.replace(/^N20 O0001 \(.*\)$/m, '')).toBe(golden.replace(/^N20 O0001 \(.*\)$/m, ''));
+});
+
+test('picks X/Y zero by clicking a point, and draws stock as a rectangle', async ({ page }) => {
+  await buildCoaster(page);
+  await cam(page).getByRole('button', { name: 'Set up' }).click();
+  const setup = page.getByRole('group', { name: 'Stock setup' });
+  await setup.getByRole('button', { name: 'Rectangle' }).click();
+  await setup.getByRole('button', { name: 'Draw' }).click();
+  const [x0, y0] = await at(page, -3, -3);
+  const [x1, y1] = await at(page, 3, 2);
+  await page.mouse.move(x0, y0);
+  await page.mouse.down();
+  await page.mouse.move(x1, y1, { steps: 5 });
+  await page.mouse.up();
+  await expect(setup.getByLabel('Width')).toHaveValue('6.000');
+  await expect(setup.getByLabel('Length')).toHaveValue('5.000');
+  // The circle's centre point.
+  await setup.getByRole('button', { name: 'Pick point' }).click();
+  await clickAt(page, 0, 0);
+  await expect(setup.getByText('Sketch point')).toBeVisible();
+  await setup.getByLabel('Thickness', { exact: true }).getByRole('button', { name: 'Custom' }).click();
+  await setup.getByRole('textbox', { name: 'Thickness' }).fill('0.75');
+  await setup.getByRole('textbox', { name: 'Thickness' }).press('Enter');
+  await setup.getByRole('button', { name: 'Bottom' }).first().click();
+  await setup.getByRole('button', { name: 'OK' }).click();
+  await expect(page.getByTestId('stock-summary')).toContainText('6.000" × 5.000" × 0.750"');
+  // Model at the bottom of a thicker board: smart CAM adds a surfacing pass.
+  await expect(cam(page).getByText('Surface')).toBeVisible();
+});
+
+test('saves the job with its stock and toolpaths, and opens it again', async ({ page }) => {
+  await buildCoaster(page);
+  await cam(page).getByRole('button', { name: 'Set up' }).click();
+  await page.getByRole('group', { name: 'Stock setup' }).getByRole('button', { name: 'OK' }).click();
+  await cam(page).getByRole('button', { name: 'OK' }).click();
+  const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')]);
+  expect(download.suggestedFilename()).toBe('job.billd');
+  const path = (await download.path())!;
+
+  await page.getByRole('menuitem', { name: 'File' }).click();
+  await page.getByRole('menuitem', { name: 'New', exact: true }).click();
+  await expect(cam(page).getByText('Set up stock first')).toBeVisible();
+
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Control+o')]);
+  await chooser.setFiles(path);
+  await expect(page.getByTestId('stock-summary')).toContainText('5.000" × 5.000" × 0.500"');
+  await expect(cam(page).getByText('Extrude 1 outline')).toBeVisible();
+  await expect(cam(page).getByText('New')).toHaveCount(0);
+});
