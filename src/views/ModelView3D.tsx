@@ -7,6 +7,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { BilldDocument } from '../core/model';
 import { curvePolyline, visibleCurves } from '../core/sketchQuery';
+import { modelBounds, modelFaces, type BuiltModel } from '../core/solid';
+import type { Vec } from '../core/geometry';
 import { MM_PER_INCH } from '../core/units';
 import { theme } from '../ui/theme';
 
@@ -19,6 +21,8 @@ export interface View3DHandle {
 
 interface Props {
   doc: BilldDocument;
+  /** The solid built from the doc's feature list. */
+  model: BuiltModel;
   ref?: Ref<View3DHandle>;
 }
 
@@ -29,19 +33,24 @@ interface Scene {
   controls: OrbitControls;
   grid: THREE.Group;
   sketch: THREE.Group;
+  solid: THREE.Group;
   render(): void;
 }
 
 // The empty job's working area: 12" x 12" with the origin in the middle, matching the 2D home view.
 const AREA = 12 * MM_PER_INCH;
-const TARGET = new THREE.Vector3(0, 0, 0);
 
-export function placeCamera(camera: THREE.PerspectiveCamera, controls: OrbitControls, preset: ViewPreset) {
-  const d = AREA * 2.6;
+/** Look at the model (or the empty working area) from above, the front, or at an angle. */
+export function placeCamera(camera: THREE.PerspectiveCamera, controls: OrbitControls, preset: ViewPreset, model?: BuiltModel) {
+  const b = model ? modelBounds(model) : null;
+  const target = b ? new THREE.Vector3((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2) : new THREE.Vector3(0, 0, 0);
+  // Far enough back that the model's widest side fills about two thirds of the view.
+  const span = b ? Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]) : AREA;
+  const d = b ? Math.max(span * 2.4, 60) : AREA * 2.6;
   const dir =
     preset === 'top' ? new THREE.Vector3(0, -0.0001, 1) : preset === 'front' ? new THREE.Vector3(0, -1, 0.0001) : new THREE.Vector3(-0.7, -1, 0.75);
-  camera.position.copy(TARGET).addScaledVector(dir.normalize(), d);
-  controls.target.copy(TARGET);
+  camera.position.copy(target).addScaledVector(dir.normalize(), d);
+  controls.target.copy(target);
   controls.update();
 }
 
@@ -58,8 +67,84 @@ function buildSketch(doc: BilldDocument): THREE.Group {
   return group;
 }
 
+const WOOD = 0xe3cfa8;
+const EDGE = 0x6b5a3e;
+
+/**
+ * The solid: flat faces triangulated from their outlines, upright walls as
+ * strips, and dark lines along the edges so its shape reads clearly.
+ */
+export function buildSolid(model: BuiltModel): THREE.Group {
+  const group = new THREE.Group();
+  const faces = modelFaces(model);
+  const pos: number[] = [];
+  const edges: number[] = [];
+  const tri = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3) => pos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+  const v = (p: Vec, z: number) => new THREE.Vector3(p[0], p[1], z);
+  const loopEdges = (loop: readonly Vec[], z: number) => {
+    loop.forEach((p, i) => {
+      const q = loop[(i + 1) % loop.length]!;
+      edges.push(p[0], p[1], z, q[0], q[1], z);
+    });
+  };
+
+  for (const cap of faces.caps) {
+    for (const sh of cap.shapes) {
+      const contour = sh.outer.map((p) => new THREE.Vector2(p[0], p[1]));
+      const holes = sh.holes.map((h) => h.map((p) => new THREE.Vector2(p[0], p[1])));
+      const all = [contour, ...holes].flat();
+      for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(contour, holes) as [number, number, number][]) {
+        const [pa, pb, pc] = [all[a]!, all[b]!, all[c]!].map((p) => new THREE.Vector3(p.x, p.y, cap.z)) as [THREE.Vector3, THREE.Vector3, THREE.Vector3];
+        // Face up or down: wind the triangle so its front looks that way.
+        const n = new THREE.Vector3().subVectors(pb, pa).cross(new THREE.Vector3().subVectors(pc, pa));
+        if (n.z > 0 === cap.up) tri(pa, pb, pc);
+        else tri(pa, pc, pb);
+      }
+      for (const loop of [sh.outer, ...sh.holes]) loopEdges(loop, cap.z);
+    }
+  }
+  for (const wall of faces.walls) {
+    for (const loop of wall.loops) {
+      const n = loop.length;
+      loop.forEach((p, i) => {
+        const q = loop[(i + 1) % n]!;
+        // Outer loops run counter-clockwise, holes clockwise: either way the material is on the left.
+        tri(v(p, wall.z0), v(q, wall.z0), v(q, wall.z1));
+        tri(v(p, wall.z0), v(q, wall.z1), v(p, wall.z1));
+        // An upright edge where the wall turns sharply; smooth curves get none.
+        const prev = loop[(i - 1 + n) % n]!;
+        const d1 = [p[0] - prev[0], p[1] - prev[1]];
+        const d2 = [q[0] - p[0], q[1] - p[1]];
+        const cos = (d1[0]! * d2[0]! + d1[1]! * d2[1]!) / (Math.hypot(d1[0]!, d1[1]!) * Math.hypot(d2[0]!, d2[1]!) || 1);
+        if (cos < Math.cos((25 * Math.PI) / 180)) edges.push(p[0], p[1], wall.z0, p[0], p[1], wall.z1);
+      });
+    }
+  }
+  if (pos.length) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.computeVertexNormals();
+    const mesh = new THREE.Mesh(
+      g,
+      new THREE.MeshStandardMaterial({ color: WOOD, roughness: 0.85, metalness: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
+    );
+    mesh.name = 'solid';
+    group.add(mesh);
+  }
+  if (edges.length) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(edges, 3));
+    group.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: EDGE })));
+  }
+  return group;
+}
+
 function disposeGroup(group: THREE.Group) {
   group.traverse((o) => {
+    if (o instanceof THREE.Mesh) {
+      o.geometry.dispose();
+      (o.material as THREE.Material).dispose();
+    }
     if (o instanceof THREE.Line) {
       o.geometry.dispose();
       (o.material as THREE.Material).dispose();
@@ -95,9 +180,13 @@ function buildGrid(units: BilldDocument['units']): THREE.Group {
   return group;
 }
 
-export function ModelView3D({ doc, ref }: Props) {
+export function ModelView3D({ doc, model, ref }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<Scene | null>(null);
+  const modelRef = useRef(model);
+  modelRef.current = model;
+  /** Whether the camera has been framed on a model yet; the first model built is framed once. */
+  const framed = useRef(false);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -130,10 +219,12 @@ export function ModelView3D({ doc, ref }: Props) {
       controls,
       grid: new THREE.Group(),
       sketch: new THREE.Group(),
+      solid: new THREE.Group(),
       render: () => renderer.render(scene, camera),
     };
     sceneRef.current = s;
-    placeCamera(camera, controls, 'iso');
+    framed.current = modelBounds(modelRef.current) !== null;
+    placeCamera(camera, controls, 'iso', modelRef.current);
     controls.addEventListener('change', s.render);
 
     const resize = () => {
@@ -162,26 +253,31 @@ export function ModelView3D({ doc, ref }: Props) {
   useEffect(() => {
     const s = sceneRef.current;
     if (!s) return;
-    s.scene.remove(s.grid, s.sketch);
+    s.scene.remove(s.grid, s.sketch, s.solid);
     disposeGroup(s.grid);
     disposeGroup(s.sketch);
+    disposeGroup(s.solid);
     s.grid = buildGrid(doc.units);
     s.sketch = buildSketch(doc);
-    s.scene.add(s.grid, s.sketch);
-    // Stage 4 adds the solid built from the model's features here.
+    s.solid = buildSolid(model);
+    s.scene.add(s.grid, s.sketch, s.solid);
+    if (!framed.current && modelBounds(model)) {
+      framed.current = true;
+      placeCamera(s.camera, s.controls, 'iso', model);
+    }
     s.render();
-  }, [doc]);
+  }, [doc, model]);
 
   useImperativeHandle(
     ref,
     () => ({
       home: () => {
         const s = sceneRef.current;
-        if (s) placeCamera(s.camera, s.controls, 'iso');
+        if (s) placeCamera(s.camera, s.controls, 'iso', modelRef.current);
       },
       setView: (preset) => {
         const s = sceneRef.current;
-        if (s) placeCamera(s.camera, s.controls, preset);
+        if (s) placeCamera(s.camera, s.controls, preset, modelRef.current);
       },
     }),
     [],

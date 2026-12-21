@@ -232,6 +232,27 @@ function shapes(op: ClipType, a: Paths64, b: Paths64): Shape[] {
   return shapesOf(tree);
 }
 
+/** The box around the model, mm, or null when nothing is built. */
+export function modelBounds(model: BuiltModel): { min: [number, number, number]; max: [number, number, number] } | null {
+  if (model.zMin === null || model.zMax === null) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const s of model.slabs) {
+    for (const path of s.paths) {
+      for (const p of path) {
+        minX = Math.min(minX, p.x);
+        minY = Math.min(minY, p.y);
+        maxX = Math.max(maxX, p.x);
+        maxY = Math.max(maxY, p.y);
+      }
+    }
+  }
+  if (!Number.isFinite(minX)) return null;
+  return { min: [minX / SCALE, minY / SCALE, model.zMin], max: [maxX / SCALE, maxY / SCALE, model.zMax] };
+}
+
 export interface Faces {
   /** Flat faces: `up` faces look up (tops and floors), the rest look down. */
   readonly caps: readonly { readonly z: number; readonly up: boolean; readonly shapes: readonly Shape[] }[];

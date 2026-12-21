@@ -1,16 +1,24 @@
 import { useState } from 'react';
 import type { Command } from '../core/commands';
-import type { BilldDocument, Layer } from '../core/model';
+import type { BilldDocument, BuildStep, Layer } from '../core/model';
+import type { StepResult } from '../core/solid';
+import { formatLength, type Units } from '../core/units';
 import { Icon } from './icons';
 
 interface Props {
   doc: BilldDocument;
+  /** Worked-out values of each step, in the same order as doc.steps. */
+  results: readonly StepResult[];
+  /** The step open in the build bar. */
+  editingStep: string | null;
+  onEditStep(id: string): void;
   open: boolean;
   onToggle(): void;
   dispatch(cmd: Command): string | null;
+  onError(message: string): void;
 }
 
-export function LeftPanel({ doc, open, onToggle, dispatch }: Props) {
+export function LeftPanel({ doc, results, editingStep, onEditStep, open, onToggle, dispatch, onError }: Props) {
   if (!open) {
     return (
       <aside className="rail rail-left" aria-label="Side panel (collapsed)">
@@ -60,7 +68,25 @@ export function LeftPanel({ doc, open, onToggle, dispatch }: Props) {
       <div className="sec-head sec-border">
         <span className="lbl">Features</span>
       </div>
-      <div className="empty">None</div>
+      {doc.steps.length === 0 ? (
+        <div className="empty">None</div>
+      ) : (
+        <ul className="layer-list" aria-label="Features">
+          {doc.steps.map((s, i) => (
+            <StepRow
+              key={s.id}
+              step={s}
+              index={i}
+              result={results[i]}
+              units={doc.units}
+              active={s.id === editingStep}
+              onEdit={() => onEditStep(s.id)}
+              dispatch={dispatch}
+              onError={onError}
+            />
+          ))}
+        </ul>
+      )}
     </aside>
   );
 }
@@ -137,6 +163,105 @@ function LayerRow({ layer, active, only, dispatch }: { layer: Layer; active: boo
         onClick={() => dispatch({ type: 'removeLayer', id: layer.id })}
         aria-label={`Delete ${layer.name}`}
       >
+        <Icon name="trash" size={14} color="#8A929C" />
+      </button>
+    </li>
+  );
+}
+
+/** The size shown beside a step: an extrude's height, or a cut's depth. */
+function stepSize(r: StepResult | undefined, units: Units): string {
+  if (!r || r.top === null || r.bottom === null) return '';
+  return formatLength(r.top - r.bottom, units);
+}
+
+function StepRow(props: {
+  step: BuildStep;
+  index: number;
+  result: StepResult | undefined;
+  units: Units;
+  active: boolean;
+  onEdit(): void;
+  dispatch: Props['dispatch'];
+  onError: Props['onError'];
+}) {
+  const { step, index, result, units, active, onEdit, dispatch, onError } = props;
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(step.name);
+  const [dropHere, setDropHere] = useState(false);
+  const error = result?.error ?? null;
+  const send = (cmd: Command) => {
+    const err = dispatch(cmd);
+    if (err) onError(err);
+  };
+  const commit = () => {
+    setEditing(false);
+    if (draft.trim() && draft.trim() !== step.name) send({ type: 'renameStep', id: step.id, name: draft });
+  };
+  const icon = step.kind === 'extrude' ? 'ext' : step.kind === 'cut' ? 'cut' : 'carve';
+
+  return (
+    <li
+      className={'row layer-row step-row' + (active ? ' active' : '') + (dropHere ? ' drop' : '') + (error ? ' bad' : '') + (step.enabled ? '' : ' off')}
+      data-testid={`step-${step.name}`}
+      draggable={!editing}
+      title={error ?? undefined}
+      onDragStart={(e) => {
+        e.dataTransfer.setData('text/x-billd-step', step.id);
+        e.dataTransfer.effectAllowed = 'move';
+      }}
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes('text/x-billd-step')) return;
+        e.preventDefault();
+        setDropHere(true);
+      }}
+      onDragLeave={() => setDropHere(false)}
+      onDrop={(e) => {
+        setDropHere(false);
+        const id = e.dataTransfer.getData('text/x-billd-step');
+        if (id && id !== step.id) send({ type: 'moveStep', id, toIndex: index });
+      }}
+    >
+      <button
+        className="ib"
+        onClick={() => send({ type: 'setStepEnabled', id: step.id, enabled: !step.enabled })}
+        aria-label={`${step.enabled ? 'Turn off' : 'Turn on'} ${step.name}`}
+        aria-pressed={!step.enabled}
+      >
+        <Icon name={step.enabled ? 'eye' : 'eyeOff'} color={step.enabled ? '#3B4450' : '#A3AAB3'} />
+      </button>
+      <Icon name={icon} size={16} color={error ? '#B4532A' : '#3B4450'} />
+      {editing ? (
+        <input
+          className="fld layer-name-input"
+          autoFocus
+          value={draft}
+          aria-label="Feature name"
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') commit();
+            if (e.key === 'Escape') {
+              setDraft(step.name);
+              setEditing(false);
+            }
+          }}
+        />
+      ) : (
+        <button
+          className="layer-name"
+          onClick={onEdit}
+          onDoubleClick={() => {
+            setDraft(step.name);
+            setEditing(true);
+          }}
+          aria-current={active}
+        >
+          <span className="step-name">{step.name}</span>
+          {error ? <span className="step-error">{error}</span> : <span className="step-size">{stepSize(result, units)}</span>}
+        </button>
+      )}
+      <button className="ib hover-only" onClick={() => send({ type: 'deleteStep', id: step.id })} aria-label={`Delete ${step.name}`}>
         <Icon name="trash" size={14} color="#8A929C" />
       </button>
     </li>

@@ -44,9 +44,12 @@ import {
   type ToolOptions,
 } from './tools';
 import { theme } from '../ui/theme';
+import type { Shape } from '../core/solid';
+import { depthColor, depthT, type DepthMode } from './depthColors';
 
 /** Selection entries for areas are the area's key with this in front; the rest are curve ids. */
-export const AREA = 'area:';
+export { AREA } from '../core/picks';
+import { AREA } from '../core/picks';
 
 export interface ViewHandle {
   home(): void;
@@ -76,6 +79,11 @@ interface Props {
   onOffsetDrag?(world: Vec): void;
   /** Right-click menu actions the app carries out. */
   onOffset?(): void;
+  onBuild?(kind: 'extrude' | 'cut' | 'carve'): void;
+  /** A build step is open: clicks only pick shapes and areas for it, so no resize handles. */
+  picking?: boolean;
+  /** Depth shading: the model seen from above, each flat area at its height. */
+  depth?: { mode: DepthMode; levels: readonly { z: number; shapes: readonly Shape[] }[] } | null;
   ref?: Ref<ViewHandle>;
 }
 
@@ -150,7 +158,7 @@ type Press =
 
 export function SketchView2D(props: Props) {
   const { doc, tool, options, onOptions, selection, regions, ghost, snapToGrid, onSelect, dispatch, onError, onToolDone, ref } = props;
-  const { offsetMode, onOffsetDrag, onOffset } = props;
+  const { offsetMode, onOffsetDrag, onOffset, onBuild, depth } = props;
   const [menu, setMenu] = useState<{ x: number; y: number; curveId: string | null } | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fieldRefs = useRef<(HTMLInputElement | null)[]>([]);
@@ -209,7 +217,7 @@ export function SketchView2D(props: Props) {
       return { h, s: [x + h.hx * HANDLE_GAP, y - h.hy * HANDLE_GAP] as Vec };
     });
   };
-  const showHandles = tool === 'select' && !offsetMode && selection.size > 0;
+  const showHandles = tool === 'select' && !offsetMode && !props.picking && selection.size > 0;
 
   // A new tool starts fresh.
   useEffect(() => {
@@ -338,6 +346,7 @@ export function SketchView2D(props: Props) {
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawScene(ctx, cam, size, shown);
+    if (depth && depth.mode !== 'off') drawDepth(ctx, cam, size, depth.mode, depth.levels);
     if (!dragCmd) {
       const hoverArea = tool === 'select' && !hover?.curveId ? hover?.areaKey ?? null : null;
       drawAreas(ctx, cam, size, regions, selection, hoverArea);
@@ -667,6 +676,9 @@ export function SketchView2D(props: Props) {
     };
     menuItems.push(
       { label: 'Offset…', key: 'O', run: () => (target(), onOffset?.()) },
+      { label: 'Extrude…', run: () => (target(), onBuild?.('extrude')) },
+      { label: 'Cut…', run: () => (target(), onBuild?.('cut')) },
+      { label: 'Carve…', run: () => (target(), onBuild?.('carve')) },
       {
         label: 'Delete',
         key: 'Del',
@@ -959,6 +971,26 @@ function drawSketch(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, do
       ctx.fillRect(sx - 2.5, sy - 2.5, 5, 5);
     }
   }
+}
+
+/** The model from above, each flat area filled by its depth below the top. */
+function drawDepth(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, mode: Exclude<DepthMode, 'off'>, levels: readonly { z: number; shapes: readonly Shape[] }[]) {
+  if (levels.length === 0) return;
+  const top = Math.max(...levels.map((l) => l.z));
+  const low = Math.min(...levels.map((l) => l.z));
+  ctx.save();
+  for (const l of levels) {
+    ctx.beginPath();
+    for (const sh of l.shapes) {
+      for (const loop of [sh.outer, ...sh.holes]) {
+        tracePath(ctx, cam, size, loop);
+        ctx.closePath();
+      }
+    }
+    ctx.fillStyle = depthColor(mode, depthT(l.z, top, low));
+    ctx.fill('evenodd');
+  }
+  ctx.restore();
 }
 
 function drawHandles(ctx: CanvasRenderingContext2D, spots: readonly Vec[]) {
