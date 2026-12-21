@@ -236,6 +236,8 @@ export function SketchView2D(props: Props) {
 
   // First real size: start at the home view, or at a box asked for before the view had a size.
   const pendingFit = useRef<[number, number, number, number] | null>(null);
+  const sizeRef = useRef(size);
+  sizeRef.current = size;
   useEffect(() => {
     if (cam || size.width === 0 || size.height === 0) return;
     const b = pendingFit.current;
@@ -253,11 +255,13 @@ export function SketchView2D(props: Props) {
     () => ({
       home,
       fit: (minX, minY, maxX, maxY) => {
-        if (size.width > 0) setCam(fitBox(size, minX, minY, maxX, maxY));
+        // The latest size, not the one this handle was made with: it may have been made before the first measure.
+        const now = sizeRef.current;
+        if (now.width > 0 && now.height > 0) setCam(fitBox(now, minX, minY, maxX, maxY));
         else pendingFit.current = [minX, minY, maxX, maxY];
       },
     }),
-    [home, size],
+    [home],
   );
 
   const toolFields: readonly ToolField[] = tool === 'select' ? [] : TOOL_FIELDS[tool];
