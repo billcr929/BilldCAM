@@ -1,0 +1,136 @@
+// Commands for the feature list: add, change, rename, turn off, reorder and
+// delete build steps. Steps are named by BilldCAM (Extrude 1, Pocket 1,
+// Cutout 1, Carve 1) until the user renames them.
+
+import type { BilldDocument, BuildStep, Go, Level, Profile, StartFrom, StepKind } from './model';
+
+export interface StepSpec {
+  readonly kind: StepKind;
+  readonly profiles: readonly Profile[];
+  readonly start: StartFrom;
+  readonly go: Go;
+}
+
+export type StepCommand =
+  | ({ readonly type: 'addStep' } & StepSpec)
+  | ({ readonly type: 'updateStep'; readonly id: string } & Partial<StepSpec>)
+  | { readonly type: 'renameStep'; readonly id: string; readonly name: string }
+  | { readonly type: 'setStepEnabled'; readonly id: string; readonly enabled: boolean }
+  | { readonly type: 'moveStep'; readonly id: string; readonly toIndex: number }
+  | { readonly type: 'deleteStep'; readonly id: string };
+
+type Result = { ok: true; doc: BilldDocument } | { ok: false; error: string };
+
+/** What BilldCAM calls a step of this kind: a cut that goes through is a cutout. */
+export function namePrefix(kind: StepKind, go: Go): string {
+  if (kind === 'extrude') return 'Extrude';
+  if (kind === 'carve') return 'Carve';
+  return go.kind === 'through' ? 'Cutout' : 'Pocket';
+}
+
+function nextName(steps: readonly BuildStep[], prefix: string): string {
+  let n = 0;
+  const re = new RegExp(`^${prefix} (\\d+)$`);
+  for (const s of steps) n = Math.max(n, Number(re.exec(s.name)?.[1] ?? 0));
+  return `${prefix} ${n + 1}`;
+}
+
+/** Ids of the steps whose values this step uses. */
+export function stepRefs(s: Pick<BuildStep, 'start' | 'go'>): string[] {
+  const out: string[] = [];
+  const lv = (l: StartFrom | Level) => l.kind === 'value' && out.push(l.stepId);
+  lv(s.start);
+  if (s.go.kind === 'upTo') lv(s.go.level);
+  return out;
+}
+
+function checkSpec(doc: BilldDocument, spec: StepSpec, before: number, self?: string): string | null {
+  if (spec.kind !== 'extrude' && spec.kind !== 'cut' && spec.kind !== 'carve') return 'Unknown step kind';
+  if (spec.profiles.length === 0) return 'Pick one or more closed shapes or areas first';
+  if (spec.go.kind === 'distance' && !(Number.isFinite(spec.go.d) && spec.go.d > 0)) return 'Distance must be more than zero';
+  if (spec.go.kind === 'through' && spec.kind === 'extrude') return 'An extrude can’t go through';
+  const levels: (StartFrom | Level)[] = [spec.start];
+  if (spec.go.kind === 'upTo') levels.push(spec.go.level);
+  for (const l of levels) {
+    if (l.kind === 'height' && !Number.isFinite(l.z)) return 'Height is not a number';
+    if (l.kind !== 'value') continue;
+    if (l.stepId === self) return 'A step can’t use its own values';
+    const j = doc.steps.findIndex((s) => s.id === l.stepId);
+    if (j < 0) return 'That step no longer exists';
+    if (j >= before) return `${doc.steps[j]!.name} comes after this step`;
+  }
+  return null;
+}
+
+/** Steps after `order` changes must still only use steps above them. */
+function checkOrder(steps: readonly BuildStep[]): string | null {
+  const seen = new Map<string, string>();
+  for (const s of steps) {
+    for (const r of stepRefs(s)) {
+      if (!seen.has(r)) {
+        const used = steps.find((x) => x.id === r);
+        if (used) return `${s.name} uses ${used.name}, so it must stay below it`;
+      }
+    }
+    seen.set(s.id, s.name);
+  }
+  return null;
+}
+
+export function applyStepCommand(doc: BilldDocument, cmd: StepCommand): Result {
+  const at = 'id' in cmd ? doc.steps.findIndex((s) => s.id === cmd.id) : -1;
+  if ('id' in cmd && at < 0) return { ok: false, error: `No step ${cmd.id}` };
+  const step = doc.steps[at]!;
+  const replace = (s: BuildStep): BilldDocument => ({ ...doc, steps: doc.steps.map((x, i) => (i === at ? s : x)) });
+
+  switch (cmd.type) {
+    case 'addStep': {
+      const spec: StepSpec = { kind: cmd.kind, profiles: cmd.profiles, start: cmd.start, go: cmd.go };
+      const err = checkSpec(doc, spec, doc.steps.length);
+      if (err) return { ok: false, error: err };
+      const s: BuildStep = {
+        id: `S${doc.nextId}`,
+        name: nextName(doc.steps, namePrefix(spec.kind, spec.go)),
+        autoName: true,
+        ...spec,
+        enabled: true,
+      };
+      return { ok: true, doc: { ...doc, steps: [...doc.steps, s], nextId: doc.nextId + 1 } };
+    }
+    case 'updateStep': {
+      const spec: StepSpec = {
+        kind: cmd.kind ?? step.kind,
+        profiles: cmd.profiles ?? step.profiles,
+        start: cmd.start ?? step.start,
+        go: cmd.go ?? step.go,
+      };
+      const err = checkSpec(doc, spec, at, step.id);
+      if (err) return { ok: false, error: err };
+      let name = step.name;
+      const prefix = namePrefix(spec.kind, spec.go);
+      if (step.autoName && !name.startsWith(prefix + ' ')) name = nextName(doc.steps, prefix);
+      return { ok: true, doc: replace({ ...step, ...spec, name }) };
+    }
+    case 'renameStep': {
+      const name = cmd.name.trim();
+      if (!name) return { ok: false, error: 'Name is empty' };
+      if (doc.steps.some((s) => s.id !== step.id && s.name === name)) return { ok: false, error: `${name} is already used` };
+      return { ok: true, doc: replace({ ...step, name, autoName: false }) };
+    }
+    case 'setStepEnabled':
+      return { ok: true, doc: replace({ ...step, enabled: cmd.enabled }) };
+    case 'moveStep': {
+      const to = Math.max(0, Math.min(doc.steps.length - 1, Math.trunc(cmd.toIndex)));
+      if (to === at) return { ok: false, error: 'Step is already there' };
+      const steps = [...doc.steps];
+      steps.splice(at, 1);
+      steps.splice(to, 0, step);
+      const err = checkOrder(steps);
+      if (err) return { ok: false, error: err };
+      return { ok: true, doc: { ...doc, steps } };
+    }
+    case 'deleteStep':
+      // Steps that used its values turn red until they are changed; nothing is quietly guessed.
+      return { ok: true, doc: { ...doc, steps: doc.steps.filter((s) => s.id !== step.id) } };
+  }
+}

@@ -13,7 +13,7 @@
 
 import { angleOf, dist, sub, type Vec } from './geometry';
 import { curveEnds, type BilldDocument } from './model';
-import { curvePolyline, visibleCurves, type ResolvedCurve } from './sketchQuery';
+import { curvePolyline, resolveCurve, visibleCurves, type ResolvedCurve } from './sketchQuery';
 
 export interface Loop {
   /** Stable name: the loop's curve ids, sorted. */
@@ -84,8 +84,9 @@ function endpoints(doc: BilldDocument, c: ResolvedCurve): [string, string] | nul
   return raw ? curveEnds(raw) : null;
 }
 
-export function findLoops(doc: BilldDocument): Loop[] {
-  const curves = visibleCurves(doc);
+/** Closed loops on the shown layers, or on every layer (`all`) for building, which ignores hiding. */
+export function findLoops(doc: BilldDocument, all = false): Loop[] {
+  const curves = all ? Object.values(doc.sketch.curves).map((c) => resolveCurve(doc.sketch, c)) : visibleCurves(doc);
   const loops: Loop[] = [];
 
   // Circles close on themselves.
