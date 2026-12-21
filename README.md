@@ -1,10 +1,44 @@
 # BilldCAM
 
-BilldCAM is a free, open source CAD/CAM program for CNC routers that runs on your own computer, with no account and no internet needed. It is built from scratch around a simple workflow: set up the job, draw, make toolpaths, save G-code.
+BilldCAM is a free, open source CAD/CAM program for CNC routers that runs on your own computer, with no account and no internet needed. You sketch on a blank canvas, build the part in 3D, then let BilldCAM suggest the toolpaths and save G-code.
 
-It is in the design stage. Screens are being designed and approved before any code is written.
+## Status
 
-BilldCAM will borrow proven parts from other open source projects, such as the toolpath engine and post-processors from [PureCutCNC](https://github.com/PureCutCNC/purecutcnc) and the sketch constraint solver from FreeCAD, and adapt them as needed. Each borrowed part keeps its license and credit in [NOTICE](NOTICE).
+Stage 2 of 9: the app skeleton. It opens with the canvas, the 2D/3D toggle, layers and both side panels. You can pan, zoom and manage layers. Drawing comes in stage 3 and the first real cuts in stage 5.
+
+## Try it on Windows
+
+Every change is built into a Windows installer by GitHub Actions:
+
+1. Open the [Actions tab](https://github.com/billcr929/BilldCAM/actions/workflows/ci.yml) and click the latest green run.
+2. Under **Artifacts**, download **BilldCAM-windows-installer** and unzip it.
+3. Run `BilldCAM_x.y.z_x64-setup.exe`. Windows may warn that the publisher is unknown, because the installer is not code-signed yet: click **More info**, then **Run anyway**.
+
+### Mouse
+
+| | 2D | 3D |
+|---|---|---|
+| Pan | Middle or right drag, or Space + left drag | Middle or right drag |
+| Zoom | Wheel (zooms at the cursor) | Wheel |
+| Orbit | | Left drag |
+| Home view | Home key or the house button | Home key or the house button |
+
+## For developers
+
+BilldCAM is TypeScript (React, three.js) in a [Tauri 2](https://tauri.app) window.
+
+```sh
+npm install
+npm run dev          # web version at http://localhost:1420
+npm test             # unit tests
+npm run e2e          # browser smoke tests (after npm run build)
+npx tauri dev        # desktop app (needs Rust)
+npx tauri build      # installer
+```
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for how the code is laid out and the rules every change follows.
+
+BilldCAM borrows proven parts from other open source projects, such as the toolpath engine and post-processors from [PureCutCNC](https://github.com/PureCutCNC/purecutcnc) and the sketch constraint solver from FreeCAD, and adapts them as needed. Each borrowed part keeps its license and credit in [NOTICE](NOTICE).
 
 Made by Bill for the "I Billd This" channel.
 
