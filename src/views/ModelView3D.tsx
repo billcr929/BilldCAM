@@ -7,10 +7,14 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { BilldDocument } from '../core/model';
 import { curvePolyline, visibleCurves } from '../core/sketchQuery';
+import { modelBounds, modelFaces, type BuiltModel } from '../core/solid';
+import type { Vec } from '../core/geometry';
 import { MM_PER_INCH } from '../core/units';
 import { theme } from '../ui/theme';
 
 export type ViewPreset = 'top' | 'front' | 'iso';
+/** Perspective shows depth; orthographic keeps parallel walls parallel (true sizes from the top or front). */
+export type Projection = 'perspective' | 'orthographic';
 
 export interface View3DHandle {
   home(): void;
@@ -19,29 +23,56 @@ export interface View3DHandle {
 
 interface Props {
   doc: BilldDocument;
+  /** The solid built from the doc's feature list. */
+  model: BuiltModel;
+  projection: Projection;
   ref?: Ref<View3DHandle>;
 }
 
 interface Scene {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
-  camera: THREE.PerspectiveCamera;
+  camera: THREE.PerspectiveCamera | THREE.OrthographicCamera;
+  persp: THREE.PerspectiveCamera;
+  ortho: THREE.OrthographicCamera;
   controls: OrbitControls;
   grid: THREE.Group;
   sketch: THREE.Group;
+  solid: THREE.Group;
   render(): void;
 }
 
-// The empty job's working area: 12" x 12" from the origin, matching the 2D home view.
+// The empty job's working area: 12" x 12" with the origin in the middle, matching the 2D home view.
 const AREA = 12 * MM_PER_INCH;
-const TARGET = new THREE.Vector3(AREA / 2, AREA / 2, 0);
+const FOV = 35;
+/** Half the visible height per unit of distance from the target, for the perspective camera. */
+const HALF_PER_DIST = Math.tan(((FOV / 2) * Math.PI) / 180);
 
-export function placeCamera(camera: THREE.PerspectiveCamera, controls: OrbitControls, preset: ViewPreset) {
-  const d = AREA * 2.6;
+/** Fit the orthographic frustum to a view `half` tall (half height) at this aspect ratio. */
+function setOrthoSize(c: THREE.OrthographicCamera, half: number, aspect: number) {
+  c.top = half;
+  c.bottom = -half;
+  c.left = -half * aspect;
+  c.right = half * aspect;
+  c.updateProjectionMatrix();
+}
+
+/** Look at the model (or the empty working area) from above, the front, or at an angle. */
+export function placeCamera(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera, controls: OrbitControls, preset: ViewPreset, model?: BuiltModel) {
+  const b = model ? modelBounds(model) : null;
+  const target = b ? new THREE.Vector3((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2) : new THREE.Vector3(0, 0, 0);
+  // Far enough back that the model's widest side fills about two thirds of the view.
+  const span = b ? Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]) : AREA;
+  const d = b ? Math.max(span * 2.4, 60) : AREA * 2.6;
   const dir =
     preset === 'top' ? new THREE.Vector3(0, -0.0001, 1) : preset === 'front' ? new THREE.Vector3(0, -1, 0.0001) : new THREE.Vector3(-0.7, -1, 0.75);
-  camera.position.copy(TARGET).addScaledVector(dir.normalize(), d);
-  controls.target.copy(TARGET);
+  camera.position.copy(target).addScaledVector(dir.normalize(), d);
+  if (camera instanceof THREE.OrthographicCamera) {
+    // Show the same area the perspective camera would at its target.
+    camera.zoom = 1;
+    setOrthoSize(camera, d * HALF_PER_DIST, (camera.right - camera.left) / (camera.top - camera.bottom) || 1);
+  }
+  controls.target.copy(target);
   controls.update();
 }
 
@@ -58,8 +89,84 @@ function buildSketch(doc: BilldDocument): THREE.Group {
   return group;
 }
 
+const WOOD = 0xe3cfa8;
+const EDGE = 0x6b5a3e;
+
+/**
+ * The solid: flat faces triangulated from their outlines, upright walls as
+ * strips, and dark lines along the edges so its shape reads clearly.
+ */
+export function buildSolid(model: BuiltModel): THREE.Group {
+  const group = new THREE.Group();
+  const faces = modelFaces(model);
+  const pos: number[] = [];
+  const edges: number[] = [];
+  const tri = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3) => pos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+  const v = (p: Vec, z: number) => new THREE.Vector3(p[0], p[1], z);
+  const loopEdges = (loop: readonly Vec[], z: number) => {
+    loop.forEach((p, i) => {
+      const q = loop[(i + 1) % loop.length]!;
+      edges.push(p[0], p[1], z, q[0], q[1], z);
+    });
+  };
+
+  for (const cap of faces.caps) {
+    for (const sh of cap.shapes) {
+      const contour = sh.outer.map((p) => new THREE.Vector2(p[0], p[1]));
+      const holes = sh.holes.map((h) => h.map((p) => new THREE.Vector2(p[0], p[1])));
+      const all = [contour, ...holes].flat();
+      for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(contour, holes) as [number, number, number][]) {
+        const [pa, pb, pc] = [all[a]!, all[b]!, all[c]!].map((p) => new THREE.Vector3(p.x, p.y, cap.z)) as [THREE.Vector3, THREE.Vector3, THREE.Vector3];
+        // Face up or down: wind the triangle so its front looks that way.
+        const n = new THREE.Vector3().subVectors(pb, pa).cross(new THREE.Vector3().subVectors(pc, pa));
+        if (n.z > 0 === cap.up) tri(pa, pb, pc);
+        else tri(pa, pc, pb);
+      }
+      if (cap.edge) for (const loop of [sh.outer, ...sh.holes]) loopEdges(loop, cap.z);
+    }
+  }
+  for (const wall of faces.walls) {
+    for (const loop of wall.loops) {
+      const n = loop.length;
+      loop.forEach((p, i) => {
+        const q = loop[(i + 1) % n]!;
+        // Outer loops run counter-clockwise, holes clockwise: either way the material is on the left.
+        tri(v(p, wall.z0), v(q, wall.z0), v(q, wall.z1));
+        tri(v(p, wall.z0), v(q, wall.z1), v(p, wall.z1));
+        // An upright edge where the wall turns sharply; smooth curves get none.
+        const prev = loop[(i - 1 + n) % n]!;
+        const d1 = [p[0] - prev[0], p[1] - prev[1]];
+        const d2 = [q[0] - p[0], q[1] - p[1]];
+        const cos = (d1[0]! * d2[0]! + d1[1]! * d2[1]!) / (Math.hypot(d1[0]!, d1[1]!) * Math.hypot(d2[0]!, d2[1]!) || 1);
+        if (wall.edge && cos < Math.cos((25 * Math.PI) / 180)) edges.push(p[0], p[1], wall.z0, p[0], p[1], wall.z1);
+      });
+    }
+  }
+  if (pos.length) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.computeVertexNormals();
+    const mesh = new THREE.Mesh(
+      g,
+      new THREE.MeshStandardMaterial({ color: WOOD, roughness: 0.85, metalness: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
+    );
+    mesh.name = 'solid';
+    group.add(mesh);
+  }
+  if (edges.length) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(edges, 3));
+    group.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: EDGE })));
+  }
+  return group;
+}
+
 function disposeGroup(group: THREE.Group) {
   group.traverse((o) => {
+    if (o instanceof THREE.Mesh) {
+      o.geometry.dispose();
+      (o.material as THREE.Material).dispose();
+    }
     if (o instanceof THREE.Line) {
       o.geometry.dispose();
       (o.material as THREE.Material).dispose();
@@ -72,8 +179,8 @@ function buildGrid(units: BilldDocument['units']): THREE.Group {
   // A finite grid around the working area: minor lines every 1" (10 mm), major every 6" (50 mm).
   const minor = units === 'in' ? MM_PER_INCH : 10;
   const major = units === 'in' ? MM_PER_INCH * 6 : 50;
-  const lo = -AREA / 2;
-  const hi = AREA * 1.5;
+  const lo = -AREA;
+  const hi = AREA;
   const mk = (step: number, color: string) => {
     const pts: number[] = [];
     for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-6; v += step) {
@@ -95,9 +202,40 @@ function buildGrid(units: BilldDocument['units']): THREE.Group {
   return group;
 }
 
-export function ModelView3D({ doc, ref }: Props) {
+/**
+ * Swap `from` for `to`, keeping the view: same position, direction and visible size at the target.
+ * Perspective size comes from the distance; orthographic size from the frustum and zoom.
+ */
+export function switchCamera(
+  from: THREE.PerspectiveCamera | THREE.OrthographicCamera,
+  to: THREE.PerspectiveCamera | THREE.OrthographicCamera,
+  target: THREE.Vector3,
+  aspect: number,
+) {
+  const dir = from.position.clone().sub(target);
+  const dist = dir.length() || 1;
+  const half =
+    from instanceof THREE.OrthographicCamera ? (from.top - from.bottom) / 2 / from.zoom : dist * HALF_PER_DIST;
+  to.up.copy(from.up);
+  if (to instanceof THREE.OrthographicCamera) {
+    to.position.copy(from.position);
+    to.zoom = 1;
+    setOrthoSize(to, half, aspect);
+  } else {
+    to.position.copy(target).addScaledVector(dir.normalize(), half / HALF_PER_DIST);
+    to.aspect = aspect;
+    to.updateProjectionMatrix();
+  }
+  to.lookAt(target);
+}
+
+export function ModelView3D({ doc, model, projection, ref }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<Scene | null>(null);
+  const modelRef = useRef(model);
+  modelRef.current = model;
+  /** Whether the camera has been framed on a model yet; the first model built is framed once. */
+  const framed = useRef(false);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -116,8 +254,10 @@ export function ModelView3D({ doc, ref }: Props) {
     sun.position.set(-300, -500, 800);
     scene.add(sun);
 
-    const camera = new THREE.PerspectiveCamera(35, 1, 1, 100000);
+    const camera = new THREE.PerspectiveCamera(FOV, 1, 1, 100000);
     camera.up.set(0, 0, 1);
+    const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, -100000, 100000);
+    ortho.up.set(0, 0, 1);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
     controls.zoomToCursor = true;
@@ -127,13 +267,17 @@ export function ModelView3D({ doc, ref }: Props) {
       renderer,
       scene,
       camera,
+      persp: camera,
+      ortho,
       controls,
       grid: new THREE.Group(),
       sketch: new THREE.Group(),
-      render: () => renderer.render(scene, camera),
+      solid: new THREE.Group(),
+      render: () => renderer.render(scene, s.camera),
     };
     sceneRef.current = s;
-    placeCamera(camera, controls, 'iso');
+    framed.current = modelBounds(modelRef.current) !== null;
+    placeCamera(camera, controls, 'iso', modelRef.current);
     controls.addEventListener('change', s.render);
 
     const resize = () => {
@@ -143,6 +287,7 @@ export function ModelView3D({ doc, ref }: Props) {
       renderer.setSize(w, h);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      setOrthoSize(ortho, (ortho.top - ortho.bottom) / 2, w / h);
       s.render();
     };
     const ro = new ResizeObserver(resize);
@@ -158,30 +303,48 @@ export function ModelView3D({ doc, ref }: Props) {
     };
   }, []);
 
+  // Switch between perspective and orthographic, keeping what is on screen.
+  useEffect(() => {
+    const s = sceneRef.current;
+    if (!s) return;
+    const next = projection === 'orthographic' ? s.ortho : s.persp;
+    if (next === s.camera) return;
+    switchCamera(s.camera, next, s.controls.target, s.persp.aspect);
+    s.camera = next;
+    s.controls.object = next;
+    s.controls.update();
+    s.render();
+  }, [projection]);
+
   // Redraw from the model whenever it changes.
   useEffect(() => {
     const s = sceneRef.current;
     if (!s) return;
-    s.scene.remove(s.grid, s.sketch);
+    s.scene.remove(s.grid, s.sketch, s.solid);
     disposeGroup(s.grid);
     disposeGroup(s.sketch);
+    disposeGroup(s.solid);
     s.grid = buildGrid(doc.units);
     s.sketch = buildSketch(doc);
-    s.scene.add(s.grid, s.sketch);
-    // Stage 4 adds the solid built from the model's features here.
+    s.solid = buildSolid(model);
+    s.scene.add(s.grid, s.sketch, s.solid);
+    if (!framed.current && modelBounds(model)) {
+      framed.current = true;
+      placeCamera(s.camera, s.controls, 'iso', model);
+    }
     s.render();
-  }, [doc]);
+  }, [doc, model]);
 
   useImperativeHandle(
     ref,
     () => ({
       home: () => {
         const s = sceneRef.current;
-        if (s) placeCamera(s.camera, s.controls, 'iso');
+        if (s) placeCamera(s.camera, s.controls, 'iso', modelRef.current);
       },
       setView: (preset) => {
         const s = sceneRef.current;
-        if (s) placeCamera(s.camera, s.controls, preset);
+        if (s) placeCamera(s.camera, s.controls, preset, modelRef.current);
       },
     }),
     [],

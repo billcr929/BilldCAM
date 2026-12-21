@@ -1,9 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { applyCommand, type Command } from '../core/commands';
+import { profilesFromSelection, selectionFromProfiles } from '../core/picks';
+import { buildModel, depthLayers, faceAt, topView } from '../core/solid';
+import type { Level, StepKind } from '../core/model';
+import type { DepthMode } from '../views/depthColors';
+import { BuildBar, type BuildTarget, type FaceSlot } from './BuildBar';
+import { DepthControl } from './DepthControl';
 import { findLoops, findRegions } from '../core/regions';
 import { pickableCurves } from '../core/sketchQuery';
 import { AREA } from '../views/SketchView2D';
 import { DEFAULT_OPTIONS, isDrawTool, type ToolId, type ToolOptions } from '../views/tools';
-import { ModelView3D, type View3DHandle } from '../views/ModelView3D';
+import { ModelView3D, type Projection, type View3DHandle } from '../views/ModelView3D';
 import { SketchView2D, type ViewHandle } from '../views/SketchView2D';
 import { CamPanel } from './CamPanel';
 import { Icon } from './icons';
@@ -28,6 +35,7 @@ export function App() {
 
   // View state: how things are shown on screen. Not part of the model, not saved in the job.
   const [view, setView] = useState<ViewMode>('2d');
+  const [projection, setProjection] = useState<Projection>('perspective');
   const [leftOpen, setLeftOpen] = useState(true);
   const [camOpen, setCamOpen] = useState(true);
   const [seen3d, setSeen3d] = useState(false);
@@ -41,6 +49,14 @@ export function App() {
   const [ghost, setGhost] = useState<AddCurves | null>(null);
   const [offsetDistance, setOffsetDistance] = useState('');
   const [offsetSide, setOffsetSide] = useState<Side>('out');
+  const [build, setBuild] = useState<BuildTarget | null>(null);
+  const [buildPreview, setBuildPreview] = useState<Command | null>(null);
+  const [depthMode, setDepthMode] = useState<DepthMode>('off');
+  /** The build bar box waiting for a face click, and the last face clicked. */
+  const [facePick, setFacePick] = useState<FaceSlot | null>(null);
+  const [pickedFace, setPickedFace] = useState<{ slot: FaceSlot; level: Level; n: number } | null>(null);
+  /** The selection set when a step was opened for editing; while it is unchanged the step keeps its own picks. */
+  const editSelection = useRef<ReadonlySet<string> | null>(null);
   const view2d = useRef<ViewHandle>(null);
   const importInput = useRef<HTMLInputElement>(null);
   const view3d = useRef<View3DHandle>(null);
@@ -70,6 +86,70 @@ export function App() {
     return ids;
   }, [selection, regions]);
 
+  // The model, and the model with the step being built, shown in both views until OK.
+  const model = useMemo(() => buildModel(doc), [doc]);
+  const previewDoc = useMemo(() => {
+    if (!buildPreview) return null;
+    const r = applyCommand(doc, buildPreview);
+    return r.ok ? r.doc : null;
+  }, [doc, buildPreview]);
+  const shownModel = useMemo(() => (previewDoc ? buildModel(previewDoc) : model), [previewDoc, model]);
+  const previewError = useMemo(() => {
+    if (!previewDoc || !buildPreview) return null;
+    const id = buildPreview.type === 'updateStep' ? buildPreview.id : previewDoc.steps[previewDoc.steps.length - 1]?.id;
+    return shownModel.steps.find((r) => r.id === id)?.error ?? null;
+  }, [previewDoc, buildPreview, shownModel]);
+  // While a face is being picked, shade depths so the faces can be told apart.
+  const shownDepth: DepthMode = facePick && depthMode === 'off' ? 'grey' : depthMode;
+  const depthLevels = useMemo(() => (shownDepth === 'off' ? [] : topView(shownModel)), [shownDepth, shownModel]);
+  const depthPaint = useMemo(() => (shownDepth === 'off' ? [] : depthLayers(shownModel)), [shownDepth, shownModel]);
+  const editingStep = build?.stepId ? doc.steps.find((s) => s.id === build.stepId) : undefined;
+  const buildProfiles = useMemo(() => {
+    if (editingStep && editSelection.current === rawSelection) return editingStep.profiles;
+    return profilesFromSelection(selection, loops, regions);
+  }, [editingStep, rawSelection, selection, loops, regions]);
+  // A step deleted (or undone away) while open closes the bar.
+  useEffect(() => {
+    if (build?.stepId && !editingStep) setBuild(null);
+  }, [build, editingStep]);
+  useEffect(() => {
+    if (!build) setFacePick(null);
+  }, [build]);
+
+  /** Steps above this index can be started from or gone to. */
+  const buildIndex = editingStep ? doc.steps.indexOf(editingStep) : doc.steps.length;
+  const pickFace = (level: Level | null) => {
+    if (!facePick) return;
+    if (!level) return showError('Nothing is built there');
+    setPickedFace((p) => ({ slot: facePick, level, n: (p?.n ?? 0) + 1 }));
+    setFacePick(null);
+  };
+  // In the feature list while picking: an extrude gives its top, a cut or carve its floor.
+  const pickStepFace = (id: string) => {
+    const i = doc.steps.findIndex((s) => s.id === id);
+    const s = doc.steps[i];
+    if (!s) return;
+    if (i >= buildIndex) return showError(`${s.name} comes after this step`);
+    pickFace({ kind: 'value', stepId: s.id, value: s.kind === 'extrude' ? 'top' : 'bottom' });
+  };
+
+  const openBuild = (kind: StepKind) => {
+    setOffsetOpen(false);
+    setTool('select');
+    editSelection.current = null;
+    setBuild({ stepId: null, kind });
+  };
+  const editStep = (id: string) => {
+    const step = doc.steps.find((s) => s.id === id);
+    if (!step) return;
+    setOffsetOpen(false);
+    setTool('select');
+    const sel = selectionFromProfiles(step.profiles, loops);
+    editSelection.current = sel;
+    setSelection(sel);
+    setBuild({ stepId: id, kind: step.kind });
+  };
+
   const showError = useCallback((message: string) => setToast(message), []);
   useEffect(() => {
     if (!toast) return;
@@ -78,6 +158,11 @@ export function App() {
   }, [toast]);
 
   const pickTool = (id: string) => {
+    if (id === 'ext' || id === 'cut' || id === 'carve') {
+      if (build && !build.stepId && build.kind === (id === 'ext' ? 'extrude' : id)) return setBuild(null);
+      return openBuild(id === 'ext' ? 'extrude' : id);
+    }
+    setBuild(null);
     if (id === 'off') {
       if (offsetOpen) return setOffsetOpen(false);
       setTool('select');
@@ -137,6 +222,12 @@ export function App() {
     setTimeout(() => view2d.current?.home(), 50);
   };
 
+  // For the browser tests: show a known area so they can click at known spots.
+  useEffect(() => {
+    const w = window as unknown as { billdcam?: Record<string, unknown> };
+    if (w.billdcam) w.billdcam.fitView = (minX: number, minY: number, maxX: number, maxY: number) => view2d.current?.fit(minX, minY, maxX, maxY);
+  }, []);
+
   const home = () => (view === '2d' ? view2d.current?.home() : view3d.current?.home());
 
   useEffect(() => {
@@ -161,6 +252,10 @@ export function App() {
         home();
       } else if (!mod && e.key === 'Escape' && offsetOpen) {
         setOffsetOpen(false);
+      } else if (!mod && e.key === 'Escape' && facePick) {
+        setFacePick(null);
+      } else if (!mod && e.key === 'Escape' && build) {
+        setBuild(null);
       } else if (!mod && (e.key === 'Delete' || e.key === 'Backspace')) {
         e.preventDefault();
         deleteSelection();
@@ -203,19 +298,31 @@ export function App() {
         { label: 'Home view', shortcut: 'Home', onSelect: home },
         { label: 'Snap to grid', checked: snapToGrid, onSelect: () => setSnapToGrid((v) => !v) },
         { separator: true, label: '' },
+        { label: 'Depth: off', checked: depthMode === 'off', onSelect: () => setDepthMode('off') },
+        { label: 'Depth: greyscale', checked: depthMode === 'grey', onSelect: () => setDepthMode('grey') },
+        { label: 'Depth: heat map', checked: depthMode === 'heat', onSelect: () => setDepthMode('heat') },
+        { separator: true, label: '' },
         { label: 'Side panel', checked: leftOpen, onSelect: () => setLeftOpen((o) => !o) },
         { label: 'CAM panel', checked: camOpen, onSelect: () => setCamOpen((o) => !o) },
       ],
     },
     {
       label: 'Sketch',
-      items: TOOLS.filter((t) => t.id !== 'select').map((t) => ({
+      items: TOOLS.filter((t) => t.id !== 'select' && t.id !== 'ext' && t.id !== 'cut' && t.id !== 'carve').map((t) => ({
         label: t.label,
         shortcut: t.key,
         checked: tool === t.id,
         disabled: !ENABLED_TOOLS.has(t.id),
         onSelect: () => pickTool(t.id),
       })),
+    },
+    {
+      label: 'Build',
+      items: [
+        { label: 'Extrude…', checked: build?.kind === 'extrude' && !build.stepId, onSelect: () => openBuild('extrude') },
+        { label: 'Cut…', checked: build?.kind === 'cut' && !build.stepId, onSelect: () => openBuild('cut') },
+        { label: 'Carve…', checked: build?.kind === 'carve' && !build.stepId, onSelect: () => openBuild('carve') },
+      ],
     },
     { label: 'Help', items: [{ label: 'About BilldCAM', onSelect: () => setAbout(true) }] },
   ];
@@ -241,9 +348,18 @@ export function App() {
         units={doc.units}
         onUnits={(units) => store.dispatch({ type: 'setUnits', units })}
       />
-      <Toolbar tool={offsetOpen ? 'off' : tool} onTool={pickTool} view={view} camOpen={camOpen} onView={show} onToggleCam={() => setCamOpen((o) => !o)} />
+      <Toolbar tool={offsetOpen ? 'off' : build && !build.stepId ? (build.kind === 'extrude' ? 'ext' : build.kind) : tool} onTool={pickTool} view={view} camOpen={camOpen} onView={show} onToggleCam={() => setCamOpen((o) => !o)} />
       <div className="main">
-        <LeftPanel doc={doc} open={leftOpen} onToggle={() => setLeftOpen((o) => !o)} dispatch={store.dispatch} />
+        <LeftPanel
+          doc={doc}
+          results={model.steps}
+          editingStep={build?.stepId ?? null}
+          onEditStep={(id) => (facePick ? pickStepFace(id) : editStep(id))}
+          open={leftOpen}
+          onToggle={() => setLeftOpen((o) => !o)}
+          dispatch={store.dispatch}
+          onError={showError}
+        />
         <main className="canvas-area">
           <div className="view" style={{ display: view === '2d' ? 'block' : 'none' }}>
             <SketchView2D
@@ -264,13 +380,18 @@ export function App() {
               onOffsetDrag={offsetDrag}
               onOffset={() => {
                 setTool('select');
+                setBuild(null);
                 setOffsetOpen(true);
               }}
+              onBuild={openBuild}
+              picking={build !== null}
+              onPickPoint={facePick ? (p) => pickFace(faceAt(doc, p, buildIndex)) : undefined}
+              depth={shownDepth === 'off' ? null : { mode: shownDepth, levels: depthLevels, layers: depthPaint }}
             />
           </div>
           {seen3d && (
             <div className="view" style={{ display: view === '3d' ? 'block' : 'none' }}>
-              <ModelView3D doc={doc} ref={view3d} />
+              <ModelView3D doc={previewDoc ?? doc} model={shownModel} projection={projection} ref={view3d} />
             </div>
           )}
           {view === '2d' && offsetOpen && (
@@ -291,7 +412,30 @@ export function App() {
               }}
             />
           )}
-          {view === '2d' && !offsetOpen && tool === 'select' && selectedCurves.size > 0 && (
+          {build && (
+            <BuildBar
+              key={build.stepId ?? `new-${build.kind}`}
+              doc={doc}
+              target={build}
+              picking={facePick}
+              onPicking={setFacePick}
+              picked={pickedFace}
+              profiles={buildProfiles}
+              onPreview={setBuildPreview}
+              previewError={previewError}
+              onClose={() => setBuild(null)}
+              onApply={(cmd) => {
+                const err = store.dispatch(cmd);
+                if (err) return showError(err);
+                setBuild(null);
+                setSelection(new Set());
+              }}
+            />
+          )}
+          {view === '2d' && (
+            <DepthControl mode={shownDepth} onMode={setDepthMode} levels={depthLevels} units={doc.units} />
+          )}
+          {view === '2d' && !offsetOpen && !build && tool === 'select' && selectedCurves.size > 0 && (
             <SelectionBar doc={doc} selection={selectedCurves} count={selection.size} dispatch={store.dispatch} onError={showError} />
           )}
           {toast && (
@@ -302,10 +446,34 @@ export function App() {
           <div className="view-buttons">
             {view === '3d' && (
               <>
-                <button className="btn small" onClick={() => view3d.current?.setView('top')}>
+                <div className="seg-group" role="group" aria-label="Projection">
+                  {(['perspective', 'orthographic'] as const).map((p) => (
+                    <button
+                      key={p}
+                      className={'seg' + (projection === p ? ' on' : '')}
+                      aria-pressed={projection === p}
+                      onClick={() => setProjection(p)}
+                    >
+                      {p === 'perspective' ? 'Perspective' : 'Orthographic'}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  className="btn small"
+                  onClick={() => {
+                    setProjection('orthographic');
+                    view3d.current?.setView('top');
+                  }}
+                >
                   Top
                 </button>
-                <button className="btn small" onClick={() => view3d.current?.setView('front')}>
+                <button
+                  className="btn small"
+                  onClick={() => {
+                    setProjection('orthographic');
+                    view3d.current?.setView('front');
+                  }}
+                >
                   Front
                 </button>
                 <button className="btn small" onClick={() => view3d.current?.setView('iso')}>

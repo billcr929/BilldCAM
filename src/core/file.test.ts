@@ -16,6 +16,33 @@ describe('.billd file', () => {
     expect(parseDocument(serializeDocument(doc))).toEqual(doc);
   });
 
+  it('round-trips the feature list, and opens files from before it existed', () => {
+    let doc: BilldDocument = createDocument();
+    for (const cmd of [
+      { type: 'addCurves', points: [{ x: 0, y: 0 }], curves: [{ kind: 'circle', center: 0, r: 10 }] },
+      { type: 'addStep', kind: 'extrude', profiles: [{ kind: 'shape', key: 'C3' }], start: { kind: 'sketch' }, go: { kind: 'distance', d: 5 } },
+      {
+        type: 'addStep',
+        kind: 'cut',
+        profiles: [{ kind: 'area', key: 'C3', holes: [] }],
+        start: { kind: 'value', stepId: 'S4', value: 'top' },
+        go: { kind: 'upTo', level: { kind: 'height', z: 2 } },
+      },
+      { type: 'renameStep', id: 'S5', name: 'Recess' },
+      { type: 'setStepEnabled', id: 'S5', enabled: false },
+    ] as const) {
+      const r = applyCommand(doc, cmd);
+      if (!r.ok) throw new Error(r.error);
+      doc = r.doc;
+    }
+    expect(doc.steps).toHaveLength(2);
+    expect(parseDocument(serializeDocument(doc))).toEqual(doc);
+    expect(parseDocument('{"format":"billdcam","version":1,"units":"in","layers":[{"id":"L1","name":"a"}]}').steps).toEqual([]);
+    expect(() => parseDocument('{"format":"billdcam","version":1,"units":"in","layers":[{"id":"L1","name":"a"}],"steps":[{"id":"S1"}]}')).toThrow(
+      /Feature 1 is damaged/,
+    );
+  });
+
   it('is readable JSON with a format tag', () => {
     const text = serializeDocument(createDocument());
     expect(JSON.parse(text)).toMatchObject({ format: 'billdcam', version: 1, units: 'in' });

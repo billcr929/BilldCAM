@@ -2,7 +2,20 @@
 // Only what the user made is saved. Anything that can be worked out again
 // (3D solid, toolpaths) is rebuilt on open.
 
-import { LAYER_COLORS, curvePointIds, type BilldDocument, type Layer, type Sketch, type SketchCurve, type SketchPoint } from './model';
+import {
+  LAYER_COLORS,
+  curvePointIds,
+  type BilldDocument,
+  type BuildStep,
+  type Go,
+  type Layer,
+  type Level,
+  type Profile,
+  type Sketch,
+  type SketchCurve,
+  type SketchPoint,
+  type StartFrom,
+} from './model';
 import { dist } from './geometry';
 
 export const FILE_EXTENSION = 'billd';
@@ -52,13 +65,14 @@ export function parseDocument(text: string): BilldDocument {
     typeof raw.activeLayerId === 'string' && ids.has(raw.activeLayerId) ? raw.activeLayerId : first.id;
 
   const sketch = parseSketch(raw.sketch, ids);
+  const steps = parseSteps(raw.steps);
 
   // nextId must stay above every id number already used.
-  const allIds = [...ids, ...Object.keys(sketch.points), ...Object.keys(sketch.curves)];
+  const allIds = [...ids, ...Object.keys(sketch.points), ...Object.keys(sketch.curves), ...steps.map((s) => s.id)];
   const highest = Math.max(0, ...allIds.map((id) => Number(/^[A-Z](\d+)$/.exec(id)?.[1] ?? 0)));
   const nextId = Math.max(typeof raw.nextId === 'number' ? Math.trunc(raw.nextId) : 0, highest + 1);
 
-  return { version: 1, units: raw.units, layers, activeLayerId, sketch, nextId };
+  return { version: 1, units: raw.units, layers, activeLayerId, sketch, steps, nextId };
 }
 
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -102,4 +116,43 @@ function parseSketch(raw: unknown, layerIds: Set<string>): Sketch {
   const used = new Set(Object.values(curves).flatMap(curvePointIds));
   for (const id of Object.keys(points)) if (!used.has(id)) delete points[id];
   return { points, curves };
+}
+
+/** The feature list. Files from before stage 4 have none. */
+function parseSteps(raw: unknown): BuildStep[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) throw new BilldFileError('Feature list is damaged');
+  const ids = new Set<string>();
+  return raw.map((s, i) => {
+    const bad = () => new BilldFileError(`Feature ${i + 1} is damaged`);
+    if (!isObject(s) || typeof s.id !== 'string' || ids.has(s.id) || typeof s.name !== 'string') throw bad();
+    ids.add(s.id);
+    if (s.kind !== 'extrude' && s.kind !== 'cut' && s.kind !== 'carve') throw bad();
+    if (!Array.isArray(s.profiles)) throw bad();
+    const profiles: Profile[] = s.profiles.map((p) => {
+      if (!isObject(p) || typeof p.key !== 'string') throw bad();
+      if (p.kind === 'shape') return { kind: 'shape', key: p.key };
+      if (p.kind === 'area' && Array.isArray(p.holes) && p.holes.every((h) => typeof h === 'string')) return { kind: 'area', key: p.key, holes: p.holes as string[] };
+      throw bad();
+    });
+    const level = (l: unknown): Level => {
+      if (isObject(l) && l.kind === 'height' && num(l.z)) return { kind: 'height', z: l.z };
+      if (isObject(l) && l.kind === 'value' && typeof l.stepId === 'string' && (l.value === 'top' || l.value === 'bottom')) {
+        return { kind: 'value', stepId: l.stepId, value: l.value };
+      }
+      throw bad();
+    };
+    const st = s.start;
+    const start: StartFrom = isObject(st) && (st.kind === 'sketch' || st.kind === 'top') ? { kind: st.kind } : level(st);
+    const g = s.go;
+    let go: Go;
+    if (isObject(g) && g.kind === 'distance' && num(g.d) && g.d > 0) go = { kind: 'distance', d: g.d };
+    else if (isObject(g) && g.kind === 'upTo') go = { kind: 'upTo', level: level(g.level) };
+    else if (isObject(g) && g.kind === 'through') go = { kind: 'through' };
+    else throw bad();
+    const step: BuildStep = { id: s.id, name: s.name, autoName: s.autoName !== false, kind: s.kind, profiles, start, go, enabled: s.enabled !== false };
+    if (s.kind !== 'carve') return step;
+    const a = num(s.wallAngle) && s.wallAngle >= 0 && s.wallAngle < 89 ? s.wallAngle : 30;
+    return { ...step, wallAngle: a };
+  });
 }

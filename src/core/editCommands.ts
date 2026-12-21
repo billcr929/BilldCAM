@@ -7,7 +7,8 @@ import { MIN_LENGTH } from './sketchCommands';
 
 /**
  * x' = a·x + b·y + e,  y' = c·x + d·y + f.
- * Only moves, turns, even scaling and mirroring are allowed, so circles stay circles.
+ * Moves, turns, even scaling and mirroring work on everything. Stretching one
+ * way more than the other only works on lines and curves, so circles stay circles.
  */
 export type Affine = readonly [a: number, b: number, c: number, d: number, e: number, f: number];
 
@@ -42,6 +43,11 @@ export function scaleAbout(c: Vec, k: number): Affine {
   return [k, 0, 0, k, c[0] * (1 - k), c[1] * (1 - k)];
 }
 
+/** Stretch by `kx` across and `ky` up, about `c`. Lines and curves only, unless kx = ky. */
+export function stretchAbout(c: Vec, kx: number, ky: number): Affine {
+  return [kx, 0, 0, ky, c[0] * (1 - kx), c[1] * (1 - ky)];
+}
+
 /** Mirror across the vertical (`'x'`: flips left-right) or horizontal (`'y'`) line through `c`. */
 export function mirrorAbout(c: Vec, axis: 'x' | 'y'): Affine {
   return axis === 'x' ? [-1, 0, 0, 1, 2 * c[0], 0] : [1, 0, 0, -1, 0, 2 * c[1]];
@@ -49,16 +55,16 @@ export function mirrorAbout(c: Vec, axis: 'x' | 'y'): Affine {
 
 export const apply = (m: Affine, p: Vec): Vec => [m[0] * p[0] + m[1] * p[1] + m[4], m[2] * p[0] + m[3] * p[1] + m[5]];
 
-function checkSimilarity(m: Affine): { scale: number; mirror: boolean } | string {
+/** What a transform does: `even` is false when it stretches one way more than another. */
+function checkTransform(m: Affine): { scale: number; mirror: boolean; even: boolean } | string {
   if (!m.every(Number.isFinite)) return 'Not a number';
   const [a, b, c, d] = m;
   const sx = Math.hypot(a, c);
   const sy = Math.hypot(b, d);
-  if (Math.abs(sx - sy) > 1e-9 * Math.max(1, sx) || Math.abs(a * b + c * d) > 1e-9 * Math.max(1, sx * sx)) {
-    return 'Only even scaling is allowed';
-  }
-  if (sx < 1e-9) return 'Scale is zero';
-  return { scale: sx, mirror: a * d - b * c < 0 };
+  const det = a * d - b * c;
+  if (sx < 1e-9 || sy < 1e-9 || Math.abs(det) < 1e-12) return 'Scale is zero';
+  const even = Math.abs(sx - sy) <= 1e-9 * Math.max(1, sx) && Math.abs(a * b + c * d) <= 1e-9 * Math.max(1, sx * sx);
+  return { scale: sx, mirror: det < 0, even };
 }
 
 function lockedLayerOf(doc: BilldDocument, curves: Iterable<SketchCurve>): string | null {
@@ -70,11 +76,12 @@ function lockedLayerOf(doc: BilldDocument, curves: Iterable<SketchCurve>): strin
 }
 
 export function transformCurves(doc: BilldDocument, cmd: TransformCurves): Result {
-  const sim = checkSimilarity(cmd.m);
+  const sim = checkTransform(cmd.m);
   if (typeof sim === 'string') return { ok: false, error: sim };
   const picked = cmd.ids.map((id) => doc.sketch.curves[id]);
   if (picked.length === 0 || picked.some((c) => !c)) return { ok: false, error: 'Nothing to change' };
   const sel = picked as SketchCurve[];
+  if (!sim.even && sel.some((c) => c.kind === 'circle' || c.kind === 'arc')) return { ok: false, error: 'Circles and arcs can only be scaled evenly' };
   const locked = lockedLayerOf(doc, sel);
   if (locked) return { ok: false, error: locked };
 

@@ -66,6 +66,52 @@ export interface Sketch {
   readonly curves: Readonly<Record<string, SketchCurve>>;
 }
 
+/** What a build step does: add material upward, or take it away downward. */
+export type StepKind = 'extrude' | 'cut' | 'carve';
+
+/**
+ * What a step was built on. `shape` is a closed outline with everything inside it;
+ * `area` is the space between lines: an outline minus the outlines picked as its holes.
+ * Both are named by their loop keys (sorted curve ids), so editing the sketch moves them,
+ * and a loop that no longer exists turns the step red instead of picking something else.
+ */
+export type Profile =
+  | { readonly kind: 'shape'; readonly key: string }
+  | { readonly kind: 'area'; readonly key: string; readonly holes: readonly string[] };
+
+/** A height: a typed number, or a value another step holds. */
+export type Level =
+  | { readonly kind: 'height'; /** mm above the sketch */ readonly z: number }
+  | { readonly kind: 'value'; readonly stepId: string; readonly value: 'top' | 'bottom' };
+
+/** Where a step starts. `top` is the top of whatever material is under the picked areas. */
+export type StartFrom = { readonly kind: 'sketch' } | { readonly kind: 'top' } | Level;
+
+/** How far a step goes: a distance, up (or down) to a height, or all the way through. */
+export type Go =
+  | { readonly kind: 'distance'; /** mm, more than 0 */ readonly d: number }
+  | { readonly kind: 'upTo'; readonly level: Level }
+  | { readonly kind: 'through' };
+
+/** One entry in the feature list: "start from X, go Y" on some picked areas. */
+export interface BuildStep {
+  readonly id: string;
+  readonly name: string;
+  /** True until the user renames it, so a pocket turned into a cutout is renamed to match. */
+  readonly autoName: boolean;
+  readonly kind: StepKind;
+  readonly profiles: readonly Profile[];
+  readonly start: StartFrom;
+  readonly go: Go;
+  /**
+   * Carves only: how far the walls lean in from upright, in degrees, as a V-bit
+   * cuts them (30° for a 60° bit). 0 gives upright walls. The floor is flat
+   * where the area is wide enough to reach it.
+   */
+  readonly wallAngle?: number;
+  readonly enabled: boolean;
+}
+
 export interface BilldDocument {
   /** File format version, bumped when the .billd layout changes. */
   readonly version: 1;
@@ -74,6 +120,8 @@ export interface BilldDocument {
   readonly layers: readonly Layer[];
   readonly activeLayerId: string;
   readonly sketch: Sketch;
+  /** The feature list, in build order. */
+  readonly steps: readonly BuildStep[];
   /** Next number used to make ids, so commands stay repeatable. */
   readonly nextId: number;
 }
@@ -97,6 +145,7 @@ export function createDocument(units: Units = 'in'): BilldDocument {
     layers: [{ id: 'L1', name: 'Layer 1', color: LAYER_COLORS[0], visible: true, locked: false }],
     activeLayerId: 'L1',
     sketch: { points: {}, curves: {} },
+    steps: [],
     nextId: 2,
   };
 }

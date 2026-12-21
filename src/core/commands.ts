@@ -5,6 +5,7 @@
 import { LAYER_COLORS, type BilldDocument, type Layer, findLayer } from './model';
 import { movePoints, transformCurves, type MovePoints, type TransformCurves } from './editCommands';
 import { addCurves, deleteCurves, withoutLayerCurves, type AddCurves, type DeleteCurves } from './sketchCommands';
+import { applyStepCommand, type StepCommand } from './stepCommands';
 import type { Units } from './units';
 
 export type Command =
@@ -21,6 +22,7 @@ export type Command =
   | DeleteCurves
   | TransformCurves
   | MovePoints
+  | StepCommand
   /** Add geometry read from a file on a new layer, as one undo step. */
   | { type: 'importSketch'; layerName: string; points: AddCurves['points']; curves: AddCurves['curves'] };
 
@@ -125,6 +127,16 @@ export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
       const withLayer = applyCommand(doc, { type: 'addLayer', name: cmd.layerName });
       if (!withLayer.ok) return withLayer;
       const r = addCurves(withLayer.doc, { type: 'addCurves', points: cmd.points, curves: cmd.curves });
+      return r.ok ? r : fail(doc, r.error);
+    }
+
+    case 'addStep':
+    case 'updateStep':
+    case 'renameStep':
+    case 'setStepEnabled':
+    case 'moveStep':
+    case 'deleteStep': {
+      const r = applyStepCommand(doc, cmd);
       return r.ok ? r : fail(doc, r.error);
     }
 

@@ -7,17 +7,20 @@
 
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
 import { applyCommand, type Command } from '../core/commands';
-import { translate } from '../core/editCommands';
-import { arcThrough, dist, sub, type Vec } from '../core/geometry';
+import { scaleAbout, stretchAbout, translate } from '../core/editCommands';
+import { arcThrough, dist, sub, type Box, type Vec } from '../core/geometry';
 import { curveEnds, curvePointIds, type BilldDocument } from '../core/model';
 import type { AddCurves } from '../core/sketchCommands';
 import { connectedChain, findLoops, regionAt, shapeAndInside, type Region } from '../core/regions';
 import {
   curveAt,
+  boundsOf,
   curvesInBox,
   grabPoints,
+  resolveCurve,
   pickableCurves,
   sketchBounds,
+  pointAt,
   snap,
   snapTargets,
   visibleCurves,
@@ -42,12 +45,17 @@ import {
   type ToolOptions,
 } from './tools';
 import { theme } from '../ui/theme';
+import type { Shape } from '../core/solid';
+import { depthColor, depthT, type DepthMode } from './depthColors';
 
 /** Selection entries for areas are the area's key with this in front; the rest are curve ids. */
-export const AREA = 'area:';
+export { AREA } from '../core/picks';
+import { AREA } from '../core/picks';
 
 export interface ViewHandle {
   home(): void;
+  /** Show this box (mm), with the same margin as the empty home view. */
+  fit(minX: number, minY: number, maxX: number, maxY: number): void;
 }
 
 interface Props {
@@ -72,6 +80,13 @@ interface Props {
   onOffsetDrag?(world: Vec): void;
   /** Right-click menu actions the app carries out. */
   onOffset?(): void;
+  onBuild?(kind: 'extrude' | 'cut' | 'carve'): void;
+  /** A build step is open: clicks only pick shapes and areas for it, so no resize handles. */
+  picking?: boolean;
+  /** Set while a face is being picked: a left click reports where it landed instead of selecting. */
+  onPickPoint?(world: Vec): void;
+  /** Depth shading: the model seen from above, each flat area at its height. */
+  depth?: { mode: DepthMode; levels: readonly { z: number; shapes: readonly Shape[] }[]; layers: readonly { z: number; shapes: readonly Shape[] }[] } | null;
   ref?: Ref<ViewHandle>;
 }
 
@@ -79,6 +94,53 @@ interface Props {
 const SNAP_PX = 10;
 const PICK_PX = 6;
 const DRAG_PX = 4;
+/** How far the resize handles sit outside the selection's box, in screen pixels. */
+const HANDLE_GAP = 9;
+
+/** A resize handle: which side of the box it is on, -1 / 0 / 1 across and up. */
+interface Handle {
+  hx: -1 | 0 | 1;
+  hy: -1 | 0 | 1;
+}
+const HANDLES: Handle[] = [
+  { hx: -1, hy: -1 },
+  { hx: 0, hy: -1 },
+  { hx: 1, hy: -1 },
+  { hx: 1, hy: 0 },
+  { hx: 1, hy: 1 },
+  { hx: 0, hy: 1 },
+  { hx: -1, hy: 1 },
+  { hx: -1, hy: 0 },
+];
+
+/** Where a handle sits on a world box (mm), before it is pushed outward on screen. */
+function handleAt(b: Box, h: Handle): Vec {
+  const pick = (k: number, lo: number, hi: number) => (k < 0 ? lo : k > 0 ? hi : (lo + hi) / 2);
+  return [pick(h.hx, b.minX, b.maxX), pick(h.hy, b.minY, b.maxY)];
+}
+
+/**
+ * The transform for dragging handle `h` of box `b` to `p`: the opposite side stays put.
+ * Corners, and any handle when circles or arcs are picked, scale evenly; side handles stretch one way.
+ */
+export function handleDrag(b: Box, h: Handle, p: Vec, even: boolean) {
+  const anchor = handleAt(b, { hx: (-h.hx as Handle['hx']), hy: (-h.hy as Handle['hy']) });
+  const from = handleAt(b, h);
+  const MIN = 0.01;
+  const ratio = (i: 0 | 1) => {
+    const span = from[i] - anchor[i];
+    return Math.abs(span) < 1e-9 ? 1 : (p[i] - anchor[i]) / span;
+  };
+  if (h.hx !== 0 && h.hy !== 0) {
+    // Corner: how far along the diagonal the pointer is.
+    const d = sub(from, anchor);
+    const k = Math.max(MIN, ((p[0] - anchor[0]) * d[0] + (p[1] - anchor[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1] || 1));
+    return scaleAbout(anchor, k);
+  }
+  const k = Math.max(MIN, h.hx !== 0 ? ratio(0) : ratio(1));
+  if (even) return scaleAbout(anchor, k);
+  return h.hx !== 0 ? stretchAbout(anchor, k, 1) : stretchAbout(anchor, 1, k);
+}
 
 interface Hover {
   world: Vec;
@@ -93,11 +155,13 @@ type Press =
   | { kind: 'box'; screen: Vec; world: Vec }
   | { kind: 'point'; screen: Vec; world: Vec; pointId: string; moved: boolean }
   | { kind: 'move'; screen: Vec; world: Vec; grab: Vec; ids: string[]; moved: boolean }
+  | { kind: 'resize'; screen: Vec; world: Vec; ids: string[]; box: Box; handle: Handle; even: boolean; grab: Vec; moved: boolean }
+  | { kind: 'radius'; screen: Vec; world: Vec; id: string; center: Vec; r: number; moved: boolean }
   | { kind: 'offset'; screen: Vec; world: Vec; moved: boolean };
 
 export function SketchView2D(props: Props) {
   const { doc, tool, options, onOptions, selection, regions, ghost, snapToGrid, onSelect, dispatch, onError, onToolDone, ref } = props;
-  const { offsetMode, onOffsetDrag, onOffset } = props;
+  const { offsetMode, onOffsetDrag, onOffset, onBuild, depth } = props;
   const [menu, setMenu] = useState<{ x: number; y: number; curveId: string | null } | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fieldRefs = useRef<(HTMLInputElement | null)[]>([]);
@@ -141,6 +205,23 @@ export function SketchView2D(props: Props) {
     return [...ids];
   };
 
+  /** The selection's box and the screen spots of its resize handles. */
+  const selBox = (from: BilldDocument = doc): Box | null => {
+    const curves = selectedCurveIds()
+      .map((id) => from.sketch.curves[id])
+      .filter((c) => c !== undefined);
+    return boundsOf(curves.map((c) => resolveCurve(from.sketch, c)));
+  };
+  const handleSpots = (b: Box): { h: Handle; s: Vec }[] => {
+    if (!cam) return [];
+    return HANDLES.map((h) => {
+      const [x, y] = worldToScreen(cam, size, ...handleAt(b, h));
+      // Screen Y points down, so "up" on the box is minus on screen.
+      return { h, s: [x + h.hx * HANDLE_GAP, y - h.hy * HANDLE_GAP] as Vec };
+    });
+  };
+  const showHandles = tool === 'select' && !offsetMode && !props.picking && selection.size > 0;
+
   // A new tool starts fresh.
   useEffect(() => {
     setPicks([]);
@@ -156,9 +237,14 @@ export function SketchView2D(props: Props) {
     return () => ro.disconnect();
   }, []);
 
-  // First real size: start at the home view.
+  // First real size: start at the home view, or at a box asked for before the view had a size.
+  const pendingFit = useRef<[number, number, number, number] | null>(null);
+  const sizeRef = useRef(size);
+  sizeRef.current = size;
   useEffect(() => {
-    if (!cam && size.width > 0 && size.height > 0) setCam(homeCamera(size, doc.units));
+    if (cam || size.width === 0 || size.height === 0) return;
+    const b = pendingFit.current;
+    setCam(b ? fitBox(size, ...b) : homeCamera(size, doc.units));
   }, [cam, size, doc.units]);
 
   // Home: fit the drawing, or the empty 12" x 12" area when nothing is drawn.
@@ -167,7 +253,19 @@ export function SketchView2D(props: Props) {
     const b = sketchBounds(doc);
     setCam(b ? fitBox(size, b.minX, b.minY, b.maxX, b.maxY, 60) : homeCamera(size, doc.units));
   }, [size, doc]);
-  useImperativeHandle(ref, () => ({ home }), [home]);
+  useImperativeHandle(
+    ref,
+    () => ({
+      home,
+      fit: (minX, minY, maxX, maxY) => {
+        // The latest size, not the one this handle was made with: it may have been made before the first measure.
+        const now = sizeRef.current;
+        if (now.width > 0 && now.height > 0) setCam(fitBox(now, minX, minY, maxX, maxY));
+        else pendingFit.current = [minX, minY, maxX, maxY];
+      },
+    }),
+    [home],
+  );
 
   const toolFields: readonly ToolField[] = tool === 'select' ? [] : TOOL_FIELDS[tool];
 
@@ -192,7 +290,7 @@ export function SketchView2D(props: Props) {
       } else if (e.key === 'Escape' || (e.key === 'Enter' && tool === 'line')) {
         if (picks.length > 0) cancelShape();
         else if (e.key === 'Escape') onToolDone();
-      } else if (picks.length > 0 && toolFields.length > 0 && /^[0-9.]$/.test(e.key) && !e.ctrlKey && !e.metaKey) {
+      } else if (picks.length <= 1 && tool !== 'select' && toolFields.length > 0 && /^[0-9.]$/.test(e.key) && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         e.stopImmediatePropagation();
         setFields((f) => ({ ...f, [toolFields[0]!.key]: e.key }));
@@ -255,11 +353,19 @@ export function SketchView2D(props: Props) {
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawScene(ctx, cam, size, shown);
+    if (depth && depth.mode !== 'off') drawDepth(ctx, cam, size, depth.mode, depth.levels, depth.layers);
     if (!dragCmd) {
       const hoverArea = tool === 'select' && !hover?.curveId ? hover?.areaKey ?? null : null;
       drawAreas(ctx, cam, size, regions, selection, hoverArea);
     }
-    drawSketch(ctx, cam, size, shown, selection, tool === 'select' && !dragCmd ? hover?.curveId ?? null : null);
+    // Picked areas show their outline as picked too; the area under the cursor shows its outline as hovered.
+    const lit = new Set([...selection, ...selectedCurveIds()]);
+    const hoverIds = new Set<string>();
+    if (tool === 'select' && !dragCmd) {
+      if (hover?.curveId) hoverIds.add(hover.curveId);
+      else if (hover?.areaKey) for (const id of regions.find((r) => r.key === hover.areaKey)?.outer.curveIds ?? []) hoverIds.add(id);
+    }
+    drawSketch(ctx, cam, size, shown, lit, hoverIds);
     if (tool !== 'select' && hover) {
       const cursor = cursorPick(hover.snapped ?? { kind: 'grid', p: hover.world })?.p ?? hover.snapped?.p ?? hover.world;
       if (picks.length > 0) {
@@ -268,6 +374,18 @@ export function SketchView2D(props: Props) {
         if (text) drawLabel(ctx, worldToScreen(cam, size, cursor[0], cursor[1]), text);
       }
       if (hover.snapped && hover.snapped.kind !== 'grid') drawSnap(ctx, worldToScreen(cam, size, hover.snapped.p[0], hover.snapped.p[1]), hover.snapped.kind);
+    }
+    if (showHandles) {
+      const b = selBox(shown);
+      if (b) drawHandles(ctx, handleSpots(b).map((x) => x.s));
+      const pr = press.current;
+      if (b && hover && pr && (pr.kind === 'resize' || pr.kind === 'radius') && pr.moved) {
+        const text =
+          pr.kind === 'radius'
+            ? `⌀ ${formatLength(b.maxX - b.minX, doc.units)}`
+            : `${formatLength(b.maxX - b.minX, doc.units)} × ${formatLength(b.maxY - b.minY, doc.units)}`;
+        drawLabel(ctx, hover.screen, text);
+      }
     }
     if (tool === 'select' && hover?.snapped && hover.snapped.kind !== 'grid') {
       drawSnap(ctx, worldToScreen(cam, size, hover.snapped.p[0], hover.snapped.p[1]), hover.snapped.kind);
@@ -293,9 +411,10 @@ export function SketchView2D(props: Props) {
     return snap(among, world, SNAP_PX / cam.scale, snapToGrid ? chooseGrid(cam.scale, doc.units).minor : null);
   };
 
-  const click = (pick: Pick) => {
+  /** A click while drawing. `from` is the clicks so far (the state, unless a typed size placed the first one too). */
+  const click = (pick: Pick, from: readonly Pick[] = picks) => {
     if (tool === 'select') return;
-    const next = [...picks, pick];
+    const next = [...from, pick];
     if (next.length === 1) chainStart.current = pick.p;
     if (tool === 'curve') {
       // A click back on the first point closes the curve and finishes it.
@@ -336,17 +455,22 @@ export function SketchView2D(props: Props) {
     if (err) onError(err);
   };
 
-  /** Enter in a size box: finish the shape with the typed sizes. */
+  /**
+   * Enter in a size box: finish the shape with the typed sizes. With nothing
+   * clicked yet, the shape starts at the origin and goes right and up.
+   */
   const commitTyped = () => {
-    if (tool === 'select' || picks.length !== 1) return;
-    const p0 = picks[0]!.p;
-    const cursor = hover?.snapped?.p ?? hover?.world ?? [p0[0] + 1, p0[1]];
+    if (tool === 'select' || picks.length > 1) return;
+    const first: Pick = picks[0] ?? { p: [0, 0], pointId: pointAt(doc.sketch, [0, 0]) };
+    const p0 = first.p;
+    const cursor = picks.length === 0 ? p0 : (hover?.snapped?.p ?? hover?.world ?? [p0[0] + 1, p0[1]]);
     const pick = pickFromValues(tool, p0, cursor, typedValues());
     if (!pick) {
       onError('Size must be more than zero');
       return;
     }
-    click(pick);
+    if (picks.length === 0) chainStart.current = p0;
+    click(pick, [first]);
     canvasRef.current?.focus();
   };
 
@@ -373,6 +497,10 @@ export function SketchView2D(props: Props) {
     }
     if (e.button !== 0 || !cam) return;
     const { world, screen } = toWorld(e);
+    if (props.onPickPoint) {
+      props.onPickPoint(world);
+      return;
+    }
     if (tool !== 'select') {
       const s = snapAt(world);
       click(cursorPick(s) ?? { p: s.p, pointId: s.pointId });
@@ -382,10 +510,25 @@ export function SketchView2D(props: Props) {
     const tol = PICK_PX / cam.scale;
     const grab = grabs.reduce<SnapTarget | null>((best, g) => (dist(g.p, world) <= tol && (!best || dist(g.p, world) < dist(best.p, world)) ? g : best), null);
     const hit = curveAt(pickable, world, tol);
+    const b = showHandles ? selBox() : null;
+    const handle = b ? handleSpots(b).find((x) => dist(x.s, screen) <= PICK_PX + 1) : undefined;
     if (offsetMode && !e.shiftKey) {
       press.current = { kind: 'offset', screen, world, moved: false };
+    } else if (b && handle && !e.shiftKey && !e.altKey) {
+      const ids = selectedCurveIds();
+      const even = ids.some((id) => {
+        const k = doc.sketch.curves[id]?.kind;
+        return k === 'circle' || k === 'arc';
+      });
+      // The handle sits a little outside the box: drag the box edge, not the handle, onto snaps.
+      const grab = sub(world, handleAt(b, handle.h));
+      press.current = { kind: 'resize', screen, world, ids, box: b, handle: handle.h, even, grab, moved: false };
     } else if (grab?.pointId && !e.shiftKey && !e.altKey) {
       press.current = { kind: 'point', screen, world, pointId: grab.pointId, moved: false };
+    } else if (hit && hit.kind === 'circle' && !e.shiftKey && !e.altKey && selectedCurveIds().every((id) => id === hit.id)) {
+      // Dragging the edge of a lone circle sizes it; its centre point moves it.
+      press.current = { kind: 'radius', screen, world, id: hit.id, center: hit.center, r: hit.r, moved: false };
+      onSelect(new Set([hit.id]));
     } else if (hit && !e.shiftKey && !e.altKey) {
       const ids = selection.has(hit.id) ? selectedCurveIds() : [hit.id];
       press.current = { kind: 'move', screen, world, grab: snapAt(world).p, ids, moved: false };
@@ -407,7 +550,23 @@ export function SketchView2D(props: Props) {
     const { world, screen } = toWorld(e);
     const pr = press.current;
     if (pr) {
-      const far = pr.kind === 'box' ? dist(pr.screen, screen) > DRAG_PX : pr.kind === 'point' || pr.kind === 'move' ? pr.moved || dist(pr.screen, screen) > DRAG_PX : false;
+      const far = pr.kind === 'box' ? dist(pr.screen, screen) > DRAG_PX : pr.kind !== 'offset' ? pr.moved || dist(pr.screen, screen) > DRAG_PX : false;
+      if (pr.kind === 'resize' && far) {
+        pr.moved = true;
+        const skip = movingPoints(pr.ids);
+        const s = snapAt(sub(world, pr.grab), targets.filter((t) => !(t.pointId && skip.has(t.pointId)) && t.kind !== 'mid' && t.kind !== 'quad'));
+        setDragCmd({ type: 'transformCurves', ids: pr.ids, m: handleDrag(pr.box, pr.handle, s.p, pr.even) });
+        setHover({ world, screen, snapped: s, curveId: null, areaKey: null });
+        return;
+      }
+      if (pr.kind === 'radius' && far) {
+        pr.moved = true;
+        const s = snapAt(world, targets.filter((t) => t.kind !== 'quad' && !(t.kind === 'center' && dist(t.p, pr.center) < 1e-9)));
+        const r = dist(s.p, pr.center);
+        if (r > 1e-3) setDragCmd({ type: 'transformCurves', ids: [pr.id], m: scaleAbout(pr.center, r / pr.r) });
+        setHover({ world, screen, snapped: s, curveId: null, areaKey: null });
+        return;
+      }
       if (pr.kind === 'box' && far) setBox({ from: pr.world, to: world });
       if (pr.kind === 'offset' && (pr.moved || dist(pr.screen, screen) > DRAG_PX)) {
         pr.moved = true;
@@ -463,7 +622,7 @@ export function SketchView2D(props: Props) {
 
     // A finished drag: send the one command for the whole drag.
     if (pr.kind === 'offset' && pr.moved) return;
-    if ((pr.kind === 'point' || pr.kind === 'move') && pr.moved) {
+    if (pr.kind !== 'box' && pr.kind !== 'offset' && pr.moved) {
       const cmd = dragCmd;
       setDragCmd(null);
       if (cmd) {
@@ -473,6 +632,8 @@ export function SketchView2D(props: Props) {
       }
       return;
     }
+    // A handle or circle edge pressed without moving keeps the selection as it is.
+    if (pr.kind === 'resize' || pr.kind === 'radius') return;
 
     const { world } = toWorld(e);
     // Alt-click: the shape and everything inside it.
@@ -532,6 +693,9 @@ export function SketchView2D(props: Props) {
     };
     menuItems.push(
       { label: 'Offset…', key: 'O', run: () => (target(), onOffset?.()) },
+      { label: 'Extrude…', run: () => (target(), onBuild?.('extrude')) },
+      { label: 'Cut…', run: () => (target(), onBuild?.('cut')) },
+      { label: 'Carve…', run: () => (target(), onBuild?.('carve')) },
       {
         label: 'Delete',
         key: 'Del',
@@ -546,7 +710,23 @@ export function SketchView2D(props: Props) {
     );
   }
 
-  const cursor = tool === 'select' ? (dragCmd ? 'grabbing' : hover?.curveId || hover?.areaKey ? 'pointer' : 'default') : 'crosshair';
+  const overHandle = (() => {
+    if (!showHandles || !hover || dragCmd) return null;
+    const b = selBox();
+    return b ? handleSpots(b).find((x) => dist(x.s, hover.screen) <= PICK_PX + 1)?.h ?? null : null;
+  })();
+  const handleCursor = (h: Handle) => (h.hx === 0 ? 'ns-resize' : h.hy === 0 ? 'ew-resize' : h.hx === h.hy ? 'nesw-resize' : 'nwse-resize');
+  const cursor = props.onPickPoint
+    ? 'crosshair'
+    : tool === 'select'
+      ? dragCmd
+        ? 'grabbing'
+        : overHandle
+          ? handleCursor(overHandle)
+          : hover?.curveId || hover?.areaKey
+            ? 'pointer'
+            : 'default'
+      : 'crosshair';
   const hints = tool !== 'select' && picks.length === 1 && hover ? currentValues(tool, picks[0]!.p, hover.snapped?.p ?? hover.world) : {};
   const hint = (f: ToolField): string => {
     const v = hints[f.key];
@@ -619,7 +799,7 @@ export function SketchView2D(props: Props) {
                 className="fld num"
                 aria-label={f.label}
                 placeholder={hint(f)}
-                disabled={picks.length !== 1}
+                disabled={picks.length > 1}
                 value={fields[f.key] ?? ''}
                 onChange={(e) => setFields((v) => ({ ...v, [f.key]: e.target.value }))}
                 onKeyDown={(e) => {
@@ -751,7 +931,7 @@ function tracePath(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, pts
 }
 
 /** Sketch curves, layer by layer, skipping hidden layers. */
-function drawSketch(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, doc: BilldDocument, selection: ReadonlySet<string>, hoverId: string | null) {
+function drawSketch(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, doc: BilldDocument, selection: ReadonlySet<string>, hoverIds: ReadonlySet<string>) {
   const colors = new Map(doc.layers.map((l) => [l.id, l.color]));
   const curves = visibleCurves(doc);
   const stroke = (c: ResolvedCurve, color: string, width: number) => {
@@ -765,7 +945,8 @@ function drawSketch(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, do
   ctx.lineCap = 'round';
   for (const c of curves) {
     if (selection.has(c.id)) continue;
-    stroke(c, c.id === hoverId ? theme.accentLine : colors.get(c.layerId) ?? theme.text, c.id === hoverId ? 3 : 1.5);
+    const hot = hoverIds.has(c.id);
+    stroke(c, hot ? theme.accentLine : colors.get(c.layerId) ?? theme.text, hot ? 3 : 1.5);
   }
   // Selected on top, in the accent colour.
   for (const c of curves) if (selection.has(c.id)) stroke(c, theme.accent, 2.5);
@@ -808,6 +989,52 @@ function drawSketch(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, do
       ctx.fillRect(sx - 2.5, sy - 2.5, 5, 5);
     }
   }
+}
+
+/**
+ * The model from above, each flat area filled by its depth below the top. The
+ * colour scale runs over the faces you can see (`levels`); painting is done
+ * slab by slab from the bottom up (`layers`), so sloped walls shade smoothly
+ * from the face they start at down to their floor with no gaps.
+ */
+function drawDepth(
+  ctx: CanvasRenderingContext2D,
+  cam: Camera2D,
+  size: Size,
+  mode: Exclude<DepthMode, 'off'>,
+  levels: readonly { z: number; shapes: readonly Shape[] }[],
+  layers: readonly { z: number; shapes: readonly Shape[] }[],
+) {
+  if (levels.length === 0) return;
+  const top = Math.max(...levels.map((l) => l.z));
+  const low = Math.min(...levels.map((l) => l.z));
+  ctx.save();
+  for (const l of layers) {
+    ctx.beginPath();
+    for (const sh of l.shapes) {
+      for (const loop of [sh.outer, ...sh.holes]) {
+        tracePath(ctx, cam, size, loop);
+        ctx.closePath();
+      }
+    }
+    ctx.fillStyle = depthColor(mode, depthT(l.z, top, low));
+    ctx.fill('evenodd');
+  }
+  ctx.restore();
+}
+
+function drawHandles(ctx: CanvasRenderingContext2D, spots: readonly Vec[]) {
+  ctx.save();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.strokeStyle = theme.accent;
+  ctx.lineWidth = 1.5;
+  for (const [x, y] of spots) {
+    ctx.beginPath();
+    ctx.rect(Math.round(x) - 3.5, Math.round(y) - 3.5, 7, 7);
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 function drawGhost(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, curves: readonly ResolvedCurve[]) {

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
-// Drawing tests. The 2D view opens on a 12" x 12" area from the origin, so
+// Drawing tests. Each test shows a 12" x 12" area from the origin, so
 // inches are turned into screen positions with the same fit the app uses.
 
 let errors: string[] = [];
@@ -11,6 +11,8 @@ test.beforeEach(async ({ page }) => {
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   await page.goto('/');
   await expect(page.getByTestId('view-2d')).toBeVisible();
+  // The tests click in inches on a 12" x 12" area from the origin.
+  await page.evaluate(() => (window as unknown as { billdcam: { fitView(...b: number[]): void } }).billdcam.fitView(0, 0, 12 * 25.4, 12 * 25.4));
 });
 
 test.afterEach(() => {
