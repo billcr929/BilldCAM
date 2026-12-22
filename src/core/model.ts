@@ -112,18 +112,35 @@ export interface BuildStep {
   readonly enabled: boolean;
 }
 
-/** Kinds of bit, in the order the bit list groups them. */
-export type ToolType = 'flat' | 'ball' | 'vbit';
+/**
+ * Kinds of bit; src/core/bits.ts says what each one is and what can cut with it.
+ * `taperball` is a tapered ball nose, `flatv` a V-bit with a flat tip.
+ */
+export type ToolType = 'flat' | 'bullnose' | 'ball' | 'taperball' | 'vbit' | 'flatv' | 'roundover' | 'drill' | 'custom';
+
+/** A point on a custom bit's edge: its height above the tip and the diameter there, mm. */
+export interface ShapePoint {
+  readonly h: number;
+  readonly d: number;
+}
 
 /** A cutter in the bit library. */
 export interface Tool {
   readonly id: string;
   readonly name: string;
   readonly type: ToolType;
-  /** mm */
+  /** The widest the bit cuts, mm. */
   readonly diameter: number;
-  /** V-bits only: the included angle, degrees. */
+  /** V-bits: the included angle. Drills: the point angle. Degrees. */
   readonly angle?: number;
+  /** mm. Tapered ball nose: the ball's diameter. Flat-tip V-bit: the flat's width. Round-over: the diameter below the curve. */
+  readonly tip?: number;
+  /** Tapered ball nose: how far each side leans out, degrees. */
+  readonly taper?: number;
+  /** mm. Bull nose: the corner radius. Round-over: the radius it cuts. */
+  readonly radius?: number;
+  /** Custom shapes: the edge from the tip up. */
+  readonly shape?: readonly ShapePoint[];
   readonly flutes: number;
   /** The number used in tool-change G-code (T1, T2 …). */
   readonly number: number;

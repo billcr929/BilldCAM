@@ -3,12 +3,16 @@
 // material on the right.
 // Edits stay in a draft until OK. Opened from a toolpath, it also picks its bit.
 
-import { useEffect, useRef, useState, type RefObject } from 'react';
-import type { Material, Tool, ToolType } from '../core/model';
+import { Fragment, useEffect, useRef, useState, type RefObject } from 'react';
+import type { Material, ShapePoint, Tool, ToolType } from '../core/model';
 import { formatLength, type Units } from '../core/units';
 import { addBit, copyBit, cutOf, isLastEndMill, jobOnlyBits, keepBit, needsNumbers, removeBit, setCut, setStart, updateBit, type BitLibrary, type BitPatch } from '../cam/bitLibrary';
-import { TOOL_TYPES, toolGroups } from '../cam/materials';
+import { BITS_EXTENSION, readBitFile, writeBits, type BitFile } from '../cam/bitFiles';
+import { toolGroups } from '../cam/materials';
+import { BIT_TYPES, MAX_POINTS, bitOutline, bitTypeLabel, checkBit } from '../core/bits';
+import { BitImport } from './BitImport';
 import { CutFields, LengthField, NumField, TextField } from './fields';
+import { baseName, openBytes, saveFiles } from './platform';
 
 interface Props {
   units: Units;
@@ -52,7 +56,7 @@ export function BitLibraryScreen(props: Props) {
   const material = draft.materials.find((m) => m.id === materialId);
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
   const matches = (t: Tool) => {
-    const text = `${t.name} t${t.number} ${formatLength(t.diameter, u)} ${t.notes ?? ''} ${TOOL_TYPES.find(([v]) => v === t.type)![1]}`.toLowerCase();
+    const text = `${t.name} t${t.number} ${formatLength(t.diameter, u)} ${t.notes ?? ''} ${bitTypeLabel(t.type)}`.toLowerCase();
     return words.every((w) => text.includes(w));
   };
   const groups = toolGroups(draft.tools.filter(matches));
@@ -60,6 +64,31 @@ export function BitLibraryScreen(props: Props) {
   const jobBits = extra.filter(matches);
   const bit = draft.tools.find((t) => t.id === picked);
   const jobBit = bit ? undefined : extra.find((t) => t.id === picked);
+
+  const [incoming, setIncoming] = useState<{ name: string; file: BitFile } | null>(null);
+  const [message, setMessage] = useState('');
+  const bad = draft.tools.find((t) => checkBit(t));
+  const importBits = async () => {
+    setMessage('');
+    try {
+      const f = await openBytes({ name: 'Bit library', extensions: [BITS_EXTENSION, 'tools', 'json'] });
+      if (!f) return;
+      const file = await readBitFile(f.data);
+      if (typeof file === 'string') setMessage(`${baseName(f.path)}: ${file}`);
+      else setIncoming({ name: baseName(f.path), file });
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const exportBits = async () => {
+    setMessage('');
+    try {
+      const where = await saveFiles([{ name: `bits.${BITS_EXTENSION}`, text: writeBits(draft) }], { name: 'BilldCAM bits', extensions: [BITS_EXTENSION] }, '');
+      if (where) setMessage(`Saved ${where}`);
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : String(e));
+    }
+  };
 
   const made = (r: { lib: BitLibrary; id: string }) => {
     setDraft(r.lib);
@@ -80,7 +109,7 @@ export function BitLibraryScreen(props: Props) {
     return (
       <button key={t.id} className={'lib-row' + (t.id === picked ? ' on' : '')} aria-pressed={t.id === picked} aria-label={t.name} onClick={() => setPicked(t.id)}>
         <span className="lib-name">{t.name}</span>
-        <span className="lib-warn">{needsNumbers(t, cut) ? 'No numbers' : ''}</span>
+        <span className="lib-warn">{checkBit(t) ? 'Check sizes' : needsNumbers(t, cut) ? 'No numbers' : ''}</span>
         <span className="lib-dia">⌀ {formatLength(t.diameter, u)}</span>
         <span className="lib-no">T{t.number}</span>
       </button>
@@ -97,20 +126,37 @@ export function BitLibraryScreen(props: Props) {
         e.preventDefault();
         const at = document.activeElement;
         const typing = (at instanceof HTMLInputElement && !(at.type === 'search' && !search)) || at instanceof HTMLTextAreaElement;
-        if (draft === library && !typing) props.onCancel();
+        if (incoming) setIncoming(null);
+        else if (draft === library && !typing) props.onCancel();
       }}
     >
       <div className="lib-head">
         <span className="cam-title">Bit library</span>
         {pickFor && <span className="muted">Bit for {pickFor.name}</span>}
       </div>
+      {incoming && (
+        <BitImport
+          units={u}
+          name={incoming.name}
+          file={incoming.file}
+          lib={draft}
+          onCancel={() => setIncoming(null)}
+          onAdd={(next, n) => {
+            setDraft(next);
+            setSearch('');
+            setIncoming(null);
+            setMessage(n === 1 ? '1 bit imported' : `${n} bits imported`);
+          }}
+        />
+      )}
+      {!incoming && (<>
       <div className="lib-main">
         <div className="lib-side">
           <div className="lib-tools">
             <input className="fld grow" type="search" aria-label="Search bits" placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} />
             <select className="fld" aria-label="New bit" value="" onChange={(e) => e.target.value && made(addBit(draft, e.target.value as ToolType))}>
               <option value="">New…</option>
-              {TOOL_TYPES.map(([v, label]) => (
+              {BIT_TYPES.map(({ type: v, label }) => (
                 <option key={v} value={v}>
                   {label}
                 </option>
@@ -174,7 +220,7 @@ export function BitLibraryScreen(props: Props) {
                 <div className="form lib-facts">
                   <div className="strong">{jobBit.name}</div>
                   <div className="muted">
-                    {TOOL_TYPES.find(([v]) => v === jobBit.type)![1]} · ⌀ {formatLength(jobBit.diameter, u)} · T{jobBit.number}
+                    {bitTypeLabel(jobBit.type)} · ⌀ {formatLength(jobBit.diameter, u)} · T{jobBit.number}
                   </div>
                   <button
                     className="btn small"
@@ -194,19 +240,28 @@ export function BitLibraryScreen(props: Props) {
         </div>
       </div>
       <div className="cam-foot">
-        <span className="grow muted">{draft.tools.length === 1 ? '1 bit' : `${draft.tools.length} bits`}</span>
+        <button className="btn" onClick={importBits}>
+          Import…
+        </button>
+        <button className="btn" disabled={!!bad} onClick={exportBits}>
+          Export…
+        </button>
+        <span className="grow muted" role="status">
+          {bad ? `${bad.name}: ${checkBit(bad)}` : message || (draft.tools.length === 1 ? '1 bit' : `${draft.tools.length} bits`)}
+        </span>
         <button className="btn" onClick={props.onCancel}>
           Cancel
         </button>
-        <button className={'btn' + (pickFor ? '' : ' pri')} onClick={() => props.onSave(draft)}>
+        <button className={'btn' + (pickFor ? '' : ' pri')} disabled={!!bad} onClick={() => props.onSave(draft)}>
           OK
         </button>
         {pickFor && (
-          <button className="btn pri" disabled={!bit && !jobBit} onClick={() => props.onSave(draft, picked!)}>
+          <button className="btn pri" disabled={!!bad || (!bit && !jobBit)} onClick={() => props.onSave(draft, picked!)}>
             Use this bit
           </button>
         )}
       </div>
+      </>)}
     </dialog>
   );
 }
@@ -224,25 +279,14 @@ function BitForm(props: { units: Units; bit: Tool; lib: BitLibrary; nameBox: Ref
       <div className="form-row">
         <span className="form-label">Type</span>
         <select className="fld grow" aria-label="Bit type" value={t.type} onChange={(e) => onChange({ type: e.target.value as ToolType })}>
-          {TOOL_TYPES.map(([v, label]) => (
+          {BIT_TYPES.map(({ type: v, label }) => (
             <option key={v} value={v} disabled={last && v !== 'flat'}>
               {label}
             </option>
           ))}
         </select>
       </div>
-      <div className="form-row">
-        <span className="form-label">Diameter</span>
-        <LengthField label="Diameter" mm={t.diameter} units={u} onValue={(v) => v > 0 && onChange({ diameter: v })} />
-        <span className="muted">{u}</span>
-      </div>
-      {t.type === 'vbit' && (
-        <div className="form-row">
-          <span className="form-label">Angle</span>
-          <NumField label="Angle" value={String(t.angle)} read={(x) => (Number(x) > 0 && Number(x) < 180 ? Number(x) : null)} onValue={(v) => onChange({ angle: v })} />
-          <span className="muted">°</span>
-        </div>
-      )}
+      <SizeFields units={u} bit={t} onChange={onChange} />
       <div className="form-row">
         <span className="form-label">Flutes</span>
         <NumField label="Flutes" value={String(t.flutes)} read={whole(1, 8)} onValue={(v) => onChange({ flutes: v })} />
@@ -275,21 +319,120 @@ function Notes({ value, onValue }: { value: string; onValue(v: string): void }) 
   );
 }
 
-/** The bit's outline, to tell types and angles apart at a glance. Not to scale between bits. */
+/** The sizes that describe each type. */
+function SizeFields({ units: u, bit: t, onChange }: { units: Units; bit: Tool; onChange(p: BitPatch): void }) {
+  const length = (label: string, key: 'diameter' | 'tip' | 'radius') => (
+    <div className="form-row">
+      <span className="form-label">{label}</span>
+      <LengthField label={label} mm={t[key]!} units={u} onValue={(v) => v > 0 && onChange({ [key]: v })} />
+      <span className="muted">{u}</span>
+    </div>
+  );
+  const degrees = (label: string, key: 'angle' | 'taper', unit = '°') => (
+    <div className="form-row">
+      <span className="form-label">{label}</span>
+      <NumField label={label} value={String(t[key])} read={(x) => (Number(x) > 0 && Number(x) <= 180 ? Number(x) : null)} onValue={(v) => onChange({ [key]: v })} />
+      <span className="muted">{unit}</span>
+    </div>
+  );
+  switch (t.type) {
+    case 'flat':
+    case 'ball':
+      return length('Diameter', 'diameter');
+    case 'bullnose':
+      return (
+        <>
+          {length('Diameter', 'diameter')}
+          {length('Corner radius', 'radius')}
+        </>
+      );
+    case 'taperball':
+      return (
+        <>
+          {length('Diameter', 'diameter')}
+          {length('Tip diameter', 'tip')}
+          {degrees('Taper', 'taper', '° per side')}
+        </>
+      );
+    case 'vbit':
+      return (
+        <>
+          {length('Diameter', 'diameter')}
+          {degrees('Angle', 'angle')}
+        </>
+      );
+    case 'flatv':
+      return (
+        <>
+          {length('Diameter', 'diameter')}
+          {length('Tip width', 'tip')}
+          {degrees('Angle', 'angle')}
+        </>
+      );
+    case 'roundover':
+      return (
+        <>
+          {length('Radius', 'radius')}
+          {length('Tip diameter', 'tip')}
+        </>
+      );
+    case 'drill':
+      return (
+        <>
+          {length('Diameter', 'diameter')}
+          {degrees('Point angle', 'angle')}
+        </>
+      );
+    case 'custom':
+      return <ShapeTable units={u} shape={t.shape!} onChange={(shape) => onChange({ shape })} />;
+  }
+}
+
+/** A custom bit's edge as a table: how high above the tip, and how wide there. */
+function ShapeTable({ units: u, shape, onChange }: { units: Units; shape: readonly ShapePoint[]; onChange(s: readonly ShapePoint[]): void }) {
+  const set = (i: number, p: Partial<ShapePoint>) => onChange(shape.map((x, j) => (j === i ? { ...x, ...p } : x)));
+  const last = shape[shape.length - 1]!;
+  return (
+    <div className="shape-table" role="group" aria-label="Shape">
+      <span className="muted">Height ({u})</span>
+      <span className="muted">Diameter ({u})</span>
+      <span />
+      {shape.map((p, i) => (
+        <Fragment key={i}>
+          <LengthField label={`Height ${i + 1}`} mm={p.h} units={u} disabled={i === 0} onValue={(h) => h >= 0 && set(i, { h })} />
+          <LengthField label={`Diameter ${i + 1}`} mm={p.d} units={u} onValue={(d) => d >= 0 && set(i, { d })} />
+          <button className="btn small" aria-label={`Remove point ${i + 1}`} disabled={i === 0 || shape.length <= 2} onClick={() => onChange(shape.filter((_, j) => j !== i))}>
+            ×
+          </button>
+        </Fragment>
+      ))}
+      <button className="btn small" disabled={shape.length >= MAX_POINTS} onClick={() => onChange([...shape, { h: last.h + (u === 'in' ? 1.5875 : 1), d: last.d }])}>
+        Add point
+      </button>
+    </div>
+  );
+}
+
+/** The bit's outline, true to its own sizes. Bits are not to scale with each other. */
 function BitPicture({ bit, units }: { bit: Tool; units: Units }) {
-  const r = 22;
+  if (checkBit(bit)) return <div className="lib-pic" />;
   const bottom = 128;
-  const half = ((bit.angle ?? 60) * Math.PI) / 360;
-  const tip = Math.min(80, r / Math.tan(half));
-  const body =
-    bit.type === 'flat'
-      ? `M${50 - r} 52 V${bottom} H${50 + r} V52 Z`
-      : bit.type === 'ball'
-        ? `M${50 - r} 52 V${bottom - r} A${r} ${r} 0 0 0 ${50 + r} ${bottom - r} V52 Z`
-        : `M${50 - r} ${Math.min(52, bottom - tip)} V${bottom - tip} L50 ${bottom} L${50 + r} ${bottom - tip} V${Math.min(52, bottom - tip)} Z`;
+  const edge = bitOutline(bit);
+  const top = Math.max(...edge.map(([, h]) => h));
+  const R = bit.diameter / 2;
+  // As big as fits in 44 across and 84 up.
+  const k = Math.min(22 / R, top > 0 ? 84 / top : Infinity);
+  const r = R * k;
+  const right = edge.map(([x, h]) => [50 + x * k, bottom - h * k] as const);
+  // Flutes carry on up from the edge, to the shank.
+  const upTo = Math.min(52, bottom - top * k);
+  const end = right[right.length - 1]![0];
+  const pts = [...right, [end, upTo] as const];
+  const body = `M${[...pts, ...pts.map(([x, y]) => [100 - x, y] as const).reverse()].map(([x, y]) => `${x.toFixed(2)} ${y.toFixed(2)}`).join(' L')} Z`;
+  const shank = Math.min(12, Math.max(3, end - 50));
   return (
     <svg className="lib-pic" viewBox="0 0 100 160" role="img" aria-label={`${bit.name} shape`}>
-      <rect x={38} y={6} width={24} height={50} className="shank" />
+      <rect x={50 - shank} y={6} width={2 * shank} height={upTo - 2} className="shank" />
       <path d={body} className="cutter" />
       <path d={`M${50 - r} 136 v8 M${50 + r} 136 v8 M${50 - r} 140 h${2 * r}`} className="dim" />
       <text x={50} y={156} textAnchor="middle">
