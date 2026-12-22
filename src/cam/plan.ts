@@ -269,9 +269,18 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
   if (typeof r === 'string') return { ...empty, tool: null, cut: null, error: r };
   const { tool, cut } = r;
   if (feature && !spec.shapes && !OPS_FOR[feature.kind].includes(spec.op)) return { ...empty, tool, cut, error: 'That operation doesn’t fit this feature' };
-  const { region, top, bottom, through } = target;
   if (spec.op === 'vcarve') return { ...empty, tool, cut, ...planVCarve(target, spec, tool, cut, stock, cleared) };
-  if (bottom === null) return { ...empty, tool, cut, error: 'Enter the cut depth' };
+  const { region: line, top, bottom: depthBottom, through } = target;
+  if (depthBottom === null) return { ...empty, tool, cut, error: 'Enter the cut depth' };
+  const leaveSides = spec.leaveSides ?? 0;
+  const leaveBottom = spec.leaveBottom ?? 0;
+  // Material to leave moves the wall off the line (into the waste when
+  // negative) and the floor off the cut depth.
+  const sideSign = spec.op === 'profileOutside' ? 1 : -1;
+  const region = leaveSides !== 0 ? offset(line, sideSign * leaveSides) : line;
+  const bottom = depthBottom + leaveBottom;
+  if (bottom >= top - 1e-6) return { ...empty, tool, cut, error: 'Material to leave on the bottom is as deep as the cut' };
+  if (areaMm2(region) < 1e-6) return { ...empty, tool, cut, error: 'Material to leave on the sides closes up the shape' };
   const radius = tool.diameter / 2;
   const climb = spec.direction === 'climb';
   // Nothing above the stock top is wood; below it nothing is assumed cleared by other toolpaths.
@@ -283,21 +292,26 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
   const sideLeave = sf ? sf.passes * sf.step! : 0;
   const floorLeave = bf ? Math.min(bf.leave, top - bottom) : 0;
   const list = new MoveList(stock.safe);
-  const tabs = through && spec.op !== 'pocket' && spec.tabs > 0 ? { count: spec.tabs, width: m.tabWidth, height: m.tabHeight } : null;
+  // Tabs stand on the stock bottom, also when the cut goes into the spoilboard.
+  const tabs = through && spec.op !== 'pocket' && spec.tabs > 0 ? { count: spec.tabs, width: m.tabWidth, height: m.tabHeight + Math.max(0, stock.bottom - bottom) } : null;
   const side = spec.op === 'profileOutside' ? 'outside' : 'inside';
   const tabPlan: TabPlan = { centres: [], starts: [], span: 0 };
   // Never cut into what the model keeps: a neighbouring part closer than the
   // bit, or a part standing inside a hole.
-  let swept: Paths64;
-  if (spec.op === 'pocket') swept = region;
-  else {
+  const sweptOf = (reg: Paths64): Paths64 => {
+    if (spec.op === 'pocket') return reg;
     const toPaths = (ls: readonly (readonly (readonly [number, number])[])[]) => ls.map((l) => l.map(([x, y]) => ({ x: Math.round(x * SCALE), y: Math.round(y * SCALE) })));
-    swept = [];
+    let out: Paths64 = [];
     for (const r of new Set([radius, radius + sideLeave])) {
-      const loops = profileLoops(region, side, { ...p, r });
-      if (typeof loops !== 'string') swept = unite(swept, sweptByLoops(toPaths(loops), radius));
+      const loops = profileLoops(reg, side, { ...p, r });
+      if (typeof loops !== 'string') out = unite(out, sweptByLoops(toPaths(loops), radius));
     }
-  }
+    return out;
+  };
+  const swept = sweptOf(region);
+  // An overcut asked for with negative material to leave is allowed; the
+  // check is on what the toolpath would cut without it.
+  const sweptAsDrawn = leaveSides < 0 ? sweptOf(line) : swept;
   // Wood still standing above the start depth: the bit has to go through it
   // anyway, so it's cut in passes from the stock top, unless earlier toolpaths
   // already cleared this whole area down to the start.
@@ -321,7 +335,7 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
     error = profile(region, from, bottom, side, fp, tabs, list, tabPlan);
   }
   if (error) return { ...empty, tool, cut, error };
-  if (cutsIntoModel(model, swept, top, bottom)) return { ...empty, tool, cut, error: 'The bit would cut into the part next to it' };
+  if (cutsIntoModel(model, sweptAsDrawn, top, Math.max(bottom, depthBottom))) return { ...empty, tool, cut, error: 'The bit would cut into the part next to it' };
   cleared.push({ area: swept, floor: bottom });
   const seconds = moveSeconds(list.moves, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID });
   return { feature, toolpath, spec, tool, cut, moves: list.moves, error: null, seconds, ...known };

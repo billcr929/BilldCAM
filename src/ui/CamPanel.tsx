@@ -592,6 +592,30 @@ function Settings(props: {
           <span className="muted">° max</span>
         </div>
       )}
+      {!isCarve && (
+        <>
+          <div className="form-row">
+            <span className="form-label">Leave on sides</span>
+            <OptField
+              label="Material to leave on sides"
+              value={tp.leaveSides === undefined ? '' : formatLength(tp.leaveSides, u, false)}
+              placeholder="0"
+              read={(t) => parseLength(t, u)}
+              onValue={(v) => patch({ leaveSides: v === 0 ? undefined : v })}
+            />
+          </div>
+          <div className="form-row">
+            <span className="form-label">Leave on bottom</span>
+            <OptField
+              label="Material to leave on bottom"
+              value={tp.leaveBottom === undefined ? '' : formatLength(tp.leaveBottom, u, false)}
+              placeholder="0"
+              read={(t) => parseLength(t, u)}
+              onValue={(v) => patch({ leaveBottom: v === 0 ? undefined : v })}
+            />
+          </div>
+        </>
+      )}
       {isProfile && (
         <>
           <label className="form-row check">

@@ -267,6 +267,12 @@ export interface Toolpath {
   readonly plungeStraight?: boolean;
   /** Steepest ramp, degrees. Unset: each pass ramps down over a whole lap. */
   readonly rampAngle?: number;
+  /**
+   * Material to leave on the walls and floor, mm. Negative cuts past the line
+   * or below the cut depth (into the spoilboard on a through cut).
+   */
+  readonly leaveSides?: number;
+  readonly leaveBottom?: number;
 }
 
 export interface BilldDocument {

@@ -90,6 +90,7 @@ function checkToolpath(doc: BilldDocument, t: ToolpathPatch): string | null {
   for (const x of [t.startDepthUnits, t.cutDepthUnits]) if (x !== undefined && x !== 'in' && x !== 'mm') return 'Unknown units';
   for (const e of [t.startDepthExpr, t.cutDepthExpr]) if (e !== undefined && (typeof e !== 'string' || !e.trim())) return 'Equation is empty';
   if (t.rampAngle !== undefined && !validRampAngle(t.rampAngle)) return 'Ramp angle must be 0.5° to 45°';
+  for (const v of [t.leaveSides, t.leaveBottom]) if (v !== undefined && !(Number.isFinite(v) && Math.abs(v) <= 25.4)) return 'Material to leave must be within 1"';
   const bf = t.bottomFinish;
   if (bf) {
     if (!(Number.isInteger(bf.passes) && bf.passes >= 1 && bf.passes <= 10)) return 'Finish passes must be 1 to 10';

@@ -264,6 +264,11 @@ function parseToolpaths(raw: unknown, stock: Stock | null): Toolpath[] {
       if (typeof t[k] !== 'string') throw bad();
       Object.assign(extra, { [k]: t[k] });
     }
+    for (const k of ['leaveSides', 'leaveBottom'] as const) {
+      if (t[k] === undefined) continue;
+      if (typeof t[k] !== 'number' || !Number.isFinite(t[k])) throw bad();
+      Object.assign(extra, { [k]: t[k] });
+    }
     const bf = t.bottomFinish;
     if (bf !== undefined) {
       if (!isObject(bf) || !num(bf.leave) || bf.leave < 0 || (bf.stepover !== undefined && !num(bf.stepover))) throw bad();
