@@ -37,6 +37,48 @@ export function profileLoops(region: Paths64, side: 'outside' | 'inside', p: Cut
   return loops;
 }
 
+/**
+ * Where the tabs of one toolpath stand, set by its first (roughing) loops and
+ * shared with its finish passes, so a finish pass never cuts through a tab
+ * the roughing left.
+ */
+export interface TabPlan {
+  /** Tab centres and loop start points, in the order they were placed. */
+  centres: Pt[];
+  starts: Pt[];
+  /** Length of each tab span along the loop, tool included, mm. */
+  span: number;
+}
+
+const near = (pts: readonly Pt[], c: Pt): number => {
+  let best = 0;
+  let bd = Infinity;
+  pts.forEach((q, i) => {
+    const d = (q[0] - c[0]) ** 2 + (q[1] - c[1]) ** 2;
+    if (d < bd) {
+      bd = d;
+      best = i;
+    }
+  });
+  return best;
+};
+
+/** Distance along a closed polyline to the point nearest c, and how far c is from it. */
+function project(closed: readonly Pt[], cum: readonly number[], c: Pt): { s: number; d: number } {
+  let best = { s: 0, d: Infinity };
+  for (let i = 1; i < closed.length; i++) {
+    const [ax, ay] = closed[i - 1]!;
+    const [bx, by] = closed[i]!;
+    const dx = bx - ax;
+    const dy = by - ay;
+    const l2 = dx * dx + dy * dy;
+    const t = l2 > 0 ? Math.max(0, Math.min(1, ((c[0] - ax) * dx + (c[1] - ay) * dy) / l2)) : 0;
+    const d = Math.hypot(ax + dx * t - c[0], ay + dy * t - c[1]);
+    if (d < best.d) best = { s: cum[i - 1]! + t * Math.sqrt(l2), d };
+  }
+  return best;
+}
+
 /** Arc-length spans [from, to] along a loop of length L where tabs stand. */
 export function tabSpans(L: number, tabs: Tabs, r: number): [number, number][] {
   const span = tabs.width + 2 * r;
@@ -59,16 +101,86 @@ export function profile(
   p: CutParams,
   tabs: Tabs | null,
   out: MoveList,
+  shared?: TabPlan,
 ): string | null {
-  const loops = profileLoops(region, side, p);
-  if (typeof loops === 'string') return loops;
+  const raw = profileLoops(region, side, p);
+  if (typeof raw === 'string') return raw;
   const tabTop = bottom + (tabs?.height ?? 0);
-  for (const pts of loops) {
+  const wantTabs = tabs !== null && tabs.count > 0;
+  // Finish passes start where the roughing started, so their tabs line up.
+  const loops = shared && shared.starts.length > 0 ? raw.map((pts) => {
+    let i = 0;
+    let bd = Infinity;
+    for (const st of shared.starts) {
+      const j = near(pts, st);
+      const d = Math.hypot(pts[j]![0] - st[0], pts[j]![1] - st[1]);
+      if (d < bd) {
+        bd = d;
+        i = j;
+      }
+    }
+    return [...pts.slice(i), ...pts.slice(0, i)];
+  }) : raw;
+  const geo = loops.map((pts) => {
     const closed = [...pts, pts[0]!];
     const cum = [0];
     for (let i = 1; i < closed.length; i++) cum.push(cum[i - 1]! + Math.hypot(closed[i]![0] - closed[i - 1]![0], closed[i]![1] - closed[i - 1]![1]));
-    const L = cum[cum.length - 1]!;
-    const spans = tabs && tabs.count > 0 ? tabSpans(L, tabs, p.r) : [];
+    return { closed, cum, L: cum[cum.length - 1]! };
+  });
+  const spansFor: [number, number][][] = geo.map(() => []);
+  if (wantTabs && shared && shared.centres.length > 0) {
+    // Each tab goes on the loop it is nearest, at the matching place.
+    for (const c of shared.centres) {
+      let bi = -1;
+      let bp = { s: 0, d: Infinity };
+      geo.forEach((g, i) => {
+        const pr = project(g.closed, g.cum, c);
+        if (pr.d < bp.d) {
+          bp = pr;
+          bi = i;
+        }
+      });
+      if (bi < 0) continue;
+      const L = geo[bi]!.L;
+      const h = Math.min(shared.span, L) / 2;
+      const from = Math.max(0, Math.min(L - 2 * h, bp.s - h));
+      spansFor[bi]!.push([from, from + 2 * h]);
+    }
+    for (const sp of spansFor) {
+      sp.sort((a, b) => a[0] - b[0]);
+      // Overlapping tabs become one.
+      for (let i = 1; i < sp.length; i++) {
+        if (sp[i]![0] <= sp[i - 1]![1]) {
+          sp[i - 1]![1] = Math.max(sp[i - 1]![1], sp[i]![1]);
+          sp.splice(i--, 1);
+        }
+      }
+    }
+  } else if (wantTabs) {
+    const span = tabs.width + 2 * p.r;
+    for (let li = 0; li < geo.length; li++) {
+      const g = geo[li]!;
+      const sp = tabSpans(g.L, tabs, p.r);
+      if (sp.length < tabs.count) return sp.length === 0 ? 'No tabs fit on this shape. Turn tabs off.' : `Only ${sp.length} of ${tabs.count} tabs fit on this shape`;
+      spansFor[li] = sp;
+    }
+    if (shared) {
+      shared.span = span;
+      geo.forEach((g, li) => {
+        shared.starts.push(g.closed[0]!);
+        for (const [a, b] of spansFor[li]!) {
+          const c = (a + b) / 2;
+          let i = 1;
+          while (i < g.cum.length - 1 && g.cum[i]! < c) i++;
+          const t = (c - g.cum[i - 1]!) / Math.max(1e-12, g.cum[i]! - g.cum[i - 1]!);
+          shared.centres.push([g.closed[i - 1]![0] + (g.closed[i]![0] - g.closed[i - 1]![0]) * t, g.closed[i - 1]![1] + (g.closed[i]![1] - g.closed[i - 1]![1]) * t]);
+        }
+      });
+    }
+  }
+  for (let li = 0; li < geo.length; li++) {
+    const { closed, cum } = geo[li]!;
+    const spans = spansFor[li]!;
     const at = (s: number): Pt => {
       let i = 1;
       while (i < cum.length - 1 && cum[i]! < s) i++;
