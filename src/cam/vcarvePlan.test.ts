@@ -6,8 +6,10 @@ import { bitFor } from '../core/camCommands';
 import { parseDocument, serializeDocument } from '../core/file';
 import { createDocument, type BilldDocument, type OpKind, type Stock } from '../core/model';
 import { findLoops, loopAt, loopsOf, loopsWithin } from '../core/regions';
+import { postJob, simPrograms } from './export';
 import { rampFeed } from './moves';
 import { planCam } from './plan';
+import { createGrid, simulate } from './sim';
 import { HARD_MAPLE, IN, centredStock, rectCommand, run } from './testJobs';
 
 /** A 3" x 2" frame 1/4" wide, with a 1/2" square inside it. */
@@ -106,6 +108,84 @@ describe('V-carve toolpaths', () => {
     const first = planCam(d).rows[0]!.moves;
     expect(planCam(add(d, 'pocket', [square], { cutDepth: 1 })).rows.find((r) => r.spec.op === 'vcarve')!.moves).toBe(first);
     expect(planCam(run(d, { type: 'updateToolpath', id: d.toolpaths[0]!.id, patch: { stepdown: 1 } })).rows[0]!.moves).not.toBe(first);
+  });
+});
+
+describe('clearing a V-carve with an end mill', () => {
+  const carve = (d: BilldDocument) => d.toolpaths.find((t) => t.op === 'vcarve')!;
+  const mill = (d: BilldDocument) => d.toolpaths.find((t) => t.clears)!;
+  const clearWith = (d: BilldDocument, toolId: string | null) => run(d, { type: 'setClearing', id: carve(d).id, toolId });
+  /** A 1.4" x 1" area carved 0.1" deep, cleared with a 1/4" bit. */
+  function cleared(over: ToolpathPatch = { cutDepth: 0.1 * IN }) {
+    const { doc, inner, square } = art();
+    return { inner, square, doc: clearWith(add(doc, 'vcarve', [inner, square], over), 'em250') };
+  }
+
+  it('is a toolpath of its own just before the V-carve, with its own numbers', () => {
+    const { doc, square } = cleared();
+    expect(doc.toolpaths.map((t) => t.clears ?? null)).toEqual([carve(doc).id, null]);
+    const [clear, v] = planCam(doc).rows;
+    expect([clear!.error, v!.error]).toEqual([null, null]);
+    expect([clear!.tool!.id, v!.tool!.id]).toEqual(['em250', 'vb60']);
+    expect(clear!.cut!.feed).toBe(60 * IN);
+    expect(clear!.depth).toBeCloseTo(0.1 * IN, 6);
+    const later = add(doc, 'pocket', [square], { cutDepth: 1 });
+    expect(later.toolpaths.map((t) => !!t.clears)).toEqual([false, true, false]);
+  });
+
+  it('leaves the V-bit less to do, and the same carve', () => {
+    const { doc } = cleared();
+    const alone = clearWith(doc, null);
+    expect(alone.toolpaths).toHaveLength(1);
+    const cut = (d: BilldDocument) => {
+      const plan = planCam(d);
+      const job = postJob(d, plan, 'job');
+      if (typeof job === 'string' || typeof plan.stock === 'string') throw new Error('no job');
+      const g = createGrid({ minX: -1.3 * IN, minY: -0.8 * IN, maxX: 1.3 * IN, maxY: 0.8 * IN }, plan.stock.bottom, plan.stock.top, 0.2);
+      expect(simulate(g, simPrograms(job), job.zero)).toHaveProperty('moves');
+      return { g, v: plan.rows.find((r) => r.spec.op === 'vcarve')!.seconds };
+    };
+    const [a, b] = [cut(alone), cut(doc)];
+    expect(b.v).toBeLessThan(a.v / 4);
+    // The end mill leaves the floor flat where the V-bit alone leaves fine ridges.
+    const ridge = (0.1 * 0.5 * IN) / 2 / slope60;
+    let worst = 0;
+    a.g.h.forEach((h, i) => (worst = Math.max(worst, Math.abs(h - b.g.h[i]!))));
+    expect(worst).toBeLessThan(ridge + 0.05);
+  });
+
+  it('follows the V-carve’s shapes and depth', () => {
+    const { doc } = cleared();
+    const deeper = run(doc, { type: 'updateToolpath', id: carve(doc).id, patch: { cutDepth: 3 } });
+    expect(planCam(deeper).rows[0]!.depth).toBeCloseTo(3, 6);
+    expect(Math.min(...planCam(deeper).rows[0]!.moves.map((m) => m.z))).toBeCloseTo(0.594 * IN - 3, 6);
+  });
+
+  it('turned off, the V-bit clears the floor itself', () => {
+    const { doc } = cleared();
+    const off = run(doc, { type: 'updateToolpath', id: mill(doc).id, patch: { enabled: false } });
+    expect(planCam(off).rows[1]!.moves).toEqual(planCam(clearWith(doc, null)).rows[0]!.moves);
+  });
+
+  it('says what is wrong', () => {
+    const { doc, square } = cleared();
+    const err = (d: BilldDocument) => planCam(d).rows.find((r) => r.spec.clears)!.error;
+    expect(err(run(doc, { type: 'updateToolpath', id: carve(doc).id, patch: { cutDepth: undefined } }))).toBe('Enter a flat depth for vcarve');
+    expect(err(run(doc, { type: 'moveToolpath', id: carve(doc).id, to: 0 }))).toBe('Move it above vcarve');
+    expect(err(run(doc, { type: 'updateToolpath', id: carve(doc).id, patch: { shapes: [square] } }))).toBeNull();
+    expect(err(run(doc, { type: 'updateToolpath', id: carve(doc).id, patch: { shapes: [square], cutDepth: 0.2 * IN } }))).toBeNull();
+    expect(err(clearWith(doc, 'sf1000'))).toBe('The bit is too big to fit');
+    expect(err(clearWith(doc, 'vb60'))).toMatch(/can’t cut this/);
+    expect(err(run(doc, { type: 'updateToolpath', id: carve(doc).id, patch: { shapes: [] } }))).toBe('vcarve: Pick the shapes to cut');
+  });
+
+  it('goes with its V-carve: deleted, changed to another operation, saved', () => {
+    const { doc } = cleared();
+    expect(run(doc, { type: 'deleteToolpath', id: carve(doc).id }).toolpaths).toEqual([]);
+    expect(run(doc, { type: 'updateToolpath', id: carve(doc).id, patch: { op: 'pocket', toolId: 'em250' } }).toolpaths).toHaveLength(1);
+    expect(parseDocument(serializeDocument(doc)).toolpaths).toEqual(doc.toolpaths);
+    expect(mill(clearWith(doc, 'em125')).toolId).toBe('em125');
+    expect(clearWith(doc, 'em125').toolpaths).toHaveLength(2);
   });
 });
 
