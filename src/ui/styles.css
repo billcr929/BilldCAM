@@ -53,6 +53,10 @@ button:focus-visible, input:focus-visible { outline: 2px solid #177274; outline-
 .tb.on { background: #E3F1F1; border-color: #9CCFCF; color: #0F5153; }
 .tb:disabled { color: #B5BBC3; cursor: default; }
 .cam-toggle { margin-left: 10px; display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 6px; font-weight: 600; }
+.toolbar .seg-group, .cam-toggle { flex: none; }
+/* Narrow windows: closer tools, then icons alone (their names show on hover). */
+@media (max-width: 1240px) { .tb { min-width: 40px; padding: 0 3px; } .tool-slot { gap: 0; } .toolbar { gap: 2px; } .tool-sep { margin: 0 3px; } }
+@media (max-width: 1160px) { .tb { min-width: 34px; } .tb span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; } }
 
 /* Buttons */
 .btn { padding: 7px 14px; border: 1px solid #C9CED5; background: #fff; border-radius: 5px; cursor: pointer; font-size: 13px; font-weight: 500; color: #1E2124; }
@@ -202,3 +206,21 @@ select.fld { padding: 0 4px; }
 .drag-handle:hover { color: #3B4450; }
 .tp-row.drop-before { box-shadow: inset 0 2px 0 #177274; }
 .tp-row.drop-after { box-shadow: inset 0 -2px 0 #177274; }
+
+/* Canvas with the parameter table under it */
+.center { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.center .canvas-area { min-height: 0; }
+.ptable { flex: none; height: 38%; min-height: 160px; display: flex; flex-direction: column; background: #fff; border-top: 1px solid #D9DDE3; }
+.ptable-head { display: flex; align-items: center; gap: 12px; padding: 6px 8px 6px 12px; border-bottom: 1px solid #EEF0F2; }
+.ptable-body { flex: 1; overflow: auto; }
+.ptable table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.ptable thead th { position: sticky; top: 0; z-index: 1; background: #F7F8F9; font-size: 11px; font-weight: 700; color: #5B6470; }
+.ptable th, .ptable td { text-align: left; padding: 2px 12px; height: 30px; border-bottom: 1px solid #EEF0F2; white-space: nowrap; }
+.ptable .r { text-align: right; }
+.ptable .ptable-group th { background: #FBFBFC; font-size: 12px; font-weight: 700; height: 26px; }
+.ptable td:first-child { width: 22%; }
+.ptable td:nth-child(2) { width: 34%; }
+.ptable td .fld, .ptable td .fld.num.expr { width: 100%; height: 24px; }
+.ptable td select.fld { width: 64px; }
+.ptable .users { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.ib.on { background: #E3F1F1; color: #177274; }

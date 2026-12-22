@@ -11,14 +11,16 @@ interface Props {
   doc: BilldDocument;
   dispatch(cmd: Command): string | null;
   onError(message: string): void;
+  tableOpen: boolean;
+  onTable(): void;
 }
 
 /** Shown with no padding zeros, and finer than sizes elsewhere: 1/16 is 0.0625. */
-function worth(v: Variable, units: Units): string {
+export function worth(v: Variable, units: Units): string {
   return String(+(v.kind === 'length' ? fromMm(v.value, units) : v.value).toFixed(units === 'mm' && v.kind === 'length' ? 3 : 4));
 }
 
-export function Variables({ doc, dispatch, onError }: Props) {
+export function Variables({ doc, dispatch, onError, tableOpen, onTable }: Props) {
   const [adding, setAdding] = useState(false);
   /** Returns true when the change went in. */
   const send = (cmd: Command) => {
@@ -30,9 +32,14 @@ export function Variables({ doc, dispatch, onError }: Props) {
     <>
       <div className="sec-head sec-border">
         <span className="lbl">Variables</span>
-        <button className="ib" onClick={() => setAdding(true)} aria-label="Add variable" title="Add variable">
-          <Icon name="plus" width={2} />
-        </button>
+        <div className="sec-actions">
+          <button className={'ib' + (tableOpen ? ' on' : '')} onClick={onTable} aria-label="Parameter table" aria-pressed={tableOpen} title="Parameter table">
+            <Icon name="table" />
+          </button>
+          <button className="ib" onClick={() => setAdding(true)} aria-label="Add variable" title="Add variable">
+            <Icon name="plus" width={2} />
+          </button>
+        </div>
       </div>
       {doc.variables.length === 0 && !adding && <div className="empty">None</div>}
       <ul className="layer-list" aria-label="Variables">
