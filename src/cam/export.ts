@@ -1,6 +1,7 @@
 // From the plan to G-code files: the accepted, turned-on toolpaths in cutting order.
 
 import type { BilldDocument } from '../core/model';
+import { openBoard } from '../core/boardCommands';
 import { planCam, type CamPlan } from './plan';
 import { gcodeFiles, type GcodeFile, type PostJob } from './post';
 import type { SimProgram } from './sim';
@@ -46,6 +47,26 @@ export function exportSheets(doc: BilldDocument, programName: string, mode: 'per
     const files = exportGcode(on, planCam(on), count > 1 ? `${programName} sheet ${k + 1}` : programName, mode);
     if (typeof files === 'string') return count > 1 ? `Sheet ${k + 1}: ${files}` : files;
     out.push(...files);
+  }
+  return out;
+}
+
+/**
+ * Every board, each with its own files. One that can't be cut yet stops them
+ * all, so no board is ever missing without notice.
+ */
+export function exportBoards(doc: BilldDocument, programName: string, mode: 'perBit' | 'single'): GcodeFile[] | string {
+  const out: GcodeFile[] = [];
+  for (const b of doc.boards ?? []) {
+    const files = exportSheets(openBoard(doc, b.id), `${programName} ${b.name}`, mode);
+    if (typeof files === 'string') return `${b.name}: ${files}`;
+    out.push(...files);
+  }
+  // "Board 1" with two sheets and a board named "Board 1 sheet 2" would land in the same file.
+  const names = new Set<string>();
+  for (const f of out) {
+    if (names.has(f.name)) return `Two boards would both save ${f.name}. Rename one.`;
+    names.add(f.name);
   }
   return out;
 }

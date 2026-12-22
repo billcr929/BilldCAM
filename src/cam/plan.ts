@@ -6,8 +6,7 @@
 import type { BilldDocument, BuildStep, Material, Tool, ToolCut, Toolpath } from '../core/model';
 import type { ToolpathSpec } from '../core/camCommands';
 import { cuttingOrder } from '../core/camCommands';
-import { FillRule, union, xor, type Paths64 } from 'clipper2-ts';
-import { findLoops } from '../core/regions';
+import { FillRule, xor, type Paths64 } from 'clipper2-ts';
 import { evalLength, type NameLookup } from '../core/expr';
 import type { BuiltModel } from '../core/solid';
 import { MIN_AREA, SCALE, areaMm2, centre, meet, minus, offset, pieces, sweptByLoops, unite } from './clip';
@@ -15,7 +14,8 @@ import { MoveList, moveLengths, type Move } from './moves';
 import { pocket } from './pocket';
 import { profile, profileLoops, type TabPlan } from './profile';
 import { OPS_FOR, camModel, recognize, uncutSteps, type CamFeature } from './recognize';
-import { modelOnSheet, piecesOn } from './sheets';
+import { boardSpans, boardUnder, modelOnBoard } from './boards';
+import { modelOnSheet, piecesOn, shapesRegion } from './sheets';
 import { resolveStock, type StockBox } from './stock';
 
 /** Settings a toolpath actually cuts with: its own, or the material's for the bit. */
@@ -160,6 +160,14 @@ export function camValues(doc: BilldDocument, model: BuiltModel, stock: StockBox
   return (name) => map.get(name);
 }
 
+/** Is all of an area on the board that is open? Always so in a job with just the one stock. */
+function onOpenBoard(doc: BilldDocument, area: Paths64): boolean {
+  if (!doc.boards) return true;
+  const spans = boardSpans(doc);
+  const open = doc.boards.find((b) => b.setup === null)!.id;
+  return pieces(area).every((p) => boardUnder(spans, p) === open);
+}
+
 /** The area and heights a toolpath cuts, from its feature or picked shapes, with its own depths. */
 function targetOf(doc: BilldDocument, feature: CamFeature | null, spec: ToolpathSpec, stock: StockBox, values: NameLookup): Target | string {
   let region: Paths64;
@@ -169,6 +177,7 @@ function targetOf(doc: BilldDocument, feature: CamFeature | null, spec: Toolpath
     if (spec.shapes.length === 0) return 'Pick the shapes to cut';
     const r = shapesRegion(doc, spec.shapes);
     if (!r) return 'A picked shape is gone from the sketch';
+    if (!onOpenBoard(doc, r)) return 'A picked shape isn’t on this board';
     region = doc.sheets && doc.sheets.count > 1 ? piecesOn(doc.sheets, stock, r).flat() : r;
     top = stock.top;
     bottom = null;
@@ -331,7 +340,7 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
 }
 
 export function planCam(doc: BilldDocument): CamPlan {
-  const whole = camModel(doc);
+  const whole = modelOnBoard(doc, camModel(doc));
   const stock = resolveStock(doc, whole);
   const uncut = uncutSteps(doc);
   if (typeof stock === 'string' || !doc.stock) return { stock, features: [], rows: [], proposals: [], uncut, values: camValues(doc, whole, null) };
@@ -353,7 +362,7 @@ export function planCam(doc: BilldDocument): CamPlan {
     if (nested) {
       if (!t.shapes && others.has(t.key)) return idle(t, t, others.get(t.key)!);
       const picked = t.shapes?.length ? shapesRegion(doc, t.shapes) : null;
-      if (picked && piecesOn(doc.sheets!, stock, picked).length === 0) return idle(t, t, null);
+      if (picked && onOpenBoard(doc, picked) && piecesOn(doc.sheets!, stock, picked).length === 0) return idle(t, t, null);
     }
     return planRow(doc, model, f, t, t, m, stock, values, cleared, neighbours(doc, t));
   });
@@ -383,17 +392,6 @@ export function formatTime(seconds: number): string {
   const m = Math.floor((s % 3600) / 60);
   const ss = s % 60;
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${String(ss).padStart(2, '0')}` : `${m}:${String(ss).padStart(2, '0')}`;
-}
-
-/** The area of picked shapes: shapes inside other picked shapes become islands. Null if one is gone. */
-export function shapesRegion(doc: BilldDocument, keys: readonly string[]): Paths64 | null {
-  const loops = findLoops(doc, true);
-  const picked = keys.map((k) => loops.find((l) => l.key === k));
-  if (picked.some((l) => !l)) return null;
-  return union(
-    picked.map((l) => l!.polygon.map(([x, y]) => ({ x: Math.round(x * SCALE), y: Math.round(y * SCALE) }))),
-    FillRule.EvenOdd,
-  );
 }
 
 /**

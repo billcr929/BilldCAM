@@ -2,7 +2,8 @@
 // where the machine's zero sits. Heights here are model heights (mm above the
 // sketch); G-code moves them to the machine's zero only when it is written.
 
-import type { BilldDocument, Stock } from '../core/model';
+import { setupOf } from '../core/boardCommands';
+import type { BilldDocument, Board, Stock } from '../core/model';
 import type { BuiltModel } from '../core/solid';
 import type { Box } from '../core/geometry';
 import { findLoops } from '../core/regions';
@@ -54,13 +55,21 @@ export function stockRect(doc: BilldDocument, stock: Stock): { minX: number; min
   return { minX: minX - s.margin, minY: minY - s.margin, maxX: maxX + s.margin, maxY: maxY + s.margin };
 }
 
-/** The box around the visible drawing and the stock, or null when there is neither. */
+/** Where a board lies, with all the sheets nested on it, or why that can't be found. */
+export function boardSpan(doc: BilldDocument, board: Board): Box | string {
+  const { stock, sheets } = setupOf(doc, board);
+  const r = stockRect(doc, stock);
+  return typeof r === 'string' || !sheets ? r : { ...r, maxX: r.maxX + (sheets.count - 1) * sheets.pitch };
+}
+
+/** The box around the visible drawing and every board, or null when there is neither. */
 export function jobBounds(doc: BilldDocument): Box | null {
-  const b = sketchBounds(doc);
-  const s = doc.stock ? stockRect(doc, doc.stock) : null;
-  if (!s || typeof s === 'string') return b;
-  if (!b) return s;
-  return { minX: Math.min(b.minX, s.minX), minY: Math.min(b.minY, s.minY), maxX: Math.max(b.maxX, s.maxX), maxY: Math.max(b.maxY, s.maxY) };
+  const boards = doc.boards ? doc.boards.map((b) => boardSpan(doc, b)) : doc.stock ? [stockRect(doc, doc.stock)] : [];
+  return [sketchBounds(doc), ...boards].reduce<Box | null>((b, s) => {
+    if (!s || typeof s === 'string') return b;
+    if (!b) return s;
+    return { minX: Math.min(b.minX, s.minX), minY: Math.min(b.minY, s.minY), maxX: Math.max(b.maxX, s.maxX), maxY: Math.max(b.maxY, s.maxY) };
+  }, null);
 }
 
 /** The model's height, or null when nothing is built. */
@@ -77,6 +86,14 @@ export function resolveStock(doc: BilldDocument, model: BuiltModel): StockBox | 
   const dx = doc.sheets ? doc.sheets.active * doc.sheets.pitch : 0;
   if (doc.sheets && doc.sheets.count > 1 && first.maxX - first.minX > doc.sheets.pitch + TOL) return 'The sheets overlap. Nest the parts again.';
   const rect = { ...first, minX: first.minX + dx, maxX: first.maxX + dx };
+  // Two boards on the same spot would each take the other's parts.
+  const open = doc.boards?.find((b) => b.setup === null);
+  const mine = open && boardSpan(doc, open);
+  if (mine && typeof mine !== 'string')
+    for (const b of doc.boards!) {
+      const o = b === open ? 'itself' : boardSpan(doc, b);
+      if (typeof o !== 'string' && Math.min(o.maxX, mine.maxX) - Math.max(o.minX, mine.minX) > TOL && Math.min(o.maxY, mine.maxY) - Math.max(o.minY, mine.minY) > TOL) return `It overlaps ${b.name}`;
+    }
   const h = modelHeight(model);
   let t: number;
   if (stock.thickness.kind === 'model') {

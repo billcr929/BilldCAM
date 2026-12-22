@@ -5,7 +5,7 @@ import { stockRect, stockUnfinished } from '../cam/stock';
 import type { BilldDocument, Stock, XYZero } from '../core/model';
 import { formatLength, type Units } from '../core/units';
 import { useMemo } from 'react';
-import { LengthField, Seg } from './fields';
+import { LengthField, Seg, TextField } from './fields';
 import { loadMaterials } from './library';
 
 export type StockPick = 'rect' | 'shape' | 'zero';
@@ -24,6 +24,9 @@ interface Props {
   onDraft(s: Stock): void;
   onOK(): void;
   onCancel(): void;
+  /** The board's name in a job with several; null in a job with just the one stock. */
+  boardName: string | null;
+  onBoardName(name: string): void;
   /** True when the job already has stock (so Remove makes sense). */
   existing: boolean;
   onRemove(): void;
@@ -73,6 +76,14 @@ export function StockPanel(props: Props) {
   };
   return (
     <div className="stock-panel" role="group" aria-label="Stock setup">
+      {props.boardName !== null && (
+        <div className="form board-name">
+          <div className="form-row">
+            <span className="form-label">Board</span>
+            <TextField label="Board name" value={props.boardName} onValue={props.onBoardName} />
+          </div>
+        </div>
+      )}
       <div className="sec-head">
         <span className="lbl">Stock size</span>
       </div>

@@ -29,19 +29,22 @@ import type { Material, Stock, XYZero } from '../core/model';
 import { FILE_EXTENSION, parseDocument, serializeDocument } from '../core/file';
 import { depthsForShapes, planCam } from '../cam/plan';
 import { camModel } from '../cam/recognize';
-import { modelHeight, resolveStock, stockRect } from '../cam/stock';
+import { boardSpan, jobBounds, modelHeight, resolveStock, stockRect } from '../cam/stock';
+import { activeBoard, nextBoardName, setupOf, withNewBoard } from '../core/boardCommands';
+import { boardBoxes, boardsOfShapes, makeRoom, modelOnBoard, moveBoardCommand, nextBoardSpot, partsOffBoards, splitCommand } from '../cam/boards';
 import { loadMaterials, saveMaterial } from './library';
 import { BitsPanel } from './BitList';
-import { exportGcode, exportSheets, postJob, simPrograms } from '../cam/export';
+import { exportBoards, exportGcode, exportSheets, postJob, simPrograms } from '../cam/export';
 import { rekeyHoles } from '../cam/sheets';
-import { findParts, nestCommand, nestInput, partLines, pitchFor, placementMove } from '../nest/parts';
+import { findParts, partsToNest, nestCommand, nestInput, partLines, pitchFor, placementMove } from '../nest/parts';
 import { apply } from '../core/editCommands';
 import { NestPanel, TURN_ANGLES, draftBox as nestBox, type NestDraft } from './NestPanel';
 import { useNest } from './useNest';
+import { Seg } from './fields';
 import { createGrid, simulate, type SimGrid } from '../cam/sim';
 import { MM_PER_INCH } from '../core/units';
 import { StockPanel, type StockPick } from './StockPanel';
-import { boxSnaps, type CamOverlay, type CamPick, type SheetBox } from '../views/camOverlay';
+import { boxSnaps, type BoardLabel, type CamOverlay, type CamPick, type SheetBox } from '../views/camOverlay';
 import type { Cam3D } from '../views/ModelView3D';
 import { askSavePath, baseName, openFile, saveFiles, saveTo } from './platform';
 import { createDocument } from '../core/model';
@@ -119,6 +122,12 @@ export function App() {
   const [nestDraft, setNestDraft] = useState<NestDraft | null>(null);
   const lastNest = useRef<Pick<NestDraft, 'gap' | 'edge' | 'turns'> | null>(null);
   const [gcodeMenu, setGcodeMenu] = useState(false);
+  /** Save G-code for the open board only, or for every board. */
+  const [saveAll, setSaveAll] = useState(false);
+  /** Stock setup is for a new board, not the open one. */
+  const [addingBoard, setAddingBoard] = useState(false);
+  /** The board name being typed in stock setup; null while it is unchanged. */
+  const [boardName, setBoardName] = useState<string | null>(null);
   /** Where the job was last saved or opened from. */
   const [jobPath, setJobPath] = useState<string | null>(null);
 
@@ -168,12 +177,54 @@ export function App() {
     const now = store.getDocument();
     return { doc: now, plan: now === camDoc ? plan : now.stock ? planCam(now) : null };
   };
-  const draftModel = useMemo(() => (stockDraft ? camModel(doc) : null), [stockDraft, doc]);
-  const draftBox = useMemo(() => (stockDraft && draftModel ? resolveStock({ ...doc, stock: stockDraft, sheets: undefined }, draftModel) : null), [stockDraft, draftModel, doc]);
+  /** The job as it would be with the stock setup being edited, and the boards pushed aside to make room for it. */
+  const draft = useMemo(() => {
+    if (!stockDraft) return null;
+    const put = addingBoard ? withNewBoard(doc, stockDraft, nextBoardName(doc)) : { ...doc, stock: stockDraft, sheets: doc.boards && doc.sheets ? { ...doc.sheets, active: 0 } : undefined };
+    const open = activeBoard(put);
+    const span = open && boardSpan(put, open);
+    // Before the change, a new board has no size yet.
+    const before = addingBoard ? withNewBoard(doc, { ...stockDraft, size: emptyStock().size }, nextBoardName(doc)) : doc;
+    const pushes = span && typeof span !== 'string' ? makeRoom(before, span) : [];
+    if (typeof pushes === 'string' || !pushes.length) return { doc: put, pushes };
+    const r = applyCommand(put, { type: 'batch', commands: pushes });
+    return { doc: r.ok ? r.doc : put, pushes };
+  }, [stockDraft, addingBoard, doc]);
+  const draftModel = useMemo(() => (draft ? modelOnBoard(draft.doc, camModel(draft.doc)) : null), [draft]);
+  const draftBox = useMemo(() => (draft && draftModel ? resolveStock(draft.doc, draftModel) : null), [draft, draftModel]);
+  /** Every board of the job as shown now, with its stock worked out. */
+  const boards = useMemo(() => {
+    const d = draft?.doc ?? camDoc;
+    return d.boards ? boardBoxes(d, camModel(d)) : [];
+  }, [draft, camDoc]);
+  const offBoards = useMemo(() => partsOffBoards(camDoc, camModel(camDoc)), [camDoc]);
+  // Another board opened (from the list, the canvas, or by undo): what was open for the last one closes.
+  const openId = activeBoard(doc)?.id ?? null;
+  const lastOpen = useRef(openId);
+  useEffect(() => {
+    if (lastOpen.current === openId) return;
+    lastOpen.current = openId;
+    closeStockSetup();
+    setBitsDraft(null);
+    setNestDraft(null);
+    const { toolpaths } = store.getDocument();
+    const here = (id: string | null) => (toolpaths.some((t) => t.id === id || t.key === id) ? id : null);
+    setTpShapePick(here);
+    setPickedRow(here);
+    setOpenToolpath(here);
+  }, [openId, store]);
+  // Bring a new board into view once its size is known.
+  const newBoardBox = addingBoard && draft && draftBox && typeof draftBox !== 'string' ? [draftBox.minX, draftBox.minY, draftBox.maxX, draftBox.maxY].join() : '';
+  useEffect(() => {
+    const b = newBoardBox && draft ? jobBounds(draft.doc) : null;
+    if (b) view2d.current?.fit(b.minX, b.minY, b.maxX, b.maxY);
+    // Only when the board's box changes, so panning isn't undone.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [newBoardBox]);
   // The simulation shows one moment of the job; any change to the job ends it.
   useEffect(() => setSim(null), [doc]);
   const nesting = nestDraft !== null;
-  const nestParts = useMemo(() => (nesting ? findParts(doc, selectedCurves) : null), [nesting, doc, selectedCurves]);
+  const nestParts = useMemo(() => (nesting ? partsToNest(doc, selectedCurves) : null), [nesting, doc, selectedCurves]);
   const nestAsk = useMemo(() => {
     if (!nestDraft || !nestParts) return null;
     const box = nestBox(nestDraft);
@@ -215,8 +266,24 @@ export function App() {
     const first = nest && nest.count > 1 && !stockDraft ? (doc.stock ? stockRect(doc, doc.stock) : nest.box) : null;
     const sheets: SheetBox[] = [];
     if (nest && first && typeof first !== 'string')
-      for (let k = 0; k < nest.count; k++) if (k !== nest.active || !box) sheets.push({ ...first, minX: first.minX + k * nest.pitch, maxX: first.maxX + k * nest.pitch, name: `Sheet ${k + 1}` });
-    if (!outline && !plan) return sheets.length ? { stock: null, zero: null, paths: [], sheets } : null;
+      for (let k = 0; k < nest.count; k++) if (k !== nest.active || !box) sheets.push({ ...first, minX: first.minX + k * nest.pitch, maxX: first.maxX + k * nest.pitch, name: '' });
+    const labels: BoardLabel[] = [];
+    const label = (board: string | null, name: string, first: { minX: number; maxY: number }, s: typeof nest, open: boolean) => {
+      for (let k = 0; k < (s?.count ?? 1); k++) {
+        const many = (s?.count ?? 1) > 1;
+        labels.push({ board, sheet: many ? k : null, text: [name, many ? `Sheet ${k + 1}` : ''].filter(Boolean).join(' · '), on: open && (!many || s!.active === k), at: [first.minX + k * (s?.pitch ?? 0), first.maxY] });
+      }
+    };
+    if (first && typeof first !== 'string' && !openId) label(null, '', first, nest, true);
+    const shown = draft?.doc ?? doc;
+    for (const board of shown.boards ?? []) {
+      const setup = setupOf(shown, board);
+      const r = stockRect(shown, setup.stock);
+      if (typeof r === 'string') continue;
+      label(board.id, board.setup === null && boardName !== null ? boardName : board.name, r, setup.sheets, board.setup === null);
+      if (board.setup) for (let k = 0; k < (setup.sheets?.count ?? 1); k++) sheets.push({ ...r, minX: r.minX + k * (setup.sheets?.pitch ?? 0), maxX: r.maxX + k * (setup.sheets?.pitch ?? 0), name: '', board: board.id });
+    }
+    if (!outline && !plan) return sheets.length ? { stock: null, zero: null, paths: [], sheets, labels } : null;
     const paths = stockDraft || !plan ? [] : [...plan.rows, ...plan.proposals].filter((r) => !r.toolpath || r.toolpath.enabled).map((r) => ({ moves: r.moves, on: r.spec.key === pickedRow }));
     // While setting up stock from a shape, that shape shows as picked.
     const size = stockDraft?.size;
@@ -225,13 +292,14 @@ export function App() {
     // The shapes a hand-made toolpath cuts show as picked while it is picked in the list.
     const tp = stockDraft ? undefined : doc.toolpaths.find((t) => t.shapes && (t.key === pickedRow || t.id === tpShapePick));
     const shapeIds = size?.kind === 'shape' ? idsOf([size.key]) : tp ? idsOf(tp.shapes!) : [];
-    return { stock: outline, zero: box ? [box.zero.x, box.zero.y] : null, paths, shapeIds, sheets };
-  }, [nestOverlay, doc, stockDraft, draftBox, plan, pickedRow, tpShapePick]);
+    return { stock: outline, zero: box ? [box.zero.x, box.zero.y] : null, paths, shapeIds, sheets, labels };
+  }, [nestOverlay, doc, draft, openId, boardName, stockDraft, draftBox, plan, pickedRow, tpShapePick]);
   const cam3d = useMemo((): Cam3D | null => {
     if (!camOverlay) return null;
     const box = stockDraft ? (typeof draftBox === 'string' ? null : draftBox) : plan && typeof plan.stock !== 'string' ? plan.stock : null;
-    return { stock: box, paths: sim ? [] : camOverlay.paths, sim };
-  }, [camOverlay, stockDraft, draftBox, plan, sim]);
+    const others = boards.flatMap((b) => (b.board.setup && typeof b.stock !== 'string' ? [b.stock] : []));
+    return { stock: box, others, paths: sim ? [] : camOverlay.paths, sim };
+  }, [camOverlay, boards, stockDraft, draftBox, plan, sim]);
 
   // While a face is being picked, shade depths so the faces can be told apart.
   const shownDepth: DepthMode = facePick && depthMode === 'off' ? 'grey' : depthMode;
@@ -400,7 +468,12 @@ export function App() {
     const box = nestDraft && nestBox(nestDraft);
     if (!nestDraft || !box || !nestParts || !nestState.result) return;
     const { plan } = planNow();
-    const err = store.dispatch(nestCommand(doc, nestParts, nestState.result, box, plan ? rekeyHoles(plan, doc.toolpaths) : undefined));
+    const cmd = nestCommand(doc, nestParts, nestState.result, box, plan ? rekeyHoles(plan, doc.toolpaths) : undefined);
+    // Boards standing where the sheets go move aside; the parts being nested are placed by the nest itself.
+    const span = { ...box, maxX: box.maxX + (cmd.sheets.count - 1) * cmd.sheets.pitch };
+    const pushes = makeRoom(doc, span, new Set(cmd.moves.flatMap((m) => m.ids)));
+    if (typeof pushes === 'string') return showError(pushes);
+    const err = store.dispatch(pushes.length ? { type: 'batch', commands: [...pushes, cmd] } : cmd);
     if (err) return showError(err);
     lastNest.current = { gap: nestDraft.gap, edge: nestDraft.edge, turns: nestDraft.turns };
     setNestDraft(null);
@@ -410,6 +483,8 @@ export function App() {
   // Stock setup: start from the job's stock, or from the biggest outline plus 1/2" (shown, not saved until OK).
   // Sizes that can't be read from the drawing or the model are left empty.
   const openStockSetup = () => {
+    setAddingBoard(false);
+    setBoardName(null);
     setNestDraft(null);
     setBitsDraft(null);
     setBuild(null);
@@ -427,15 +502,39 @@ export function App() {
     });
     if (view !== '2d') show('2d');
   };
+  /** Stock setup for one more board: its size is empty; zero, safe Z and material start as the open board's. */
+  const addBoard = () => {
+    if (!doc.stock) return openStockSetup();
+    openStockSetup();
+    const empty = emptyStock();
+    const { x, y } = nextBoardSpot(doc);
+    const { zZero, xyZero, safeZ, material } = doc.stock;
+    setStockDraft({ ...empty, size: { kind: 'box', minX: x, minY: y, maxX: NaN, maxY: NaN }, zZero, xyZero: xyZero.kind === 'anchor' ? xyZero : empty.xyZero, safeZ, material });
+    setAddingBoard(true);
+    if (view !== '2d') show('2d');
+  };
+  const openBoardSheet = (board: string | null, sheet: number | null) => {
+    if (board && board !== openId) {
+      const err = store.dispatch({ type: 'setActiveBoard', id: board });
+      if (err) return showError(err);
+    }
+    if (sheet !== null && store.getDocument().sheets) store.dispatch({ type: 'setActiveSheet', index: sheet });
+  };
+  const splitSheets = () => {
+    const cmd = splitCommand(doc);
+    const err = typeof cmd === 'string' ? cmd : store.dispatch(cmd);
+    if (err) showError(err);
+  };
   const closeStockSetup = () => {
+    setAddingBoard(false);
+    setBoardName(null);
     setStockDraft(null);
     setStockPick(null);
   };
   /** A toolpath straight from the drawing: it cuts the selected shapes, or waits for them to be clicked. */
   const newToolpath = (op: OpKind, picked: ReadonlySet<string> = selection) => {
-    const material = doc.stock?.material;
     setCamOpen(true);
-    if (!material) {
+    if (!doc.stock) {
       if (!stockDraft) openStockSetup();
       return showError('Set up stock first');
     }
@@ -444,10 +543,15 @@ export function App() {
     // One line of a shape stands for the whole shape.
     const whole = new Set([...picked].flatMap((id) => (id.startsWith(AREA) ? [id] : connectedChain(doc, id))));
     const shapes = toolpathShapes(whole, findLoops(doc, true), regions, op);
-    const { plan } = planNow();
-    const depths = plan ? depthsForShapes(doc, plan, shapes) : null;
-    const id = `T${doc.nextId}`;
-    const n = doc.toolpaths.filter((t) => t.op === op).length + 1;
+    // The toolpath goes with the board the shapes are on.
+    const on = doc.boards ? [...boardsOfShapes(doc, shapes)] : [];
+    if (on.length > 1) return showError('Those shapes are on different boards');
+    if (on[0]) openBoardSheet(on[0], null);
+    const { doc: now, plan } = planNow();
+    const material = now.stock!.material;
+    const depths = plan ? depthsForShapes(now, plan, shapes) : null;
+    const id = `T${now.nextId}`;
+    const n = now.toolpaths.filter((t) => t.op === op).length + 1;
     const err = store.dispatch({
       type: 'addToolpath',
       toolpath: { name: `${OP_NAMES[op]} ${n}`, op, toolId: op === 'pocket' ? material.pocketTool : material.profileTool, direction: 'climb', tabs: 0, enabled: true, shapes, ...depths },
@@ -553,11 +657,13 @@ export function App() {
     setSim(grid);
     show('3d');
   };
-  const saveGcode = async (mode: 'perBit' | 'single') => {
+  /** What this board's G-code files start with: the job, and the board when there are several. */
+  const programName = () => [jobName(), activeBoard(store.getDocument())?.name].filter(Boolean).join(' ');
+  const saveGcode = async (mode: 'perBit' | 'single', all = false) => {
     setGcodeMenu(false);
     const { doc, plan } = planNow();
     if (!plan) return;
-    const files = doc.sheets && doc.sheets.count > 1 ? exportSheets(doc, jobName(), mode) : exportGcode(doc, plan, jobName(), mode);
+    const files = all && doc.boards ? exportBoards(doc, jobName(), mode) : doc.sheets && doc.sheets.count > 1 ? exportSheets(doc, programName(), mode) : exportGcode(doc, plan, programName(), mode);
     if (typeof files === 'string') return showError(files);
     try {
       const where = await saveFiles(files, { name: 'Mach3 G-code', extensions: ['tap', 'nc', 'txt'] }, 'Folder for the G-code files');
@@ -576,7 +682,8 @@ export function App() {
       if (typeof job === 'string') return showError(job);
       bits = new Set(job.operations.map((o) => o.tool.number));
     }
-    if (bits.size > 1) setGcodeMenu(true);
+    setSaveAll(false);
+    if (bits.size > 1 || (doc.boards?.length ?? 0) > 1) setGcodeMenu(true);
     else void saveGcode('perBit');
   };
 
@@ -736,6 +843,7 @@ export function App() {
       label: 'CAM',
       items: [
         { label: 'Stock setup…', onSelect: openStockSetup },
+        { label: 'Add board…', disabled: !doc.stock, onSelect: addBoard },
         { label: 'Bits…', onSelect: openBits },
         { label: 'Nest…', checked: nesting, onSelect: () => (nesting ? setNestDraft(null) : openNest()) },
         { separator: true, label: '' },
@@ -806,6 +914,11 @@ export function App() {
                 setOffsetOpen(true);
               }}
               onBuild={openBuild}
+              boardLabels={
+                stockDraft || bitsDraft || nesting || build
+                  ? undefined
+                  : { onOpen: (l) => openBoardSheet(l.board, l.sheet), move: (id, dx, dy, dropped) => moveBoardCommand(doc, id, dx, dy, dropped) }
+              }
               toolpathItems={ALL_OPS.map((op) => ({ label: `${OP_NAMES[op]} toolpath…`, run: (picked) => newToolpath(op, picked) }))}
               picking={build !== null || nesting}
               onPickPoint={facePick ? (p) => pickFace(faceAt(doc, p, buildIndex)) : undefined}
@@ -917,6 +1030,11 @@ export function App() {
           open={camOpen}
           onToggle={() => setCamOpen((o) => !o)}
           onSetUpStock={openStockSetup}
+          boards={boards}
+          offBoards={offBoards}
+          onOpenBoard={(id) => openBoardSheet(id, null)}
+          onAddBoard={addBoard}
+          onSplitSheets={splitSheets}
           onNewToolpath={newToolpath}
           expanded={openToolpath}
           onExpand={setOpenToolpath}
@@ -975,15 +1093,22 @@ export function App() {
                   setStockPick(p);
                 }}
                 onDraft={setStockDraft}
-                existing={!!doc.stock}
+                boardName={addingBoard ? boardName ?? nextBoardName(doc) : openId ? boardName ?? activeBoard(doc)!.name : null}
+                onBoardName={setBoardName}
+                existing={!!doc.stock && !addingBoard && doc.boards?.length !== 1}
                 onRemove={() => {
-                  const err = store.dispatch({ type: 'clearStock' });
+                  const err = store.dispatch(openId ? { type: 'removeBoard', id: openId } : { type: 'clearStock' });
                   if (err) showError(err);
                   else closeStockSetup();
                 }}
                 onCancel={closeStockSetup}
                 onOK={() => {
-                  const err = store.dispatch({ type: 'setStock', stock: stockDraft });
+                  const pushes = draft?.pushes ?? [];
+                  if (typeof pushes === 'string') return showError(pushes);
+                  const cmd: Command = addingBoard
+                    ? { type: 'addBoard', stock: stockDraft, ...(boardName !== null ? { name: boardName } : {}) }
+                    : { type: 'setStock', stock: stockDraft, ...(boardName !== null ? { boardName } : {}) };
+                  const err = store.dispatch(pushes.length ? { type: 'batch', commands: [cmd, ...pushes] } : cmd);
                   if (err) return showError(err);
                   // Bits and numbers carry over to the next job.
                   saveMaterial(stockDraft.material);
@@ -1002,15 +1127,29 @@ export function App() {
             <div id="gcode-title" className="strong">
               Save G-code
             </div>
-            <p>This job uses more than one bit.</p>
+            {(doc.boards?.length ?? 0) > 1 ? (
+              <div className="form-row board-name">
+                <Seg
+                  label="Boards to save"
+                  value={saveAll ? 'all' : 'open'}
+                  options={[
+                    ['open', activeBoard(doc)!.name],
+                    ['all', 'All boards'],
+                  ]}
+                  onChange={(v) => setSaveAll(v === 'all')}
+                />
+              </div>
+            ) : (
+              <p>This job uses more than one bit.</p>
+            )}
             <div className="modal-foot gap">
               <button className="btn" onClick={() => setGcodeMenu(false)}>
                 Cancel
               </button>
-              <button className="btn" onClick={() => void saveGcode('single')}>
+              <button className="btn" onClick={() => void saveGcode('single', saveAll)}>
                 One file, tool changes
               </button>
-              <button className="btn pri" autoFocus onClick={() => void saveGcode('perBit')}>
+              <button className="btn pri" autoFocus onClick={() => void saveGcode('perBit', saveAll)}>
                 One file per bit
               </button>
             </div>

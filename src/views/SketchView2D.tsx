@@ -47,7 +47,7 @@ import { jobBounds } from '../cam/stock';
 import { theme } from '../ui/theme';
 import type { Shape } from '../core/solid';
 import { depthColor, depthT, type DepthMode } from './depthColors';
-import { drawCamOverlay, type CamOverlay, type CamPick } from './camOverlay';
+import { boardMoved, drawCamOverlay, labelAt, type BoardLabel, type CamOverlay, type CamPick } from './camOverlay';
 
 /** Selection entries for areas are the area's key with this in front; the rest are curve ids. */
 export { AREA } from '../core/picks';
@@ -79,6 +79,12 @@ interface Props {
   /** Offset is open: a drag sets its distance (cursor position in mm), a click still picks shapes. */
   offsetMode?: boolean;
   onOffsetDrag?(world: Vec): void;
+  /** Board names on the canvas: a click opens the board, a drag moves it. Absent while they can't be used. */
+  boardLabels?: {
+    onOpen(l: BoardLabel): void;
+    /** The move as a command, or why it can't go there. `dropped` is false while still dragging. */
+    move(id: string, dx: number, dy: number, dropped: boolean): Command | string;
+  };
   /** Right-click menu actions the app carries out. */
   onOffset?(): void;
   onBuild?(kind: 'extrude' | 'cut' | 'carve'): void;
@@ -165,7 +171,8 @@ type Press =
   | { kind: 'resize'; screen: Vec; world: Vec; ids: string[]; box: Box; handle: Handle; even: boolean; grab: Vec; moved: boolean }
   | { kind: 'radius'; screen: Vec; world: Vec; id: string; center: Vec; r: number; moved: boolean }
   | { kind: 'offset'; screen: Vec; world: Vec; moved: boolean }
-  | { kind: 'camRect'; screen: Vec; world: Vec };
+  | { kind: 'camRect'; screen: Vec; world: Vec }
+  | { kind: 'board'; screen: Vec; world: Vec; label: BoardLabel; by: Vec; moved: boolean };
 
 export function SketchView2D(props: Props) {
   const { doc, tool, options, onOptions, selection, regions, ghost, snapToGrid, onSelect, dispatch, onError, onToolDone, ref } = props;
@@ -376,7 +383,10 @@ export function SketchView2D(props: Props) {
       else if (hover?.areaKey) for (const id of regions.find((r) => r.key === hover.areaKey)?.outer.curveIds ?? []) hoverIds.add(id);
     }
     drawSketch(ctx, cam, size, shown, lit, hoverIds);
-    if (camOverlay) drawCamOverlay(ctx, cam, size, camOverlay);
+    if (camOverlay) {
+      const pr = press.current;
+      drawCamOverlay(ctx, cam, size, pr?.kind === 'board' && pr.moved ? boardMoved(camOverlay, pr.label.board!, pr.by) : camOverlay);
+    }
     if (tool !== 'select' && hover) {
       const cursor = cursorPick(hover.snapped ?? { kind: 'grid', p: hover.world })?.p ?? hover.snapped?.p ?? hover.world;
       if (picks.length > 0) {
@@ -499,6 +509,9 @@ export function SketchView2D(props: Props) {
     return out;
   };
 
+  const overLabel = (screen: Vec): BoardLabel | null =>
+    cam && tool === 'select' && !offsetMode && props.boardLabels && camOverlay?.labels ? labelAt(cam, size, camOverlay.labels, screen) : null;
+
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const panButton = e.button === 1 || e.button === 2 || (e.button === 0 && spaceDown.current);
     e.currentTarget.focus();
@@ -534,6 +547,11 @@ export function SketchView2D(props: Props) {
       return;
     }
     e.currentTarget.setPointerCapture(e.pointerId);
+    const label = overLabel(screen);
+    if (label) {
+      press.current = { kind: 'board', screen, world, label, by: [0, 0], moved: false };
+      return;
+    }
     const tol = PICK_PX / cam.scale;
     const grab = grabs.reduce<SnapTarget | null>((best, g) => (dist(g.p, world) <= tol && (!best || dist(g.p, world) < dist(best.p, world)) ? g : best), null);
     const hit = curveAt(pickable, world, tol);
@@ -586,6 +604,19 @@ export function SketchView2D(props: Props) {
       setHover({ world, screen, snapped: snapAt(world, camPick.kind === 'point' ? [...targets, ...camPick.snaps] : targets), curveId: null, areaKey: null });
       return;
     }
+    if (pr?.kind === 'board') {
+      const id = pr.label.board;
+      if (!id || !(pr.moved || dist(pr.screen, screen) > DRAG_PX)) return;
+      pr.moved = true;
+      // The board's corner lands on snaps: other boards' corners aren't sketch points, the grid is.
+      const corner = pr.label.at;
+      const s = snapAt([corner[0] + world[0] - pr.world[0], corner[1] + world[1] - pr.world[1]], []);
+      pr.by = sub(s.p, corner);
+      const cmd = props.boardLabels?.move(id, pr.by[0], pr.by[1], false);
+      if (cmd && typeof cmd !== 'string') setDragCmd(cmd);
+      setHover({ world, screen, snapped: null, curveId: null, areaKey: null });
+      return;
+    }
     if (pr) {
       const far = pr.kind === 'box' ? dist(pr.screen, screen) > DRAG_PX : pr.kind !== 'offset' ? pr.moved || dist(pr.screen, screen) > DRAG_PX : false;
       if (pr.kind === 'resize' && far) {
@@ -629,13 +660,13 @@ export function SketchView2D(props: Props) {
         return;
       }
     }
-    const curveId = tool === 'select' && !pr ? curveAt(pickable, world, PICK_PX / cam.scale)?.id ?? null : null;
+    const curveId = tool === 'select' && !pr && !overLabel(screen) ? curveAt(pickable, world, PICK_PX / cam.scale)?.id ?? null : null;
     setHover({
       world,
       screen,
       snapped: tool === 'select' ? null : snapAt(world),
       curveId,
-      areaKey: tool === 'select' && !pr && !curveId ? regionAt(pickableRegions, world)?.key ?? null : null,
+      areaKey: tool === 'select' && !pr && !curveId && !overLabel(screen) ? regionAt(pickableRegions, world)?.key ?? null : null,
     });
   };
 
@@ -662,6 +693,16 @@ export function SketchView2D(props: Props) {
       const b = box;
       setBox(null);
       if (b && camPick?.kind === 'rect' && Math.abs(b.to[0] - b.from[0]) > 1e-6 && Math.abs(b.to[1] - b.from[1]) > 1e-6) camPick.onRect(b.from, b.to);
+      return;
+    }
+
+    if (pr.kind === 'board') {
+      setDragCmd(null);
+      if (!pr.moved) return props.boardLabels?.onOpen(pr.label);
+      if (dist(pr.by, [0, 0]) < 1e-9) return;
+      const cmd = props.boardLabels?.move(pr.label.board!, pr.by[0], pr.by[1], true);
+      const err = !cmd ? null : typeof cmd === 'string' ? cmd : dispatch(cmd);
+      if (err) onError(err);
       return;
     }
 
@@ -777,6 +818,8 @@ export function SketchView2D(props: Props) {
     : tool === 'select'
       ? dragCmd
         ? 'grabbing'
+        : hover && overLabel(hover.screen)
+          ? 'move'
         : overHandle
           ? handleCursor(overHandle)
           : hover?.curveId || hover?.areaKey

@@ -46,9 +46,18 @@ Stock and accepted toolpaths are part of the model (`doc.stock`, `doc.toolpaths`
 
 `doc.sheets` holds how many sheets there are and which one is active. The parts of all sheets are in the one model, side by side; `src/cam/sheets.ts` picks out the active sheet's parts, and stock, zero, toolpaths and simulation are worked out for that sheet. `exportSheets` writes them all. On a nested job, holes made by the same step are one feature, wherever the parts ended up.
 
+## Boards
+
+A job can hold several stock setups, laid out on the canvas like artboards, all in one `.billd` file. A job with one stock has no `doc.boards`, and its file is as it always was.
+
+- The open board's setup **is** `doc.stock`, `doc.sheets` and `doc.toolpaths`; the other boards keep theirs in `doc.boards` (`setup: null` marks the open one). So everything written for "the stock" works on the open board without knowing about boards. `src/core/boardCommands.ts` has the commands; opening a board is view state, not an undo step.
+- The sketch and the model are shared. A part belongs to the board it covers most of (`src/cam/boards.ts`), and `planCam` only sees the open board's parts, so each board gets its own thickness and heights. Boards may not overlap: making one bigger, or nesting more sheets on it, pushes the others to the right with everything on them.
+- G-code is always one board per file. `exportBoards` writes them all, or none if one can't be cut.
+- Sheets from one nest stay on one board and share its toolpaths, until Split makes each a board of its own.
+
 ### The safety check
 
-`src/safety` checks the G-code a second way. It has its own reading of Mach3 G-code (`interpreter.ts`) and its own block of wood (`checker.ts`), and shares no code with `src/cam`'s toolpaths, writer or simulator, so a mistake in those can't hide itself. `jobs.ts` makes up random jobs from a seed, sends them through the app with the same commands the screen uses, and works out from the shapes themselves what the finished wood should be. `verify.ts` compares the two. It reports rapids into wood, moves made before Z is known, bites over the pass depth, cuts below the stock, plunges that are too fast, wrong feeds, speeds or bits, cuts into the part, wood left standing, and lost tabs.
+`src/safety` checks the G-code a second way. It has its own reading of Mach3 G-code (`interpreter.ts`) and its own block of wood (`checker.ts`), and shares no code with `src/cam`'s toolpaths, writer or simulator, so a mistake in those can't hide itself. `jobs.ts` makes up random jobs from a seed, sends them through the app with the same commands the screen uses, and works out from the shapes themselves what the finished wood should be. `verify.ts` compares the two. `boards.ts` puts two such jobs in one file and checks that each board still cuts like it did alone. It reports rapids into wood, moves made before Z is known, bites over the pass depth, cuts below the stock, plunges that are too fast, wrong feeds, speeds or bits, cuts into the part, wood left standing, and lost tabs.
 
 A normal test run does a couple of dozen jobs. For a long one: `SAFETY_JOBS=2000 SAFETY_SEED=5000 npx vitest run src/safety`. A failure names its seed; `makeJob(seed)` builds the same job again.
 
