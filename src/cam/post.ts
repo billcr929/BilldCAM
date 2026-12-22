@@ -1,0 +1,240 @@
+// The G-code writer. It follows a post-processor definition in the format
+// PureCutCNC uses (src/cam/post/mach3.json is copied from it, see NOTICE),
+// reading the parts a 3-axis router job needs: number format, header,
+// operation comments, tool change, spindle and the program end.
+//
+// Moves come in model coordinates (mm above the sketch). Here they are moved
+// to the machine's zero and written in the job's units.
+
+import type { Units } from '../core/units';
+import { MM_PER_INCH } from '../core/units';
+import type { Tool } from '../core/model';
+import { rampFeed, type Move } from './moves';
+import { arcCentre, fitArcs, type ArcMove } from './arcs';
+import type { ResolvedCut } from './plan';
+import mach3 from './post/mach3.json';
+
+export interface PostDefinition {
+  readonly name: string;
+  readonly fileExtension: string;
+  readonly numberFormat: { readonly decimalPlaces: { readonly mm: number; readonly inch: number } };
+  readonly units: { readonly mmCommand: string; readonly inchCommand: string };
+  readonly program: {
+    readonly header: readonly string[];
+    readonly operationHeader: readonly string[];
+    readonly footer: readonly string[];
+    readonly commentPrefix: string;
+    readonly commentSuffix: string;
+    readonly lineNumbers: boolean;
+    readonly lineNumberIncrement: number;
+  };
+  readonly workCoordinates: { readonly selectCommand: string };
+  readonly motion: {
+    readonly rapidCommand: string;
+    readonly linearCommand: string;
+    readonly cwArcCommand: string;
+    readonly ccwArcCommand: string;
+    /** Whether the machine takes arc moves; without them arcs go out as short lines. */
+    readonly arcInterpolation: boolean;
+  };
+  readonly feedSpeed: { readonly feedCommand: string; readonly rpmCommand: string; readonly spindleOnCW: string; readonly spindleOff: string };
+  readonly toolChange: { readonly commands: readonly string[] };
+  readonly stop: { readonly programEndCommand: string };
+}
+
+export const MACH3: PostDefinition = mach3;
+
+export interface PostOperation {
+  readonly name: string;
+  readonly tool: Tool;
+  readonly cut: ResolvedCut;
+  readonly moves: readonly Move[];
+}
+
+export interface PostJob {
+  readonly programName: string;
+  readonly units: Units;
+  /** The machine's zero, in model coordinates. */
+  readonly zero: { readonly x: number; readonly y: number; readonly z: number };
+  /** Model height of safe travel. */
+  readonly safe: number;
+  readonly operations: readonly PostOperation[];
+}
+
+/** Comment text can't hold the comment brackets themselves. */
+function safeComment(text: string, def: PostDefinition): string {
+  let t = text.replace(/[\r\n]+/g, ' ');
+  for (const ch of [def.program.commentPrefix, def.program.commentSuffix]) if (ch) t = t.split(ch).join(' ');
+  return t.trim();
+}
+
+function fill(line: string, vars: Record<string, string | number>): string {
+  return line.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
+}
+
+/** Feed for one move, mm/min. Ramps slow down so they never sink faster than the plunge rate. */
+function feedOf(m: Move | ArcMove, cut: ResolvedCut, a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }): number {
+  if (m.kind === 'plunge') return cut.plunge;
+  if (m.kind !== 'ramp') return cut.feed;
+  const across = 'arc' in m ? m.arc.r * m.arc.sweep : Math.hypot(b.x - a.x, b.y - a.y);
+  const feed = rampFeed(Math.hypot(across, b.z - a.z), a.z - b.z, cut.feed, cut.plunge);
+  // Whole mm/min when slowed, so a steady slope doesn't repeat F on every line.
+  return feed < cut.feed ? Math.max(1, Math.floor(feed + 1e-6)) : feed;
+}
+
+/** Write one program. Operations that use different bits get a tool change between them. */
+export function writeProgram(job: PostJob, def: PostDefinition = MACH3): string {
+  const inch = job.units === 'in';
+  const dp = inch ? def.numberFormat.decimalPlaces.inch : def.numberFormat.decimalPlaces.mm;
+  const k = inch ? 1 / MM_PER_INCH : 1;
+  const fmt = (mm: number) => {
+    const s = (mm * k).toFixed(dp);
+    return /^-0\.0*$/.test(s) ? s.slice(1) : s;
+  };
+  const lines: string[] = [];
+  let n = 0;
+  const emit = (text: string) => {
+    if (!text) return;
+    n += def.program.lineNumberIncrement;
+    lines.push(def.program.lineNumbers ? `N${n} ${text}` : text);
+  };
+
+  const vars: Record<string, string | number> = {
+    programName: safeComment(job.programName, def),
+    unitsCommand: inch ? def.units.inchCommand : def.units.mmCommand,
+    wcsCommand: def.workCoordinates.selectCommand,
+  };
+  for (const h of def.program.header) emit(fill(h, vars));
+
+  // Modal state: only what changes is written.
+  let g = '';
+  let x = NaN;
+  let y = NaN;
+  let z = NaN;
+  let f = '';
+  let toolId: string | null = null;
+  let rpm = NaN;
+  const safeZ = job.safe - job.zero.z;
+  /** The number as the machine will read it, mm. */
+  const written = (mm: number) => Number(fmt(mm)) / k;
+
+  /**
+   * An arc's G2/G3 and centre words, or null to write a straight move. Mach3
+   * stops on an arc whose two ends are not equally far from its centre (0.0002"
+   * or 0.002 mm), so the centre is worked out from the ends as written.
+   */
+  const arcWords = (m: Move | ArcMove, from: { x: number; y: number }, to: { x: number; y: number }) => {
+    if (!('arc' in m)) return null;
+    const ax = written(from.x);
+    const ay = written(from.y);
+    const c = arcCentre(ax, ay, written(to.x), written(to.y), m.arc);
+    if (!c) return null;
+    return { command: m.arc.cw ? def.motion.cwArcCommand : def.motion.ccwArcCommand, words: `I${fmt(c.x - ax)} J${fmt(c.y - ay)}` };
+  };
+
+  job.operations.forEach((op, i) => {
+    const opVars = {
+      ...vars,
+      operationIndex: i + 1,
+      operationName: safeComment(op.name, def),
+      operationDescription: '',
+      toolNumber: op.tool.number,
+      toolName: safeComment(op.tool.name, def),
+    };
+    for (const h of def.program.operationHeader) {
+      // BilldCAM operations have no description line.
+      if (h.includes('{operationDescription}')) continue;
+      emit(fill(h, opVars));
+    }
+    if (toolId !== null && toolId !== op.tool.id) {
+      // Lift before the bit comes out.
+      emit(`${def.motion.rapidCommand} Z${fmt(safeZ)}`);
+      for (const c of def.toolChange.commands) emit(fill(c, opVars));
+      // After a tool change nothing is assumed about where the machine is:
+      // the next move lifts to safe Z before going across, and feed is written again.
+      g = '';
+      x = y = z = NaN;
+      f = '';
+      rpm = NaN;
+    }
+    toolId = op.tool.id;
+    // The spindle is (re)started whenever the speed changes, same bit or not.
+    if (Math.round(op.cut.rpm) !== rpm) {
+      rpm = Math.round(op.cut.rpm);
+      emit(`${def.feedSpeed.spindleOnCW} ${def.feedSpeed.rpmCommand}${rpm}`);
+    }
+    for (const m of def.motion.arcInterpolation ? fitArcs(op.moves) : op.moves) {
+      const mx = m.x - job.zero.x;
+      const my = m.y - job.zero.y;
+      const mz = m.z - job.zero.z;
+      const words: string[] = [];
+      const cmd = m.kind === 'rapid' ? def.motion.rapidCommand : def.motion.linearCommand;
+      const first = Number.isNaN(z);
+      if (first) {
+        // Always reach safe height before the first move across.
+        emit(`${def.motion.rapidCommand} Z${fmt(safeZ)}`);
+        g = def.motion.rapidCommand;
+        z = safeZ;
+      }
+      const arc = arcWords(m, { x, y }, { x: mx, y: my });
+      if (fmt(mx) !== fmt(x)) words.push(`X${fmt(mx)}`);
+      if (fmt(my) !== fmt(y)) words.push(`Y${fmt(my)}`);
+      if (fmt(mz) !== fmt(z)) words.push(`Z${fmt(mz)}`);
+      if (!words.length) continue;
+      if (arc) words.push(arc.words);
+      const feed = fmt(feedOf(m, op.cut, { x, y, z }, { x: mx, y: my, z: mz }));
+      if (m.kind !== 'rapid' && feed !== f) {
+        words.push(`${def.feedSpeed.feedCommand}${feed}`);
+        f = feed;
+      }
+      const command = arc ? arc.command : cmd;
+      emit(command !== g ? `${command} ${words.join(' ')}` : words.join(' '));
+      g = command;
+      x = mx;
+      y = my;
+      z = mz;
+    }
+  });
+  if (!Number.isNaN(z) && fmt(z) !== fmt(safeZ)) emit(`${def.motion.rapidCommand} Z${fmt(safeZ)}`);
+  emit(def.feedSpeed.spindleOff);
+  for (const h of def.program.footer) emit(fill(h, vars));
+  emit(def.stop.programEndCommand);
+  return lines.join('\n') + '\n';
+}
+
+export interface GcodeFile {
+  readonly name: string;
+  readonly text: string;
+}
+
+/** File-name friendly text: letters, digits and dashes. */
+export function slug(text: string): string {
+  return (
+    text
+      .replace(/"/g, 'in')
+      .replace(/°/g, 'deg')
+      .replace(/[^A-Za-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .toLowerCase() || 'job'
+  );
+}
+
+/**
+ * Split a job into files. `perBit`: one file for each run of operations that
+ * share a bit, numbered in cutting order (job-1-1-4in-flat-end-mill.tap).
+ * `single`: one file with tool changes.
+ */
+export function gcodeFiles(job: PostJob, mode: 'perBit' | 'single', def: PostDefinition = MACH3): GcodeFile[] {
+  const base = slug(job.programName);
+  if (mode === 'single' || job.operations.length === 0) return [{ name: `${base}.${def.fileExtension}`, text: writeProgram(job, def) }];
+  const runs: PostOperation[][] = [];
+  for (const op of job.operations) {
+    const last = runs[runs.length - 1];
+    if (last && last[0]!.tool.id === op.tool.id) last.push(op);
+    else runs.push([op]);
+  }
+  return runs.map((ops, i) => ({
+    name: `${base}-${i + 1}-${slug(ops[0]!.tool.name)}.${def.fileExtension}`,
+    text: writeProgram({ ...job, programName: `${job.programName} ${i + 1} ${ops[0]!.tool.name}`, operations: ops }, def),
+  }));
+}

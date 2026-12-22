@@ -1,6 +1,7 @@
 // Stroke icons drawn on a 24 x 24 grid, from the approved screens.
 export const ICONS = {
   select: 'M5 3l12 9-5 1-2 5z',
+  nodes: 'M4 17C8 5 16 5 20 17M2 15h4v4H2zM18 15h4v4h-4zM10 6h4v4h-4z',
   line: 'M4 20L20 4',
   arc: 'M4 18a12 12 0 0 1 16-12',
   circle: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18',

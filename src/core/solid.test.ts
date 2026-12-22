@@ -62,9 +62,9 @@ const wayA = run(
 describe('build steps', () => {
   it('names steps by what they do', () => {
     expect(wayA.steps.map((s) => [s.id, s.name])).toEqual([
-      [S1, 'Extrude 1'],
-      [S2, 'Pocket 1'],
-      [S3, 'Carve 1'],
+      [S1, 'Extrude1'],
+      [S2, 'Pocket1'],
+      [S3, 'Carve1'],
     ]);
   });
 
@@ -112,7 +112,7 @@ describe('build steps', () => {
         wallAngle: 0,
       },
     );
-    expect(wayB.steps.map((s) => s.name)).toEqual(['Extrude 1', 'Extrude 2', 'Carve 1']);
+    expect(wayB.steps.map((s) => s.name)).toEqual(['Extrude1', 'Extrude2', 'Carve1']);
     expect(fromAbove(wayB)).toEqual(fromAbove(wayA));
   });
 
@@ -171,11 +171,11 @@ describe('build steps', () => {
   });
 
   it('finds the face under a click, as a step value', () => {
-    // On the ring: Extrude 1 top. In the pocket: Pocket 1 floor. In the letters: Carve 1 floor.
+    // On the ring: Extrude1 top. In the pocket: Pocket1 floor. In the letters: Carve1 floor.
     expect(faceAt(wayA, [1.9 * IN, 0])).toEqual({ kind: 'value', stepId: S1, value: 'top' });
     expect(faceAt(wayA, [1 * IN, 1 * IN * 0.5])).toEqual({ kind: 'value', stepId: S2, value: 'bottom' });
     expect(faceAt(wayA, [0, 0])).toEqual({ kind: 'value', stepId: S3, value: 'bottom' });
-    // Looking only at the steps above Carve 1, the letters are still at the top.
+    // Looking only at the steps above Carve1, the letters are still at the top.
     expect(faceAt(wayA, [0, 0], 2)).toEqual({ kind: 'value', stepId: S1, value: 'top' });
     expect(faceAt(wayA, [5 * IN, 0])).toBeNull();
   });
@@ -186,7 +186,7 @@ describe('build steps', () => {
       { type: 'addStep', kind: 'extrude', profiles: [{ kind: 'shape', key: OUTER }], start: { kind: 'sketch' }, go: { kind: 'distance', d: 10 } },
       { type: 'addStep', kind: 'cut', profiles: [{ kind: 'shape', key: LETTERS }], start: { kind: 'top' }, go: { kind: 'through' } },
     );
-    expect(doc.steps[1]!.name).toBe('Cutout 1');
+    expect(doc.steps[1]!.name).toBe('Cutout1');
     expect(values(doc)[1]).toEqual([10, 0, null]);
     // One flat top with a hole in it.
     const view = topView(buildModel(doc));
@@ -196,10 +196,10 @@ describe('build steps', () => {
 
   it('renames a pocket to a cutout when it is changed to go through, unless renamed', () => {
     let doc = run(wayA, { type: 'updateStep', id: S2, go: { kind: 'through' } });
-    expect(doc.steps[1]!.name).toBe('Cutout 1');
+    expect(doc.steps[1]!.name).toBe('Cutout1');
     doc = run(wayA, { type: 'renameStep', id: S2, name: 'Center recess' }, { type: 'updateStep', id: S2, go: { kind: 'through' } });
     expect(doc.steps[1]!.name).toBe('Center recess');
-    // Carve 1 still uses it by id.
+    // Carve1 still uses it by id.
     expect(values(doc)[2]![2]).toBeNull();
   });
 
@@ -210,10 +210,10 @@ describe('build steps', () => {
   });
 
   it('turns steps red instead of guessing', () => {
-    // The letters are deleted: Carve 1 has nothing to work on, Pocket 1 lost its hole.
+    // The letters are deleted: Carve1 has nothing to work on, Pocket1 lost its hole.
     const gone = run(wayA, { type: 'deleteCurves', ids: [LINES[0]!] });
     expect(values(gone).map((v) => v[2])).toEqual([null, 'A shape it used is gone; pick again', 'A shape it used is gone; pick again']);
-    // Deleting Pocket 1: Carve 1 used its floor.
+    // Deleting Pocket1: Carve1 used its floor.
     const noPocket = run(wayA, { type: 'deleteStep', id: S2 });
     expect(values(noPocket)[1]![2]).toBe('It uses a step that was deleted');
   });
