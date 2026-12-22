@@ -200,8 +200,11 @@ export class FontFace {
   }
 }
 
-/** Open a font file (.ttf, .otf, or a .ttc holding several). Throws a message fit to show. */
-export function openFonts(data: Uint8Array): FontFace[] {
+/**
+ * Open a font file (.ttf, .otf, or a .ttc holding several; `only` opens just
+ * that one of them). Throws a message fit to show.
+ */
+export function openFonts(data: Uint8Array, only?: number): FontFace[] {
   if (!hb) throw new Error('Text engine is not loaded');
   const lib = hb;
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
@@ -213,6 +216,7 @@ export function openFonts(data: Uint8Array): FontFace[] {
   const blob = new lib.Blob(data);
   const faces: FontFace[] = [];
   for (let i = 0; i < Math.min(count, 256); i++) {
+    if (only !== undefined && i !== only) continue;
     const face = new lib.Face(blob, i);
     const outlines = ['glyf', 'CFF ', 'CFF2'].some((t) => face.referenceTable(t)?.length);
     if (!face.referenceTable('cmap')?.length || !outlines) continue;

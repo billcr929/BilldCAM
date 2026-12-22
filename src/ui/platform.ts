@@ -7,9 +7,9 @@ export interface TextFile {
   readonly text: string;
 }
 
-const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+export const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
-async function tauri() {
+export async function tauri() {
   const [{ invoke }, dialog] = await Promise.all([import('@tauri-apps/api/core'), import('@tauri-apps/plugin-dialog')]);
   return { invoke, dialog };
 }

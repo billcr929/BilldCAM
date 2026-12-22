@@ -37,6 +37,11 @@ HarfBuzz text shaping (npm package harfbuzzjs, used unchanged as a dependency)
   Copyright (c) 2019-2026 The harfbuzzjs project authors, and the HarfBuzz authors
   harfbuzzjs is licensed under the MIT License, HarfBuzz under the "Old MIT" license.
 
+fontdb installed-font list (Rust crate fontdb, used unchanged as a dependency)
+  https://github.com/RazrFalcon/fontdb
+  Copyright (c) 2020 Yevhenii Reizner
+  Licensed under the MIT License.
+
 Delaunator triangulation (npm package delaunator, used unchanged as a dependency)
   https://github.com/mapbox/delaunator
   Copyright (c) 2026, Mapbox

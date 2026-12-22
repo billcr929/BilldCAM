@@ -16,12 +16,14 @@ import {
   type SketchCurve,
   type SketchPoint,
   type StartFrom,
+  type TextItem,
   type Stock,
   type Tool,
   type ToolCut,
   type Toolpath,
 } from './model';
 import { dist } from './geometry';
+import { checkText } from './textCommands';
 import { checkStock, validRampAngle } from './camCommands';
 
 export const FILE_EXTENSION = 'billd';
@@ -71,14 +73,15 @@ export function parseDocument(text: string): BilldDocument {
     typeof raw.activeLayerId === 'string' && ids.has(raw.activeLayerId) ? raw.activeLayerId : first.id;
 
   const sketch = parseSketch(raw.sketch, ids);
+  const texts = parseTexts(raw.texts, sketch);
   const steps = parseSteps(raw.steps);
 
   // nextId must stay above every id number already used.
-  const allIds = [...ids, ...Object.keys(sketch.points), ...Object.keys(sketch.curves), ...steps.map((s) => s.id)];
+  const allIds = [...ids, ...Object.keys(sketch.points), ...Object.keys(sketch.curves), ...texts.map((t) => t.id), ...steps.map((s) => s.id)];
   const highest = Math.max(0, ...allIds.map((id) => Number(/^[A-Z](\d+)$/.exec(id)?.[1] ?? 0)));
   const nextId = Math.max(typeof raw.nextId === 'number' ? Math.trunc(raw.nextId) : 0, highest + 1);
 
-  const base: BilldDocument = { version: 1, units: raw.units, layers, activeLayerId, sketch, steps, stock: null, toolpaths: [], nextId };
+  const base: BilldDocument = { version: 1, units: raw.units, layers, activeLayerId, sketch, texts, steps, stock: null, toolpaths: [], nextId };
   const stock = parseStock(raw.stock, base);
   const toolpaths = parseToolpaths(raw.toolpaths, stock);
   const tpHighest = Math.max(0, ...toolpaths.map((t) => Number(/^[A-Z](\d+)$/.exec(t.id)?.[1] ?? 0)));
@@ -126,6 +129,46 @@ function parseSketch(raw: unknown, layerIds: Set<string>): Sketch {
   const used = new Set(Object.values(curves).flatMap(curvePointIds));
   for (const id of Object.keys(points)) if (!used.has(id)) delete points[id];
   return { points, curves };
+}
+
+/** Editable text. Files from before the text tool have none. */
+function parseTexts(raw: unknown, sketch: Sketch): TextItem[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) throw new BilldFileError('Text list is damaged');
+  const used = new Set<string>();
+  const ids = new Set<string>();
+  return raw.map((t, i) => {
+    const bad = () => new BilldFileError(`Text ${i + 1} is damaged`);
+    if (!isObject(t) || typeof t.id !== 'string' || ids.has(t.id) || typeof t.text !== 'string') throw bad();
+    ids.add(t.id);
+    const { font, at, anchor } = t;
+    if (!isObject(font) || typeof font.family !== 'string' || typeof font.style !== 'string') throw bad();
+    if (!isObject(at) || !num(at.x) || !num(at.y) || !isObject(anchor) || !num(anchor.fx) || !num(anchor.fy)) throw bad();
+    if (!num(t.height) || !num(t.letterSpacing) || !num(t.lineSpacing) || !num(t.angle)) throw bad();
+    if (t.align !== 'left' && t.align !== 'center' && t.align !== 'right') throw bad();
+    if (!Array.isArray(t.curves) || t.curves.length === 0) throw bad();
+    const curves = t.curves.map((id: unknown) => {
+      // A curve belongs to one text at most.
+      if (typeof id !== 'string' || !Object.hasOwn(sketch.curves, id) || used.has(id)) throw bad();
+      used.add(id);
+      return id;
+    });
+    const item: TextItem = {
+      id: t.id,
+      text: t.text,
+      font: { family: font.family, style: font.style },
+      height: t.height,
+      align: t.align,
+      letterSpacing: t.letterSpacing,
+      lineSpacing: t.lineSpacing,
+      at: { x: at.x, y: at.y },
+      anchor: { fx: anchor.fx, fy: anchor.fy },
+      angle: t.angle,
+      curves,
+    };
+    if (checkText(item)) throw bad();
+    return item;
+  });
 }
 
 /** The feature list. Files from before stage 4 have none. */

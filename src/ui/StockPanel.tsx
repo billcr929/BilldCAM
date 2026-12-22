@@ -3,6 +3,7 @@
 
 import type { BilldDocument, Stock, XYZero } from '../core/model';
 import { formatLength, type Units } from '../core/units';
+import { AnchorGrid, spotName } from './AnchorGrid';
 import { LengthField, Seg } from './fields';
 import { switchMaterial, type BitLibrary } from '../cam/bitLibrary';
 import { stockRect } from '../cam/stock';
@@ -29,18 +30,8 @@ interface Props {
   onRemove(): void;
 }
 
-const ANCHORS: XYZero[] = [1, 0.5, 0].flatMap((fy) => [0, 0.5, 1].map((fx) => ({ kind: 'anchor', fx, fy }) as XYZero));
-const anchorName = (a: Extract<XYZero, { kind: 'anchor' }>) => {
-  const v = a.fy === 1 ? 'Back' : a.fy === 0 ? 'Front' : '';
-  const h = a.fx === 0 ? 'left' : a.fx === 1 ? 'right' : '';
-  if (!v && !h) return 'Centre';
-  if (!v) return h === 'left' ? 'Left middle' : 'Right middle';
-  if (!h) return `${v} middle`;
-  return `${v} ${h}`;
-};
-
 export function zeroName(z: XYZero, units: Units): string {
-  if (z.kind === 'anchor') return anchorName(z);
+  if (z.kind === 'anchor') return spotName(z);
   if (z.kind === 'point') return 'Sketch point';
   return `${formatLength(z.x, units)}, ${formatLength(z.y, units)}`;
 }
@@ -180,13 +171,12 @@ export function StockPanel(props: Props) {
       </div>
       <div className="form">
         <div className="form-row">
-          <div className="anchor-grid" role="group" aria-label="X/Y zero">
-            {ANCHORS.map((a) => {
-              const an = a as Extract<XYZero, { kind: 'anchor' }>;
-              const on = draft.xyZero.kind === 'anchor' && draft.xyZero.fx === an.fx && draft.xyZero.fy === an.fy;
-              return <button key={`${an.fx},${an.fy}`} className={'anchor' + (on ? ' on' : '')} aria-pressed={on} aria-label={anchorName(an)} title={anchorName(an)} onClick={() => set({ xyZero: a })} />;
-            })}
-          </div>
+          <AnchorGrid
+            label="X/Y zero"
+            fx={draft.xyZero.kind === 'anchor' ? draft.xyZero.fx : undefined}
+            fy={draft.xyZero.kind === 'anchor' ? draft.xyZero.fy : undefined}
+            onPick={(fx, fy) => set({ xyZero: { kind: 'anchor', fx, fy } })}
+          />
           <div className="form-col">
             <span>{zeroName(draft.xyZero, u)}</span>
             {pickBtn('zero', 'Pick point')}

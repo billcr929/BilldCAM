@@ -5,8 +5,8 @@ import type { Vec } from '../core/geometry';
 import { createDocument } from '../core/model';
 import { findLoops } from '../core/regions';
 import { loadTextEngine, openFonts, type FontFace } from './font';
-import { contourArea, contourPoints, type Contour } from './outline';
-import { sketchInput, textOutline, type TextOptions, type TextOutline } from './text';
+import { contourArea, contourBounds, contourPoints, type Contour } from './outline';
+import { placeText, sketchInput, textOutline, type TextOptions, type TextOutline } from './text';
 
 const read = (file: string) => new Uint8Array(readFileSync(`node_modules/@expo-google-fonts/${file}`));
 let pacifico: FontFace;
@@ -66,6 +66,7 @@ describe('font files', () => {
     const faces = openFonts(data);
     expect(faces.map((f) => f.family)).toEqual(['Pacifico', 'Pacifico']);
     expect(faces[1]!.capHeight).toBe(pacifico.capHeight);
+    expect(openFonts(data, 1)).toHaveLength(1);
   });
 });
 
@@ -103,12 +104,21 @@ describe('layout', () => {
     expect(right.bounds.maxX).toBeCloseTo(outline(slab, 'H', { align: 'right' }).bounds.maxX, 3);
   });
 
-  it('moves and turns', () => {
-    const { bounds } = outline(slab, 'H', { at: [100, 50], angle: 90 });
-    const flat = outline(slab, 'H').bounds;
-    expect(bounds.minX).toBeCloseTo(100 - 25.4, 3);
-    expect(bounds.maxX).toBeCloseTo(100, 3);
-    expect(bounds.minY).toBeCloseTo(50 + flat.minX, 3);
+  it('puts any corner or the middle where asked, and turns about it', () => {
+    const t = outline(slab, 'H');
+    const middle = contourBounds(placeText(t, [100, 50], { fx: 0.5, fy: 0.5 }, 90))!;
+    expect([middle.minX, middle.maxX]).toEqual([expect.closeTo(100 - 12.7, 3), expect.closeTo(100 + 12.7, 3)]);
+    expect((middle.minY + middle.maxY) / 2).toBeCloseTo(50, 3);
+    const corner = contourBounds(placeText(t, [100, 50], { fx: 0, fy: 0 }, 90))!;
+    expect([corner.maxX, corner.minY]).toEqual([expect.closeTo(100, 3), expect.closeTo(50, 3)]);
+  });
+
+  it('gives outlines in reading order, the same at any size', () => {
+    const lefts = (t: TextOutline) => t.contours.map((c) => contourBounds([c])!.minX);
+    const word = lefts(outline(slab, 'SIGN'));
+    expect(word).toEqual([...word].sort((a, b) => a - b));
+    const big = lefts(outline(slab, 'i8:%\nB', { height: 254 }));
+    lefts(outline(slab, 'i8:%\nB')).forEach((x, i) => expect(big[i]! / 10).toBeCloseTo(x, 1));
   });
 
   it('reports letters the font lacks, and draws the rest', () => {
@@ -122,7 +132,7 @@ describe('layout', () => {
     expect(textOutline(slab, ' \n ', { height: 10 })).toBe('No text');
     expect(textOutline(slab, 'A', { height: 0 })).toBe('Text height must be more than zero');
     expect(textOutline(slab, 'A', { height: 10, lineSpacing: 0 })).toBe('Line spacing must be more than zero');
-    expect(textOutline(slab, 'A', { height: 10, angle: NaN })).toBe('Not a number');
+    expect(textOutline(slab, 'A', { height: 10, letterSpacing: NaN })).toBe('Not a number');
   });
 });
 
@@ -130,7 +140,7 @@ describe('clean outlines', () => {
   const samples = (): [string, TextOutline][] => [
     ['joined script', outline(pacifico, 'Welcome')],
     ['fine script', outline(vibes, 'Billd This & Co.', { height: 12 })],
-    ['script at an angle', outline(vibes, 'minimum', { angle: 17, at: [300, -40] })],
+    ['fine strokes', outline(vibes, 'minimum')],
     ['letters run together', outline(slab, 'SHOP 86%', { letterSpacing: -4 })],
     ['tiny', outline(pacifico, 'affix', { height: 2 })],
     ['huge', outline(pacifico, 'affix', { height: 600 })],
