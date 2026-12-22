@@ -1,7 +1,7 @@
 // Length equations typed into boxes: numbers (in the job's units unless they
 // say mm, cm, in or "), + - * / and brackets, and named values such as
 // Pocket1.depth or Stock.thickness. Names ignore spaces and capitals, so
-// "Pocket1" finds the step called "Pocket 1". Used for toolpath depths now and
+// "Pocket 1" finds the step called "Pocket1" (and older files' "Pocket 1"). Used for toolpath depths now and
 // meant for user variables later.
 
 import { toMm, type Units } from './units';

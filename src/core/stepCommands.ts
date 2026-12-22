@@ -1,5 +1,5 @@
 // Commands for the feature list: add, change, rename, turn off, reorder and
-// delete build steps. Steps are named by BilldCAM (Extrude 1, Pocket 1,
+// delete build steps. Steps are named by BilldCAM (Extrude1, Pocket1,
 // Cutout 1, Carve 1) until the user renames them.
 
 import type { BilldDocument, BuildStep, Go, Level, Profile, StartFrom, StepKind } from './model';
