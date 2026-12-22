@@ -29,6 +29,7 @@ Stock and accepted toolpaths are part of the model (`doc.stock`, `doc.toolpaths`
 
 - `recognize.ts` reads the finished 3D model (not the steps that built it) and finds what has to be cut: stock above the model (surface), pockets, through holes and outlines. So a recess cut down into a block and one left by extruding a ring around it give the same toolpaths. Steps are only used to name what it found.
 - `plan.ts` turns those features into toolpaths: accepted ones keep their settings (anything not set follows the stock's material), features with no toolpath yet come back as proposals for the user to OK.
+- Nothing has to be built in 3D: a toolpath with `shapes` cuts closed shapes of the sketch, with its own depths, in stock of a typed thickness. Both routes use the same code from there on, and `vectors.test.ts` checks they write the same G-code.
 - `pocket.ts` and `profile.ts` make the moves. Every move stays inside the area the tool may be in, so walls can't be gouged.
 - `ramp.ts` gets the bit down into the material: a slope along the path about to be cut, a helix where the path is tiny, a straight plunge only where neither fits (or when the user turns ramping off). A move of kind `ramp` is slowed so it never sinks faster than the plunge rate.
 - `arcs.ts` turns runs of short straight moves back into arcs for the writer. Generators only ever make straight moves; nothing else needs to know about arcs.

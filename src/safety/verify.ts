@@ -27,6 +27,7 @@ const Z_TOL = 0.02;
 function asked(row: PlannedRow): Asked {
   const floor = row.spec.bottomFinish;
   const { type, diameter, number, angle } = row.tool!;
+  if (type !== 'flat' && type !== 'ball' && type !== 'vbit') throw new Error(`The checker doesn’t know ${type} bits`);
   return {
     name: row.spec.name,
     bit: { type, diameter, number, ...(angle === undefined ? {} : { angle }) },
