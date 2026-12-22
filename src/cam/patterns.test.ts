@@ -5,7 +5,7 @@ import { findLoops } from '../core/regions';
 import { postJob, simPrograms } from './export';
 import { planCam } from './plan';
 import { createGrid, heightAt, simulate } from './sim';
-import { IN, centredStock, rectCommand, run } from './testJobs';
+import { HARD_MAPLE, IN, centredStock, rectCommand, run } from './testJobs';
 
 const grid = (cols: number, dx: number, rows = 1, dy = IN): PatternLayout => ({ kind: 'grid', cols, dx: dx * IN, rows, dy: dy, angle: 0 });
 const errors = (doc: BilldDocument) => planCam(doc).rows.map((r) => r.error);
@@ -101,6 +101,36 @@ describe('toolpaths follow a pattern', () => {
     expect(planCam(one).rows[0]!.moves).toEqual(planCam(all).rows[0]!.moves);
     const x = planCam(one).rows[0]!.moves.map((m) => m.x);
     expect(Math.max(...x) - Math.min(...x)).toBeGreaterThan(2 * IN);
+  });
+});
+
+describe('several shapes in one toolpath', () => {
+  /** A 1" and a 0.2" circle, pocketed together with the 1/4" bit, which only fits the big one. */
+  const twoCircles = () => {
+    const doc = run(createDocument('in'), { type: 'addCurves', points: [{ x: -IN, y: 0 }, { x: IN, y: 0 }], curves: [{ kind: 'circle', center: 0, r: 0.5 * IN }, { kind: 'circle', center: 1, r: 0.1 * IN }] }, { type: 'setStock', stock: { ...centredStock(6 * IN), thickness: { kind: 'custom', t: 0.75 * IN } } });
+    const [big, small] = Object.values(doc.sketch.curves).map((c) => c.id) as [string, string];
+    const spec = { name: 'Both', op: 'pocket' as const, toolId: 'q', tabs: 0, direction: 'climb' as const, enabled: true, shapes: [big, small], startDepth: 0, cutDepth: 5 };
+    return { doc, big, small, spec };
+  };
+  const quarter = HARD_MAPLE.tools.find((t) => t.type === 'flat' && t.diameter === 6.35)!.id;
+  const eighth = HARD_MAPLE.tools.find((t) => t.type === 'flat' && t.diameter === 3.175)!.id;
+
+  it('one the bit doesn’t fit in still has its wood for the next toolpath', () => {
+    const { doc, small, spec } = twoCircles();
+    const both = run(doc, { type: 'addToolpath', toolpath: { ...spec, toolId: quarter } }, { type: 'addToolpath', toolpath: { ...spec, name: 'Small', toolId: eighth, shapes: [small], startDepth: 5, cutDepth: 2 } });
+    const rows = planCam(both).rows;
+    expect(rows.map((r) => r.error)).toEqual([null, null]);
+    const stock = planCam(both).stock;
+    if (typeof stock === 'string') throw new Error(stock);
+    // The first plunge takes one pass from the top, not all 5 mm at once.
+    const first = rows[1]!.moves.find((m) => m.kind === 'plunge')!;
+    expect(first.z).toBeGreaterThan(stock.top - rows[1]!.cut!.stepdown - 1e-6);
+  });
+
+  it('one with no room for its tabs is an error, not left out', () => {
+    const { doc, spec } = twoCircles();
+    const through = run(doc, { type: 'addToolpath', toolpath: { ...spec, op: 'profileInside', toolId: eighth, tabs: 3, cutDepth: 0.75 * IN } });
+    expect(errors(through)[0]).toMatch(/tabs/i);
   });
 });
 

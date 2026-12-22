@@ -153,6 +153,11 @@ export function App() {
   // CAM: worked out from the document (a frame late, so editing stays smooth).
   const camDoc = useDeferredValue(doc);
   const plan = useMemo(() => (camDoc.stock ? planCam(camDoc) : null), [camDoc]);
+  /** The document and its plan right now. The plan on screen may still be behind the last edit; G-code must never be. */
+  const planNow = () => {
+    const now = store.getDocument();
+    return { doc: now, plan: now === camDoc ? plan : now.stock ? planCam(now) : null };
+  };
   const draftModel = useMemo(() => (stockDraft ? camModel(doc) : null), [stockDraft, doc]);
   const draftBox = useMemo(() => (stockDraft && draftModel ? resolveStock({ ...doc, stock: stockDraft }, draftModel) : null), [stockDraft, draftModel, doc]);
   // The simulation shows one moment of the job; any change to the job ends it.
@@ -444,6 +449,7 @@ export function App() {
   const jobName = () => (jobPath ? baseName(jobPath).replace(/\.billd$/i, '') : 'job');
   const simulateJob = () => {
     if (sim) return setSim(null);
+    const { doc, plan } = planNow();
     if (!plan || typeof plan.stock === 'string') return;
     const job = postJob(doc, plan, jobName());
     if (typeof job === 'string') return showError(job);
@@ -457,6 +463,7 @@ export function App() {
   };
   const saveGcode = async (mode: 'perBit' | 'single') => {
     setGcodeMenu(false);
+    const { doc, plan } = planNow();
     if (!plan) return;
     const files = exportGcode(doc, plan, jobName(), mode);
     if (typeof files === 'string') return showError(files);
@@ -468,6 +475,7 @@ export function App() {
     }
   };
   const startSaveGcode = () => {
+    const { doc, plan } = planNow();
     if (!plan) return;
     const job = postJob(doc, plan, jobName());
     if (typeof job === 'string') return showError(job);
