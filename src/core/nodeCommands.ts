@@ -99,7 +99,13 @@ class Draft {
     const rename = (key: string) => [...new Set(key.split(',').flatMap((id) => this.became.get(id) ?? [id]))].sort().join(',');
     const profile = (p: Profile): Profile => (p.kind === 'shape' ? { ...p, key: rename(p.key) } : { ...p, key: rename(p.key), holes: p.holes.map(rename) });
     const steps = this.became.size === 0 ? this.doc.steps : this.doc.steps.map((s) => ({ ...s, profiles: s.profiles.map(profile) }));
-    return { ok: true, doc: { ...this.doc, sketch: pruneOrphans(this.sketch()), steps, nextId: this.next } };
+    const next = { ...this.doc, sketch: pruneOrphans(this.sketch()), steps, nextId: this.next };
+    if (this.became.size === 0) return { ok: true, doc: next };
+    // Hand-picked toolpaths and stock name their shapes the same way.
+    const toolpaths = next.toolpaths.map((t) => (t.shapes ? { ...t, shapes: t.shapes.map(rename) } : t));
+    const size = next.stock?.size;
+    const stock = next.stock && size?.kind === 'shape' ? { ...next.stock, size: { ...size, key: rename(size.key) } } : next.stock;
+    return { ok: true, doc: { ...next, toolpaths, stock } };
   }
 }
 
@@ -192,7 +198,10 @@ function weld(doc: BilldDocument, pairs: readonly { from: string; to: string; at
   if (!moved.ok) return moved;
   const into = new Map(pairs.map((p) => [p.from, p.to]));
   const to = (id: string) => into.get(id) ?? id;
-  const d = new Draft(moved.doc);
+  // X/Y zero set on an end that moves goes with it.
+  const zero = doc.stock?.xyZero;
+  const stock = doc.stock && zero?.kind === 'point' ? { ...doc.stock, xyZero: { ...zero, pointId: to(zero.pointId) } } : doc.stock;
+  const d = new Draft({ ...moved.doc, stock });
   for (const c of Object.values(d.curves)) {
     if (c.kind === 'line' && (into.has(c.a) || into.has(c.b))) d.curves[c.id] = { ...c, a: to(c.a), b: to(c.b) };
     else if (c.kind === 'bezier' && (into.has(c.a) || into.has(c.b))) d.curves[c.id] = { ...c, a: to(c.a), b: to(c.b) };

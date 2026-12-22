@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { centredStock } from '../cam/testJobs';
 import { applyCommand, type Command } from './commands';
 import { dist, type Vec } from './geometry';
 import { createDocument, type BilldDocument } from './model';
@@ -172,6 +173,33 @@ describe('adding and deleting nodes', () => {
     const less = run(more, { type: 'deleteNodes', ids: [nodeAt(more, 0, 0)] });
     same(less);
     same(run(less, { type: 'convertCurves', ids: all(less), to: 'curve' }));
+  });
+});
+
+describe('toolpaths and stock on an edited shape', () => {
+  it('hand-picked shapes, the stock shape and X/Y zero stay with it', () => {
+    let doc = run(createDocument(), path([0, 0], [10, 0], [10, 10], [0, 10], [0, 0]));
+    const key = findLoops(doc)[0]!.key;
+    const zero = nodeAt(doc, 0, 0);
+    doc = run(
+      doc,
+      { type: 'setStock', stock: centredStock(50, { size: { kind: 'shape', key, margin: 5 }, thickness: { kind: 'custom', t: 10 }, xyZero: { kind: 'point', pointId: zero } }) },
+      { type: 'addToolpath', toolpath: { name: 'Cut', op: 'pocket', toolId: 'em250', direction: 'climb', tabs: 0, enabled: true, shapes: [key], cutDepth: 2 } },
+    );
+    const check = (d: BilldDocument) => {
+      const now = findLoops(d)[0]!.key;
+      expect(d.toolpaths[0]!.shapes).toEqual([now]);
+      expect(d.stock!.size).toMatchObject({ key: now });
+      expect(d.sketch.points[(d.stock!.xyZero as { pointId: string }).pointId]).toBeDefined();
+    };
+    const more = run(doc, { type: 'insertNodes', at: [{ curveId: key.split(',')[0]!, t: 0.5 }] });
+    expect(findLoops(more)[0]!.key).not.toBe(key);
+    check(more);
+    const open = run(more, { type: 'breakNodes', ids: [zero] });
+    const [a, b] = openEnds(open, all(open));
+    // Whichever of the two ends is kept, X/Y zero is on it.
+    check(run(open, { type: 'joinEnds', a: a!.pointId, b: b!.pointId, how: 'join' }));
+    check(run(open, { type: 'joinEnds', a: b!.pointId, b: a!.pointId, how: 'join' }));
   });
 });
 

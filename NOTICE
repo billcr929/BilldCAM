@@ -12,6 +12,19 @@ SVG and DXF import (src/import/svg.ts, dxf.ts, normalize.ts, types.ts)
   skews and packed arc flags read as a browser does; trimmed to the geometry helpers BilldCAM uses,
   and pointed at a small profile type in src/import/profile.ts.
 
+Mach3 post-processor definition (src/cam/post/mach3.json)
+  Copied unchanged from PureCutCNC, https://github.com/PureCutCNC/purecutcnc
+  (src/engine/gcode/definitions/mach3.json)
+  Copyright 2026 Franja (Frank) Povazanj
+  Licensed under the Apache License, Version 2.0.
+
+G-code motion parser (src/cam/purecut/gcodeMotionParser.ts), used by the simulator
+  Copied from PureCutCNC, https://github.com/PureCutCNC/purecutcnc
+  (src/engine/gcode/gcodeMotionParser.ts)
+  Copyright 2026 Franja (Frank) Povazanj
+  Licensed under the Apache License, Version 2.0.
+  Changes: its ToolpathPoint type is declared in the file instead of imported.
+
 Clipper2 polygon clipping (npm package clipper2-ts, used unchanged as a dependency)
   https://github.com/countertype/clipper2-ts, a TypeScript port of
   https://github.com/PolyClipping/Clipper2

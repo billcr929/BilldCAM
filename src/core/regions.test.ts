@@ -133,4 +133,23 @@ describe('areas with curves', () => {
     expect(regionAt(findRegions(loops), [5, 5])).not.toBeNull();
     expect(parseDocument(serializeDocument(doc))).toEqual(doc);
   });
+
+  it('a chain stops where more than two curves meet, so one of two connected squares is picked alone', () => {
+    const ids = (d: BilldDocument) => Object.keys(d.sketch.curves);
+    const outer = run(createDocument(), rect(0, 0, 100, 100));
+    const o = ids(outer);
+    // Inner square sharing a corner with the outer one.
+    const corner = run(outer, rect(0, 0, 40, 40));
+    const ci = ids(corner).filter((id) => !o.includes(id));
+    expect(connectedChain(corner, o[1]!).sort()).toEqual([...o].sort());
+    expect(connectedChain(corner, ci[1]!).sort()).toEqual([...ci].sort());
+    // Inner square joined to the outer one by a line.
+    const inner = run(outer, rect(30, 30, 70, 70));
+    const ii = ids(inner).filter((id) => !o.includes(id));
+    const linked = run(inner, { type: 'addCurves', points: [{ x: 0, y: 0 }, { x: 30, y: 30 }], curves: [{ kind: 'line', a: 0, b: 1 }] });
+    const link = ids(linked).filter((id) => !o.includes(id) && !ii.includes(id));
+    expect(connectedChain(linked, o[2]!).sort()).toEqual([...o].sort());
+    expect(connectedChain(linked, ii[0]!).sort()).toEqual([...ii].sort());
+    expect(connectedChain(linked, link[0]!)).toEqual(link);
+  });
 });
