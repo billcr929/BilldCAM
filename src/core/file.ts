@@ -249,15 +249,22 @@ function parseToolpaths(raw: unknown, stock: Stock | null): Toolpath[] {
       Object.assign(extra, { shapes: t.shapes });
     }
     Object.assign(extra, opt('startDepth', (v) => v >= 0), opt('cutDepth', p));
+    for (const k of ['startDepthExpr', 'cutDepthExpr'] as const) {
+      if (t[k] === undefined) continue;
+      if (typeof t[k] !== 'string') throw bad();
+      Object.assign(extra, { [k]: t[k] });
+    }
     const bf = t.bottomFinish;
     if (bf !== undefined) {
       if (!isObject(bf) || !num(bf.leave) || bf.leave < 0 || (bf.stepover !== undefined && !num(bf.stepover))) throw bad();
-      Object.assign(extra, { bottomFinish: { leave: bf.leave, ...(num(bf.stepover) ? { stepover: bf.stepover } : {}) } });
+      Object.assign(extra, { bottomFinish: { passes: num(bf.passes) ? bf.passes : 1, leave: bf.leave, ...(num(bf.stepover) ? { stepover: bf.stepover } : {}) } });
     }
     const sf = t.sideFinish;
     if (sf !== undefined) {
       if (!isObject(sf) || !num(sf.passes) || (sf.step !== undefined && !num(sf.step))) throw bad();
-      Object.assign(extra, { sideFinish: { passes: sf.passes, reverse: sf.reverse === true, ...(num(sf.step) ? { step: sf.step } : {}) } });
+      Object.assign(extra, {
+        sideFinish: { passes: sf.passes, reverse: sf.reverse === true, ...(num(sf.step) ? { step: sf.step } : {}), ...(num(sf.depth) ? { depth: sf.depth } : {}) },
+      });
     }
     return {
       id: t.id,

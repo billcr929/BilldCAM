@@ -5,7 +5,7 @@ import { pointInPolygon } from '../core/regions';
 import { findLoops } from '../core/regions';
 import { SCALE, areaMm2 } from './clip';
 import { postJob, simPrograms } from './export';
-import { planCam, proposalFor, type CamPlan } from './plan';
+import { depthsForShapes, planCam, proposalFor, type CamPlan } from './plan';
 import { camModel, recognize } from './recognize';
 import { resolveStock, type StockBox } from './stock';
 import { MATERIALS } from './materials';
@@ -380,10 +380,10 @@ describe('toolpaths made by hand', () => {
 
   it('roughs leaving allowances, then finishes the floor and walls to size', () => {
     const plain = planCam(make({ cutDepth: 0.2 * IN })).rows[0]!;
-    const fin = make({ cutDepth: 0.2 * IN, bottomFinish: { leave: 0.01 * IN }, sideFinish: { passes: 2, step: 0.005 * IN, reverse: true } });
-    expect(planCam(make({ cutDepth: 0.2 * IN, bottomFinish: { leave: 0 } })).rows[0]!.error).toBe('Enter the bottom finish stepover');
+    const fin = make({ cutDepth: 0.2 * IN, bottomFinish: { passes: 1, leave: 0.01 * IN }, sideFinish: { passes: 2, step: 0.005 * IN, reverse: true } });
+    expect(planCam(make({ cutDepth: 0.2 * IN, bottomFinish: { passes: 1, leave: 0 } })).rows[0]!.error).toBe('Enter the bottom finish stepover');
     expect(planCam(make({ cutDepth: 0.2 * IN, sideFinish: { passes: 1, reverse: false } })).rows[0]!.error).toBe('Enter the side finish step');
-    const d2 = run(fin, { type: 'updateToolpath', id: fin.toolpaths[0]!.id, patch: { bottomFinish: { leave: 0.01 * IN, stepover: 0.2 } } });
+    const d2 = run(fin, { type: 'updateToolpath', id: fin.toolpaths[0]!.id, patch: { bottomFinish: { passes: 1, leave: 0.01 * IN, stepover: 0.2 } } });
     const row = planCam(d2).rows[0]!;
     expect(row.error).toBeNull();
     expect(row.moves.length).toBeGreaterThan(plain.moves.length);
@@ -398,5 +398,25 @@ describe('toolpaths made by hand', () => {
     const { grid } = simulateJob(d2);
     expect(heightAt(grid, 0, 0)).toBeCloseTo(0.3 * IN, 5);
     expect(heightAt(grid, 1.8 * IN, 0)).toBeCloseTo(0.5 * IN, 5);
+  });
+
+  it('picked shapes take their depths from the step that made them, as equations', () => {
+    const plan = planCam(base);
+    expect(depthsForShapes(base, plan, [inner!.key])).toEqual({ cutDepthExpr: 'Pocket1.depth' });
+    expect(depthsForShapes(base, plan, [outer!.key])).toEqual({ cutDepthExpr: 'Stock.thickness' });
+    // An equation depth cuts the same as the typed number.
+    const a = planCam(make({ cutDepthExpr: 'Pocket1.depth' })).rows[0]!;
+    const b = planCam(make({ cutDepth: 0.2 * IN })).rows[0]!;
+    expect(a.moves).toEqual(b.moves);
+    expect(planCam(make({ cutDepthExpr: 'Pocket1.depth / 2' })).rows[0]!.moves.filter((m) => m.kind === 'cut').every((m) => m.z >= 0.4 * IN - 1e-9)).toBe(true);
+    expect(planCam(make({ cutDepthExpr: 'Pocket9.depth' })).rows[0]!.error).toBe('Cut depth: No value called pocket9.depth');
+  });
+
+  it('bottom finish passes share the floor allowance', () => {
+    const d = make({ cutDepth: 0.2 * IN, bottomFinish: { passes: 2, leave: 0.02 * IN, stepover: 0.2 } });
+    const zs = new Set(planCam(d).rows[0]!.moves.filter((m) => m.kind === 'cut').map((m) => r4(m.z / IN)));
+    expect(zs.has(0.32)).toBe(true);
+    expect(zs.has(0.31)).toBe(true);
+    expect(zs.has(0.3)).toBe(true);
   });
 });

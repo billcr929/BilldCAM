@@ -27,7 +27,7 @@ import { ENABLED_TOOLS, TOOLS, Toolbar, type ViewMode } from './Toolbar';
 import { useDocument, useStore } from './useStore';
 import type { Material, Stock, XYZero } from '../core/model';
 import { FILE_EXTENSION, parseDocument, serializeDocument } from '../core/file';
-import { planCam } from '../cam/plan';
+import { depthsForShapes, planCam } from '../cam/plan';
 import { camModel } from '../cam/recognize';
 import { modelHeight, resolveStock } from '../cam/stock';
 import { loadMaterials, saveMaterial } from './library';
@@ -322,7 +322,13 @@ export function App() {
           const hit = loopAt(findLoops(doc, true), p, tol);
           if (!hit) return;
           const shapes = tp.shapes!.includes(hit.key) ? tp.shapes!.filter((k) => k !== hit.key) : [...tp.shapes!, hit.key];
-          const err = store.dispatch({ type: 'updateToolpath', id: tp.id, patch: { shapes } });
+          // Depths come from the Cut or Extrude that made the shapes, until the user types their own.
+          const keys = ['startDepth', 'startDepthExpr', 'cutDepth', 'cutDepthExpr'] as const;
+          const before = plan ? depthsForShapes(doc, plan, tp.shapes!) ?? {} : {};
+          const auto = keys.every((k) => tp[k] === undefined || tp[k] === before[k]);
+          const after = auto && plan ? depthsForShapes(doc, plan, shapes) : null;
+          const depths = auto ? Object.fromEntries(keys.map((k) => [k, after?.[k]])) : {};
+          const err = store.dispatch({ type: 'updateToolpath', id: tp.id, patch: { shapes, ...depths } });
           if (err) showError(err);
         },
       };
@@ -369,7 +375,7 @@ export function App() {
         setStockPick(null);
       },
     };
-  }, [stockDraft, stockPick, draftBox, doc, showError, tpShapePick, store]);
+  }, [stockDraft, stockPick, draftBox, doc, showError, tpShapePick, store, plan]);
 
   /** A shape's name for the stock panel: what it is and its size. */
   const shapeName = (key: string): string | null => {

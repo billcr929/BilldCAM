@@ -188,3 +188,5 @@ select.fld { padding: 0 4px; }
 .bit-row.open { border-color: #177274; }
 .bit-head { width: 100%; display: flex; gap: 8px; align-items: center; padding: 6px 8px; border: none; background: none; cursor: pointer; font-size: 13px; text-align: left; }
 .bit-edit { padding: 4px 8px 8px; border-top: 1px solid #EEF0F2; }
+.fld.expr { color: #177274; font-family: ui-monospace, monospace; font-size: 12px; }
+.adv { display: flex; flex-direction: column; gap: 6px; padding-left: 20px; border-left: 2px solid #E3F1F1; }

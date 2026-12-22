@@ -147,49 +147,47 @@ type CutKey = 'rpm' | 'feed' | 'plunge' | 'stepdown' | 'stepover';
 type Cut = Partial<Record<CutKey, number>>;
 
 /**
- * Spindle, feed, plunge, pass depth and stepover, then an Advanced part with
- * chip load. Empty boxes stay empty: BilldCAM never fills in cutting numbers.
- * Where `fallback` is given (a toolpath), an empty box uses the bit's number,
- * shown greyed in the box.
+ * Spindle, feed, plunge, pass depth and stepover, then chip load. Empty boxes
+ * stay empty: BilldCAM never fills in cutting numbers. On a toolpath the boxes
+ * show the bit's numbers; clearing one goes back to the bit's.
  */
 export function CutFields(props: {
   units: Units;
   value: Cut;
-  fallback?: Cut;
+  /** Marks numbers a toolpath sets itself (not the bit's). */
+  changed?(k: CutKey): boolean;
   flutes: number;
   pocket: boolean;
   onChange(k: CutKey, v: number | undefined): void;
   /** Prefix for the box labels, so several bits can share a panel. */
   prefix?: string;
+  /** Leave out the chip load row (the toolpath editor shows it under Advanced). */
+  noChip?: boolean;
 }) {
   const { units: u, value: v } = props;
-  const [advanced, setAdvanced] = useState(false);
   const k = u === 'in' ? 25.4 : 1;
   const per = u === 'in' ? 'in/min' : 'mm/min';
   const lab = (t: string) => (props.prefix ? `${props.prefix} ${t.toLowerCase()}` : t);
-  const cls = (key: CutKey) => 'form-label' + (props.fallback && v[key] !== undefined ? ' changed' : '');
-  const fb = props.fallback ?? {};
+  const cls = (key: CutKey) => 'form-label' + (props.changed?.(key) ? ' changed' : '');
   const rate = (x: number | undefined) => (x === undefined ? '' : u === 'in' ? (x / k).toFixed(1) : x.toFixed(0));
   const readRate = (t: string) => (pos(parseNumber(t)) === null ? null : parseNumber(t)! * k);
-  const rpm = v.rpm ?? fb.rpm;
-  const feed = v.feed ?? fb.feed;
-  const chip = rpm && feed ? feed / (rpm * props.flutes) : undefined;
-  const chipText = (x: number | undefined) => (x === undefined ? '' : u === 'in' ? (x / 25.4).toFixed(4) : x.toFixed(3));
+  const rpm = v.rpm;
+  const feed = v.feed;
   return (
     <>
       <div className="form-row">
         <span className={cls('rpm')}>Spindle</span>
-        <OptField label={lab('Spindle speed')} value={v.rpm === undefined ? '' : String(Math.round(v.rpm))} placeholder={fb.rpm === undefined ? undefined : String(Math.round(fb.rpm))} read={(t) => pos(parseNumber(t))} onValue={(x) => props.onChange('rpm', x)} />
+        <OptField label={lab('Spindle speed')} value={v.rpm === undefined ? '' : String(Math.round(v.rpm))} read={(t) => pos(parseNumber(t))} onValue={(x) => props.onChange('rpm', x)} />
         <span className="muted">rpm</span>
       </div>
       <div className="form-row">
         <span className={cls('feed')}>Feed</span>
-        <OptField label={lab('Feed rate')} value={rate(v.feed)} placeholder={rate(fb.feed) || undefined} read={readRate} onValue={(x) => props.onChange('feed', x)} />
+        <OptField label={lab('Feed rate')} value={rate(v.feed)} read={readRate} onValue={(x) => props.onChange('feed', x)} />
         <span className="muted">{per}</span>
       </div>
       <div className="form-row">
         <span className={cls('plunge')}>Plunge</span>
-        <OptField label={lab('Plunge rate')} value={rate(v.plunge)} placeholder={rate(fb.plunge) || undefined} read={readRate} onValue={(x) => props.onChange('plunge', x)} />
+        <OptField label={lab('Plunge rate')} value={rate(v.plunge)} read={readRate} onValue={(x) => props.onChange('plunge', x)} />
         <span className="muted">{per}</span>
       </div>
       <div className="form-row">
@@ -197,7 +195,6 @@ export function CutFields(props: {
         <OptField
           label={lab('Pass depth')}
           value={v.stepdown === undefined ? '' : formatLength(v.stepdown, u, false)}
-          placeholder={fb.stepdown === undefined ? undefined : formatLength(fb.stepdown, u, false)}
           read={(t) => pos(parseLength(t, u))}
           onValue={(x) => props.onChange('stepdown', x)}
         />
@@ -209,32 +206,36 @@ export function CutFields(props: {
             <OptField
               label={lab('Stepover')}
               value={v.stepover === undefined ? '' : String(Math.round(v.stepover * 100))}
-              placeholder={fb.stepover === undefined ? undefined : String(Math.round(fb.stepover * 100))}
               read={percent}
               onValue={(x) => props.onChange('stepover', x)}
             />
             <span className="muted">% of diameter</span>
         </div>
       )}
-      <button className="btn link small" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>
-        {advanced ? '▾' : '▸'} Advanced
-      </button>
-      {advanced && (
-        <div className="form-row">
-          <span className="form-label">Chip load</span>
-          <OptField
-            label={lab('Chip load')}
-            value={chipText(chip)}
-            disabled={!rpm}
-            read={(t) => {
-              const c = pos(parseNumber(t));
-              return c === null || !rpm ? null : c * (u === 'in' ? 25.4 : 1) * rpm * props.flutes;
-            }}
-            onValue={(x) => x !== undefined && props.onChange('feed', x)}
-          />
-          <span className="muted">{u === 'in' ? 'in' : 'mm'}/tooth</span>
-        </div>
-      )}
+      {!props.noChip && <ChipLoad units={u} rpm={rpm} feed={feed} flutes={props.flutes} label={lab('Chip load')} onFeed={(x) => props.onChange('feed', x)} />}
     </>
+  );
+}
+
+/** Chip load = feed ÷ (spindle × flutes). Typing one sets the feed. */
+export function ChipLoad(props: { units: Units; rpm: number | undefined; feed: number | undefined; flutes: number; label?: string; onFeed(mmPerMin: number): void }) {
+  const { units: u, rpm, feed } = props;
+  const chip = rpm && feed ? feed / (rpm * props.flutes) : undefined;
+  const text = chip === undefined ? '' : u === 'in' ? (chip / 25.4).toFixed(4) : chip.toFixed(3);
+  return (
+    <div className="form-row">
+      <span className="form-label">Chip load</span>
+      <OptField
+        label={props.label ?? 'Chip load'}
+        value={text}
+        disabled={!rpm}
+        read={(t) => {
+          const c = pos(parseNumber(t));
+          return c === null || !rpm ? null : c * (u === 'in' ? 25.4 : 1) * rpm * props.flutes;
+        }}
+        onValue={(x) => x !== undefined && props.onFeed(x)}
+      />
+      <span className="muted">{u === 'in' ? 'in' : 'mm'}/tooth</span>
+    </div>
   );
 }

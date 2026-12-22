@@ -200,6 +200,8 @@ export type OpKind = 'pocket' | 'profileOutside' | 'profileInside';
 
 /** A last pass on the floor of a pocket with a closer stepover. */
 export interface BottomFinish {
+  /** Floor passes, sharing `leave` between them (extra passes at the floor when it is 0). */
+  readonly passes: number;
   /** Fraction of the bit diameter; unset until the user enters it. */
   readonly stepover?: number;
   /** mm the roughing passes leave on the floor for it. */
@@ -209,8 +211,10 @@ export interface BottomFinish {
 /** Last passes along the walls, each taking `step` off. */
 export interface SideFinish {
   readonly passes: number;
-  /** mm each pass takes; unset until the user enters it. */
+  /** mm each pass takes off the wall; unset until the user enters it. */
   readonly step?: number;
+  /** mm the finish passes step down; unset: the toolpath's pass depth. */
+  readonly depth?: number;
   /** Run the finish passes the other way (climb ⇄ conventional). */
   readonly reverse: boolean;
 }
@@ -243,6 +247,9 @@ export interface Toolpath {
   readonly startDepth?: number;
   /** mm it cuts down from the start. Unset: down to the feature's floor (picked shapes need it). */
   readonly cutDepth?: number;
+  /** Equations (see core/expr.ts) that replace startDepth / cutDepth and follow the model. */
+  readonly startDepthExpr?: string;
+  readonly cutDepthExpr?: string;
   readonly bottomFinish?: BottomFinish;
   readonly sideFinish?: SideFinish;
 }
