@@ -152,10 +152,13 @@ interface Target {
 export function camValues(doc: BilldDocument, model: BuiltModel, stock: StockBox | null): NameLookup {
   const map = new Map<string, Named>();
   const variable = variableLookup(doc.variables);
-  doc.steps.forEach((s, i) => {
+  const plain = doc.steps.map((s) => plainName(s.name));
+  doc.steps.forEach((_, i) => {
     const r = model.steps[i];
     if (!r || r.top === null || r.bottom === null) return;
-    const n = plainName(s.name);
+    const n = plain[i]!;
+    // Older jobs can have "Pocket1" and "Pocket 1": the name says neither, so nothing is guessed.
+    if (plain.indexOf(n) !== plain.lastIndexOf(n)) return;
     const depth = Math.abs(r.top - r.bottom);
     map.set(n, depth);
     map.set(`${n}.depth`, depth);
@@ -518,18 +521,28 @@ export function depthsForShapes(doc: BilldDocument, plan: CamPlan, keys: readonl
   });
   if (!f) return null;
   const step = doc.steps.find((s) => f.stepIds.includes(s.id));
-  const n = step?.name.replace(/\s+/g, '');
   const start = stock.top - f.top;
+  const cut = f.top - f.bottom;
+  const n = step && step.kind !== 'extrude' ? step.name.replace(/\s+/g, '') : null;
+  /** The first equation that gives `want` now; a name equations can't read gives none. */
+  const follow = (want: number, ...exprs: string[]) =>
+    exprs.find((e) => {
+      const v = evalLength(e, doc.units, plan.values);
+      return typeof v === 'number' && Math.abs(v - want) < 1e-6;
+    });
   const out: Record<string, unknown> = {};
   // A through-cut goes from the stock top to its bottom.
   if (f.through) {
     out.cutDepthExpr = 'Stock.thickness';
     return out as Partial<Toolpath>;
   }
-  if (n && step!.kind !== 'extrude') out.cutDepthExpr = `${n}.depth`;
-  else out.cutDepth = f.top - f.bottom;
+  // With extra stock on top, the pocket's own depth stops short: go down to its floor.
+  const cutExpr = n ? follow(cut, `${n}.depth`, `Stock.top - ${n}.bottom`) : undefined;
+  if (cutExpr) out.cutDepthExpr = cutExpr;
+  else out.cutDepth = cut;
   if (start > 1e-6) {
-    if (n && step!.kind !== 'extrude') out.startDepthExpr = `Stock.top - ${n}.top`;
+    const startExpr = n ? follow(start, `Stock.top - ${n}.top`) : undefined;
+    if (startExpr) out.startDepthExpr = startExpr;
     else out.startDepth = start;
   }
   return out as Partial<Toolpath>;

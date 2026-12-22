@@ -3,6 +3,7 @@
 // Cutout 1, Carve 1) until the user renames them.
 
 import type { BilldDocument, BuildStep, Exprs, Go, Level, Profile, StartFrom, StepKind } from './model';
+import { plainName } from './expr';
 
 export interface StepSpec {
   readonly kind: StepKind;
@@ -40,7 +41,10 @@ function nextName(steps: readonly BuildStep[], prefix: string): string {
   // Names have no space ("Pocket1") so equations can use them; older files had one.
   const re = new RegExp(`^${prefix} ?(\\d+)$`);
   for (const s of steps) n = Math.max(n, Number(re.exec(s.name)?.[1] ?? 0));
-  return `${prefix}${n + 1}`;
+  const taken = new Set(steps.map((s) => plainName(s.name)));
+  do n++;
+  while (taken.has(plainName(`${prefix}${n}`)));
+  return `${prefix}${n}`;
 }
 
 /** Ids of the steps whose values this step uses. */
@@ -152,7 +156,9 @@ export function applyStepCommand(doc: BilldDocument, cmd: StepCommand): Result {
     case 'renameStep': {
       const name = cmd.name.trim();
       if (!name) return { ok: false, error: 'Name is empty' };
-      if (doc.steps.some((s) => s.id !== step.id && s.name === name)) return { ok: false, error: `${name} is already used` };
+      // Equations ignore spaces and capitals, so names that differ only there would be the same one.
+      const plain = plainName(name);
+      if (plain === 'stock' || doc.steps.some((s) => s.id !== step.id && plainName(s.name) === plain)) return { ok: false, error: `${name} is already used` };
       return { ok: true, doc: replace({ ...step, name, autoName: false }) };
     }
     case 'setStepEnabled':
