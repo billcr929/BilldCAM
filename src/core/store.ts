@@ -62,16 +62,20 @@ export class DocumentStore {
     this.set(this.keepViewOnly(next));
   };
 
-  /** Start over with a different document (New or Open). Clears history. */
-  replace = (doc: BilldDocument): void => {
+  /** Start over with a different document (New or Open). Clears history. `unsaved`: it isn't in a file yet (recovered work). */
+  replace = (doc: BilldDocument, unsaved = false): void => {
     this.past = [];
     this.future = [];
+    // Set before listeners run, so they see the right isDirty().
+    this.savedAt = unsaved ? -1 : this.changeCount + 1;
     this.set(doc);
-    this.savedAt = this.changeCount;
   };
 
-  markSaved = (): void => {
+  /** `doc` is now in a file. If the job was edited while it was being written, it still counts as unsaved. */
+  markSaved = (doc: BilldDocument = this.doc): void => {
+    if (doc !== this.doc) return;
     this.savedAt = this.changeCount;
+    for (const l of this.listeners) l(this.doc);
   };
 
   isDirty = (): boolean => this.changeCount !== this.savedAt;

@@ -33,6 +33,14 @@ Stock and accepted toolpaths are part of the model (`doc.stock`, `doc.toolpaths`
 - `post.ts` writes G-code from a post-processor definition (`post/mach3.json`, PureCutCNC's format).
 - `sim.ts` reads the written G-code back (with PureCutCNC's parser) and cuts a height grid with it. The tests compare that grid with the model, and `golden/` holds the exact G-code for known jobs: a change that alters a toolpath fails there. Update them on purpose with `UPDATE_GOLDEN=1 npx vitest run src/cam/post.test.ts`.
 
+## Saving and autosave
+
+- Only Save writes the user's `.billd` file. It is written to a temporary file next to it and then swapped in, so a crash part way leaves the old file whole.
+- `src/ui/autosave.ts` keeps one copy of unsaved work per running window, a second after the last edit (every five seconds while editing never pauses). Saving, New and Open remove it.
+- `src-tauri/src/autosave.rs` keeps those copies in BilldCAM's own data folder (`%LOCALAPPDATA%\com.billdcam.app\autosave`) and a lock per window. The system drops the lock however the program ends, so a copy with a free lock was left behind and is offered at the next start.
+- A recovered job opens as a new unsaved job called "name (recovered)", so Save asks where to put it. The left-behind copy is deleted only once the new window has written its own.
+- Anything new in the job is covered as long as it is part of the `BilldDocument` and `src/core/file.ts` reads and writes it.
+
 ## Units
 
 The model stores every length in millimetres. Units (`in` / `mm`, default inches) only change how numbers are shown and typed (`src/core/units.ts`).
