@@ -65,12 +65,12 @@ test('types a rectangle size after the first click', async ({ page }) => {
 test('types a line length and angle, and keeps the chain going', async ({ page }) => {
   await page.keyboard.press('l');
   await clickAt(page, 2, 2);
-  await page.getByLabel('Length').fill('3');
+  await page.getByRole('main').getByLabel('Length').fill('3');
   await page.getByLabel('Angle').fill('90');
   await page.getByLabel('Angle').press('Enter');
-  await page.getByLabel('Length').fill('2');
+  await page.getByRole('main').getByLabel('Length').fill('2');
   await page.getByLabel('Angle').fill('0');
-  await page.getByLabel('Length').press('Enter');
+  await page.getByRole('main').getByLabel('Length').press('Enter');
   const doc = await getDoc(page);
   expect(inches(doc)).toEqual([
     [2, 2],
@@ -204,7 +204,7 @@ test('types a size before clicking: the shape starts at the origin', async ({ pa
   expect(inches(doc)).toEqual([[0, 0]]);
 
   await page.keyboard.press('r');
-  await page.getByLabel('Width').fill('3');
+  await page.getByRole('main').getByLabel('Width').fill('3');
   await page.getByLabel('Height').fill('2');
   await page.getByLabel('Height').press('Enter');
   doc = await getDoc(page);
