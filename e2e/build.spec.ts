@@ -76,16 +76,16 @@ test('builds the coaster: extrude, pocket, carve from the pocket floor', async (
   await build(page).getByRole('button', { name: 'Face', exact: true }).click();
   await expect(build(page).getByLabel('Start face')).toHaveText('Click a face…');
   await clickAt(page, 1, 1);
-  await expect(build(page).getByLabel('Start face')).toHaveText('Pocket 1 floor');
+  await expect(build(page).getByLabel('Start face')).toHaveText('Pocket1 floor');
   await expect(build(page).getByLabel('Wall angle')).toHaveValue('30');
   await build(page).getByLabel('Wall angle').fill('0');
   await build(page).getByLabel('Distance').fill('0.1');
   await build(page).getByRole('button', { name: 'OK' }).click();
 
-  await expect(features(page)).toContainText('Extrude 1');
-  await expect(features(page).getByTestId('step-Pocket 1')).toContainText('0.200"');
-  await expect(features(page).getByTestId('step-Carve 1')).toContainText('0.100"');
-  expect((await getDoc(page)).steps.map((s) => s.name)).toEqual(['Extrude 1', 'Pocket 1', 'Carve 1']);
+  await expect(features(page)).toContainText('Extrude1');
+  await expect(features(page).getByTestId('step-Pocket1')).toContainText('0.200"');
+  await expect(features(page).getByTestId('step-Carve1')).toContainText('0.100"');
+  expect((await getDoc(page)).steps.map((s) => s.name)).toEqual(['Extrude1', 'Pocket1', 'Carve1']);
 
   // Depth shading lists the three depths from the top.
   await page.getByRole('button', { name: 'Heat map' }).click();
@@ -95,10 +95,10 @@ test('builds the coaster: extrude, pocket, carve from the pocket floor', async (
   await expect(legend).toContainText('0.300"');
 
   // Make it thicker: the pocket and carve follow, so the depths stay the same.
-  await features(page).getByRole('button', { name: /^Extrude 1 / }).click();
+  await features(page).getByRole('button', { name: /^Extrude1 / }).click();
   await build(page).getByLabel('Distance').fill('0.75');
   await build(page).getByRole('button', { name: 'OK' }).click();
-  await expect(features(page).getByTestId('step-Extrude 1')).toContainText('0.750"');
+  await expect(features(page).getByTestId('step-Extrude1')).toContainText('0.750"');
   await expect(legend).toContainText('0.300"');
 
   await page.getByRole('button', { name: '3D', exact: true }).click();
@@ -123,23 +123,23 @@ test('turns a step off, renames it, and shows a red step when its shape is delet
   await page.getByRole('button', { name: 'Cut', exact: true }).click();
   await build(page).getByLabel('Go').selectOption('through');
   await build(page).getByRole('button', { name: 'OK' }).click();
-  await expect(features(page)).toContainText('Cutout 1');
+  await expect(features(page)).toContainText('Cutout1');
 
-  await page.getByRole('button', { name: 'Turn off Cutout 1' }).click();
+  await page.getByRole('button', { name: 'Turn off Cutout1' }).click();
   expect((await getDoc(page)).steps[1]!.enabled).toBe(false);
   await page.keyboard.press('Control+z');
   expect((await getDoc(page)).steps[1]!.enabled).toBe(true);
 
-  await features(page).getByRole('button', { name: /^Cutout 1 / }).dblclick();
+  await features(page).getByRole('button', { name: /^Cutout1 / }).dblclick();
   await page.getByLabel('Feature name').fill('Slot');
   await page.getByLabel('Feature name').press('Enter');
   await expect(features(page)).toContainText('Slot');
   await page.keyboard.press('Escape');
 
-  // Delete the outer circle: Extrude 1 has lost its shape.
+  // Delete the outer circle: Extrude1 has lost its shape.
   await clickAt(page, 2, 0);
   await page.keyboard.press('Delete');
-  await expect(features(page).getByTestId('step-Extrude 1')).toContainText('pick again');
+  await expect(features(page).getByTestId('step-Extrude1')).toContainText('pick again');
 });
 
 test('carves with sloped walls, starting from a face picked in the feature list', async ({ page }) => {
@@ -150,8 +150,8 @@ test('carves with sloped walls, starting from a face picked in the feature list'
   await clickAt(page, 0, 0.1);
   await page.getByRole('button', { name: 'Carve', exact: true }).click();
   await build(page).getByRole('button', { name: 'Face', exact: true }).click();
-  await features(page).getByRole('button', { name: /^Extrude 1 / }).click();
-  await expect(build(page).getByLabel('Start face')).toHaveText('Extrude 1 top');
+  await features(page).getByRole('button', { name: /^Extrude1 / }).click();
+  await expect(build(page).getByLabel('Start face')).toHaveText('Extrude1 top');
   await build(page).getByLabel('Distance').fill('0.1');
   await build(page).getByRole('button', { name: 'OK' }).click();
   const doc = await page.evaluate(() => (window as unknown as { billdcam: { getDocument(): { steps: { wallAngle?: number; start: unknown }[] } } }).billdcam.getDocument());

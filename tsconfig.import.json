@@ -1,5 +1,6 @@
 {
-  // SVG and DXF readers copied from PureCut CNC (Apache-2.0). They are checked
+  // Code copied from PureCut CNC (Apache-2.0): the SVG and DXF readers and the
+  // G-code motion parser the simulator reads programs with. They are checked
   // with their original settings (no noUncheckedIndexedAccess) and kept close
   // to the original so fixes can be compared with upstream.
   "compilerOptions": {
@@ -20,5 +21,5 @@
     "tsBuildInfoFile": "node_modules/.tmp/import.tsbuildinfo",
     "types": []
   },
-  "include": ["src/import/**/*.ts"]
+  "include": ["src/import/**/*.ts", "src/cam/purecut/**/*.ts"]
 }

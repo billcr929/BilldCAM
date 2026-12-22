@@ -168,6 +168,151 @@ export interface Fillet {
   readonly points: readonly string[];
 }
 
+/** A cutter in the tool library. */
+/** Kinds of bit, in the order the bit list groups them. */
+export type ToolType = 'flat' | 'ball' | 'vbit';
+
+export interface Tool {
+  readonly id: string;
+  readonly name: string;
+  readonly type: ToolType;
+  /** mm */
+  readonly diameter: number;
+  /** V-bits only: the included angle, degrees. */
+  readonly angle?: number;
+  readonly flutes: number;
+  /** The number used in tool-change G-code (T1, T2 …). */
+  readonly number: number;
+}
+
+/**
+ * How hard to push one tool in one material. BilldCAM ships no numbers: the
+ * user types their own, and a value left empty stops G-code from being saved.
+ */
+export interface ToolCut {
+  readonly toolId: string;
+  readonly rpm?: number;
+  /** mm/min */
+  readonly feed?: number;
+  /** mm/min */
+  readonly plunge?: number;
+  /** mm per pass */
+  readonly stepdown?: number;
+  /** Fraction of the tool diameter, 0.05 to 0.9. */
+  readonly stepover?: number;
+}
+
+/**
+ * A material entry: which bits to use and how hard to push each one.
+ * The job keeps its own copy, so it cuts the same after the database changes.
+ */
+export interface Material {
+  readonly id: string;
+  readonly name: string;
+  readonly pocketTool: string;
+  readonly profileTool: string;
+  readonly tools: readonly Tool[];
+  readonly cuts: readonly ToolCut[];
+  /** mm, length of material each tab leaves along the cut. */
+  readonly tabWidth: number;
+  /** mm, how tall each tab is. */
+  readonly tabHeight: number;
+}
+
+/**
+ * The size of the stock from above. `box` is a rectangle drawn or typed;
+ * `shape` is the box around a closed sketch shape, grown by `margin` on every
+ * side, and follows that shape when the sketch changes.
+ */
+export type StockSize =
+  | { readonly kind: 'box'; readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number }
+  | { readonly kind: 'shape'; readonly key: string; readonly margin: number };
+
+/**
+ * Where X0 Y0 is. `anchor` is a corner, edge middle or centre of the stock
+ * (fx, fy are 0, 0.5 or 1 from the left / front) and stays there when the stock
+ * changes size. `point` is a sketch point and follows it. `xy` is a fixed spot.
+ */
+export type XYZero =
+  | { readonly kind: 'anchor'; readonly fx: 0 | 0.5 | 1; readonly fy: 0 | 0.5 | 1 }
+  | { readonly kind: 'point'; readonly pointId: string }
+  | { readonly kind: 'xy'; readonly x: number; readonly y: number };
+
+export interface Stock {
+  readonly size: StockSize;
+  /** `model` is the height of the tallest part of the model. */
+  readonly thickness: { readonly kind: 'model' } | { readonly kind: 'custom'; /** mm */ readonly t: number };
+  /** When the stock is thicker than the model: model flush with its top or its bottom. */
+  readonly modelAt: 'top' | 'bottom';
+  readonly zZero: 'top' | 'bottom';
+  readonly xyZero: XYZero;
+  /** mm above the stock top that rapid moves travel at. */
+  readonly safeZ: number;
+  readonly material: Material;
+}
+
+/** What a toolpath does. */
+export type OpKind = 'pocket' | 'profileOutside' | 'profileInside';
+
+/** A last pass on the floor of a pocket with a closer stepover. */
+export interface BottomFinish {
+  /** Floor passes, sharing `leave` between them (extra passes at the floor when it is 0). */
+  readonly passes: number;
+  /** Fraction of the bit diameter; unset until the user enters it. */
+  readonly stepover?: number;
+  /** mm the roughing passes leave on the floor for it. */
+  readonly leave: number;
+}
+
+/** Last passes along the walls, each taking `step` off. */
+export interface SideFinish {
+  readonly passes: number;
+  /** mm each pass takes off the wall; unset until the user enters it. */
+  readonly step?: number;
+  /** mm the finish passes step down; unset: the toolpath's pass depth. */
+  readonly depth?: number;
+  /** Run the finish passes the other way (climb ⇄ conventional). */
+  readonly reverse: boolean;
+}
+
+/**
+ * A toolpath. Either it cuts a feature smart CAM found in the model (by
+ * `key`), so its shape and depth follow the model, or it cuts shapes the user
+ * picked (`shapes`). Cutting numbers left unset follow the bit's numbers for
+ * the stock's material.
+ */
+export interface Toolpath {
+  readonly id: string;
+  /** The feature it cuts (see cam/recognize.ts); for picked shapes, the toolpath's own id. */
+  readonly key: string;
+  readonly name: string;
+  readonly op: OpKind;
+  readonly toolId: string;
+  readonly rpm?: number;
+  readonly feed?: number;
+  readonly plunge?: number;
+  readonly stepdown?: number;
+  readonly stepover?: number;
+  readonly direction: 'climb' | 'conventional';
+  /** Profiles only; 0 for no tabs. */
+  readonly tabs: number;
+  readonly enabled: boolean;
+  /** Closed sketch shapes picked by hand (loop keys); absent when it cuts a feature. */
+  readonly shapes?: readonly string[];
+  /** mm below the stock top where cutting starts. Unset: the feature's top, or the stock top. */
+  readonly startDepth?: number;
+  /** mm it cuts down from the start. Unset: down to the feature's floor (picked shapes need it). */
+  readonly cutDepth?: number;
+  /** Equations (see core/expr.ts) that replace startDepth / cutDepth and follow the model. */
+  readonly startDepthExpr?: string;
+  readonly cutDepthExpr?: string;
+  /** Units plain numbers in each equation were typed in, so switching the job's units doesn't change them. */
+  readonly startDepthUnits?: Units;
+  readonly cutDepthUnits?: Units;
+  readonly bottomFinish?: BottomFinish;
+  readonly sideFinish?: SideFinish;
+}
+
 export interface BilldDocument {
   /** File format version, bumped when the .billd layout changes. */
   readonly version: 1;
@@ -181,6 +326,10 @@ export interface BilldDocument {
   readonly fillets: readonly Fillet[];
   /** The feature list, in build order. */
   readonly steps: readonly BuildStep[];
+  /** Set up by the user from the CAM panel; there is never a default. */
+  readonly stock: Stock | null;
+  /** Accepted toolpaths, in cutting order. */
+  readonly toolpaths: readonly Toolpath[];
   /** Next number used to make ids, so commands stay repeatable. */
   readonly nextId: number;
 }
@@ -207,6 +356,8 @@ export function createDocument(units: Units = 'in'): BilldDocument {
     constraints: {},
     fillets: [],
     steps: [],
+    stock: null,
+    toolpaths: [],
     nextId: 2,
   };
 }

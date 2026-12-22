@@ -12,7 +12,7 @@
 // comes with Trim.
 
 import { finishedSketch } from './fillets';
-import { angleOf, dist, sub, type Vec } from './geometry';
+import { angleOf, dist, distToSegment, sub, type Vec } from './geometry';
 import { curveEnds, type BilldDocument } from './model';
 import { curvePolyline, resolveCurve, visibleCurves, type ResolvedCurve } from './sketchQuery';
 
@@ -90,6 +90,16 @@ function endpoints(doc: BilldDocument, c: ResolvedCurve): [string, string] | nul
 }
 
 /** Closed loops on the shown layers, or on every layer (`all`) for building, which ignores hiding. */
+/**
+ * The closed shape at a click: one whose outline is within `tol`, else the
+ * smallest one around the point.
+ */
+export function loopAt(loops: readonly Loop[], p: Vec, tol: number): Loop | undefined {
+  const near = (poly: readonly Vec[]) => poly.some((a, i) => distToSegment(p, a, poly[(i + 1) % poly.length]!) <= tol);
+  const smallest = (ls: Loop[]) => ls.sort((a, b) => a.area - b.area)[0];
+  return smallest(loops.filter((l) => near(l.polygon))) ?? smallest(loops.filter((l) => pointInPolygon(p, l.polygon)));
+}
+
 export function findLoops(doc: BilldDocument, all = false): Loop[] {
   const { sketch, corners } = finishedSketch(doc);
   const curves = all ? Object.values(sketch.curves).map((c) => resolveCurve(sketch, c)) : visibleCurves(doc);
@@ -220,7 +230,12 @@ export function shapeAndInside(doc: BilldDocument, loops: readonly Loop[], curve
   return [...ids];
 }
 
-/** Every curve joined to this one through shared points. */
+/**
+ * The chain a curve is part of: curves joined end to end, following each
+ * shared point only where exactly two curves meet. Where more meet (a square
+ * touching another, a line branching off) the chain stops, so clicking one of
+ * two connected squares picks just that square.
+ */
 export function connectedChain(doc: BilldDocument, curveId: string): string[] {
   const byPoint = new Map<string, string[]>();
   const layers = new Set(doc.layers.filter((l) => l.visible).map((l) => l.id));
@@ -228,20 +243,22 @@ export function connectedChain(doc: BilldDocument, curveId: string): string[] {
   for (const c of Object.values(doc.sketch.curves)) {
     if (!shown.has(c.id)) continue;
     const pts = curveEnds(c) ?? [];
-    for (const p of pts) byPoint.set(p, [...(byPoint.get(p) ?? []), c.id]);
+    for (const p of new Set(pts)) byPoint.set(p, [...(byPoint.get(p) ?? []), c.id]);
   }
   const seen = new Set([curveId]);
-  const todo = [curveId];
-  while (todo.length) {
-    const c = doc.sketch.curves[todo.pop()!];
-    if (!c) continue;
-    const pts = curveEnds(c) ?? [];
-    for (const p of pts) {
-      for (const n of byPoint.get(p) ?? []) {
-        if (seen.has(n)) continue;
-        seen.add(n);
-        todo.push(n);
-      }
+  const start = doc.sketch.curves[curveId];
+  for (const from of start ? curveEnds(start) ?? [] : []) {
+    let p = from;
+    for (;;) {
+      const here = byPoint.get(p) ?? [];
+      if (here.length !== 2) break;
+      const next = here.find((id) => !seen.has(id));
+      if (!next) break;
+      seen.add(next);
+      const ends = curveEnds(doc.sketch.curves[next]!) ?? [];
+      const other = ends.find((q) => q !== p);
+      if (!other) break;
+      p = other;
     }
   }
   return [...seen];
