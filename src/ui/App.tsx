@@ -25,12 +25,13 @@ import type { AddCurves } from '../core/sketchCommands';
 import { MenuBar, type Menu } from './MenuBar';
 import { ENABLED_TOOLS, TOOLS, Toolbar, type ViewMode } from './Toolbar';
 import { useDocument, useStore } from './useStore';
-import type { Stock, XYZero } from '../core/model';
+import type { Material, Stock, XYZero } from '../core/model';
 import { FILE_EXTENSION, parseDocument, serializeDocument } from '../core/file';
 import { planCam } from '../cam/plan';
 import { camModel } from '../cam/recognize';
 import { modelHeight, resolveStock } from '../cam/stock';
 import { loadMaterials, saveMaterial } from './library';
+import { BitsPanel } from './BitList';
 import { exportGcode, postJob, simPrograms } from '../cam/export';
 import { createGrid, simulate, type SimGrid } from '../cam/sim';
 import { MM_PER_INCH } from '../core/units';
@@ -79,6 +80,14 @@ export function App() {
   const [pickedRow, setPickedRow] = useState<string | null>(null);
   /** The hand-made toolpath whose shapes are being clicked. */
   const [tpShapePick, setTpShapePick] = useState<string | null>(null);
+  /** The bit list being edited on the Bits screen (not saved until OK). */
+  const [bitsDraft, setBitsDraft] = useState<Material | null>(null);
+  const openBits = () => {
+    setStockDraft(null);
+    setStockPick(null);
+    setCamOpen(true);
+    setBitsDraft(doc.stock?.material ?? loadMaterials()[0]!);
+  };
   const [sim, setSim] = useState<SimGrid | null>(null);
   const [gcodeMenu, setGcodeMenu] = useState(false);
   /** Where the job was last saved or opened from. */
@@ -279,6 +288,7 @@ export function App() {
 
   // Stock setup: start from the job's stock, or from the model's outline plus 1/2" (shown, not saved until OK).
   const openStockSetup = () => {
+    setBitsDraft(null);
     setBuild(null);
     setOffsetOpen(false);
     setTool('select');
@@ -553,6 +563,7 @@ export function App() {
       label: 'CAM',
       items: [
         { label: 'Stock setup…', onSelect: openStockSetup },
+        { label: 'Bits…', onSelect: openBits },
         { label: 'Simulate', checked: !!sim, disabled: !plan?.rows.some((r) => r.toolpath?.enabled), onSelect: simulateJob },
         { label: 'Save G-code…', disabled: !plan?.rows.some((r) => r.toolpath?.enabled), onSelect: startSaveGcode },
       ],
@@ -734,6 +745,25 @@ export function App() {
           simulating={!!sim}
           onSimulate={simulateJob}
           onSave={startSaveGcode}
+          onEditBits={openBits}
+          bitsSetup={
+            bitsDraft && (
+              <BitsPanel
+                units={doc.units}
+                material={bitsDraft}
+                onChange={setBitsDraft}
+                onCancel={() => setBitsDraft(null)}
+                onOK={() => {
+                  if (doc.stock) {
+                    const err = store.dispatch({ type: 'setStock', stock: { ...doc.stock, material: bitsDraft } });
+                    if (err) return showError(err);
+                  }
+                  saveMaterial(bitsDraft);
+                  setBitsDraft(null);
+                }}
+              />
+            )
+          }
           shapePick={tpShapePick}
           onShapePick={(id) => {
             if (id && view !== '2d') show('2d');

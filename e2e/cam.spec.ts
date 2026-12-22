@@ -65,19 +65,24 @@ test('cuts the coaster: stock setup, show and OK, simulate, Mach3 G-code', async
   await expect(setup.getByLabel('Length')).toHaveValue('5.000');
   await setup.getByRole('button', { name: 'Centre' }).click();
   await expect(setup.getByLabel('Material')).toHaveValue('hard-maple');
-  // BilldCAM ships no cutting numbers; the user types their own for each bit.
-  const bit = '1/4" Flat End Mill';
-  // Bits are grouped by type, smallest first.
-  await expect(setup.getByRole('group', { name: 'Bits' }).locator('.bit-head .grow')).toHaveText(['1/8" Flat End Mill', '1/4" Flat End Mill']);
-  await setup.getByRole('button', { name: bit }).click();
-  await expect(setup.getByLabel(`${bit} feed rate`)).toHaveValue('');
-  for (const [box, v] of [['spindle speed', '18000'], ['feed rate', '60'], ['plunge rate', '20'], ['pass depth', '0.125'], ['stepover', '40']]) {
-    await setup.getByLabel(`${bit} ${box}`).fill(v);
-    await setup.getByLabel(`${bit} ${box}`).press('Enter');
-  }
   await setup.getByRole('button', { name: 'OK' }).click();
   await expect(page.getByTestId('stock-summary')).toContainText('5.000" × 5.000" × 0.500"');
   await expect(page.getByTestId('stock-summary')).toContainText('Z zero top · X/Y centre');
+
+  // Bits have their own screen. BilldCAM ships no cutting numbers; the user types their own for each bit.
+  await cam(page).getByRole('button', { name: 'Edit bits' }).click();
+  const bits = page.getByRole('group', { name: 'Bits setup' });
+  const bit = '1/4" Flat End Mill';
+  // Bits are grouped by type, smallest first.
+  await expect(bits.locator('.bit-head .grow')).toHaveText(['1/8" Flat End Mill', '1/4" Flat End Mill']);
+  await bits.getByRole('button', { name: bit }).click();
+  await expect(bits.getByLabel(`${bit} feed rate`)).toHaveValue('');
+  for (const [box, v] of [['spindle speed', '18000'], ['feed rate', '60'], ['plunge rate', '20'], ['pass depth', '0.125'], ['stepover', '40']]) {
+    await bits.getByLabel(`${bit} ${box}`).fill(v);
+    await bits.getByLabel(`${bit} ${box}`).press('Enter');
+  }
+  await bits.getByRole('button', { name: 'OK' }).click();
+  await expect(cam(page).getByText('Numbers for Hard maple')).toBeVisible();
 
   // Smart CAM suggests a pocket and the outline only when asked; OK accepts them.
   await expect(cam(page).getByText('No toolpaths')).toBeVisible();
@@ -235,4 +240,19 @@ test('makes a toolpath by hand: pick shapes, depths, finishing, save to bit', as
   await expect(cam(page).getByLabel('Feed rate')).toHaveAttribute('placeholder', '60.0');
   const doc = await page.evaluate(() => (window as unknown as { billdcam: { getDocument(): { stock: { material: { cuts: { toolId: string; feed: number }[] } } } } }).billdcam.getDocument());
   expect(doc.stock.material.cuts.find((c) => c.toolId === 'em250')!.feed).toBeCloseTo(60 * 25.4, 6);
+});
+
+test('a suggestion opens for editing like any toolpath', async ({ page }) => {
+  await buildCoaster(page);
+  await cam(page).getByRole('button', { name: 'Set up' }).click();
+  await page.getByRole('group', { name: 'Stock setup' }).getByRole('button', { name: 'OK' }).click();
+  await cam(page).getByRole('button', { name: 'Suggest' }).click();
+  await expect(cam(page).locator('.tag')).toHaveCount(2);
+  await cam(page).getByRole('button', { name: 'Settings for Pocket 1' }).click();
+  // Taken into the list and opened; the other suggestion still waits for OK.
+  await expect(cam(page).getByLabel('Toolpath name')).toHaveValue('Pocket 1');
+  await expect(cam(page).locator('.tag')).toHaveCount(1);
+  await cam(page).getByLabel('Cut depth').fill('0.1');
+  await cam(page).getByLabel('Cut depth').press('Enter');
+  await expect(cam(page).getByText('1/4" Flat End Mill · 0.100"')).toBeVisible();
 });

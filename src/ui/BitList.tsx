@@ -114,3 +114,25 @@ export function BitList({ units: u, material: m, onChange }: { units: Units; mat
     </div>
   );
 }
+
+/** The Bits screen in the CAM panel: the bit list, then Cancel / OK. */
+export function BitsPanel(props: { units: Units; material: Material; onChange(m: Material): void; onCancel(): void; onOK(): void }) {
+  return (
+    <div className="stock-panel" role="group" aria-label="Bits setup">
+      <div className="sec-head">
+        <span className="lbl">Bits</span>
+        <span className="muted">Numbers for {props.material.name}</span>
+      </div>
+      <BitList units={props.units} material={props.material} onChange={props.onChange} />
+      <div className="cam-foot">
+        <span className="grow" />
+        <button className="btn" onClick={props.onCancel}>
+          Cancel
+        </button>
+        <button className="btn pri" onClick={props.onOK}>
+          OK
+        </button>
+      </div>
+    </div>
+  );
+}

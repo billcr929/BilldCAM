@@ -5,7 +5,6 @@ import type { BilldDocument, Stock, XYZero } from '../core/model';
 import { formatLength, type Units } from '../core/units';
 import { useMemo } from 'react';
 import { LengthField, Seg } from './fields';
-import { BitList } from './BitList';
 import { loadMaterials } from './library';
 
 export type StockPick = 'rect' | 'shape' | 'zero';
@@ -215,10 +214,6 @@ export function StockPanel(props: Props) {
           </select>
         </div>
       </div>
-      <div className="sec-head">
-        <span className="lbl">Bits</span>
-      </div>
-      <BitList units={u} material={draft.material} onChange={(material) => set({ material })} />
       <div className="form">
         <div className="form-row">
           <span className="form-label">Safe Z</span>
