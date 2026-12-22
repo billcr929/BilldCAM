@@ -138,3 +138,41 @@ test('breaks a shape and drops the end back to join it', async ({ page }) => {
   await expect(bar(page, 'Selection')).toContainText('4 selected');
   await expect(bar(page, 'Selection')).not.toContainText('open');
 });
+
+test('artwork to G-code: size it, cut it out, and edit its nodes without losing the toolpath', async ({ page }) => {
+  await load(page, '<g fill="black" stroke="none"><path d="M2 12C0 8 0 6 4 4C8 6 8 8 6 12Z"/></g>');
+  await bar(page, 'Selection').getByLabel('W').fill('4');
+  await bar(page, 'Selection').getByLabel('W').press('Enter');
+
+  const cam = page.getByRole('complementary', { name: 'CAM panel' });
+  await cam.getByRole('button', { name: 'Set up' }).click();
+  const setup = page.getByRole('group', { name: 'Stock setup' });
+  await setup.getByLabel('Thickness', { exact: true }).getByRole('button', { name: 'Custom' }).click();
+  await setup.getByRole('textbox', { name: 'Thickness' }).fill('19/32');
+  await setup.getByRole('textbox', { name: 'Thickness' }).press('Enter');
+  await setup.getByRole('button', { name: 'OK' }).click();
+  await expect(page.getByTestId('stock-summary')).toContainText('0.594"');
+
+  await cam.getByLabel('New toolpath').selectOption('profileOutside');
+  await clickAt(page, 3, 4);
+  await expect(cam.getByText('1 shape', { exact: true })).toBeVisible();
+  for (const [box, v] of [['Cut depth', '19/32'], ['Spindle speed', '18000'], ['Feed rate', '60'], ['Plunge rate', '20'], ['Pass depth', '0.125']]) {
+    await cam.getByLabel(box!, { exact: true }).fill(v!);
+    await cam.getByLabel(box!, { exact: true }).press('Enter');
+  }
+  await expect(cam.locator('.tp-error')).toHaveCount(0);
+  await cam.getByRole('button', { name: 'Pick shapes' }).click(); // done picking
+
+  // Add a node on the bottom edge and pull it down.
+  await page.keyboard.press('n');
+  const low = (await nodes(page)).reduce((m, p) => Math.min(m, p[1]!), Infinity);
+  await clickAt(page, 3, low);
+  await page.mouse.dblclick(...(await at(page, 3, low)));
+  await drag(page, [3, low], [3, low - 0.5]);
+  expect(await kinds(page)).toHaveLength(4);
+  await expect(cam.getByText('1 shape', { exact: true })).toBeVisible();
+  await expect(cam.locator('.tp-error')).toHaveCount(0);
+
+  const [download] = await Promise.all([page.waitForEvent('download'), cam.getByRole('button', { name: 'Save G-code' }).click()]);
+  expect(download.suggestedFilename()).toMatch(/\.tap$/);
+});
