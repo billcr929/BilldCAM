@@ -11,9 +11,9 @@ import { plugBoard } from '../core/inlayCommands';
 import type { BilldDocument, Inlay } from '../core/model';
 import { findLoops } from '../core/regions';
 import { SCALE, pieces, rectPaths } from './clip';
-import { mirror, straightInlay, vPlug, type VInlay, type VInlayJob } from './inlay';
+import { mirror, plugCutout, straightInlay, vPlug, type VInlay, type VInlayJob } from './inlay';
 import type { Move } from './moves';
-import { CLEARED, artBox, clearedRoom, halfRows } from './plugStock';
+import { CLEARED, artBox, clearing, halfRows } from './plugStock';
 import { shapesRegion } from './sheets';
 import { stockRect, type StockBox } from './stock';
 
@@ -67,11 +67,10 @@ export function inlayTarget(doc: BilldDocument, spec: ToolpathSpec, stock: Stock
     if (spec.op === 'vcarve') return { ...base, part: 'plug', region: shifted(mirror(art), base.shift), top: stock.top, bottom: pocketBottom + inlay.glueGap - inlay.sawGap, through: false };
     // Cut free inside the cleared board: what stands outside it would keep the plug from going in.
     const art0 = artBox(doc, inlay)!;
-    const room = clearedRoom(doc, inlay);
+    const { room: by, millRadius, stepover } = clearing(doc, inlay);
     const [dx, dy] = base.shift;
-    const vrow = halfRows(doc, inlay.id, 'plug').find((r) => r.toolpath.op === 'vcarve');
-    const by = room - (vrow?.stepover ?? 0) * (vrow?.tool?.diameter ?? 0);
-    return { ...cutThrough, part: 'cutout', region: rectPaths(art0.minX - by + dx, art0.minY - by + dy, art0.maxX + by + dx, art0.maxY + by + dy) };
+    const open = rectPaths(art0.minX - by + dx, art0.minY - by + dy, art0.maxX + by + dx, art0.maxY + by + dy);
+    return { ...cutThrough, part: 'cutout', region: plugCutout(open, millRadius, stepover) };
   }
   if (onPlug && stock.top - stock.bottom < inlay.pocketDepth - 1e-6) return 'The insert’s stock is thinner than the pocket';
   // Corners are rounded for the biggest bit used on either half, so they match.

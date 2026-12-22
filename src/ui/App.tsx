@@ -624,7 +624,7 @@ export function App() {
     const material = now.stock!.material;
     const depths = op !== 'vcarve' && plan ? depthsForShapes(now, plan, shapes) : null;
     const id = `T${now.nextId}`;
-    const n = now.toolpaths.filter((t) => t.op === op).length + 1;
+    const n = now.toolpaths.filter((t) => t.op === op && !t.clears).length + 1;
     const err = store.dispatch({
       type: 'addToolpath',
       toolpath: { name: `${OP_NAMES[op]} ${n}`, op, toolId: bitFor(op, material), direction: 'climb', tabs: 0, enabled: true, shapes, ...depths },

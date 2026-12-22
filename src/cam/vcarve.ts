@@ -54,6 +54,8 @@ export interface VCarveResult {
   /** The end mill's moves, to run first. Empty without one, or where it doesn't fit anywhere. */
   readonly clear: readonly Move[];
   readonly carve: readonly Move[];
+  /** The floor the end mill reaches. */
+  readonly milled: Paths64;
   /** Deepest the V-bit's tip goes, as a height. */
   readonly bottom: number;
 }
@@ -189,7 +191,7 @@ export function carveAlong(job: VCarveJob, parts: readonly CarvePart[], rMax: nu
     });
     out.retract();
   }
-  return { clear: clear.moves, carve: out.moves, bottom };
+  return { clear: clear.moves, carve: out.moves, milled, bottom };
 }
 
 function insideOf(area: Paths64, x: number, y: number): boolean {

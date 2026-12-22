@@ -276,6 +276,11 @@ export interface Toolpath {
   readonly leaveSides?: number;
   readonly leaveBottom?: number;
   /**
+   * The id of the V-carve whose flat floor this end mill toolpath clears. Its
+   * shapes and depths are the V-carve's; only the bit and how it cuts are its own.
+   */
+  readonly clears?: string;
+  /**
    * The inlay it cuts one half of: the pocket, or on the plug's stock the
    * plug. Its shape and depths are the inlay's, so it has none of its own.
    */

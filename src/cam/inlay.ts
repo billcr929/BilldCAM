@@ -104,6 +104,12 @@ export function plugReach(p: { readonly angle: number; readonly sawGap: number; 
   return p.sawGap * wallSlope(p.angle) + Math.max(p.margin, p.millRadius === null ? p.stepover : p.millRadius * 2.2);
 }
 
+/**
+ * The part of a plug's board to cut free: all that is cleared. An end mill
+ * leaves its corners round; the V-bit alone stops one line short of its edge.
+ */
+export const plugCutout = (open: Paths64, millRadius: number | null, stepover: number): Paths64 => (millRadius === null ? offset(open, -stepover) : offset(offset(open, -millRadius - 0.02), millRadius));
+
 /** The plug's half alone, at the art's own place. */
 export function vPlug(job: VInlayJob): VInlay['plug'] | string {
   const { region, top, pocketDepth, glueGap, sawGap, cut, clearing, safe } = job;
@@ -128,8 +134,7 @@ export function vPlug(job: VInlayJob): VInlay['plug'] | string {
     rMax,
   );
   if (typeof plug === 'string') return plug;
-  // An end mill leaves the cleared area's corners round; the V-bit alone stops one line short of its edge.
-  const cutout = clearing ? offset(offset(open, -clearing.r - 0.02), clearing.r) : offset(open, -cut.stepover);
+  const cutout = plugCutout(open, clearing?.r ?? null, cut.stepover);
   return { ...plug, region: shape, board, cutout, depthIn };
 }
 

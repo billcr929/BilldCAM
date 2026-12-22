@@ -11,7 +11,7 @@ import { plugReach } from './inlay';
 import { BOARD_GAP, boardSpan } from './stock';
 
 /** Board cleared around a V-carved plug, past its walls, mm. */
-const CLEARED = 3;
+export const CLEARED = 3;
 
 /** One toolpath of an inlay, with its bit. */
 export interface HalfRow {
@@ -25,8 +25,9 @@ export function halfRows(doc: BilldDocument, id: string, half: 'pocket' | 'plug'
   const board = half === 'plug' ? plugBoard(doc, id) : workBoard(doc, id);
   if (!board) return [];
   const { stock, toolpaths } = setupOf(doc, board);
+  const ids = new Set(toolpaths.filter((t) => t.inlay === id).map((t) => t.id));
   return toolpaths
-    .filter((t) => t.inlay === id)
+    .filter((t) => t.inlay === id || (t.clears !== undefined && ids.has(t.clears)))
     .map((toolpath) => {
       const tool = stock.material.tools.find((t) => t.id === toolpath.toolId) ?? null;
       const stepover = toolpath.stepover ?? stock.material.cuts.find((c) => c.toolId === toolpath.toolId)?.stepover ?? tool?.start?.stepover ?? 0.4;
@@ -52,16 +53,18 @@ function toolRoom(doc: BilldDocument, inlay: Inlay): number {
   const cutout = rows.find((r) => r.toolpath.op === 'profileOutside');
   const finish = cutout?.toolpath.sideFinish;
   const around = (cutout?.tool?.diameter ?? 0) + (finish ? finish.passes * (finish.step ?? 0) : 0);
-  return around + (inlay.kind === 'v' ? clearedRoom(doc, inlay) : 0);
+  return around + (inlay.kind === 'v' ? clearing(doc, inlay).room : 0);
 }
 
-/** For a V-carved plug: how far around the art the board is cleared. */
-export function clearedRoom(doc: BilldDocument, inlay: Inlay): number {
-  const v = halfRows(doc, inlay.id, 'plug').find((r) => r.toolpath.op === 'vcarve');
-  return plugReach({ angle: v?.tool?.angle ?? 60, sawGap: inlay.sawGap, margin: CLEARED, millRadius: null, stepover: (v?.stepover ?? 0.4) * (v?.tool?.diameter ?? 0) });
+/** How a V-carved plug's board is cleared: how far around the art, and with what. */
+export function clearing(doc: BilldDocument, inlay: Inlay): { room: number; millRadius: number | null; stepover: number } {
+  const rows = halfRows(doc, inlay.id, 'plug');
+  const v = rows.find((r) => r.toolpath.op === 'vcarve');
+  const mill = rows.find((r) => r.toolpath.clears && r.toolpath.enabled)?.tool;
+  const millRadius = mill ? mill.diameter / 2 : null;
+  const stepover = (v?.stepover ?? 0.4) * (v?.tool?.diameter ?? 0);
+  return { room: plugReach({ angle: v?.tool?.angle ?? 60, sawGap: inlay.sawGap, margin: CLEARED, millRadius, stepover }), millRadius, stepover };
 }
-
-export { CLEARED };
 
 /** The size of one plug's stock. */
 function plugSize(doc: BilldDocument, inlay: Inlay, margin: number): { w: number; l: number } | null {

@@ -60,7 +60,10 @@ export function withoutInlay(doc: BilldDocument, id: string): BilldDocument {
   const plug = plugBoard(doc, id);
   const work = workBoard(doc, id) ?? doc.boards?.find((b) => !b.inlay);
   const on = plug?.setup === null && work ? openBoard(doc, work.id) : doc;
-  const cleared = eachSetup(on, (s) => (s.toolpaths.some((t) => t.inlay === id) ? { ...s, toolpaths: s.toolpaths.filter((t) => t.inlay !== id) } : s));
+  const cleared = eachSetup(on, (s) => {
+    const mine = new Set(s.toolpaths.filter((t) => t.inlay === id).map((t) => t.id));
+    return mine.size ? { ...s, toolpaths: s.toolpaths.filter((t) => !mine.has(t.id) && !mine.has(t.clears ?? '')) } : s;
+  });
   const { inlays, ...rest } = cleared;
   const left = inlays?.filter((n) => n.id !== id) ?? [];
   return { ...rest, boards: rest.boards?.filter((b) => b.inlay !== id), ...(left.length ? { inlays: left } : {}) };
@@ -104,8 +107,13 @@ function addInlay(doc: BilldDocument, cmd: Extract<InlayCommand, { type: 'addInl
   const vbit = vbitFor(m, Math.max(pocketDepth, pocketDepth - glueGap + sawGap));
   const half = halfName(inlay);
   // One bit cuts both halves of a straight inlay, so their corners match.
-  const work = kind === 'v' ? [row('pocket', 'vcarve', vbit)] : [row('pocket', 'pocket', m.profileTool)];
-  const plug = kind === 'v' ? [row(half, 'vcarve', vbit), row('cutout', 'profileOutside', m.profileTool, 4)] : [row(half, 'profileOutside', m.profileTool, 4)];
+  const cleared = (v: Toolpath): Toolpath[] => {
+    const { inlay: _of, ...mill } = row('', 'pocket', m.pocketTool);
+    void _of;
+    return [{ ...mill, name: `${v.name} clearing`, clears: v.id }, v];
+  };
+  const work = kind === 'v' ? cleared(row('pocket', 'vcarve', vbit)) : [row('pocket', 'pocket', m.profileTool)];
+  const plug = kind === 'v' ? [...cleared(row(half, 'vcarve', vbit)), row('cutout', 'profileOutside', m.profileTool, 4)] : [row(half, 'profileOutside', m.profileTool, 4)];
   const stock: Stock = {
     size: { kind: 'inlay', margin: PLUG_MARGIN },
     thickness: { kind: 'custom', t: cmd.thickness },
@@ -140,7 +148,7 @@ function updateInlay(doc: BilldDocument, cmd: Extract<InlayCommand, { type: 'upd
   if (inlay.name !== old.name) {
     // Names the user hasn't changed follow the inlay's.
     const renamed = (s: string) => (s.startsWith(`${old.name} `) ? inlay.name + s.slice(old.name.length) : s);
-    out = eachSetup(out, (s) => ({ ...s, toolpaths: s.toolpaths.map((t) => (t.inlay === inlay.id ? { ...t, name: renamed(t.name) } : t)) }));
+    out = eachSetup(out, (s) => ({ ...s, toolpaths: s.toolpaths.map((t) => (t.inlay === inlay.id || s.toolpaths.some((x) => x.id === t.clears && x.inlay === inlay.id) ? { ...t, name: renamed(t.name) } : t)) }));
     const plug = plugBoard(out, inlay.id)!;
     const now = renamed(plug.name);
     if (!checkBoardName(out.boards!, now, plug.id)) out = { ...out, boards: out.boards!.map((b) => (b.id === plug.id ? { ...b, name: now } : b)) };
