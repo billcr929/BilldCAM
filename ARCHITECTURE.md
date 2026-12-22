@@ -32,6 +32,7 @@ Stock and accepted toolpaths are part of the model (`doc.stock`, `doc.toolpaths`
 - `pocket.ts` and `profile.ts` make the moves. Every move stays inside the area the tool may be in, so walls can't be gouged.
 - `ramp.ts` gets the bit down into the material: a slope along the path about to be cut, a helix where the path is tiny, a straight plunge only where neither fits (or when the user turns ramping off). A move of kind `ramp` is slowed so it never sinks faster than the plunge rate.
 - `arcs.ts` turns runs of short straight moves back into arcs for the writer. Generators only ever make straight moves; nothing else needs to know about arcs.
+- `bitLibrary.ts` is the user's bit library: one list of bits, each with one set of starting values, and the user's own cutting numbers per material, kept on the computer by `src/ui/library.ts`. The job holds its own copy of the bits (`doc.stock.material`), so old jobs cut the same after the library changes. `jobMaterial` decides what a library edit does to the open job: only what was edited, and never removing a bit a toolpath uses.
 - `post.ts` writes G-code from a post-processor definition (`post/mach3.json`, PureCutCNC's format).
 - `sim.ts` reads the written G-code back (with PureCutCNC's parser) and cuts a height grid with it. The tests compare that grid with the model, and `golden/` holds the exact G-code for known jobs: a change that alters a toolpath fails there. Update them on purpose with `UPDATE_GOLDEN=1 npx vitest run src/cam/post.test.ts`.
 
