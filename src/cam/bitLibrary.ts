@@ -4,7 +4,7 @@
 // cuts the same after the library changes; `jobMaterial` is the one place that
 // decides what a library change does to the open job.
 
-import type { Material, Tool, ToolCut, ToolType } from '../core/model';
+import type { CutNumbers, Material, Tool, ToolCut, ToolType } from '../core/model';
 import { checkMaterial } from '../core/camCommands';
 import { MM_PER_INCH } from '../core/units';
 import { MATERIALS } from './materials';
@@ -17,14 +17,14 @@ export interface BitLibrary {
   readonly materials: readonly LibraryMaterial[];
 }
 
-export type CutKey = Exclude<keyof ToolCut, 'toolId'>;
+export type CutKey = keyof CutNumbers;
 export type BitPatch = Partial<Omit<Tool, 'id'>>;
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const newId = () => `bit-${crypto.randomUUID()}`;
 const strip = ({ tools: _tools, ...m }: Material): LibraryMaterial => m;
 
-/** What a new user starts with: two end mills, no cutting numbers. */
+/** What a new user starts with: common bits with starting values, and materials with no numbers. */
 export function starterLibrary(): BitLibrary {
   return { tools: MATERIALS[0]!.tools, materials: MATERIALS.map(strip) };
 }
@@ -33,11 +33,12 @@ const flats = (tools: readonly Tool[]) => tools.filter((t) => t.type === 'flat')
 
 /**
  * A material must name end mills it has for new pockets and profiles; where it
- * doesn't, the largest end mill takes over.
+ * doesn't, the end mill nearest 1/4" takes over.
  */
 function withDefaults<M extends LibraryMaterial>(m: M, tools: readonly Tool[]): M {
   const ends = flats(tools);
-  const fallback = [...ends].sort((a, b) => b.diameter - a.diameter)[0];
+  const off = (t: Tool) => Math.abs(t.diameter - 0.25 * MM_PER_INCH);
+  const fallback = [...ends].sort((a, b) => off(a) - off(b))[0];
   if (!fallback) return m;
   const ok = (id: string) => ends.some((t) => t.id === id);
   if (ok(m.pocketTool) && ok(m.profileTool)) return m;
@@ -57,8 +58,23 @@ export function cutOf(m: Pick<Material, 'cuts'> | undefined, toolId: string): To
 }
 
 /** Whether a bit still needs numbers before it can cut. Stepover only matters for pockets. */
-export function needsNumbers(c: ToolCut): boolean {
+export function needsNumbers(t: Tool, cut: CutNumbers): boolean {
+  const c = { ...t.start, ...cut };
   return !(c.rpm && c.feed && c.plunge && c.stepdown);
+}
+
+/** Set one of a bit's starting values, or clear it with undefined. */
+export function setStart(lib: BitLibrary, toolId: string, key: CutKey, value: number | undefined): BitLibrary {
+  return {
+    ...lib,
+    tools: lib.tools.map((t) => {
+      if (t.id !== toolId) return t;
+      const { start, ...rest } = t;
+      const { [key]: _old, ...others } = start ?? {};
+      const next: CutNumbers = value === undefined ? others : { ...others, [key]: value };
+      return Object.keys(next).length ? { ...rest, start: next } : rest;
+    }),
+  };
 }
 
 /** The lowest tool number no bit in the library uses. */
@@ -205,7 +221,8 @@ function goodTool(t: unknown): t is Tool {
     Number.isFinite(t.flutes) &&
     Number.isFinite(t.number) &&
     (t.angle === undefined || Number.isFinite(t.angle)) &&
-    (t.notes === undefined || typeof t.notes === 'string')
+    (t.notes === undefined || typeof t.notes === 'string') &&
+    (t.start === undefined || isObj(t.start))
   );
 }
 
@@ -227,13 +244,16 @@ export function readLibrary(raw: unknown): BitLibrary | null {
 /**
  * Before the library, each material kept a bit list of its own. Join them into
  * one: the same bit in two materials becomes one bit with two sets of numbers;
- * different bits that happened to share an id both stay.
+ * different bits that happened to share an id both stay. The bits BilldCAM has
+ * started to ship since are added.
  */
 export function fromMaterials(raw: unknown): BitLibrary | null {
   if (!Array.isArray(raw)) return null;
   const saved = raw.filter((m): m is Material => isObj(m) && Array.isArray(m.tools) && m.tools.every(goodTool) && goodMaterial(m, m.tools));
   if (saved.length === 0) return null;
   const starter = starterLibrary();
+  // The two bits shipped back then, which had no starting values.
+  const old = starter.tools.filter((t) => t.id === 'em250' || t.id === 'em125').map(({ start: _start, ...t }) => t);
   const tools: Tool[] = [];
   const materials = saved.map((m): LibraryMaterial => {
     const ids = new Map<string, string>();
@@ -245,7 +265,7 @@ export function fromMaterials(raw: unknown): BitLibrary | null {
       }
       const clash = tools.some((x) => x.id === t.id);
       // An untouched starter bit next to an edited one is that same bit.
-      if (clash && starter.tools.some((s) => same(s, t)) && !m.cuts.some((c) => c.toolId === t.id)) {
+      if (clash && old.some((s) => same(s, t)) && !m.cuts.some((c) => c.toolId === t.id)) {
         ids.set(t.id, t.id);
         continue;
       }
@@ -260,7 +280,14 @@ export function fromMaterials(raw: unknown): BitLibrary | null {
       cuts: m.cuts.map((c) => ({ ...c, toolId: ids.get(c.toolId)! })),
     };
   });
-  if (flats(tools).length === 0) tools.push(starter.tools[0]!);
+  tools.forEach((t, i) => {
+    const s = starter.tools.find((x) => x.id === t.id);
+    if (s && !t.start && sameShape(s, t) && s.flutes === t.flutes) tools[i] = { ...t, start: s.start };
+  });
+  for (const t of starter.tools) {
+    if (old.some((o) => o.id === t.id)) continue;
+    tools.push(tools.some((x) => x.number === t.number) ? { ...t, number: freeNumber([...tools, ...starter.tools]) } : t);
+  }
   const known = new Set(materials.map((m) => m.id));
   return rebuilt(tools, [...materials, ...starter.materials.filter((m) => !known.has(m.id))]);
 }

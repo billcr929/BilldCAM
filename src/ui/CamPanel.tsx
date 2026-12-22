@@ -3,7 +3,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Command } from '../core/commands';
-import type { BilldDocument, OpKind, ToolCut, Toolpath } from '../core/model';
+import type { BilldDocument, CutNumbers, OpKind, Toolpath } from '../core/model';
 import type { ToolpathPatch } from '../core/camCommands';
 import { OPS_FOR } from '../cam/recognize';
 import { formatTime, totalSeconds, type CamPlan, type PlannedRow } from '../cam/plan';
@@ -189,7 +189,8 @@ export function CamPanel(props: Props) {
             <Icon name={isOpen ? 'left' : 'right'} width={2} />
           </button>
         </div>
-        {isOpen && tp && (
+        {/* The plan is a frame behind the job, so after New or Open the stock may already be gone. */}
+        {isOpen && tp && doc.stock && (
           <Settings
             doc={doc}
             row={r}
@@ -329,6 +330,7 @@ export function CamPanel(props: Props) {
 }
 
 const CUT_KEYS = ['rpm', 'feed', 'plunge', 'stepdown', 'stepover'] as const;
+const CUT_NAMES = { rpm: 'spindle', feed: 'feed', plunge: 'plunge', stepdown: 'pass depth', stepover: 'stepover' } as const;
 /** A toolpath's own numbers, leaving out the ones it doesn't set. */
 function defined(tp: Toolpath): Partial<Record<(typeof CUT_KEYS)[number], number>> {
   const out: Partial<Record<(typeof CUT_KEYS)[number], number>> = {};
@@ -404,7 +406,11 @@ function Settings(props: {
   const u = doc.units;
   const m = doc.stock!.material;
   const tool = m.tools.find((t) => t.id === tp.toolId);
-  const base: Partial<ToolCut> = m.cuts.find((c) => c.toolId === tp.toolId) ?? {};
+  const mine: CutNumbers = m.cuts.find((c) => c.toolId === tp.toolId) ?? {};
+  const base: CutNumbers = { ...tool?.start, ...mine };
+  /** Numbers that still come from the bit's starting values, not from the user. */
+  const needed = CUT_KEYS.filter((k) => k !== 'stepover' || tp.op === 'pocket');
+  const starting = needed.filter((k) => tp[k] === undefined && mine[k] === undefined && tool?.start?.[k] !== undefined);
   const patch = (p: ToolpathPatch) => send({ type: 'updateToolpath', id: tp.id, patch: p });
   const isProfile = tp.op !== 'pocket';
   const f = row.feature;
@@ -474,6 +480,7 @@ function Settings(props: {
           Library
         </button>
       </div>
+      {starting.length > 0 && <div className="starting">Starting values{starting.length < needed.length && `: ${starting.map((k) => CUT_NAMES[k]).join(', ')}`}</div>}
       <CutFields
         units={u}
         value={cut}

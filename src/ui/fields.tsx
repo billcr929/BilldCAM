@@ -147,13 +147,14 @@ type CutKey = 'rpm' | 'feed' | 'plunge' | 'stepdown' | 'stepover';
 type Cut = Partial<Record<CutKey, number>>;
 
 /**
- * Spindle, feed, plunge, pass depth and stepover, then chip load. Empty boxes
- * stay empty: BilldCAM never fills in cutting numbers. On a toolpath the boxes
+ * Spindle, feed, plunge, pass depth and stepover, then chip load. On a toolpath the boxes
  * show the bit's numbers; clearing one goes back to the bit's.
  */
 export function CutFields(props: {
   units: Units;
   value: Cut;
+  /** What an empty box falls back to, shown in grey. */
+  fallback?: Cut;
   /** Marks numbers a toolpath sets itself (not the bit's). */
   changed?(k: CutKey): boolean;
   flutes: number;
@@ -163,35 +164,39 @@ export function CutFields(props: {
   noChip?: boolean;
 }) {
   const { units: u, value: v } = props;
+  const d = props.fallback ?? {};
+  const depth = (x: number | undefined) => (x === undefined ? '' : formatLength(x, u, false));
+  const whole = (x: number | undefined) => (x === undefined ? '' : String(Math.round(x)));
   const k = u === 'in' ? 25.4 : 1;
   const per = u === 'in' ? 'in/min' : 'mm/min';
   const cls = (key: CutKey) => 'form-label' + (props.changed?.(key) ? ' changed' : '');
   const rate = (x: number | undefined) => (x === undefined ? '' : u === 'in' ? (x / k).toFixed(1) : x.toFixed(0));
   const readRate = (t: string) => (pos(parseNumber(t)) === null ? null : parseNumber(t)! * k);
-  const rpm = v.rpm;
-  const feed = v.feed;
+  const rpm = v.rpm ?? d.rpm;
+  const feed = v.feed ?? d.feed;
   return (
     <>
       <div className="form-row">
         <span className={cls('rpm')}>Spindle</span>
-        <OptField label="Spindle speed" value={v.rpm === undefined ? '' : String(Math.round(v.rpm))} read={(t) => pos(parseNumber(t))} onValue={(x) => props.onChange('rpm', x)} />
+        <OptField label="Spindle speed" value={whole(v.rpm)} placeholder={whole(d.rpm)} read={(t) => pos(parseNumber(t))} onValue={(x) => props.onChange('rpm', x)} />
         <span className="muted">rpm</span>
       </div>
       <div className="form-row">
         <span className={cls('feed')}>Feed</span>
-        <OptField label="Feed rate" value={rate(v.feed)} read={readRate} onValue={(x) => props.onChange('feed', x)} />
+        <OptField label="Feed rate" value={rate(v.feed)} placeholder={rate(d.feed)} read={readRate} onValue={(x) => props.onChange('feed', x)} />
         <span className="muted">{per}</span>
       </div>
       <div className="form-row">
         <span className={cls('plunge')}>Plunge</span>
-        <OptField label="Plunge rate" value={rate(v.plunge)} read={readRate} onValue={(x) => props.onChange('plunge', x)} />
+        <OptField label="Plunge rate" value={rate(v.plunge)} placeholder={rate(d.plunge)} read={readRate} onValue={(x) => props.onChange('plunge', x)} />
         <span className="muted">{per}</span>
       </div>
       <div className="form-row">
         <span className={cls('stepdown')}>Pass depth</span>
         <OptField
           label="Pass depth"
-          value={v.stepdown === undefined ? '' : formatLength(v.stepdown, u, false)}
+          value={depth(v.stepdown)}
+          placeholder={depth(d.stepdown)}
           read={(t) => pos(parseLength(t, u))}
           onValue={(x) => props.onChange('stepdown', x)}
         />
@@ -202,7 +207,8 @@ export function CutFields(props: {
             <span className={cls('stepover')}>Stepover</span>
             <OptField
               label="Stepover"
-              value={v.stepover === undefined ? '' : String(Math.round(v.stepover * 100))}
+              value={v.stepover === undefined ? '' : whole(v.stepover * 100)}
+              placeholder={d.stepover === undefined ? '' : whole(d.stepover * 100)}
               read={percent}
               onValue={(x) => props.onChange('stepover', x)}
             />

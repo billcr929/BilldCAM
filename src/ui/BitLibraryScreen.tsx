@@ -1,11 +1,12 @@
 // The bit library: every bit on the left, grouped by type and smallest first;
-// the picked bit's size and the user's numbers for each material on the right.
+// the picked bit's size, its starting values and the user's numbers for each
+// material on the right.
 // Edits stay in a draft until OK. Opened from a toolpath, it also picks its bit.
 
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { Material, Tool, ToolType } from '../core/model';
 import { formatLength, type Units } from '../core/units';
-import { addBit, copyBit, cutOf, isLastEndMill, jobOnlyBits, keepBit, needsNumbers, removeBit, setCut, updateBit, type BitLibrary, type BitPatch } from '../cam/bitLibrary';
+import { addBit, copyBit, cutOf, isLastEndMill, jobOnlyBits, keepBit, needsNumbers, removeBit, setCut, setStart, updateBit, type BitLibrary, type BitPatch } from '../cam/bitLibrary';
 import { TOOL_TYPES, toolGroups } from '../cam/materials';
 import { CutFields, LengthField, NumField, TextField } from './fields';
 
@@ -21,6 +22,9 @@ interface Props {
   onSave(lib: BitLibrary, picked?: string): void;
 }
 
+/** The material choice that shows the bit's starting values. */
+const START = 'start';
+
 const whole = (min: number, max: number) => (t: string) => {
   const n = Number(t);
   return /^\d+$/.test(t.trim()) && n >= min && n <= max ? n : null;
@@ -29,7 +33,7 @@ const whole = (min: number, max: number) => (t: string) => {
 export function BitLibraryScreen(props: Props) {
   const { units: u, library, job, pickFor } = props;
   const [draft, setDraft] = useState(library);
-  const [materialId, setMaterialId] = useState(() => (library.materials.some((m) => m.id === job?.id) ? job!.id : library.materials[0]!.id));
+  const [materialId, setMaterialId] = useState(() => (library.materials.some((m) => m.id === job?.id) ? job!.id : START));
   const [search, setSearch] = useState('');
   const [picked, setPicked] = useState<string | null>(() => pickFor?.toolId ?? toolGroups(library.tools)[0]?.tools[0]?.id ?? null);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -76,7 +80,7 @@ export function BitLibraryScreen(props: Props) {
     return (
       <button key={t.id} className={'lib-row' + (t.id === picked ? ' on' : '')} aria-pressed={t.id === picked} aria-label={t.name} onClick={() => setPicked(t.id)}>
         <span className="lib-name">{t.name}</span>
-        <span className="lib-warn">{needsNumbers(cut) ? 'No numbers' : ''}</span>
+        <span className="lib-warn">{needsNumbers(t, cut) ? 'No numbers' : ''}</span>
         <span className="lib-dia">⌀ {formatLength(t.diameter, u)}</span>
         <span className="lib-no">T{t.number}</span>
       </button>
@@ -139,6 +143,7 @@ export function BitLibraryScreen(props: Props) {
               <div className="lib-numbers">
                 <span className="lbl">Cutting numbers</span>
                 <select className="fld" aria-label="Material" value={materialId} onChange={(e) => setMaterialId(e.target.value)}>
+                  <option value={START}>Starting values</option>
                   {draft.materials.map((m) => (
                     <option key={m.id} value={m.id}>
                       {m.name}
@@ -147,7 +152,11 @@ export function BitLibraryScreen(props: Props) {
                 </select>
               </div>
               <div className="form">
-                <CutFields units={u} value={cutOf(material, bit.id)} flutes={bit.flutes} pocket onChange={(k, v) => setDraft(setCut(draft, materialId, bit.id, k, v))} />
+                {material ? (
+                  <CutFields units={u} value={cutOf(material, bit.id)} fallback={bit.start} flutes={bit.flutes} pocket onChange={(k, v) => setDraft(setCut(draft, materialId, bit.id, k, v))} />
+                ) : (
+                  <CutFields units={u} value={bit.start ?? {}} flutes={bit.flutes} pocket onChange={(k, v) => setDraft(setStart(draft, bit.id, k, v))} />
+                )}
               </div>
               <div className="lib-actions">
                 <button className="btn small" onClick={() => made(copyBit(draft, bit.id))}>

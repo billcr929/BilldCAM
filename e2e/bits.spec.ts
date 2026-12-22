@@ -34,15 +34,16 @@ test('makes, copies, finds and deletes bits, and keeps them after a restart', as
   await openLibrary(page);
   await lib(page).getByLabel('New bit').selectOption('vbit');
   // The cursor is in the name, ready to type over.
-  await page.keyboard.type('60° V-bit');
+  await page.keyboard.type('30° V-bit');
   await page.keyboard.press('Enter');
   await type(page, 'Diameter', '1/2');
   await expect(lib(page).getByLabel('Angle')).toHaveValue('60');
-  await expect(lib(page).getByLabel('Tool number')).toHaveValue('3');
+  await expect(lib(page).getByLabel('Tool number')).toHaveValue('9');
   await expect(lib(page).getByLabel('Feed rate')).toHaveValue('');
   await lib(page).getByLabel('Notes').fill('Sign lettering');
 
-  // Numbers are per material.
+  // The user's own bit starts empty; numbers are per material.
+  await expect(lib(page).getByText('No numbers')).toHaveCount(1);
   await lib(page).getByLabel('Material').selectOption('pine');
   await type(page, 'Feed rate', '80');
   await lib(page).getByLabel('Material').selectOption('mdf');
@@ -53,17 +54,17 @@ test('makes, copies, finds and deletes bits, and keeps them after a restart', as
   await expect(lib(page).getByText('Also 1/4" Flat End Mill')).toBeVisible();
 
   await lib(page).getByRole('button', { name: 'Copy', exact: true }).click();
-  await expect(lib(page).getByRole('button', { name: '60° V-bit copy' })).toBeVisible();
-  await lib(page).getByLabel('Search bits').fill('v-bit 0.5');
-  await expect(lib(page).locator('.lib-name')).toHaveText(['60° V-bit', '60° V-bit copy']);
+  await expect(lib(page).getByRole('button', { name: '30° V-bit copy' })).toBeVisible();
+  await lib(page).getByLabel('Search bits').fill('30° v-bit');
+  await expect(lib(page).locator('.lib-name')).toHaveText(['30° V-bit', '30° V-bit copy']);
   await lib(page).getByRole('button', { name: 'Delete', exact: true }).click();
-  await expect(lib(page).locator('.lib-name')).toHaveText(['60° V-bit']);
+  await expect(lib(page).locator('.lib-name')).toHaveText(['30° V-bit']);
   await lib(page).getByRole('button', { name: 'OK' }).click();
 
   await page.reload();
   await openLibrary(page);
-  await expect(lib(page).locator('.lib-name')).toHaveText(['1/8" Flat End Mill', '1/4" Flat End Mill', '60° V-bit']);
-  await lib(page).getByRole('button', { name: '60° V-bit' }).click();
+  await expect(lib(page).locator('.lib-name')).toHaveCount(9);
+  await lib(page).getByRole('button', { name: '30° V-bit' }).click();
   await expect(lib(page).getByLabel('Notes')).toHaveValue('Sign lettering');
   await lib(page).getByLabel('Material').selectOption('pine');
   await expect(lib(page).getByLabel('Feed rate')).toHaveValue('80.0');
@@ -71,14 +72,18 @@ test('makes, copies, finds and deletes bits, and keeps them after a restart', as
 
 test('Cancel drops the edits, Escape does not', async ({ page }) => {
   await openLibrary(page);
-  await lib(page).getByRole('button', { name: 'Delete', exact: true }).click();
+  // The first bit is picked, showing its starting values.
+  await expect(lib(page).getByLabel('Material').locator('option:checked')).toHaveText('Starting values');
+  await expect(lib(page).getByLabel('Feed rate')).toHaveValue('20.0');
+  for (let i = 0; i < 3; i++) await lib(page).getByRole('button', { name: 'Delete', exact: true }).click();
+  await lib(page).getByRole('button', { name: '1" Surfacing' }).click();
   // One end mill has to stay.
   await expect(lib(page).getByRole('button', { name: 'Delete', exact: true })).toBeDisabled();
   await page.keyboard.press('Escape');
   await expect(lib(page)).toBeVisible();
   await lib(page).getByRole('button', { name: 'Cancel' }).click();
   await openLibrary(page);
-  await expect(lib(page).locator('.lib-name')).toHaveCount(2);
+  await expect(lib(page).locator('.lib-name')).toHaveCount(8);
   await page.keyboard.press('Escape');
   await expect(lib(page)).toHaveCount(0);
 });

@@ -1,16 +1,39 @@
-// Starter tool library and materials. They carry no feeds or speeds: Bill's
-// call (12-21) is that BilldCAM doesn't hand out cutting numbers. The user
-// enters their own for each bit in the bit library (copied into the job) or on
-// a toolpath, and G-code can't be saved while any are missing.
+// The bits and materials a new library starts with. The common bits come with
+// one cautious set of starting values each, for any wood (Bill's call, 12-22);
+// materials carry no numbers of their own. The user's numbers always win.
 
-import type { Material, Tool, ToolType } from '../core/model';
+import type { CutNumbers, Material, Tool, ToolType } from '../core/model';
 import { MM_PER_INCH } from '../core/units';
 
 const inch = (v: number) => v * MM_PER_INCH;
 
+/**
+ * Starting values from chip load arithmetic: feed = spindle × flutes × chip
+ * load. Rules of thumb for wood allow a chip load near 2.5% of the diameter and
+ * a pass as deep as the bit's radius; these stay at half of that or less, for
+ * light machines. Not taken from any maker's chart.
+ */
+function startingValues(type: ToolType, diameterIn: number, flutes: number): CutNumbers {
+  const rpm = diameterIn >= 0.75 ? 10000 : 14000;
+  const chip = Math.min(0.012 * diameterIn, 0.003);
+  // Rounded down to a whole 5 in/min.
+  const feed = Math.floor((rpm * flutes * chip) / 5 + 1e-9) * 5;
+  return { rpm, feed: inch(feed), plunge: inch(feed / 4), stepdown: inch(Math.min(diameterIn / 4, 0.0625)), stepover: type === 'flat' ? 0.4 : 0.1 };
+}
+
+function bit(id: string, name: string, type: ToolType, diameterIn: number, number: number, angle?: number): Tool {
+  return { id, name, type, diameter: inch(diameterIn), flutes: 2, number, ...(angle ? { angle } : {}), start: startingValues(type, diameterIn, 2) };
+}
+
 export const TOOLS: readonly Tool[] = [
-  { id: 'em250', name: '1/4" Flat End Mill', type: 'flat', diameter: inch(0.25), flutes: 2, number: 1 },
-  { id: 'em125', name: '1/8" Flat End Mill', type: 'flat', diameter: inch(0.125), flutes: 2, number: 2 },
+  bit('em250', '1/4" Flat End Mill', 'flat', 0.25, 1),
+  bit('em125', '1/8" Flat End Mill', 'flat', 0.125, 2),
+  bit('em063', '1/16" Flat End Mill', 'flat', 0.0625, 3),
+  bit('sf1000', '1" Surfacing', 'flat', 1, 4),
+  bit('bn125', '1/8" Ball Nose', 'ball', 0.125, 5),
+  bit('bn250', '1/4" Ball Nose', 'ball', 0.25, 6),
+  bit('vb60', '60° V-bit', 'vbit', 0.5, 7, 60),
+  bit('vb90', '90° V-bit', 'vbit', 0.5, 8, 90),
 ];
 
 function material(id: string, name: string): Material {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { checkMaterial } from '../core/camCommands';
 import type { Material, Tool } from '../core/model';
-import { addBit, copyBit, cutOf, freeNumber, fromMaterials, isLastEndMill, jobMaterial, jobOnlyBits, keepBit, materialFrom, readLibrary, removeBit, setCut, starterLibrary, switchMaterial, updateBit, type BitLibrary } from './bitLibrary';
+import { addBit, copyBit, cutOf, freeNumber, fromMaterials, isLastEndMill, jobMaterial, jobOnlyBits, keepBit, materialFrom, needsNumbers, readLibrary, removeBit, setCut, setStart, starterLibrary, switchMaterial, updateBit, type BitLibrary } from './bitLibrary';
 import { MATERIALS } from './materials';
 import { HARD_MAPLE, IN } from './testJobs';
 
@@ -10,9 +10,17 @@ const maple = (lib: BitLibrary) => materialFrom(lib, 'hard-maple')!;
 const foreign: Tool = { id: 'shop-1', name: 'Shop bit', type: 'flat', diameter: 0.375 * IN, flutes: 3, number: 9 };
 
 describe('bit library', () => {
-  it('starts with bits and materials but no cutting numbers', () => {
+  it('starts with cautious values per bit, and no numbers per material', () => {
     const lib = starterLibrary();
-    expect(lib.tools.length).toBeGreaterThan(0);
+    expect(new Set(lib.tools.map((t) => t.number)).size).toBe(lib.tools.length);
+    for (const t of lib.tools) {
+      const s = t.start!;
+      // At or under half the rules of thumb for wood: chip load 2.5% of the diameter, pass as deep as the radius.
+      expect(s.feed! / (s.rpm! * t.flutes)).toBeLessThanOrEqual(0.0125 * t.diameter);
+      expect(s.stepdown!).toBeLessThanOrEqual(t.diameter / 4 + 1e-9);
+      expect(s.plunge!).toBeLessThan(s.feed! / 2);
+      expect(needsNumbers(t, {})).toBe(false);
+    }
     for (const m of lib.materials) {
       expect(m.cuts).toEqual([]);
       expect(checkMaterial(materialFrom(lib, m.id)!)).toBeNull();
@@ -22,7 +30,9 @@ describe('bit library', () => {
   it('adds a bit to every material, with a free tool number and no numbers', () => {
     const { lib, id } = addBit(starterLibrary(), 'vbit');
     const t = lib.tools.find((x) => x.id === id)!;
-    expect(t).toMatchObject({ type: 'vbit', number: 3 });
+    expect(t).toMatchObject({ type: 'vbit', number: 9 });
+    expect(t.start).toBeUndefined();
+    expect(needsNumbers(t, {})).toBe(true);
     for (const m of lib.materials) expect(cutOf(m, id)).toEqual({ toolId: id });
     expect(freeNumber([{ ...foreign, number: 1 }, { ...foreign, number: 3 }])).toBe(2);
   });
@@ -44,8 +54,18 @@ describe('bit library', () => {
     expect(cutOf(maple(setCut(lib, 'hard-maple', 'em250', 'rpm', undefined)), 'em250')).toEqual({ toolId: 'em250' });
   });
 
+  it('changes and clears starting values', () => {
+    let lib = setStart(starterLibrary(), 'em250', 'feed', 1);
+    expect(lib.tools[0]!.start!.feed).toBe(1);
+    for (const k of ['rpm', 'feed', 'plunge', 'stepdown', 'stepover'] as const) lib = setStart(lib, 'em250', k, undefined);
+    expect('start' in lib.tools[0]!).toBe(false);
+  });
+
   it('never loses the last end mill, and moves the defaults when one goes', () => {
+    // The 1/8" takes over, not the 1" surfacing bit.
     let lib = removeBit(starterLibrary(), 'em250');
+    for (const m of lib.materials) expect(m.pocketTool).toBe('em125');
+    lib = removeBit(removeBit(lib, 'em063'), 'sf1000');
     for (const m of lib.materials) expect(m.pocketTool).toBe('em125');
     expect(isLastEndMill(lib, 'em125')).toBe(true);
     expect(removeBit(lib, 'em125')).toBe(lib);
@@ -130,14 +150,20 @@ describe('reading a saved library', () => {
     const bit3: Tool = { ...foreign, id: 'bit3', number: 3 };
     const other3: Tool = { ...bit3, name: 'Other', diameter: 3 };
     const pine = MATERIALS.find((m) => m.id === 'pine')!;
-    const renamed = HARD_MAPLE.tools.map((t) => (t.id === 'em250' ? { ...t, name: 'My 1/4' } : t));
+    const noStart = ({ start: _start, ...t }: Tool): Tool => t;
+    const renamed = HARD_MAPLE.tools.slice(0, 2).map((t) => (t.id === 'em250' ? { ...t, name: 'My 1/4' } : t));
     const lib = fromMaterials([
-      { ...HARD_MAPLE, tools: [...renamed, bit3] },
-      { ...pine, tools: [...pine.tools, other3], cuts: [{ toolId: 'bit3', feed: 5 }] },
-      { ...pine, id: 'mdf', name: 'MDF', tools: [...pine.tools, bit3], cuts: [{ toolId: 'bit3', feed: 7 }] },
+      { ...HARD_MAPLE, tools: [...renamed.map(noStart), bit3] },
+      { ...pine, tools: [...pine.tools.slice(0, 2).map(noStart), other3], cuts: [{ toolId: 'bit3', feed: 5 }] },
+      { ...pine, id: 'mdf', name: 'MDF', tools: [...pine.tools.slice(0, 2).map(noStart), bit3], cuts: [{ toolId: 'bit3', feed: 7 }] },
     ])!;
     // The renamed 1/4" stays one bit; the two different bit3s both stay.
-    expect(lib.tools.map((t) => t.name)).toEqual(['My 1/4', '1/8" Flat End Mill', 'Shop bit', 'Other']);
+    expect(lib.tools.slice(0, 4).map((t) => t.name)).toEqual(['My 1/4', '1/8" Flat End Mill', 'Shop bit', 'Other']);
+    // The bits shipped since come after, without taking a tool number in use.
+    expect(lib.tools.slice(4).map((t) => t.id)).toEqual(['em063', 'sf1000', 'bn125', 'bn250', 'vb60', 'vb90']);
+    expect(lib.tools.filter((t) => t.number === 3).map((t) => t.name)).toEqual(['Shop bit', 'Other']);
+    expect(lib.tools[0]!.start).toBeDefined();
+    expect(lib.tools[2]!.start).toBeUndefined();
     expect(cutOf(maple(lib), 'em250').feed).toBe(60 * IN);
     expect(cutOf(materialFrom(lib, 'mdf')!, 'bit3').feed).toBe(7);
     const o = lib.tools.find((t) => t.name === 'Other')!;
@@ -148,6 +174,6 @@ describe('reading a saved library', () => {
 
   it('does not bring back a starter bit the user deleted', () => {
     const lib = fromMaterials([{ ...HARD_MAPLE, tools: HARD_MAPLE.tools.filter((t) => t.id === 'em250'), cuts: [] }])!;
-    expect(lib.tools.map((t) => t.id)).toEqual(['em250']);
+    expect(lib.tools.map((t) => t.id)).not.toContain('em125');
   });
 });

@@ -209,6 +209,7 @@ select.fld { padding: 0 4px; }
 .form-row.one { flex-wrap: nowrap; }
 .form-row.one .fld { min-width: 0; }
 .form-row.one .btn { flex: none; }
+.starting { font-size: 12px; color: #B4532A; }
 .lib-facts { align-items: flex-start; }
 .lib-notes { height: auto; padding: 5px 6px; resize: vertical; }
 .lib-shared { font-size: 12px; color: #B4532A; }
