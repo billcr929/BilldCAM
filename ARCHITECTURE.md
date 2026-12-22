@@ -30,7 +30,7 @@ Stock and accepted toolpaths are part of the model (`doc.stock`, `doc.toolpaths`
 - `recognize.ts` reads the finished 3D model (not the steps that built it) and finds what has to be cut: stock above the model (surface), pockets, through holes and outlines. So a recess cut down into a block and one left by extruding a ring around it give the same toolpaths. Steps are only used to name what it found.
 - `plan.ts` turns those features into toolpaths: accepted ones keep their settings (anything not set follows the stock's material), features with no toolpath yet come back as proposals for the user to OK.
 - `pocket.ts` and `profile.ts` make the moves. Every move stays inside the area the tool may be in, so walls can't be gouged.
-- `post.ts` writes G-code from a post-processor definition (`post/mach3.json`, PureCutCNC's format).
+- `post.ts` writes G-code from a post-processor definition, one file per machine in `post/` (PureCutCNC's format plus a few optional fields): Mach3, Mach4, GRBL and LinuxCNC. The moves are the same for all of them; only the lines around them differ. The machine is a setting on this computer (`src/ui/library.ts`), not part of the job. Only the Mach3 output is meant for a machine we can test on; the others are written from their documentation and GRBL's source.
 - `sim.ts` reads the written G-code back (with PureCutCNC's parser) and cuts a height grid with it. The tests compare that grid with the model, and `golden/` holds the exact G-code for known jobs: a change that alters a toolpath fails there. Update them on purpose with `UPDATE_GOLDEN=1 npx vitest run src/cam/post.test.ts`.
 
 ### The safety check

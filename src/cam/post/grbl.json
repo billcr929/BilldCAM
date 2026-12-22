@@ -1,0 +1,58 @@
+{
+  "id": "grbl",
+  "name": "GRBL",
+  "description": "GRBL 1.1, grblHAL and FluidNC: hobby routers driven over USB",
+  "fileExtension": "nc",
+  "numberFormat": {
+    "decimalPlaces": {
+      "mm": 3,
+      "inch": 4
+    }
+  },
+  "units": {
+    "mmCommand": "G21",
+    "inchCommand": "G20"
+  },
+  "program": {
+    "header": [
+      "( Job: {programName} )",
+      "G90 G94 G17",
+      "G91.1",
+      "{unitsCommand}",
+      "{wcsCommand}"
+    ],
+    "operationHeader": [
+      "( Operation {operationIndex}: {operationName} )",
+      "( Tool {toolNumber}: {toolName} )"
+    ],
+    "footer": [],
+    "commentPrefix": "(",
+    "commentSuffix": ")",
+    "plainComments": true,
+    "lineNumbers": false,
+    "lineNumberIncrement": 10
+  },
+  "workCoordinates": {
+    "selectCommand": "G54"
+  },
+  "motion": {
+    "rapidCommand": "G0",
+    "linearCommand": "G1",
+    "cwArcCommand": "G2",
+    "ccwArcCommand": "G3",
+    "arcInterpolation": true
+  },
+  "feedSpeed": {
+    "feedCommand": "F",
+    "rpmCommand": "S",
+    "spindleOnCW": "M3",
+    "spindleOff": "M5",
+    "afterSpindleOn": [
+      "G4 P3"
+    ]
+  },
+  "toolChange": null,
+  "stop": {
+    "programEndCommand": "M30"
+  }
+}

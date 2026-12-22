@@ -5,7 +5,7 @@
 // The wood is a grid of heights. The bit is pressed into it at close steps
 // along each move (src/cam/sim.ts works out whole moves at once instead).
 
-import { interpret, type Pos } from './interpreter';
+import { interpret, type Dialect, type Pos } from './interpreter';
 
 export interface Bit {
   readonly number: number;
@@ -166,14 +166,14 @@ function firstRealBite(g: Grid, bites: ReadonlyMap<number, Bite>): Bite | null {
 }
 
 /** Run every file in order over one block. Repeats of the same danger in one operation are reported once. */
-export function check(files: readonly ProgramFile[], block: Block, cell: number): { findings: Finding[]; grid: Grid; moves: number } {
+export function check(files: readonly ProgramFile[], block: Block, cell: number, dialect: Dialect = 'mach3'): { findings: Finding[]; grid: Grid; moves: number } {
   const grid = makeGrid(block, cell);
   const findings: Finding[] = [];
   const seen = new Set<string>();
   let moves = 0;
 
   files.forEach((file, fi) => {
-    const program = interpret(file.gcode);
+    const program = interpret(file.gcode, dialect);
     const report = (danger: Danger, line: number, op: number, detail: string) => {
       const id = `${danger}/${fi}/${op}`;
       if (seen.has(id)) return;

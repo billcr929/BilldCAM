@@ -4,6 +4,8 @@
 import { exportGcode } from '../cam/export';
 import { planCam, type PlannedRow } from '../cam/plan';
 import { check, type Asked, type Danger, type Finding, type Grid, type ProgramFile } from './checker';
+import { MACH3, type PostDefinition } from '../cam/post';
+import type { Dialect } from './interpreter';
 import type { Job } from './jobs';
 
 export type Fault = Danger | 'gouge' | 'stray-cut' | 'not-cleared' | 'tabs-cut' | 'fewer-tabs';
@@ -37,14 +39,14 @@ function asked(row: PlannedRow): Asked {
   };
 }
 
-export function verify(job: Job): Verdict {
+export function verify(job: Job, machine: PostDefinition = MACH3): Verdict {
   const { doc } = job;
   const plan = planCam(doc);
   const stock = plan.stock;
   if (typeof stock === 'string') throw new Error(stock);
   const live = plan.rows.filter((r) => r.toolpath?.enabled);
   if (live.length === 0) return { issues: [], moves: 0, toolpaths: 0, files: [] };
-  const saved = exportGcode(doc, plan, `job ${job.seed}`, job.mode);
+  const saved = exportGcode(doc, plan, `job ${job.seed}`, job.mode, machine);
   if (typeof saved === 'string') throw new Error(saved);
 
   let next = 0;
@@ -64,6 +66,7 @@ export function verify(job: Job): Verdict {
     files,
     { minX: stock.minX - zx, maxX: stock.maxX - zx, minY: stock.minY - zy, maxY: stock.maxY - zy, bottom: stock.bottom - zz, top: stock.top - zz },
     cell,
+    machine.id as Dialect,
   );
   const issues: Issue[] = findings.map(({ danger, ...f }) => ({ fault: danger, ...f }));
   const add = (fault: Fault, detail: string, operation = '') => issues.push({ fault, file: 0, line: 0, operation, detail });

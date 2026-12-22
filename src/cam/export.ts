@@ -2,7 +2,7 @@
 
 import type { BilldDocument } from '../core/model';
 import type { CamPlan } from './plan';
-import { gcodeFiles, type GcodeFile, type PostJob } from './post';
+import { MACH3, gcodeFiles, type GcodeFile, type PostDefinition, type PostJob } from './post';
 import type { SimProgram } from './sim';
 
 /** The job as the G-code writer sees it, or why it can't be written yet. */
@@ -29,14 +29,14 @@ export function postJob(doc: BilldDocument, plan: CamPlan, programName: string):
   };
 }
 
-export function exportGcode(doc: BilldDocument, plan: CamPlan, programName: string, mode: 'perBit' | 'single'): GcodeFile[] | string {
+export function exportGcode(doc: BilldDocument, plan: CamPlan, programName: string, mode: 'perBit' | 'single', machine: PostDefinition = MACH3): GcodeFile[] | string {
   const job = postJob(doc, plan, programName);
-  return typeof job === 'string' ? job : gcodeFiles(job, mode);
+  return typeof job === 'string' ? job : gcodeFiles(job, mode, machine);
 }
 
 /** One program per bit, with the bit's radius, for the simulator. */
-export function simPrograms(job: PostJob): SimProgram[] {
-  const files = gcodeFiles(job, 'perBit');
+export function simPrograms(job: PostJob, machine: PostDefinition = MACH3): SimProgram[] {
+  const files = gcodeFiles(job, 'perBit', machine);
   const runs: string[] = [];
   for (const op of job.operations) if (runs[runs.length - 1] !== op.tool.id) runs.push(op.tool.id);
   return files.map((f, i) => ({ gcode: f.text, toolRadius: job.operations.find((o) => o.tool.id === runs[i])!.tool.diameter / 2 }));

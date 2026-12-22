@@ -115,6 +115,15 @@ test('cuts the coaster: stock setup, show and OK, simulate, Mach3 G-code', async
   const text = readFileSync((await download.path())!, 'utf8');
   const golden = readFileSync('src/cam/golden/coaster-inch.tap', 'utf8');
   expect(text.replace(/^N20 O0001 \(.*\)$/m, '')).toBe(golden.replace(/^N20 O0001 \(.*\)$/m, ''));
+
+  // Another machine: the file follows it, and the choice is still there next time.
+  await expect(cam(page).getByLabel('Machine')).toHaveValue('mach3');
+  await cam(page).getByLabel('Machine').selectOption('GRBL');
+  const [nc] = await Promise.all([page.waitForEvent('download'), cam(page).getByRole('button', { name: 'Save G-code' }).click()]);
+  expect(nc.suggestedFilename()).toBe('job-1-1-4in-flat-end-mill.nc');
+  expect(readFileSync((await nc.path())!, 'utf8')).toMatch(/^\( Job: .*\)\nG90 G94 G17\nG91\.1\nG20\nG54\n/);
+  await page.reload();
+  await expect(cam(page).getByLabel('Machine')).toHaveValue('grbl');
 });
 
 test('G-code always has the last edit, even when saved straight after it', async ({ page }) => {
