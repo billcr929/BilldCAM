@@ -3,7 +3,7 @@
 // lines takes everything inside it.
 
 import type { OpKind, Profile } from './model';
-import { loopsOf, type Loop, type Region } from './regions';
+import { loopsOf, loopsWithin, type Loop, type Region } from './regions';
 
 /** Selection entries for areas are the area's key with this in front; the rest are curve ids. */
 export const AREA = 'area:';
@@ -44,20 +44,24 @@ export function selectionFromProfiles(profiles: readonly Profile[], loops: reado
  * The closed shapes a toolpath starts with, from what is selected. `loops` are
  * all the sketch's loops. Shapes inside each other alternate (see
  * cam/plan.ts shapesRegion), so a pocket in a picked area lists its holes too.
- * An outside profile keeps only the outermost shapes.
+ * A V-carve takes what is inside a picked shape too. An outside profile keeps only the outermost shapes.
  */
 export function toolpathShapes(selection: ReadonlySet<string>, loops: readonly Loop[], regions: readonly Region[], op: OpKind): string[] {
   const areas = regions.filter((r) => selection.has(AREA + r.key));
   // Areas alternate among themselves: a ring and the disc inside it make the whole disc.
   const keys = new Set<string>();
   for (const r of areas) {
-    for (const k of op === 'pocket' ? [r.key, ...r.holes.map((h) => h.key)] : [r.key]) {
+    for (const k of op === 'pocket' || op === 'vcarve' ? [r.key, ...r.holes.map((h) => h.key)] : [r.key]) {
       if (keys.has(k)) keys.delete(k);
       else keys.add(k);
     }
   }
   const areaKeys = new Set(areas.map((r) => r.key));
-  for (const l of loopsOf(loops, selection)) if (!areaKeys.has(l.key)) keys.add(l.key);
+  for (const l of loopsOf(loops, selection)) {
+    if (areaKeys.has(l.key)) continue;
+    // A V-carve takes a shape with everything inside it, as clicking one does.
+    for (const x of op === 'vcarve' ? loopsWithin(loops, l) : [l]) keys.add(x.key);
+  }
   const picked = loops.filter((l) => keys.has(l.key));
   if (op !== 'profileOutside') return picked.map((l) => l.key);
   return loopsOf(loops, new Set(picked.flatMap((l) => l.curveIds)), true)

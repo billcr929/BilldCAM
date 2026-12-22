@@ -6,12 +6,13 @@ import type { Level, OpKind, StepKind } from '../core/model';
 import type { DepthMode } from '../views/depthColors';
 import { BuildBar, type BuildTarget, type FaceSlot } from './BuildBar';
 import { DepthControl } from './DepthControl';
-import { connectedChain, findLoops, findRegions, loopAt, pointInPolygon } from '../core/regions';
+import { connectedChain, findLoops, findRegions, loopAt, loopsWithin, pointInPolygon } from '../core/regions';
 import { pickableCurves } from '../core/sketchQuery';
 import { AREA } from '../views/SketchView2D';
 import { DEFAULT_OPTIONS, isDrawTool, type ToolId, type ToolOptions } from '../views/tools';
 import { ModelView3D, type Projection, type View3DHandle } from '../views/ModelView3D';
 import { SketchView2D, type ViewHandle } from '../views/SketchView2D';
+import { bitFor } from '../core/camCommands';
 import { ALL_OPS, CamPanel, OP_NAMES } from './CamPanel';
 import { Icon } from './icons';
 import { LeftPanel } from './LeftPanel';
@@ -436,12 +437,12 @@ export function App() {
     const whole = new Set([...picked].flatMap((id) => (id.startsWith(AREA) ? [id] : connectedChain(doc, id))));
     const shapes = toolpathShapes(whole, findLoops(doc, true), regions, op);
     const { plan } = planNow();
-    const depths = plan ? depthsForShapes(doc, plan, shapes) : null;
+    const depths = op !== 'vcarve' && plan ? depthsForShapes(doc, plan, shapes) : null;
     const id = `T${doc.nextId}`;
     const n = doc.toolpaths.filter((t) => t.op === op).length + 1;
     const err = store.dispatch({
       type: 'addToolpath',
-      toolpath: { name: `${OP_NAMES[op]} ${n}`, op, toolId: op === 'pocket' ? material.pocketTool : material.profileTool, direction: 'climb', tabs: 0, enabled: true, shapes, ...depths },
+      toolpath: { name: `${OP_NAMES[op]} ${n}`, op, toolId: bitFor(op, material), direction: 'climb', tabs: 0, enabled: true, shapes, ...depths },
     });
     if (err) return showError(err);
     if (picked.size > 0 && shapes.length === 0) showError('Nothing closed is selected');
@@ -459,13 +460,17 @@ export function App() {
         kind: 'shape',
         onShape: (p, tol) => {
           // Each click adds a shape, or takes it off again.
-          const hit = loopAt(findLoops(doc, true), p, tol);
+          const loops = findLoops(doc, true);
+          const hit = loopAt(loops, p, tol);
           if (!hit) return;
-          const shapes = tp.shapes!.includes(hit.key) ? tp.shapes!.filter((k) => k !== hit.key) : [...tp.shapes!, hit.key];
+          // A V-carve takes a shape with everything inside it: artwork comes as one piece.
+          const keysHit = tp.op === 'vcarve' ? loopsWithin(loops, hit).map((l) => l.key) : [hit.key];
+          const rest = tp.shapes!.filter((k) => !keysHit.includes(k));
+          const shapes = tp.shapes!.includes(hit.key) ? rest : [...rest, ...keysHit];
           // Depths come from the Cut or Extrude that made the shapes, until the user types their own.
           const keys = ['startDepth', 'startDepthExpr', 'cutDepth', 'cutDepthExpr'] as const;
           const before = plan ? depthsForShapes(doc, plan, tp.shapes!) ?? {} : {};
-          const auto = keys.every((k) => tp[k] === undefined || tp[k] === before[k]);
+          const auto = tp.op !== 'vcarve' && keys.every((k) => tp[k] === undefined || tp[k] === before[k]);
           const after = auto && plan ? depthsForShapes(doc, plan, shapes) : null;
           const depths = auto ? Object.fromEntries(keys.map((k) => [k, after?.[k]])) : {};
           const err = store.dispatch({ type: 'updateToolpath', id: tp.id, patch: { shapes, ...depths } });
@@ -488,7 +493,8 @@ export function App() {
         kind: 'shape',
         onShape: (p, tol) => {
           // A shape whose outline was clicked, else the smallest one around the click.
-          const hit = loopAt(findLoops(doc, true), p, tol);
+          const loops = findLoops(doc, true);
+          const hit = loopAt(loops, p, tol);
           if (!hit) return showError('Click a closed shape');
           const margin = stockDraft.size.kind === 'shape' ? stockDraft.size.margin : 0.5 * MM_PER_INCH;
           setStockDraft({ ...stockDraft, size: { kind: 'shape', key: hit.key, margin } });

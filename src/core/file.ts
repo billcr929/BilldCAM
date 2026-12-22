@@ -226,7 +226,7 @@ function parseStock(raw: unknown, doc: BilldDocument): Stock | null {
   return stock;
 }
 
-const OPS = new Set(['pocket', 'profileOutside', 'profileInside']);
+const OPS = new Set(['pocket', 'vcarve', 'profileOutside', 'profileInside']);
 
 /** Accepted toolpaths. Files from before stage 5 have none. */
 function parseToolpaths(raw: unknown, stock: Stock | null): Toolpath[] {

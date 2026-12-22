@@ -204,6 +204,11 @@ export function regionArea(r: Region): number {
   return r.outer.area - r.holes.reduce((s, h) => s + h.area, 0);
 }
 
+/** A loop and every loop inside it: a whole piece of artwork, letters and all. */
+export function loopsWithin(loops: readonly Loop[], outline: Loop): Loop[] {
+  return loops.filter((l) => l === outline || encloses(outline, l));
+}
+
 /** The loops made only of these curves, leaving out any inside another when `outer`. */
 export function loopsOf(loops: readonly Loop[], curveIds: ReadonlySet<string>, outer = false): Loop[] {
   const whole = loops.filter((l) => l.curveIds.every((id) => curveIds.has(id)));

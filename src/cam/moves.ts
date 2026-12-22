@@ -53,8 +53,9 @@ export class MoveList {
   }
 
   cut(x: number, y: number, z = this.z) {
-    // Going down is a plunge (plunge rate); level or up is a cut.
-    this.push(z < this.z - 1e-7 && Math.abs(x - this.x) < 1e-7 && Math.abs(y - this.y) < 1e-7 ? 'plunge' : 'cut', x, y, z);
+    // Straight down is a plunge, sloping down a ramp; level or up is a cut.
+    const still = Math.abs(x - this.x) < 1e-7 && Math.abs(y - this.y) < 1e-7;
+    this.push(z < this.z - 1e-7 ? (still ? 'plunge' : 'ramp') : 'cut', x, y, z);
   }
 
   /** Slope down into the material along the path. */

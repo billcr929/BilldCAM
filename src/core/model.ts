@@ -204,7 +204,7 @@ export interface Stock {
 }
 
 /** What a toolpath does. */
-export type OpKind = 'pocket' | 'profileOutside' | 'profileInside';
+export type OpKind = 'pocket' | 'vcarve' | 'profileOutside' | 'profileInside';
 
 /** A last pass on the floor of a pocket with a closer stepover. */
 export interface BottomFinish {

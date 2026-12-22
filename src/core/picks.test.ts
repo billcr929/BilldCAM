@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyCommand } from './commands';
-import { createDocument, type BilldDocument } from './model';
+import { createDocument, type BilldDocument, type OpKind } from './model';
 import { AREA, toolpathShapes } from './picks';
 import { findLoops, findRegions } from './regions';
 
@@ -17,7 +17,7 @@ function circles(...at: [r: number, x?: number][]): { doc: BilldDocument; ids: s
   }
   return { doc, ids };
 }
-const shapes = (doc: BilldDocument, sel: string[], op: 'pocket' | 'profileInside' | 'profileOutside') => {
+const shapes = (doc: BilldDocument, sel: string[], op: OpKind) => {
   const loops = findLoops(doc, true);
   return toolpathShapes(new Set(sel), loops, findRegions(loops), op).sort();
 };
@@ -45,6 +45,10 @@ describe('toolpathShapes', () => {
   });
   it('an outside profile leaves out shapes inside another', () => {
     expect(shapes(doc, [big, mid, small, apart], 'profileOutside')).toEqual([big, apart].sort());
+  });
+  it('a V-carve takes what is inside a picked shape, but only the area when an area is picked', () => {
+    expect(shapes(doc, [big], 'vcarve')).toEqual([big, mid, small].sort());
+    expect(shapes(doc, [AREA + big], 'vcarve')).toEqual([big, mid].sort());
   });
   it('gives nothing when no closed shape is picked', () => {
     expect(shapes(doc, [], 'pocket')).toEqual([]);

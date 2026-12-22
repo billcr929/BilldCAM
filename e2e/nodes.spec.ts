@@ -145,9 +145,10 @@ test('artwork to G-code: size it, cut it out, and edit its nodes without losing 
   await bar(page, 'Selection').getByLabel('W').press('Enter');
 
   const cam = page.getByRole('complementary', { name: 'CAM panel' });
+  // A new job opens on an empty stock setup; opened again, it starts from the artwork.
+  await page.getByRole('group', { name: 'Stock setup' }).getByRole('button', { name: 'Cancel' }).click();
   await cam.getByRole('button', { name: 'Set up' }).click();
   const setup = page.getByRole('group', { name: 'Stock setup' });
-  await setup.getByLabel('Thickness', { exact: true }).getByRole('button', { name: 'Custom' }).click();
   await setup.getByRole('textbox', { name: 'Thickness' }).fill('19/32');
   await setup.getByRole('textbox', { name: 'Thickness' }).press('Enter');
   await setup.getByRole('button', { name: 'OK' }).click();
@@ -175,4 +176,51 @@ test('artwork to G-code: size it, cut it out, and edit its nodes without losing 
 
   const [download] = await Promise.all([page.waitForEvent('download'), cam.getByRole('button', { name: 'Save G-code' }).click()]);
   expect(download.suggestedFilename()).toMatch(/\.tap$/);
+});
+
+test('carves imported artwork and cuts it out inside its outline', async ({ page }) => {
+  // A 6" x 4" badge: a 1/4" wide black border with a black square in the middle.
+  await load(page, '<path fill="black" stroke="none" fill-rule="evenodd" d="M2 4H8V8H2ZM2.25 4.25V7.75H7.75V4.25ZM4.5 5.5H5.5V6.5H4.5Z"/>');
+  const cam = page.getByRole('complementary', { name: 'CAM panel' });
+  // A new job opens on an empty stock setup; opened again, it starts from the artwork.
+  await page.getByRole('group', { name: 'Stock setup' }).getByRole('button', { name: 'Cancel' }).click();
+  await cam.getByRole('button', { name: 'Set up' }).click();
+  // The size can be set before the thickness.
+  const stock = page.getByRole('group', { name: 'Stock setup' });
+  await stock.getByRole('button', { name: 'Rectangle' }).click();
+  await stock.getByLabel('Width', { exact: true }).fill('7');
+  await stock.getByLabel('Width', { exact: true }).press('Enter');
+  await stock.getByRole('textbox', { name: 'Thickness' }).fill('19/32');
+  await stock.getByRole('textbox', { name: 'Thickness' }).press('Enter');
+  await stock.getByRole('button', { name: 'OK' }).click();
+  await expect(cam.getByTestId('stock-summary')).toContainText('7.000" × 5.000" × 0.594"');
+
+  // One click on the outline takes everything inside it too.
+  await page.keyboard.press('Escape');
+  await cam.getByLabel('New toolpath').selectOption('vcarve');
+  const carve = cam.getByTestId('toolpath-0');
+  if ((await getDoc(page)).toolpaths[0]!.shapes!.length === 0) await clickAt(page, 2, 6);
+  await expect(carve).toContainText('3 shapes');
+  await expect(carve).toContainText('60° V-bit');
+  await expect(carve.getByLabel('Flat depth')).toHaveAttribute('placeholder', 'Full');
+  await expect(carve.getByText('Ramp in')).toHaveCount(0);
+  // Half of the 1" square: wider than the bit until a flat depth is set.
+  await expect(carve).toContainText('The bit is too narrow for this shape');
+  await carve.getByLabel('Flat depth').fill('0.2');
+  await carve.getByLabel('Flat depth').press('Enter');
+  await expect(carve).not.toContainText('too narrow');
+
+  await page.keyboard.press('Control+a');
+  await cam.getByLabel('New toolpath').selectOption('profileOutside');
+  const cut = cam.getByTestId('toolpath-1');
+  await expect(cut).toContainText('1 shape');
+  await cut.getByLabel('Cut depth').fill('Stock.thickness');
+  await cut.getByLabel('Cut depth').press('Enter');
+  await cut.getByLabel('Material to leave on sides').fill('-0.06');
+  await cut.getByLabel('Material to leave on sides').press('Enter');
+  await cut.getByText('Tabs', { exact: true }).click();
+  await expect(cut).toContainText('Through (0.594")');
+  await expect(cam.getByRole('button', { name: 'Save G-code' })).toBeEnabled();
+  await cam.getByRole('button', { name: 'Simulate' }).click();
+  await expect(cam.getByRole('button', { name: 'Stop' })).toBeVisible();
 });

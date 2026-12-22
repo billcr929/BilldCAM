@@ -88,6 +88,9 @@ function rotateTo(pts: Pt[], p: Pt): Pt[] {
   return [...pts.slice(best), ...pts.slice(0, best)];
 }
 
+/** Half the width of a leftover too thin to be wood, mm: curves rounded to short lines leave these along long walls. */
+const HAIRLINE = 0.01;
+
 /** The rings of one pass, in cutting order, or why the area can't be pocketed. */
 export function pocketRings(region: Paths64, p: CutParams): { loops: Pt[][]; allowed: Paths64 } | string {
   const allowed = offset(region, -p.r);
@@ -105,7 +108,7 @@ export function pocketRings(region: Paths64, p: CutParams): { loops: Pt[][]; all
   const reach = offset(allowed, p.r);
   const toPaths = (ls: readonly Loop[]) => ls.map((l) => l.pts.map(([x, y]) => ({ x: Math.round(x * SCALE), y: Math.round(y * SCALE) })));
   for (let round = 0; ; round++) {
-    const left = pieces(minus(reach, sweptByLoops(toPaths(loops), p.r))).filter((piece) => areaMm2(piece) > 0.01 && areaMm2(offset(piece, -0.01)) > 0);
+    const left = pieces(minus(reach, sweptByLoops(toPaths(loops), p.r))).filter((piece) => areaMm2(piece) > 0.01 && areaMm2(offset(piece, -HAIRLINE)) > 0);
     if (left.length === 0) break;
     if (round >= 8) return 'The stepover is too large to clear this pocket';
     for (const piece of left) {

@@ -4,9 +4,9 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Command } from '../core/commands';
 import type { BilldDocument, CutNumbers, OpKind, Toolpath } from '../core/model';
-import { validRampAngle, type ToolpathPatch } from '../core/camCommands';
+import { bitFor, validRampAngle, type ToolpathPatch } from '../core/camCommands';
 import { OPS_FOR } from '../cam/recognize';
-import { formatTime, totalSeconds, type CamPlan, type PlannedRow } from '../cam/plan';
+import { formatTime, needsStepover, totalSeconds, type CamPlan, type PlannedRow } from '../cam/plan';
 import { ChipLoad, CutFields, NumField, OptField, OptLength, OptPercent, Seg, TextField } from './fields';
 import { evalLength, type NameLookup } from '../core/expr';
 import { formatLength, parseLength, parseNumber, type Units } from '../core/units';
@@ -15,10 +15,11 @@ import { Icon } from './icons';
 import { zeroName } from './StockPanel';
 
 /** The operations, in the order menus list them. */
-export const ALL_OPS: readonly OpKind[] = ['pocket', 'profileInside', 'profileOutside'];
+export const ALL_OPS: readonly OpKind[] = ['pocket', 'vcarve', 'profileInside', 'profileOutside'];
 
 export const OP_NAMES: Record<OpKind, string> = {
   pocket: 'Pocket',
+  vcarve: 'V-carve',
   profileOutside: 'Profile outside',
   profileInside: 'Profile inside',
 };
@@ -102,7 +103,7 @@ export function CamPanel(props: Props) {
     const specs = plan.proposals.filter((p) => !skip[p.spec.key]).map((p) => {
       const op = ops[p.spec.key] ?? p.spec.op;
       if (op === p.spec.op) return p.spec;
-      return { ...p.spec, op, toolId: op === 'pocket' ? material!.pocketTool : material!.profileTool, tabs: op === 'pocket' ? 0 : p.spec.tabs };
+      return { ...p.spec, op, toolId: bitFor(op, material!), tabs: op === 'pocket' ? 0 : p.spec.tabs };
     });
     if (specs.length && send({ type: 'acceptToolpaths', toolpaths: specs })) {
       setOps({});
@@ -114,7 +115,7 @@ export function CamPanel(props: Props) {
   /** Opening a suggestion's settings takes it into the list, so every setting can be edited. */
   const editProposal = (r: PlannedRow) => {
     const op = ops[r.spec.key] ?? r.spec.op;
-    const spec = op === r.spec.op ? r.spec : { ...r.spec, op, toolId: op === 'pocket' ? material!.pocketTool : material!.profileTool, tabs: op === 'pocket' ? 0 : r.spec.tabs };
+    const spec = op === r.spec.op ? r.spec : { ...r.spec, op, toolId: bitFor(op, material!), tabs: op === 'pocket' ? 0 : r.spec.tabs };
     if (!send({ type: 'acceptToolpaths', toolpaths: [spec] })) return;
     const id = `T${doc.nextId}`;
     setExpanded(id);
@@ -209,7 +210,7 @@ export function CamPanel(props: Props) {
             onChange={(e) => {
               const v = e.target.value as OpKind;
               if (proposal) setOps({ ...ops, [key]: v });
-              else send({ type: 'updateToolpath', id: tp!.id, patch: { op: v } });
+              else send({ type: 'updateToolpath', id: tp!.id, patch: { op: v, ...((v === 'vcarve') !== (op === 'vcarve') ? { toolId: bitFor(v, material!) } : {}) } });
             }}
           >
             {choices.map((o) => (
@@ -349,7 +350,7 @@ export function CamPanel(props: Props) {
                     <div className="tp-main">
                       <div className="tp-text">
                         <div className="tp-name">{s.name}</div>
-                        <div className="tp-sub">V-carve not available yet</div>
+                        <div className="tp-sub">Not cut</div>
                       </div>
                     </div>
                   </li>
@@ -395,6 +396,8 @@ function DepthField(props: {
   /** What is used when nothing is set (from the feature), mm. */
   fallback: number | undefined;
   zero?: boolean;
+  /** Shown in the empty box. */
+  placeholder?: string;
   check(expr: string): number | string;
   onSet(v: { value?: number; expr?: string }): void;
   onError(m: string): void;
@@ -420,6 +423,7 @@ function DepthField(props: {
     <input
       className={'fld grow' + (props.expr ? ' expr' : '')}
       aria-label={props.label}
+      placeholder={props.placeholder}
       value={text}
       onChange={(e) => setText(e.target.value)}
       onFocus={(e) => e.target.select()}
@@ -453,10 +457,11 @@ function Settings(props: {
   const mine: CutNumbers = m.cuts.find((c) => c.toolId === tp.toolId) ?? {};
   const base: CutNumbers = { ...tool?.start, ...mine };
   /** Numbers that still come from the bit's starting values, not from the user. */
-  const needed = CUT_KEYS.filter((k) => k !== 'stepover' || tp.op === 'pocket');
+  const needed = CUT_KEYS.filter((k) => k !== 'stepover' || needsStepover(tp));
   const starting = needed.filter((k) => tp[k] === undefined && mine[k] === undefined && tool?.start?.[k] !== undefined);
   const patch = (p: ToolpathPatch) => send({ type: 'updateToolpath', id: tp.id, patch: p });
-  const isProfile = tp.op !== 'pocket';
+  const isCarve = tp.op === 'vcarve';
+  const isProfile = tp.op !== 'pocket' && !isCarve;
   const f = row.feature;
   const own = CUT_KEYS.some((k) => tp[k] !== undefined);
   const bf = tp.bottomFinish;
@@ -496,9 +501,10 @@ function Settings(props: {
         />
       </div>
       <div className="form-row">
-        <span className={'form-label' + (tp.cutDepth !== undefined || tp.cutDepthExpr ? ' changed' : '')}>Cut depth</span>
+        <span className={'form-label' + (tp.cutDepth !== undefined || tp.cutDepthExpr ? ' changed' : '')}>{isCarve ? 'Flat depth' : 'Cut depth'}</span>
         <DepthField
-          label="Cut depth"
+          label={isCarve ? 'Flat depth' : 'Cut depth'}
+          placeholder={isCarve ? 'Full' : undefined}
           units={u}
           value={tp.cutDepth}
           expr={tp.cutDepthExpr}
@@ -531,49 +537,31 @@ function Settings(props: {
         value={cut}
         changed={(k) => tp[k] !== undefined}
         flutes={tool?.flutes ?? 2}
-        pocket={tp.op === 'pocket'}
+        pocket={needsStepover(tp)}
         noChip
         onChange={(k, v) => patch({ [k]: v === undefined || v === base[k] ? undefined : v })}
       />
-      <div className="form-row">
-        <span className="form-label">Direction</span>
-        <Seg
-          label="Direction"
-          value={tp.direction}
-          options={[
-            ['climb', 'Climb'],
-            ['conventional', 'Conventional'],
-          ]}
-          onChange={(v) => patch({ direction: v })}
-        />
-      </div>
-      <div className="form-row">
-        <span className="form-label">Leave on sides</span>
-        <OptField
-          label="Material to leave on sides"
-          value={tp.leaveSides === undefined ? '' : formatLength(tp.leaveSides, u, false)}
-          placeholder="0"
-          read={(t) => parseLength(t, u)}
-          onValue={(v) => patch({ leaveSides: v === 0 ? undefined : v })}
-        />
-        {(tp.leaveSides ?? 0) < 0 && <span className="muted">past the line</span>}
-      </div>
-      <div className="form-row">
-        <span className="form-label">Leave on bottom</span>
-        <OptField
-          label="Material to leave on bottom"
-          value={tp.leaveBottom === undefined ? '' : formatLength(tp.leaveBottom, u, false)}
-          placeholder="0"
-          read={(t) => parseLength(t, u)}
-          onValue={(v) => patch({ leaveBottom: v === 0 ? undefined : v })}
-        />
-        {(tp.leaveBottom ?? 0) < 0 && <span className="muted">{row.depth !== null && row.through ? 'into the spoilboard' : 'below the depth'}</span>}
-      </div>
-      <label className="form-row check">
-        <input type="checkbox" checked={!tp.plungeStraight} onChange={(e) => patch({ plungeStraight: e.target.checked ? undefined : true })} />
-        <span>Ramp in</span>
-      </label>
-      {!tp.plungeStraight && (
+      {(!isCarve || needsStepover(tp)) && (
+        <div className="form-row">
+          <span className="form-label">Direction</span>
+          <Seg
+            label="Direction"
+            value={tp.direction}
+            options={[
+              ['climb', 'Climb'],
+              ['conventional', 'Conventional'],
+            ]}
+            onChange={(v) => patch({ direction: v })}
+          />
+        </div>
+      )}
+      {!isCarve && (
+        <label className="form-row check">
+          <input type="checkbox" checked={!tp.plungeStraight} onChange={(e) => patch({ plungeStraight: e.target.checked ? undefined : true })} />
+          <span>Ramp in</span>
+        </label>
+      )}
+      {!isCarve && !tp.plungeStraight && (
         <div className="form-row sub">
           <span className="form-label">Angle</span>
           <OptField
@@ -588,6 +576,32 @@ function Settings(props: {
           />
           <span className="muted">° max</span>
         </div>
+      )}
+      {!isCarve && (
+        <>
+          <div className="form-row">
+            <span className="form-label">Leave on sides</span>
+            <OptField
+              label="Material to leave on sides"
+              value={tp.leaveSides === undefined ? '' : formatLength(tp.leaveSides, u, false)}
+              placeholder="0"
+              read={(t) => parseLength(t, u)}
+              onValue={(v) => patch({ leaveSides: v === 0 ? undefined : v })}
+            />
+            {(tp.leaveSides ?? 0) < 0 && <span className="muted">past the line</span>}
+          </div>
+          <div className="form-row">
+            <span className="form-label">Leave on bottom</span>
+            <OptField
+              label="Material to leave on bottom"
+              value={tp.leaveBottom === undefined ? '' : formatLength(tp.leaveBottom, u, false)}
+              placeholder="0"
+              read={(t) => parseLength(t, u)}
+              onValue={(v) => patch({ leaveBottom: v === 0 ? undefined : v })}
+            />
+            {(tp.leaveBottom ?? 0) < 0 && <span className="muted">{row.depth !== null && row.through ? 'into the spoilboard' : 'below the depth'}</span>}
+          </div>
+        </>
       )}
       {isProfile && (
         <>
@@ -648,30 +662,34 @@ function Settings(props: {
               )}
             </>
           )}
-          <label className="form-row check">
-            <input type="checkbox" checked={!!sf} onChange={(e) => patch({ sideFinish: e.target.checked ? { passes: 1, reverse: false } : undefined })} />
-            <span>Side finish</span>
-          </label>
-          {sf && (
+          {!isCarve && (
             <>
-              <div className="form-row sub">
-                <span className="form-label">Passes</span>
-                <NumField label="Side finish passes" value={String(sf.passes)} read={passesOf} onValue={(v) => patch({ sideFinish: { ...sf, passes: v } })} />
-              </div>
-              <div className="form-row sub">
-                <span className="form-label">Depth</span>
-                <OptLength label="Side finish depth" mm={sf.depth ?? cut.stepdown} units={u} onValue={(v) => patch({ sideFinish: { ...sf, depth: v === cut.stepdown ? undefined : v } })} />
-                <span className="muted">{u === 'in' ? 'in' : 'mm'} per pass down</span>
-              </div>
-              <div className="form-row sub">
-                <span className="form-label">Stepover</span>
-                <OptLength label="Side finish stepover" mm={sf.step} units={u} onValue={(v) => patch({ sideFinish: { ...sf, step: v } })} />
-                <span className="muted">{u === 'in' ? 'in' : 'mm'} per pass</span>
-              </div>
-              <label className="form-row check sub">
-                <input type="checkbox" checked={sf.reverse} onChange={(e) => patch({ sideFinish: { ...sf, reverse: e.target.checked } })} />
-                <span>Reverse</span>
+              <label className="form-row check">
+                <input type="checkbox" checked={!!sf} onChange={(e) => patch({ sideFinish: e.target.checked ? { passes: 1, reverse: false } : undefined })} />
+                <span>Side finish</span>
               </label>
+              {sf && (
+                <>
+                  <div className="form-row sub">
+                    <span className="form-label">Passes</span>
+                    <NumField label="Side finish passes" value={String(sf.passes)} read={passesOf} onValue={(v) => patch({ sideFinish: { ...sf, passes: v } })} />
+                  </div>
+                  <div className="form-row sub">
+                    <span className="form-label">Depth</span>
+                    <OptLength label="Side finish depth" mm={sf.depth ?? cut.stepdown} units={u} onValue={(v) => patch({ sideFinish: { ...sf, depth: v === cut.stepdown ? undefined : v } })} />
+                    <span className="muted">{u === 'in' ? 'in' : 'mm'} per pass down</span>
+                  </div>
+                  <div className="form-row sub">
+                    <span className="form-label">Stepover</span>
+                    <OptLength label="Side finish stepover" mm={sf.step} units={u} onValue={(v) => patch({ sideFinish: { ...sf, step: v } })} />
+                    <span className="muted">{u === 'in' ? 'in' : 'mm'} per pass</span>
+                  </div>
+                  <label className="form-row check sub">
+                    <input type="checkbox" checked={sf.reverse} onChange={(e) => patch({ sideFinish: { ...sf, reverse: e.target.checked } })} />
+                    <span>Reverse</span>
+                  </label>
+                </>
+              )}
             </>
           )}
         </div>
