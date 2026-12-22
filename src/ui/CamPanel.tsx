@@ -244,7 +244,7 @@ export function CamPanel(props: Props) {
             <Icon name={isOpen ? 'left' : 'right'} width={2} />
           </button>
         </div>
-        {isOpen && tp && (
+        {isOpen && tp && doc.stock && (
           <Settings
             doc={doc}
             row={r}
