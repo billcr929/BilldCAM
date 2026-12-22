@@ -34,6 +34,12 @@ describe('from vectors, with nothing built', () => {
     expect(planCam(pair(5)).rows.map((r) => r.error)).toEqual(Array(2).fill('The bit would cut into the part next to it'));
     expect(planCam(pair(7)).rows.map((r) => r.error)).toEqual([null, null]);
   });
+  it('counts material to leave on the sides, which moves the bit closer', () => {
+    const doc = pair(7);
+    const leaving = (mm: number) => planCam(run(doc, { type: 'updateToolpath', id: doc.toolpaths[0]!.id, patch: { leaveSides: mm } })).rows.map((r) => r.error);
+    expect(leaving(2)).toEqual(['The bit would cut into the part next to it', null]);
+    expect(leaving(-0.5)).toEqual([null, null]);
+  });
   it('a raised shape inside a cut-out board is not a neighbour', () => {
     const { doc: sketch, outer, inner } = coasterSketch();
     const doc = run(sketch, { type: 'setStock', stock }, cut('Raised', 'profileOutside', [inner], 0.1 * IN), cut('Board', 'profileOutside', [outer], 0.5 * IN));
