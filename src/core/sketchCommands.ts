@@ -1,7 +1,7 @@
 // Commands that add and remove sketch geometry. Called from applyCommand.
 
 import { dist, type Vec } from './geometry';
-import { curvePointIds, findLayer, type BilldDocument, type Sketch, type SketchCurve, type SketchPoint } from './model';
+import { curveEnds, curvePointIds, findLayer, type BilldDocument, type Sketch, type SketchCurve, type SketchPoint } from './model';
 
 /** A point for a new curve: either a new location (mm) or an existing sketch point to join to. */
 export type PointInput = { readonly x: number; readonly y: number } | { readonly id: string };
@@ -35,7 +35,36 @@ export function pointVec(sketch: Sketch, id: string): Vec {
   return [p.x, p.y];
 }
 
-export function addCurves(doc: BilldDocument, cmd: AddCurves): Result {
+/**
+ * Finds the point (within 1e-9 mm) a new one should join. Curve handles are
+ * never joined: a handle resting on an end must still pull away on its own.
+ */
+function joiner(sketch: Sketch) {
+  const cell = (v: number) => Math.floor(v * 1e4);
+  const cells = new Map<string, SketchPoint[]>();
+  const add = (p: SketchPoint) => {
+    const k = `${cell(p.x)},${cell(p.y)}`;
+    const list = cells.get(k);
+    if (list) list.push(p);
+    else cells.set(k, [p]);
+  };
+  const handles = new Set<string>();
+  for (const c of Object.values(sketch.curves)) if (c.kind === 'bezier') handles.add(c.c1).add(c.c2);
+  for (const c of Object.values(sketch.curves)) for (const id of curveEnds(c) ?? []) handles.delete(id);
+  for (const p of Object.values(sketch.points)) if (!handles.has(p.id)) add(p);
+  const find = (x: number, y: number): SketchPoint | undefined => {
+    for (const cx of new Set([cell(x - 1e-9), cell(x + 1e-9)]))
+      for (const cy of new Set([cell(y - 1e-9), cell(y + 1e-9)])) {
+        const hit = cells.get(`${cx},${cy}`)?.find((q) => Math.abs(q.x - x) < 1e-9 && Math.abs(q.y - y) < 1e-9);
+        if (hit) return hit;
+      }
+    return undefined;
+  };
+  return { add, find };
+}
+
+/** `apart`: join the new curves to each other but not to what is already drawn (imports). */
+export function addCurves(doc: BilldDocument, cmd: AddCurves, apart = false): Result {
   const layer = findLayer(doc, doc.activeLayerId);
   if (!layer) return { ok: false, error: 'No active layer' };
   if (layer.locked) return { ok: false, error: `${layer.name} is locked` };
@@ -44,20 +73,30 @@ export function addCurves(doc: BilldDocument, cmd: AddCurves): Result {
   let next = doc.nextId;
   const points: Record<string, SketchPoint> = { ...doc.sketch.points };
   const ids: string[] = [];
-  for (const p of cmd.points) {
+  let index: ReturnType<typeof joiner> | null = null;
+  const join = () => (index ??= joiner(apart ? { points: {}, curves: {} } : doc.sketch));
+  const handleOnly = new Set<number>();
+  for (const c of cmd.curves) if (c.kind === 'bezier') handleOnly.add(c.c1).add(c.c2);
+  for (const c of cmd.curves) {
+    if (c.kind === 'line' || c.kind === 'bezier') for (const i of [c.a, c.b]) handleOnly.delete(i);
+    else if (c.kind === 'arc') for (const i of [c.center, c.start, c.end]) handleOnly.delete(i);
+    else if (c.kind === 'circle') handleOnly.delete(c.center);
+  }
+  for (const [i, p] of cmd.points.entries()) {
     if ('id' in p) {
       if (!points[p.id]) return { ok: false, error: `No point ${p.id}` };
       ids.push(p.id);
     } else {
       if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return { ok: false, error: 'Point is not a number' };
       // A new point exactly on an existing one joins it, so chains stay connected.
-      const same = Object.values(points).find((q) => Math.abs(q.x - p.x) < 1e-9 && Math.abs(q.y - p.y) < 1e-9);
+      const same = handleOnly.has(i) ? undefined : join().find(p.x, p.y);
       if (same) {
         ids.push(same.id);
         continue;
       }
       const id = `P${next++}`;
       points[id] = { id, x: p.x, y: p.y };
+      if (!handleOnly.has(i)) join().add(points[id]);
       ids.push(id);
     }
   }

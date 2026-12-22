@@ -212,7 +212,11 @@ test('saves the job with its stock and toolpaths, and opens it again', async ({ 
   await page.getByRole('menuitem', { name: 'New', exact: true }).click();
   await expect(page.getByRole('group', { name: 'Stock setup' }).getByLabel('Width')).toHaveValue('');
 
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Control+o')]);
+  // The round trip makes sure the browser is listening for the file chooser before it opens.
+  const opening = page.waitForEvent('filechooser');
+  await page.evaluate(() => 0);
+  await page.keyboard.press('Control+o');
+  const chooser = await opening;
   await chooser.setFiles(path);
   await expect(page.getByTestId('stock-summary')).toContainText('5.000" × 5.000" × 0.500"');
   await expect(cam(page).getByText('Extrude1 outline')).toBeVisible();

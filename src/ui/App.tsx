@@ -15,12 +15,15 @@ import { SketchView2D, type ViewHandle } from '../views/SketchView2D';
 import { ALL_OPS, CamPanel, OP_NAMES } from './CamPanel';
 import { Icon } from './icons';
 import { LeftPanel } from './LeftPanel';
-import { IMPORT_ACCEPT, importCommand } from './importFile';
+import { IMPORT_ACCEPT, importCommand, importedMessage } from './importFile';
 import { OffsetBar, type Side } from './OffsetBar';
 import { distToCurve, resolveCurve } from '../core/sketchQuery';
 import { formatLength } from '../core/units';
 import type { Vec } from '../core/geometry';
 import { SelectionBar } from './SelectionBar';
+import { CloseBar } from './CloseBar';
+import { NodeBar } from './NodeBar';
+import { chainsOf, curvesAtPoints, openShapeCount } from '../core/nodes';
 import type { AddCurves } from '../core/sketchCommands';
 import { MenuBar, type Menu } from './MenuBar';
 import { ENABLED_TOOLS, TOOLS, Toolbar, type ViewMode } from './Toolbar';
@@ -77,6 +80,12 @@ export function App() {
   const [snapToGrid, setSnapToGrid] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
   const [offsetOpen, setOffsetOpen] = useState(false);
+  const [closeOpen, setCloseOpen] = useState(false);
+  /** Editing shapes node by node, and the nodes picked. */
+  const [nodesOn, setNodesOn] = useState(false);
+  const [rawNodes, setNodes] = useState<ReadonlySet<string>>(new Set());
+  /** Width and height of the selection change together. */
+  const [lockSize, setLockSize] = useState(false);
   const [ghost, setGhost] = useState<AddCurves | null>(null);
   const [offsetDistance, setOffsetDistance] = useState('');
   const [offsetSide, setOffsetSide] = useState<Side>('out');
@@ -134,6 +143,16 @@ export function App() {
     }
     return ids;
   }, [selection, regions]);
+
+  const openCount = useMemo(() => openShapeCount(doc, selectedCurves), [doc, selectedCurves]);
+  const pickableIds = useMemo(() => pickable.map((c) => c.id), [pickable]);
+  // Nodes that are still there, on the shapes being edited.
+  const nodes = useMemo(() => {
+    if (!nodesOn) return new Set<string>();
+    const edited = chainsOf(doc, selectedCurves);
+    const at = curvesAtPoints(doc.sketch);
+    return new Set([...rawNodes].filter((id) => at.get(id)?.some((c) => edited.has(c.id))));
+  }, [nodesOn, rawNodes, doc, selectedCurves]);
 
   // The model, and the model with the step being built, shown in both views until OK.
   const model = useMemo(() => buildModel(doc), [doc]);
@@ -216,8 +235,42 @@ export function App() {
     pickFace({ kind: 'value', stepId: s.id, value: s.kind === 'extrude' ? 'top' : 'bottom' });
   };
 
-  const openBuild = (kind: StepKind) => {
+  /** Close whatever bar is open over the canvas. */
+  const closeBars = () => {
     setOffsetOpen(false);
+    setCloseOpen(false);
+    setNodesOn(false);
+    setBuild(null);
+  };
+  const openNodes = () => {
+    closeBars();
+    setTool('select');
+    if (view !== '2d') show('2d');
+    setNodes(new Set());
+    setNodesOn(true);
+  };
+  const openCloseShapes = () => {
+    closeBars();
+    setTool('select');
+    if (view !== '2d') show('2d');
+    setCloseOpen(true);
+  };
+  /** Change the shapes being edited, and keep them all in edit: a break can leave two where there was one. */
+  const editNodes = (cmd: Command): string | null => {
+    const before = chainsOf(store.getDocument(), selectedCurves);
+    const err = store.dispatch(cmd);
+    if (!err) setSelection(chainsOf(store.getDocument(), before));
+    return err;
+  };
+  const deleteNodes = () => {
+    if (nodes.size === 0) return;
+    const err = editNodes({ type: 'deleteNodes', ids: [...nodes] });
+    if (err) showError(err);
+    else setNodes(new Set());
+  };
+
+  const openBuild = (kind: StepKind) => {
+    closeBars();
     setTool('select');
     editSelection.current = null;
     // Building instead: stock is then set up from the model, so the empty setup steps aside.
@@ -227,7 +280,7 @@ export function App() {
   const editStep = (id: string) => {
     const step = doc.steps.find((s) => s.id === id);
     if (!step) return;
-    setOffsetOpen(false);
+    closeBars();
     setTool('select');
     const sel = selectionFromProfiles(step.profiles, loops);
     editSelection.current = sel;
@@ -238,7 +291,7 @@ export function App() {
   const showError = useCallback((message: string) => setToast(message), []);
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 3000);
+    const t = setTimeout(() => setToast(null), Math.max(3000, toast.length * 70));
     return () => clearTimeout(t);
   }, [toast]);
 
@@ -247,15 +300,16 @@ export function App() {
       if (build && !build.stepId && build.kind === (id === 'ext' ? 'extrude' : id)) return setBuild(null);
       return openBuild(id === 'ext' ? 'extrude' : id);
     }
-    setBuild(null);
+    if (id === 'nodes') return nodesOn ? setNodesOn(false) : openNodes();
+    const offsetWasOpen = offsetOpen;
+    closeBars();
     if (id === 'off') {
-      if (offsetOpen) return setOffsetOpen(false);
+      if (offsetWasOpen) return;
       setTool('select');
       setOffsetOpen(true);
       return;
     }
     if (id !== 'select' && !isDrawTool(id)) return;
-    setOffsetOpen(false);
     if (id !== 'select') {
       const layer = doc.layers.find((l) => l.id === doc.activeLayerId);
       if (layer && (layer.locked || !layer.visible)) {
@@ -290,6 +344,7 @@ export function App() {
     else setSelection(new Set());
   };
   const selectAll = () => {
+    if (nodesOn) return setNodes(new Set(curvesAtPoints(doc.sketch).keys()));
     setTool('select');
     setSelection(new Set(pickable.map((c) => c.id)));
   };
@@ -299,10 +354,15 @@ export function App() {
     if (typeof out === 'string') return showError(out);
     const err = store.dispatch(out.cmd);
     if (err) return showError(err);
+    closeBars();
     setTool('select');
-    setSelection(new Set());
     show('2d');
-    setToast(out.message);
+    // Leave the artwork picked and in proportion, ready to be sized and placed.
+    const next = store.getDocument();
+    const ids = Object.values(next.sketch.curves).filter((c) => c.layerId === next.activeLayerId).map((c) => c.id);
+    setSelection(new Set(ids));
+    setLockSize(true);
+    setToast(importedMessage(out, next, ids));
     // Show the whole drawing once it is in.
     setTimeout(() => view2d.current?.home(), 50);
   };
@@ -316,8 +376,7 @@ export function App() {
   // Stock setup: start from the job's stock, or from the biggest outline plus 1/2" (shown, not saved until OK).
   // Sizes that can't be read from the drawing or the model are left empty.
   const openStockSetup = () => {
-    setBuild(null);
-    setOffsetOpen(false);
+    closeBars();
     setTool('select');
     setSim(null);
     setCamOpen(true);
@@ -386,8 +445,7 @@ export function App() {
     });
     if (err) return showError(err);
     if (picked.size > 0 && shapes.length === 0) showError('Nothing closed is selected');
-    setBuild(null);
-    setOffsetOpen(false);
+    closeBars();
     setTool('select');
     setOpenToolpath(id);
     setPickedRow(id);
@@ -531,7 +589,7 @@ export function App() {
       setJobPath(f.path);
       setSelection(new Set());
       closeStockSetup();
-      setBuild(null);
+      closeBars();
       setTimeout(() => view2d.current?.home(), 50);
     } catch (e) {
       showError(e instanceof Error ? e.message : String(e));
@@ -547,7 +605,7 @@ export function App() {
     setStockDraft(empty);
     setStockPick(null);
     setCamOpen(true);
-    setBuild(null);
+    closeBars();
   };
 
   const home = () => (view === '2d' ? view2d.current?.home() : view3d.current?.home());
@@ -582,6 +640,11 @@ export function App() {
         home();
       } else if (!mod && e.key === 'Escape' && stockPick) {
         setStockPick(null);
+      } else if (!mod && e.key === 'Escape' && nodesOn) {
+        if (nodes.size > 0) setNodes(new Set());
+        else setNodesOn(false);
+      } else if (!mod && e.key === 'Escape' && closeOpen) {
+        setCloseOpen(false);
       } else if (!mod && e.key === 'Escape' && offsetOpen) {
         setOffsetOpen(false);
       } else if (!mod && e.key === 'Escape' && facePick) {
@@ -590,7 +653,8 @@ export function App() {
         setBuild(null);
       } else if (!mod && (e.key === 'Delete' || e.key === 'Backspace')) {
         e.preventDefault();
-        deleteSelection();
+        if (nodesOn) deleteNodes();
+        else deleteSelection();
       } else if (!mod && !e.altKey && e.key.length === 1) {
         const t = TOOLS.find((x) => x.key?.toLowerCase() === key && ENABLED_TOOLS.has(x.id));
         if (t) pickTool(t.id);
@@ -640,13 +704,13 @@ export function App() {
     },
     {
       label: 'Sketch',
-      items: TOOLS.filter((t) => t.id !== 'select' && t.id !== 'ext' && t.id !== 'cut' && t.id !== 'carve').map((t) => ({
+      items: [...TOOLS.filter((t) => t.id !== 'select' && t.id !== 'ext' && t.id !== 'cut' && t.id !== 'carve').map((t) => ({
         label: t.label,
         shortcut: t.key,
-        checked: tool === t.id,
+        checked: t.id === 'nodes' ? nodesOn : tool === t.id,
         disabled: !ENABLED_TOOLS.has(t.id),
         onSelect: () => pickTool(t.id),
-      })),
+      })), { separator: true, label: '' }, { label: 'Close shapes…', checked: closeOpen, onSelect: openCloseShapes }],
     },
     {
       label: 'Build',
@@ -692,7 +756,7 @@ export function App() {
         units={doc.units}
         onUnits={(units) => store.dispatch({ type: 'setUnits', units })}
       />
-      <Toolbar tool={offsetOpen ? 'off' : build && !build.stepId ? (build.kind === 'extrude' ? 'ext' : build.kind) : tool} onTool={pickTool} view={view} camOpen={camOpen} onView={show} onToggleCam={() => setCamOpen((o) => !o)} />
+      <Toolbar tool={nodesOn ? 'nodes' : offsetOpen ? 'off' : build && !build.stepId ? (build.kind === 'extrude' ? 'ext' : build.kind) : tool} onTool={pickTool} view={view} camOpen={camOpen} onView={show} onToggleCam={() => setCamOpen((o) => !o)} />
       <div className="main">
         <LeftPanel
           doc={doc}
@@ -723,12 +787,16 @@ export function App() {
               offsetMode={offsetOpen}
               onOffsetDrag={offsetDrag}
               onOffset={() => {
+                closeBars();
                 setTool('select');
-                setBuild(null);
                 setOffsetOpen(true);
               }}
               onBuild={openBuild}
               toolpathItems={ALL_OPS.map((op) => ({ label: `${OP_NAMES[op]} toolpath…`, run: (picked) => newToolpath(op, picked) }))}
+              onNodes={openNodes}
+              onCloseShapes={openCloseShapes}
+              markOpen={closeOpen && selectedCurves.size === 0 ? pickableIds : null}
+              nodeMode={nodesOn ? { selected: nodes, onSelect: setNodes, run: editNodes } : null}
               picking={build !== null}
               onPickPoint={facePick ? (p) => pickFace(faceAt(doc, p, buildIndex)) : undefined}
               depth={shownDepth === 'off' ? null : { mode: shownDepth, levels: depthLevels, layers: depthPaint }}
@@ -759,6 +827,17 @@ export function App() {
               }}
             />
           )}
+          {view === '2d' && closeOpen && (
+            <CloseBar
+              doc={doc}
+              curveIds={selectedCurves.size > 0 ? selectedCurves : pickableIds}
+              onPreview={setGhost}
+              dispatch={store.dispatch}
+              onError={showError}
+              onClose={() => setCloseOpen(false)}
+            />
+          )}
+          {view === '2d' && nodesOn && <NodeBar doc={doc} curveIds={selectedCurves} nodes={nodes} onNodes={setNodes} dispatch={editNodes} onError={showError} />}
           {build && (
             <BuildBar
               key={build.stepId ?? `new-${build.kind}`}
@@ -782,8 +861,8 @@ export function App() {
           {view === '2d' && (
             <DepthControl mode={shownDepth} onMode={setDepthMode} levels={depthLevels} units={doc.units} />
           )}
-          {view === '2d' && !offsetOpen && !build && tool === 'select' && selectedCurves.size > 0 && (
-            <SelectionBar doc={doc} selection={selectedCurves} count={selection.size} dispatch={store.dispatch} onError={showError} />
+          {view === '2d' && !offsetOpen && !closeOpen && !nodesOn && !build && tool === 'select' && selectedCurves.size > 0 && (
+            <SelectionBar doc={doc} selection={selectedCurves} count={selection.size} lock={lockSize} onLock={setLockSize} open={openCount} onCloseShapes={openCloseShapes} dispatch={store.dispatch} onError={showError} />
           )}
           {toast && (
             <div className="toast" role="status">

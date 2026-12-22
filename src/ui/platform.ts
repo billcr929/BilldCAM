@@ -71,8 +71,16 @@ export async function openFile(filter: { name: string; extensions: string[] }): 
       const input = document.createElement('input');
       input.type = 'file';
       input.accept = filter.extensions.map((e) => '.' + e).join(',');
+      // Kept on the page while the chooser is up: a loose input can be garbage collected, and then no chooser opens.
+      input.hidden = true;
+      document.body.append(input);
+      input.oncancel = () => {
+        input.remove();
+        resolve(null);
+      };
       input.onchange = async () => {
         const f = input.files?.[0];
+        input.remove();
         resolve(f ? { path: f.name, text: await f.text() } : null);
       };
       input.click();

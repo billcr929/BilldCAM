@@ -89,8 +89,9 @@ test('Cancel drops the edits, Escape does not', async ({ page }) => {
 });
 
 test('picks a new library bit for a toolpath; deleting it keeps the job’s copy', async ({ page }) => {
-  await cam(page).getByRole('button', { name: 'Set up' }).click();
-  await page.getByRole('group', { name: 'Stock setup' }).getByLabel('Thickness', { exact: true }).getByRole('button', { name: 'Custom' }).click();
+  // A new job opens on stock setup.
+  await page.getByRole('textbox', { name: 'Width' }).fill('6');
+  await page.getByRole('textbox', { name: 'Length' }).fill('6');
   await page.getByRole('textbox', { name: 'Thickness' }).fill('0.75');
   await page.getByRole('textbox', { name: 'Thickness' }).press('Enter');
   await page.getByRole('group', { name: 'Stock setup' }).getByRole('button', { name: 'OK' }).click();

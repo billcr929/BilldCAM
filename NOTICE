@@ -8,7 +8,8 @@ SVG and DXF import (src/import/svg.ts, dxf.ts, normalize.ts, types.ts)
   Copied from PureCutCNC, https://github.com/PureCutCNC/purecutcnc
   Copyright 2026 Franja (Frank) Povazanj
   Licensed under the Apache License, Version 2.0.
-  Changes: text import removed, trimmed to the geometry helpers BilldCAM uses,
+  Changes: text import removed; units, style sheets, hidden artwork, clones,
+  skews and packed arc flags read as a browser does; trimmed to the geometry helpers BilldCAM uses,
   and pointed at a small profile type in src/import/profile.ts.
 
 Mach3 post-processor definition (src/cam/post/mach3.json)
