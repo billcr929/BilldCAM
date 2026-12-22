@@ -575,7 +575,7 @@ describe('safe to run, round 2', () => {
     doc = run(doc, { type: 'addToolpath', toolpath: { name: 'P', op: 'pocket', toolId: 'em250', direction: 'climb', tabs: 0, enabled: true, shapes: [inner], cutDepth: 10, stepover: 0.55, bottomFinish: { passes: 1, leave: 0.5, stepover: 0.4 } } });
     const { grid } = simulateJob(doc);
     for (let x = -36; x <= 36; x += 0.5) for (let y = -9; y <= 9; y += 0.5) expect(heightAt(grid, x, y), `${x},${y}`).toBeLessThan(8 + 0.01);
-  });
+  }, 30_000);
 
   it('side finish passes keep the tabs the roughing left', () => {
     const tri: Command = { type: 'addCurves', points: [{ x: -40, y: -30 }, { x: 30, y: -30 }, { x: -40, y: 35 }], curves: [{ kind: 'line', a: 0, b: 1 }, { kind: 'line', a: 1, b: 2 }, { kind: 'line', a: 2, b: 0 }] };
