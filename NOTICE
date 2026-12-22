@@ -12,7 +12,7 @@ SVG and DXF import (src/import/svg.ts, dxf.ts, normalize.ts, types.ts)
   and pointed at a small profile type in src/import/profile.ts.
 
 Mach3 post-processor definition (src/cam/post/mach3.json)
-  Copied unchanged from PureCutCNC, https://github.com/PureCutCNC/purecutcnc
+  Copied from PureCutCNC with one field added (toolChange.loadFirst), https://github.com/PureCutCNC/purecutcnc
   (src/engine/gcode/definitions/mach3.json)
   Copyright 2026 Franja (Frank) Povazanj
   Licensed under the Apache License, Version 2.0.

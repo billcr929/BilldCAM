@@ -1,0 +1,203 @@
+// Faults found in the 12-22 bug hunt, each as the job that showed it.
+
+import { describe, expect, it } from 'vitest';
+import type { BilldDocument, Toolpath } from '../core/model';
+import { createDocument } from '../core/model';
+import { findLoops } from '../core/regions';
+import { exportGcode, postJob, simPrograms } from './export';
+import { depthsForShapes, planCam } from './plan';
+import { camModel } from './recognize';
+import { createGrid, simulate } from './sim';
+import { defaultStockSize } from './stock';
+import { IN, centredStock, coasterSketch, coasterWayA, rectCommand, run } from './testJobs';
+
+const keys = (doc: BilldDocument) => findLoops(doc, true).map((l) => l.key);
+
+/** Rectangles, each its own closed shape, extruded 12 mm by one step. */
+function parts(...rects: [number, number, number, number][]): BilldDocument {
+  const doc = run(createDocument('mm'), ...rects.map((r) => rectCommand(...r)));
+  return run(doc, { type: 'addStep', kind: 'extrude', profiles: keys(doc).map((key) => ({ kind: 'shape', key })), start: { kind: 'sketch' }, go: { kind: 'distance', d: 12 } });
+}
+
+function acceptAll(doc: BilldDocument): BilldDocument {
+  return run(doc, { type: 'acceptToolpaths', toolpaths: planCam(doc).proposals.map((p) => p.spec) });
+}
+
+function handMade(doc: BilldDocument, over: Partial<Toolpath>): BilldDocument {
+  return run(doc, { type: 'addToolpath', toolpath: { name: 'By hand', op: 'pocket', toolId: 'em250', direction: 'climb', tabs: 0, enabled: true, shapes: [], ...over } });
+}
+
+describe('two parts from one Extrude', () => {
+  const doc = run(parts([-50, -20, -10, 20], [10, -20, 50, 20]), { type: 'setStock', stock: centredStock(160) });
+
+  it('are cut out by one toolpath that goes round both', () => {
+    const done = acceptAll(doc);
+    const plan = planCam(done);
+    expect(plan.proposals).toEqual([]);
+    expect(plan.rows.map((r) => [r.spec.name, r.error])).toEqual([['Extrude1 outline', null]]);
+    const cuts = plan.rows[0]!.moves.filter((m) => m.kind === 'cut');
+    expect(Math.min(...cuts.map((m) => m.x))).toBeCloseTo(-50 - IN / 8, 1);
+    expect(Math.max(...cuts.map((m) => m.x))).toBeCloseTo(50 + IN / 8, 1);
+    // It never crosses between them while cutting.
+    expect(cuts.some((m) => Math.abs(m.x) < 5)).toBe(false);
+  });
+
+  it('get no more tabs than the smaller one has room for', () => {
+    const mixed = run(parts([-100, -100, 40, 100], [60, -15, 90, 15]), { type: 'setStock', stock: centredStock(260) });
+    expect(planCam(acceptAll(mixed)).rows.map((r) => r.error)).toEqual([null]);
+  });
+
+  it('are refused when the bit doesn’t fit between them', () => {
+    const close = run(parts([-50, -20, -2, 20], [2, -20, 50, 20]), { type: 'setStock', stock: centredStock(160) });
+    expect(planCam(close).proposals[0]!.error).toBe('The bit doesn’t fit between the parts');
+  });
+
+  it('stay two toolpaths when one stands inside the other', () => {
+    const ring = run(createDocument('mm'), rectCommand(-60, -60, 60, 60), rectCommand(-40, -40, 40, 40), rectCommand(-15, -15, 15, 15));
+    const [outer, hole, inner] = [...findLoops(ring, true)].sort((a, b) => b.area - a.area).map((l) => l.key) as [string, string, string];
+    const both = run(
+      ring,
+      { type: 'addStep', kind: 'extrude', profiles: [{ kind: 'area', key: outer, holes: [hole] }, { kind: 'shape', key: inner }], start: { kind: 'sketch' }, go: { kind: 'distance', d: 12 } },
+      { type: 'setStock', stock: centredStock(160) },
+    );
+    const outlines = planCam(acceptAll(both)).rows.filter((r) => r.feature?.kind === 'outline');
+    expect(outlines.map((r) => r.error)).toEqual([null, null]);
+  });
+});
+
+describe('toolpaths and the edge of the stock', () => {
+  const at = (x: number) => {
+    const doc = run(createDocument('mm'), rectCommand(x, -20, x + 40, 20));
+    return handMade(run(doc, { type: 'setStock', stock: centredStock(100, { thickness: { kind: 'custom', t: 12 } }) }), { shapes: keys(doc), cutDepth: 3 });
+  };
+  it('says nothing when it is all inside, right up to the edge', () => {
+    for (const x of [-20, 10, -50]) {
+      const row = planCam(at(x)).rows[0]!;
+      expect([row.error, row.warning]).toEqual([null, undefined]);
+    }
+  });
+  it('warns when part of it runs off', () => {
+    const doc = at(30);
+    expect(planCam(doc).rows[0]).toMatchObject({ error: null, warning: 'Part of it is outside the stock' });
+    expect(typeof postJob(doc, planCam(doc), 'x')).toBe('object');
+  });
+  it('gives no G-code when all of it is off', () => {
+    const doc = at(60);
+    expect(postJob(doc, planCam(doc), 'x')).toBe('By hand: It’s outside the stock');
+  });
+});
+
+describe('stock size to start from', () => {
+  const size = (doc: BilldDocument) => defaultStockSize(doc, camModel(doc));
+  it('follows the outline of a single part', () => {
+    const { outer } = coasterSketch();
+    expect(size(coasterWayA())).toEqual({ kind: 'shape', key: outer, margin: 0.5 * IN });
+  });
+  it('covers every part', () => {
+    const m = 0.5 * IN;
+    expect(size(parts([-50, -20, -10, 20], [10, -30, 80, 20]))).toEqual({ kind: 'box', minX: -50 - m, minY: -30 - m, maxX: 80 + m, maxY: 20 + m });
+  });
+  it('covers every shape when nothing is built yet', () => {
+    const doc = run(createDocument('mm'), rectCommand(0, 0, 40, 40), rectCommand(60, 0, 70, 10));
+    expect(size(doc)).toMatchObject({ kind: 'box', minX: -0.5 * IN, maxX: 70 + 0.5 * IN });
+  });
+  it('leaves out shapes the model doesn’t use', () => {
+    const doc = run(coasterWayA(), rectCommand(300, 0, 310, 10));
+    expect(size(doc).kind).toBe('shape');
+  });
+  it('is 6 inches square with nothing drawn', () => {
+    expect(size(createDocument())).toEqual({ kind: 'box', minX: -3 * IN, minY: -3 * IN, maxX: 3 * IN, maxY: 3 * IN });
+  });
+});
+
+describe('depths filled in for picked shapes', () => {
+  const { inner } = coasterSketch();
+  const thick = (modelAt: 'top' | 'bottom', name?: string) => {
+    let doc = run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN, { thickness: { kind: 'custom', t: 0.75 * IN }, modelAt }) });
+    if (name) doc = run(doc, { type: 'renameStep', id: doc.steps[1]!.id, name });
+    const depths = depthsForShapes(doc, planCam(doc), [inner])!;
+    doc = handMade(doc, { shapes: [inner], ...depths });
+    return { depths, row: planCam(doc).rows[0]! };
+  };
+  it('reach the pocket floor when extra stock is on top', () => {
+    const { depths, row } = thick('bottom');
+    expect(depths).toEqual({ cutDepthExpr: 'Stock.top - Pocket1.bottom' });
+    expect(row.error).toBeNull();
+    expect(row.depth).toBeCloseTo(0.45 * IN, 6);
+  });
+  it('still use the pocket’s depth when it starts at the stock top', () => {
+    expect(thick('top').depths).toEqual({ cutDepthExpr: 'Pocket1.depth' });
+  });
+  it('are plain numbers when equations can’t use the pocket’s name', () => {
+    const { depths, row } = thick('top', 'Drip-tray');
+    expect(depths.cutDepthExpr).toBeUndefined();
+    expect(depths.cutDepth).toBeCloseTo(0.2 * IN, 6);
+    expect(row.error).toBeNull();
+  });
+});
+
+describe('names in equations', () => {
+  const doc = handMade(run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN) }), { shapes: [coasterSketch().inner], cutDepthExpr: 'Pocket1.depth / 2 + 1mm' });
+  const [extrude, cut] = doc.steps.map((s) => s.id) as [string, string];
+
+  it('follow a feature that is renamed', () => {
+    const next = run(doc, { type: 'renameStep', id: cut, name: 'Drip tray' });
+    expect(next.toolpaths[0]!.cutDepthExpr).toBe('Driptray.depth / 2 + 1mm');
+    expect(planCam(next).rows[0]!.depth).toBeCloseTo(0.1 * IN + 1, 6);
+  });
+  it('can’t be given one that equations can’t read', () => {
+    expect(() => run(doc, { type: 'renameStep', id: cut, name: 'Drip-tray' })).toThrow('Pocket1 is used by By hand; use only letters, numbers and _');
+    // Nothing uses this one, so any name will do.
+    expect(run(doc, { type: 'renameStep', id: extrude, name: 'Base-plate' }).steps[0]!.name).toBe('Base-plate');
+  });
+  it('belong to one feature: spaces and capitals don’t tell two apart', () => {
+    for (const name of ['Pocket 1', 'pocket1']) expect(() => run(doc, { type: 'renameStep', id: extrude, name })).toThrow('already used');
+    expect(() => run(doc, { type: 'renameStep', id: extrude, name: 'stock' })).toThrow('already used');
+    expect(run(doc, { type: 'renameStep', id: cut, name: 'Pocket 1' }).steps[1]!.name).toBe('Pocket 1');
+  });
+  it('stay apart when BilldCAM names the next feature', () => {
+    const named = run(doc, { type: 'renameStep', id: extrude, name: 'pocket2' });
+    const next = run(named, { type: 'addStep', kind: 'cut', profiles: [{ kind: 'shape', key: coasterSketch().inner }], start: { kind: 'top' }, go: { kind: 'distance', d: 1 } });
+    expect(next.steps[2]!.name).toBe('Pocket3');
+  });
+  it('stop the toolpath when an older job has two alike', () => {
+    const old = { ...doc, steps: doc.steps.map((s) => (s.id === extrude ? { ...s, name: 'Pocket 1' } : s)) };
+    expect(planCam(old).rows[0]!.error).toBe('Cut depth: No value called pocket1.depth');
+  });
+});
+
+describe('one file with tool changes', () => {
+  it('loads the first bit and its length offset too', () => {
+    let doc = acceptAll(run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN) }));
+    doc = run(doc, { type: 'updateToolpath', id: doc.toolpaths[1]!.id, patch: { toolId: 'em125' } });
+    const [a, b] = doc.toolpaths.map((t) => doc.stock!.material.tools.find((x) => x.id === t.toolId)!.number);
+    const single = exportGcode(doc, planCam(doc), 'x', 'single');
+    if (typeof single === 'string') throw new Error(single);
+    const text = single[0]!.text;
+    expect(text.match(/(M6 T|G43 H)\d+/g)).toEqual([`M6 T${a}`, `G43 H${a}`, `M6 T${b}`, `G43 H${b}`]);
+    // Before the spindle starts or anything moves.
+    expect(text.indexOf('M6')).toBeLessThan(text.search(/M3 |G0 /));
+    const perBit = exportGcode(doc, planCam(doc), 'x', 'perBit');
+    if (typeof perBit === 'string') throw new Error(perBit);
+    expect(perBit.map((f) => f.text).join('')).not.toMatch(/M6|G43/);
+  });
+});
+
+describe('surfacing', () => {
+  it('leaves nothing standing at the corners of the stock', () => {
+    const doc = run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN, { thickness: { kind: 'custom', t: 0.6 * IN }, modelAt: 'bottom' }) });
+    const only = run(doc, { type: 'acceptToolpaths', toolpaths: planCam(doc).proposals.filter((p) => p.feature?.kind === 'surface').map((p) => p.spec) });
+    const plan = planCam(only);
+    const st = plan.stock;
+    if (typeof st === 'string') throw new Error(st);
+    const job = postJob(only, plan, 'x');
+    if (typeof job === 'string') throw new Error(job);
+    const grid = createGrid(st, st.bottom, st.top, 0.1);
+    expect(typeof simulate(grid, simPrograms(job), st.zero)).not.toBe('string');
+    const highest = grid.h.reduce((a, b) => Math.max(a, b), -Infinity);
+    expect(highest).toBeCloseTo(plan.rows[0]!.feature!.bottom, 2);
+    // It goes past the edge by less than a third of the bit's radius more than it has to.
+    const over = Math.max(...plan.rows[0]!.moves.map((m) => m.x)) + IN / 8 - st.maxX;
+    expect(over).toBeLessThan((0.35 * IN) / 8);
+  });
+});

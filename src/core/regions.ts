@@ -127,7 +127,16 @@ export function findLoops(doc: BilldDocument, all = false): Loop[] {
   // Outgoing half-edges at each point, sorted counter-clockwise.
   const out = new Map<string, number[]>();
   half.forEach((h, i) => out.set(h.from, [...(out.get(h.from) ?? []), i]));
-  for (const list of out.values()) list.sort((a, b) => half[a]!.angle - half[b]!.angle);
+  // Lines drawn on top of each other (two rectangles snapped side by side) leave
+  // both ends the same way. Keep them in opposite order at their two ends, so each
+  // shape gets one of them.
+  const order = (a: number, b: number) => {
+    const [p, q] = [half[a]!, half[b]!];
+    const d = p.angle - q.angle;
+    if (Math.abs(d) > 1e-9 || p.to !== q.to) return d;
+    return p.from < p.to ? a - b : b - a;
+  };
+  for (const list of out.values()) list.sort(order);
 
   for (let start = 0; start < half.length; start++) {
     if (half[start]!.used) continue;

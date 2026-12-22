@@ -27,4 +27,18 @@ describe('length equations', () => {
     expect(ev('1 +')).toBe('The equation ends too soon');
     expect(ev('1 $')).toBe('Can’t read “$”');
   });
+  it('reads 1-1/2 as one and a half, as every other box does', () => {
+    expect(ev('1-1/2 + 0')).toBeCloseTo(1.5 * 25.4);
+    expect(ev('1 1/2 + 0')).toBeCloseTo(1.5 * 25.4);
+    expect(ev('1-1/2in + 0', 'mm')).toBeCloseTo(1.5 * 25.4);
+    expect(ev('0.25 + 1-1/2')).toBeCloseTo(1.75 * 25.4);
+    expect(ev('2 * 1-1/2')).toBeCloseTo(3 * 25.4);
+  });
+  it('still subtracts fractions', () => {
+    expect(ev('1 - 1/2')).toBeCloseTo(0.5 * 25.4);
+    expect(ev('3/4-1/2')).toBeCloseTo(0.25 * 25.4);
+    expect(ev('0.75-1/2')).toBeCloseTo(0.25 * 25.4);
+    expect(ev('3-4/2')).toBeCloseTo(25.4);
+    expect(ev('Pocket1.depth-1/2', 'mm')).toBeCloseTo(4.5);
+  });
 });

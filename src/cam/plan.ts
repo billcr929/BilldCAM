@@ -8,9 +8,9 @@ import type { ToolpathSpec } from '../core/camCommands';
 import { cuttingOrder } from '../core/camCommands';
 import { FillRule, union, xor, type Paths64 } from 'clipper2-ts';
 import { findLoops } from '../core/regions';
-import { evalLength, type NameLookup } from '../core/expr';
+import { evalLength, plainName, type NameLookup } from '../core/expr';
 import type { BuiltModel } from '../core/solid';
-import { SCALE, areaMm2, meet, minus, offset, sweptByLoops, unite } from './clip';
+import { MIN_AREA, SCALE, areaMm2, meet, minus, offset, pieces, rectPaths, sweptByLoops, unite } from './clip';
 import { MoveList, moveLengths, type Move } from './moves';
 import { pocket } from './pocket';
 import { profile, profileLoops, type TabPlan } from './profile';
@@ -36,6 +36,8 @@ export interface PlannedRow {
   readonly cut: ResolvedCut | null;
   readonly moves: readonly Move[];
   readonly error: string | null;
+  /** Something to look at that doesn't stop it from cutting. */
+  readonly warning?: string;
   /** Estimated cutting time. */
   readonly seconds: number;
   /** Goes all the way through the stock, so tabs make sense. */
@@ -60,23 +62,30 @@ export interface CamPlan {
 /** Rapid speed used for time estimates, mm/min (about 200 in/min). */
 const RAPID = 5000;
 
-function perimeter(f: CamFeature): number {
-  const path = f.region[0] ?? [];
-  let L = 0;
-  for (let i = 0; i < path.length; i++) {
-    const a = path[i]!;
-    const b = path[(i + 1) % path.length]!;
-    L += Math.hypot(b.x - a.x, b.y - a.y);
-  }
-  return L / SCALE;
+function perimeters(f: CamFeature): number[] {
+  return f.region.map((path) => {
+    let L = 0;
+    for (let i = 0; i < path.length; i++) {
+      const a = path[i]!;
+      const b = path[(i + 1) % path.length]!;
+      L += Math.hypot(b.x - a.x, b.y - a.y);
+    }
+    return L / SCALE;
+  });
 }
 
-/** Tabs a new through-cut starts with: about one every 80 mm, 2 to 8; none on small holes. */
-export function defaultTabs(f: CamFeature): number {
+/**
+ * Tabs a new through-cut starts with: about one every 80 mm, 2 to 8; none on
+ * small holes. Several parts share one number: as many as the biggest wants
+ * and the smallest has room for.
+ */
+export function defaultTabs(f: CamFeature, m: Material): number {
   if (!f.through) return 0;
-  const L = perimeter(f);
-  if (f.kind === 'hole' && L < 100) return 0;
-  return Math.min(8, Math.max(2, Math.round(L / 80)));
+  const all = f.kind === 'outline' ? perimeters(f) : perimeters(f).slice(0, 1);
+  const want = (L: number) => (f.kind === 'hole' && L < 100 ? 0 : Math.min(8, Math.max(2, Math.round(L / 80))));
+  if (all.length < 2) return want(all[0] ?? 0);
+  const span = m.tabWidth + (m.tools.find((t) => t.id === m.profileTool)?.diameter ?? 0);
+  return Math.min(want(Math.max(...all)), Math.max(2, Math.floor(Math.min(...all) / (2 * span))));
 }
 
 export function proposalFor(f: CamFeature, m: Material): ToolpathSpec {
@@ -87,7 +96,7 @@ export function proposalFor(f: CamFeature, m: Material): ToolpathSpec {
     op,
     toolId: op === 'pocket' ? m.pocketTool : m.profileTool,
     direction: 'climb',
-    tabs: op === 'pocket' ? 0 : defaultTabs(f),
+    tabs: op === 'pocket' ? 0 : defaultTabs(f, m),
     enabled: true,
   };
 }
@@ -132,10 +141,13 @@ interface Target {
  */
 export function camValues(doc: BilldDocument, model: BuiltModel, stock: StockBox | null): NameLookup {
   const map = new Map<string, number>();
-  doc.steps.forEach((s, i) => {
+  const plain = doc.steps.map((s) => plainName(s.name));
+  doc.steps.forEach((_, i) => {
     const r = model.steps[i];
     if (!r || r.top === null || r.bottom === null) return;
-    const n = s.name.replace(/\s+/g, '').toLowerCase();
+    const n = plain[i]!;
+    // Older jobs can have "Pocket1" and "Pocket 1": the name says neither, so nothing is guessed.
+    if (plain.indexOf(n) !== plain.lastIndexOf(n)) return;
     const depth = Math.abs(r.top - r.bottom);
     map.set(n, depth);
     map.set(`${n}.depth`, depth);
@@ -212,8 +224,15 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
   if (typeof r === 'string') return { ...empty, tool: null, cut: null, error: r };
   const { tool, cut } = r;
   if (feature && !spec.shapes && !OPS_FOR[feature.kind].includes(spec.op)) return { ...empty, tool, cut, error: 'That operation doesn’t fit this feature' };
-  const { region, top, bottom, through } = target;
+  const { top, bottom, through } = target;
   const radius = tool.diameter / 2;
+  // Surfacing runs just far enough past the stock for the round bit to clear its corners.
+  const past = radius * (1 - Math.SQRT1_2) + 0.05;
+  const region = feature?.kind === 'surface' && !spec.shapes ? rectPaths(stock.minX - past, stock.minY - past, stock.maxX + past, stock.maxY + past) : target.region;
+  const block = rectPaths(stock.minX, stock.minY, stock.maxX, stock.maxY);
+  if (areaMm2(meet(target.region, block)) < MIN_AREA) return { ...empty, tool, cut, error: 'It’s outside the stock' };
+  // A hair of slack, so a shape drawn on the edge of the stock is inside it.
+  const warning = areaMm2(minus(target.region, offset(block, 0.02))) > 0 ? 'Part of it is outside the stock' : undefined;
   const climb = spec.direction === 'climb';
   // Nothing above the stock top is wood; below it nothing is assumed cleared by other toolpaths.
   const p = { r: radius, stepover: cut.stepover * tool.diameter, stepdown: cut.stepdown, climb, clear: stock.top };
@@ -268,11 +287,13 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
     error = profile(region, from, bottom, side, fp, tabs, list, tabPlan);
   }
   if (error) return { ...empty, tool, cut, error };
+  // Parts closer together than the bit would be cut around as one, and never come apart.
+  if (spec.op === 'profileOutside' && pieces(offset(region, radius + sideLeave)).length < pieces(region).length) return { ...empty, tool, cut, error: 'The bit doesn’t fit between the parts' };
   if (cutsIntoModel(model, swept, top, bottom)) return { ...empty, tool, cut, error: 'The bit would cut into the part next to it' };
   cleared.push({ area: reached, floor: bottom });
   const len = moveLengths(list.moves);
   const seconds = 60 * (len.cut / cut.feed + len.plunge / cut.plunge + len.rapid / RAPID);
-  return { feature, toolpath, spec, tool, cut, moves: list.moves, error: null, seconds, ...known };
+  return { feature, toolpath, spec, tool, cut, moves: list.moves, error: null, ...(warning ? { warning } : {}), seconds, ...known };
 }
 
 export function planCam(doc: BilldDocument): CamPlan {
@@ -343,18 +364,28 @@ export function depthsForShapes(doc: BilldDocument, plan: CamPlan, keys: readonl
   });
   if (!f) return null;
   const step = doc.steps.find((s) => f.stepIds.includes(s.id));
-  const n = step?.name.replace(/\s+/g, '');
   const start = stock.top - f.top;
+  const cut = f.top - f.bottom;
+  const n = step && step.kind !== 'extrude' ? step.name.replace(/\s+/g, '') : null;
+  /** The first equation that gives `want` now; a name equations can't read gives none. */
+  const follow = (want: number, ...exprs: string[]) =>
+    exprs.find((e) => {
+      const v = evalLength(e, doc.units, plan.values);
+      return typeof v === 'number' && Math.abs(v - want) < 1e-6;
+    });
   const out: Record<string, unknown> = {};
   // A through-cut goes from the stock top to its bottom.
   if (f.through) {
     out.cutDepthExpr = 'Stock.thickness';
     return out as Partial<Toolpath>;
   }
-  if (n && step!.kind !== 'extrude') out.cutDepthExpr = `${n}.depth`;
-  else out.cutDepth = f.top - f.bottom;
+  // With extra stock on top, the pocket's own depth stops short: go down to its floor.
+  const cutExpr = n ? follow(cut, `${n}.depth`, `Stock.top - ${n}.bottom`) : undefined;
+  if (cutExpr) out.cutDepthExpr = cutExpr;
+  else out.cutDepth = cut;
   if (start > 1e-6) {
-    if (n && step!.kind !== 'extrude') out.startDepthExpr = `Stock.top - ${n}.top`;
+    const startExpr = n ? follow(start, `Stock.top - ${n}.top`) : undefined;
+    if (startExpr) out.startDepthExpr = startExpr;
     else out.startDepth = start;
   }
   return out as Partial<Toolpath>;
