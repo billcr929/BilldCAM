@@ -275,6 +275,36 @@ export interface Toolpath {
   readonly leaveBottom?: number;
 }
 
+/**
+ * Sheets the parts were nested onto. They stand in a row to the right of the
+ * first, `pitch` apart. The stock is the first sheet; toolpaths, simulation
+ * and G-code are worked out for the `active` one.
+ */
+export interface Sheets {
+  readonly count: number;
+  /** mm from the left edge of one sheet to the left edge of the next. */
+  readonly pitch: number;
+  /** 0 for the first sheet. */
+  readonly active: number;
+  /** The first sheet, mm. Once there is stock, the stock's own size is used. */
+  readonly box: { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number };
+}
+
+/** What a board has of its own: its stock, the sheets nested on it, and its toolpaths. */
+export interface BoardSetup {
+  readonly stock: Stock;
+  readonly sheets?: Sheets;
+  readonly toolpaths: readonly Toolpath[];
+}
+
+/** One stock setup of a job that has several, laid out on the canvas like an artboard. */
+export interface Board {
+  readonly id: string;
+  readonly name: string;
+  /** Null for the board that is open: its setup is the document's own `stock`, `sheets` and `toolpaths`. */
+  readonly setup: BoardSetup | null;
+}
+
 export interface BilldDocument {
   /** File format version, bumped when the .billd layout changes. */
   readonly version: 1;
@@ -287,8 +317,12 @@ export interface BilldDocument {
   readonly steps: readonly BuildStep[];
   /** Set up by the user from the CAM panel; there is never a default. */
   readonly stock: Stock | null;
+  /** Set by nesting; absent until then. */
+  readonly sheets?: Sheets;
   /** Accepted toolpaths, in cutting order. */
   readonly toolpaths: readonly Toolpath[];
+  /** Absent while the job has just the one stock; else exactly one of them is open. */
+  readonly boards?: readonly Board[];
   /** Next number used to make ids, so commands stay repeatable. */
   readonly nextId: number;
 }

@@ -6,12 +6,14 @@ import {
   LAYER_COLORS,
   curvePointIds,
   type BilldDocument,
+  type Board,
   type CutNumbers,
   type BuildStep,
   type Go,
   type Layer,
   type Level,
   type Profile,
+  type Sheets,
   type Sketch,
   type SketchCurve,
   type SketchPoint,
@@ -23,6 +25,8 @@ import {
 } from './model';
 import { dist } from './geometry';
 import { checkStock, validRampAngle } from './camCommands';
+import { checkBoardName } from './boardCommands';
+import { checkSheets } from './nestCommand';
 
 export const FILE_EXTENSION = 'billd';
 const FORMAT = 'billdcam';
@@ -81,8 +85,34 @@ export function parseDocument(text: string): BilldDocument {
   const base: BilldDocument = { version: 1, units: raw.units, layers, activeLayerId, sketch, steps, stock: null, toolpaths: [], nextId };
   const stock = parseStock(raw.stock, base);
   const toolpaths = parseToolpaths(raw.toolpaths, stock);
-  const tpHighest = Math.max(0, ...toolpaths.map((t) => Number(/^[A-Z](\d+)$/.exec(t.id)?.[1] ?? 0)));
-  return { ...base, stock, toolpaths, nextId: Math.max(nextId, tpHighest + 1) };
+  const sheets = parseSheets(raw.sheets);
+  const boards = parseBoards(raw.boards, base, stock);
+  const later = [...toolpaths, ...(boards ?? []).flatMap((b) => [b, ...(b.setup?.toolpaths ?? [])])].map((t) => t.id);
+  if (new Set(later).size !== later.length) throw new BilldFileError('Stock list is damaged: a toolpath is in two places');
+  const laterHighest = Math.max(0, ...later.map((id) => Number(/^[A-Z](\d+)$/.exec(id)?.[1] ?? 0)));
+  return { ...base, stock, ...(sheets ? { sheets } : {}), toolpaths, ...(boards ? { boards } : {}), nextId: Math.max(nextId, laterHighest + 1) };
+}
+
+/** Boards. Jobs with just the one stock have none. The open one's setup is the job's own stock and toolpaths. */
+function parseBoards(raw: unknown, base: BilldDocument, open: Stock | null): Board[] | null {
+  if (raw === undefined || raw === null) return null;
+  const bad = (why = 'Stock list is damaged') => new BilldFileError(why);
+  if (!Array.isArray(raw) || !open) throw bad();
+  const boards = raw.map((b): Board => {
+    if (!isObject(b) || typeof b.id !== 'string' || typeof b.name !== 'string') throw bad();
+    if (b.setup === null) return { id: b.id, name: b.name, setup: null };
+    if (!isObject(b.setup)) throw bad();
+    const stock = parseStock(b.setup.stock, base);
+    if (!stock) throw bad();
+    const sheets = parseSheets(b.setup.sheets);
+    return { id: b.id, name: b.name, setup: { stock, ...(sheets ? { sheets } : {}), toolpaths: parseToolpaths(b.setup.toolpaths, stock) } };
+  });
+  if (boards.filter((b) => b.setup === null).length !== 1) throw bad();
+  for (const b of boards) {
+    const err = checkBoardName(boards, b.name, b.id);
+    if (err) throw bad(`Stock list is damaged: ${err}`);
+  }
+  return boards;
 }
 
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -224,6 +254,18 @@ function parseStock(raw: unknown, doc: BilldDocument): Stock | null {
   const err = checkStock(doc, stock);
   if (err) throw bad(`Stock setup is damaged: ${err}`);
   return stock;
+}
+
+/** Sheets from nesting. Jobs that were never nested have none. */
+function parseSheets(raw: unknown): Sheets | null {
+  if (raw === undefined || raw === null) return null;
+  const bad = () => new BilldFileError('Sheets are damaged');
+  if (!isObject(raw) || !isObject(raw.box) || !num(raw.count) || !num(raw.pitch) || !num(raw.active)) throw bad();
+  const b = raw.box;
+  if (!num(b.minX) || !num(b.minY) || !num(b.maxX) || !num(b.maxY)) throw bad();
+  const s: Sheets = { count: raw.count, pitch: raw.pitch, active: raw.active, box: { minX: b.minX, minY: b.minY, maxX: b.maxX, maxY: b.maxY } };
+  if (checkSheets(s)) throw bad();
+  return s;
 }
 
 const OPS = new Set(['pocket', 'vcarve', 'profileOutside', 'profileInside']);

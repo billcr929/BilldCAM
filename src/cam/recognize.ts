@@ -13,7 +13,7 @@
 //
 // Carves are left out here; V-carving arrives in a later stage.
 
-import type { Paths64 } from 'clipper2-ts';
+import { getBoundsPaths, type Paths64, type Rect64 } from 'clipper2-ts';
 import type { BilldDocument, BuildStep, OpKind } from '../core/model';
 import { buildModel, stepPaths, type BuiltModel } from '../core/solid';
 import { findLoops } from '../core/regions';
@@ -37,6 +37,8 @@ export interface CamFeature {
   readonly through: boolean;
   /** Steps it was matched to, for names. */
   readonly stepIds: readonly string[];
+  /** Holes: the key of the feature they are part of once the job is nested. */
+  readonly groupKey?: string;
 }
 
 /** The operations that make sense for each kind of feature; the first is what smart CAM proposes. */
@@ -78,6 +80,11 @@ export function recognize(doc: BilldDocument, model: BuiltModel, stock: StockBox
     if (!areas.has(s.id)) areas.set(s.id, stepPaths(doc, s.profiles, loops));
     return areas.get(s.id)!;
   };
+  const boxes = new Map<string, Rect64[]>();
+  const boxesOf = (s: BuildStep) => {
+    if (!boxes.has(s.id)) boxes.set(s.id, areaOf(s)!.map((p) => getBoundsPaths([p])));
+    return boxes.get(s.id)!;
+  };
   /** Working steps whose `value` height is z and whose area meets `region` (grown a hair, so neighbours count). */
   const stepsAt = (z: number, value: 'top' | 'bottom', kinds: BuildStep['kind'][], region: Paths64, touch: boolean) =>
     doc.steps.filter((s) => {
@@ -86,7 +93,15 @@ export function recognize(doc: BilldDocument, model: BuiltModel, stock: StockBox
       const h = value === 'top' ? r.top : r.bottom;
       if (h === null || Math.abs(h - z) > 1e-4) return false;
       const a = areaOf(s);
-      return !!a && areaMm2(meet(a, touch ? offset(region, 0.01) : region)) > MIN_AREA;
+      if (!a) return false;
+      // Only outlines whose box reaches the region can matter: a nested job may have hundreds that don't.
+      const r2 = touch ? offset(region, 0.01) : region;
+      const box = getBoundsPaths(r2);
+      const close = a.filter((_, i) => {
+        const b = boxesOf(s)[i]!;
+        return b.left <= box.right && b.right >= box.left && b.top <= box.bottom && b.bottom >= box.top;
+      });
+      return close.length > 0 && areaMm2(meet(close, r2)) > MIN_AREA;
     });
   const names = (steps: BuildStep[]) => steps.map((s) => s.name).join(', ');
 
@@ -163,8 +178,14 @@ export function recognize(doc: BilldDocument, model: BuiltModel, stock: StockBox
     const [outer, ...inner] = piece;
     const part: Paths64 = [outer!];
     const ext = stepsAt(zMin, 'bottom', ['extrude'], part, false);
-    outlines.push({
-      key: ext.length ? `outline:${ext.map((s) => s.id).join('+')}` : `outline:${placeKey(part)}`,
+    const key = ext.length ? `outline:${ext.map((s) => s.id).join('+')}` : `outline:${placeKey(part)}`;
+    // Parts extruded by the same step are cut out by one toolpath.
+    const twin = outlines.findIndex((o) => o.key === key);
+    // One standing inside another's outline can't share its toolpath.
+    const apart = twin >= 0 && areaMm2(meet(outlines[twin]!.region, part)) < MIN_AREA;
+    if (apart) outlines[twin] = { ...outlines[twin]!, region: [...outlines[twin]!.region, outer!] };
+    else outlines.push({
+      key: twin >= 0 ? `${key}:${placeKey(part)}` : key,
       name: ext.length ? `${names(ext)} outline` : 'Outline',
       kind: 'outline',
       region: part,
@@ -177,8 +198,16 @@ export function recognize(doc: BilldDocument, model: BuiltModel, stock: StockBox
       // A part standing inside the hole is not part of the hole.
       const hole: Paths64 = minus([[...h].reverse()], footprint);
       const cut = stepsAt(zMin, 'bottom', ['cut'], hole, false);
+      // On a nested job one toolpath cuts the same step's holes in every part, wherever they ended up.
+      const groupKey = cut.length ? `hole:${cut.map((s) => s.id).join('+')}:*` : ext.length ? `hole:around:${ext.map((s) => s.id).join('+')}:*` : undefined;
+      const same = doc.sheets && groupKey ? holes.findIndex((x) => x.key === groupKey) : -1;
+      if (same >= 0) {
+        holes[same] = { ...holes[same]!, region: [...holes[same]!.region, ...hole] };
+        continue;
+      }
       holes.push({
-        key: cut.length ? `hole:${cut.map((s) => s.id).join('+')}:${placeKey(hole)}` : `hole:${placeKey(hole)}`,
+        ...(groupKey ? { groupKey } : {}),
+        key: doc.sheets && groupKey ? groupKey : cut.length ? `hole:${cut.map((s) => s.id).join('+')}:${placeKey(hole)}` : `hole:${placeKey(hole)}`,
         name: cut.length ? names(cut) : 'Hole',
         kind: 'hole',
         region: hole,

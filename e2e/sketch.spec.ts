@@ -40,7 +40,7 @@ async function clickAt(page: Page, xIn: number, yIn: number) {
 }
 
 test('draws a rectangle on the grid, then undoes it', async ({ page }) => {
-  await page.getByRole('button', { name: 'Rectangle' }).click();
+  await page.getByTitle('Rectangle (R)').click();
   await clickAt(page, 1, 1);
   await clickAt(page, 5, 3);
   const doc = await getDoc(page);
