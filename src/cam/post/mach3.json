@@ -26,6 +26,7 @@
       "%",
       "O0001 ({programName})",
       "G90 G94 G17 G40 G49 G80",
+      "G91.1",
       "{unitsCommand}",
       "{wcsCommand}"
     ],

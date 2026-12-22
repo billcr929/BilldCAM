@@ -11,7 +11,7 @@ import { findLoops } from '../core/regions';
 import { evalLength, type NameLookup } from '../core/expr';
 import type { BuiltModel } from '../core/solid';
 import { SCALE, areaMm2, offset } from './clip';
-import { MoveList, moveLengths, type Move } from './moves';
+import { MoveList, moveSeconds, type Move } from './moves';
 import { pocket } from './pocket';
 import { profile } from './profile';
 import { OPS_FOR, camModel, recognize, uncutSteps, type CamFeature } from './recognize';
@@ -203,7 +203,7 @@ function planRow(doc: BilldDocument, feature: CamFeature | null, toolpath: Toolp
   const { region, top, bottom, through } = target;
   const radius = tool.diameter / 2;
   const climb = spec.direction === 'climb';
-  const p = { r: radius, stepover: cut.stepover * tool.diameter, stepdown: cut.stepdown, climb };
+  const p = { r: radius, stepover: cut.stepover * tool.diameter, stepdown: cut.stepdown, climb, ramp: spec.plungeStraight ? null : { angle: spec.rampAngle } };
   const bf = spec.op === 'pocket' ? spec.bottomFinish : undefined;
   const sf = spec.sideFinish;
   if (bf && bf.stepover === undefined) return { ...empty, tool, cut, error: 'Enter the bottom finish stepover' };
@@ -229,8 +229,7 @@ function planRow(doc: BilldDocument, feature: CamFeature | null, toolpath: Toolp
     error = profile(region, top, bottom, side, fp, tabs, list);
   }
   if (error) return { ...empty, tool, cut, error };
-  const len = moveLengths(list.moves);
-  const seconds = 60 * (len.cut / cut.feed + len.plunge / cut.plunge + len.rapid / RAPID);
+  const seconds = moveSeconds(list.moves, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID });
   return { feature, toolpath, spec, tool, cut, moves: list.moves, error: null, seconds, ...known };
 }
 

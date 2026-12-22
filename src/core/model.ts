@@ -252,6 +252,10 @@ export interface Toolpath {
   readonly cutDepthExpr?: string;
   readonly bottomFinish?: BottomFinish;
   readonly sideFinish?: SideFinish;
+  /** Go straight down into the material instead of ramping. */
+  readonly plungeStraight?: boolean;
+  /** Steepest ramp, degrees. Unset: each pass ramps down over a whole lap. */
+  readonly rampAngle?: number;
 }
 
 export interface BilldDocument {

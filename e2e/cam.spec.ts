@@ -103,6 +103,23 @@ test('cuts the coaster: stock setup, show and OK, simulate, Mach3 G-code', async
   await expect(cam(page).getByLabel('Feed rate')).toHaveValue('60.0');
   await expect(cam(page).getByLabel('Cut depth')).toHaveValue('0.500');
 
+  // Ramping is on, with no angle filled in; one can be typed, and ramping turned off.
+  await expect(cam(page).getByLabel('Ramp in')).toBeChecked();
+  const angle = cam(page).getByLabel('Ramp angle');
+  await expect(angle).toHaveValue('');
+  await angle.fill('60');
+  await angle.press('Enter');
+  await expect(angle).toHaveValue('');
+  await angle.fill('3');
+  await angle.press('Enter');
+  await expect(angle).toHaveValue('3');
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS });
+  await angle.fill('');
+  await angle.press('Enter');
+  await cam(page).getByLabel('Ramp in').click();
+  await expect(angle).toHaveCount(0);
+  await cam(page).getByLabel('Ramp in').click();
+
   // Simulate shows the cut in 3D.
   await cam(page).getByRole('button', { name: 'Simulate' }).click();
   await expect(page.getByTestId('view-3d')).toBeVisible();

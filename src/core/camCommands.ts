@@ -69,6 +69,9 @@ export function checkStock(doc: BilldDocument, s: Stock): string | null {
   return checkMaterial(s.material);
 }
 
+/** Steepest slope a ramp may be given, degrees. */
+export const validRampAngle = (v: number) => Number.isFinite(v) && v >= 0.5 && v <= 45;
+
 function checkToolpath(doc: BilldDocument, t: ToolpathPatch): string | null {
   if (t.name !== undefined && !t.name.trim()) return 'Name is empty';
   if (t.op !== undefined && t.op !== 'pocket' && t.op !== 'profileOutside' && t.op !== 'profileInside') return 'Unknown operation';
@@ -79,6 +82,7 @@ function checkToolpath(doc: BilldDocument, t: ToolpathPatch): string | null {
   if (t.startDepth !== undefined && !(Number.isFinite(t.startDepth) && t.startDepth >= 0)) return 'Start depth can’t be less than zero';
   if (t.cutDepth !== undefined && !pos(t.cutDepth)) return 'Cut depth must be more than zero';
   for (const e of [t.startDepthExpr, t.cutDepthExpr]) if (e !== undefined && (typeof e !== 'string' || !e.trim())) return 'Equation is empty';
+  if (t.rampAngle !== undefined && !validRampAngle(t.rampAngle)) return 'Ramp angle must be 0.5° to 45°';
   const bf = t.bottomFinish;
   if (bf) {
     if (!(Number.isInteger(bf.passes) && bf.passes >= 1 && bf.passes <= 10)) return 'Finish passes must be 1 to 10';

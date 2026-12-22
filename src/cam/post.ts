@@ -9,7 +9,8 @@
 import type { Units } from '../core/units';
 import { MM_PER_INCH } from '../core/units';
 import type { Tool } from '../core/model';
-import type { Move } from './moves';
+import { rampFeed, type Move } from './moves';
+import { arcCentre, fitArcs, type ArcMove } from './arcs';
 import type { ResolvedCut } from './plan';
 import mach3 from './post/mach3.json';
 
@@ -28,7 +29,14 @@ export interface PostDefinition {
     readonly lineNumberIncrement: number;
   };
   readonly workCoordinates: { readonly selectCommand: string };
-  readonly motion: { readonly rapidCommand: string; readonly linearCommand: string };
+  readonly motion: {
+    readonly rapidCommand: string;
+    readonly linearCommand: string;
+    readonly cwArcCommand: string;
+    readonly ccwArcCommand: string;
+    /** Whether the machine takes arc moves; without them arcs go out as short lines. */
+    readonly arcInterpolation: boolean;
+  };
   readonly feedSpeed: { readonly feedCommand: string; readonly rpmCommand: string; readonly spindleOnCW: string; readonly spindleOff: string };
   readonly toolChange: { readonly commands: readonly string[] };
   readonly stop: { readonly programEndCommand: string };
@@ -64,6 +72,16 @@ function fill(line: string, vars: Record<string, string | number>): string {
   return line.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
 }
 
+/** Feed for one move, mm/min. Ramps slow down so they never sink faster than the plunge rate. */
+function feedOf(m: Move | ArcMove, cut: ResolvedCut, a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }): number {
+  if (m.kind === 'plunge') return cut.plunge;
+  if (m.kind !== 'ramp') return cut.feed;
+  const across = 'arc' in m ? m.arc.r * m.arc.sweep : Math.hypot(b.x - a.x, b.y - a.y);
+  const feed = rampFeed(Math.hypot(across, b.z - a.z), a.z - b.z, cut.feed, cut.plunge);
+  // Whole mm/min when slowed, so a steady slope doesn't repeat F on every line.
+  return feed < cut.feed ? Math.max(1, Math.floor(feed + 1e-6)) : feed;
+}
+
 /** Write one program. Operations that use different bits get a tool change between them. */
 export function writeProgram(job: PostJob, def: PostDefinition = MACH3): string {
   const inch = job.units === 'in';
@@ -93,9 +111,25 @@ export function writeProgram(job: PostJob, def: PostDefinition = MACH3): string 
   let x = NaN;
   let y = NaN;
   let z = NaN;
-  let f = NaN;
+  let f = '';
   let toolNumber: number | null = null;
   const safeZ = job.safe - job.zero.z;
+  /** The number as the machine will read it, mm. */
+  const written = (mm: number) => Number(fmt(mm)) / k;
+
+  /**
+   * An arc's G2/G3 and centre words, or null to write a straight move. Mach3
+   * stops on an arc whose two ends are not equally far from its centre (0.0002"
+   * or 0.002 mm), so the centre is worked out from the ends as written.
+   */
+  const arcWords = (m: Move | ArcMove, from: { x: number; y: number }, to: { x: number; y: number }) => {
+    if (!('arc' in m)) return null;
+    const ax = written(from.x);
+    const ay = written(from.y);
+    const c = arcCentre(ax, ay, written(to.x), written(to.y), m.arc);
+    if (!c) return null;
+    return { command: m.arc.cw ? def.motion.cwArcCommand : def.motion.ccwArcCommand, words: `I${fmt(c.x - ax)} J${fmt(c.y - ay)}` };
+  };
 
   job.operations.forEach((op, i) => {
     const opVars = {
@@ -122,7 +156,7 @@ export function writeProgram(job: PostJob, def: PostDefinition = MACH3): string 
       emit(`${def.feedSpeed.spindleOnCW} ${def.feedSpeed.rpmCommand}${Math.round(op.cut.rpm)}`);
       toolNumber = op.tool.number;
     }
-    for (const m of op.moves) {
+    for (const m of def.motion.arcInterpolation ? fitArcs(op.moves) : op.moves) {
       const mx = m.x - job.zero.x;
       const my = m.y - job.zero.y;
       const mz = m.z - job.zero.z;
@@ -135,17 +169,20 @@ export function writeProgram(job: PostJob, def: PostDefinition = MACH3): string 
         g = def.motion.rapidCommand;
         z = safeZ;
       }
+      const arc = arcWords(m, { x, y }, { x: mx, y: my });
       if (fmt(mx) !== fmt(x)) words.push(`X${fmt(mx)}`);
       if (fmt(my) !== fmt(y)) words.push(`Y${fmt(my)}`);
       if (fmt(mz) !== fmt(z)) words.push(`Z${fmt(mz)}`);
       if (!words.length) continue;
-      const feed = m.kind === 'plunge' ? op.cut.plunge : op.cut.feed;
+      if (arc) words.push(arc.words);
+      const feed = fmt(feedOf(m, op.cut, { x, y, z }, { x: mx, y: my, z: mz }));
       if (m.kind !== 'rapid' && feed !== f) {
-        words.push(`${def.feedSpeed.feedCommand}${fmt(feed)}`);
+        words.push(`${def.feedSpeed.feedCommand}${feed}`);
         f = feed;
       }
-      emit(cmd !== g ? `${cmd} ${words.join(' ')}` : words.join(' '));
-      g = cmd;
+      const command = arc ? arc.command : cmd;
+      emit(command !== g ? `${command} ${words.join(' ')}` : words.join(' '));
+      g = command;
       x = mx;
       y = my;
       z = mz;
