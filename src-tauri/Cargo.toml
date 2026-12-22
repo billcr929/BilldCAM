@@ -6,7 +6,7 @@ authors = ["BilldCAM contributors"]
 license = "Apache-2.0"
 repository = "https://github.com/billcr929/BilldCAM"
 edition = "2021"
-rust-version = "1.77"
+rust-version = "1.89"
 
 [lib]
 name = "billdcam_lib"

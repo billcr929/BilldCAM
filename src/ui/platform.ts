@@ -2,6 +2,8 @@
 // open and save dialogs; in a plain browser (development and the browser
 // tests) it falls back to downloads and a file picker.
 
+import type { AutosaveBackend } from './autosave';
+
 export interface TextFile {
   readonly name: string;
   readonly text: string;
@@ -85,3 +87,34 @@ export async function openFile(filter: { name: string; extensions: string[] }): 
 }
 
 export { baseName };
+
+/** Autosave copies: files in BilldCAM's own folder, or browser storage when it runs in a plain browser. */
+export function autosaveBackend(): AutosaveBackend {
+  if (!isTauri()) return browserAutosave();
+  const call = async <T>(command: string, args?: Record<string, unknown>): Promise<T> => (await tauri()).invoke<T>(command, args);
+  return {
+    write: (contents) => call('autosave_write', { contents }),
+    clear: () => call('autosave_clear'),
+    left: () => call('autosave_left'),
+    discard: (id) => call('autosave_discard', { id }),
+  };
+}
+
+function browserAutosave(): AutosaveBackend {
+  const PREFIX = 'billdcam.autosave.v1.';
+  const own = PREFIX + crypto.randomUUID();
+  // Held until the page goes away, like the lock file of the installed app.
+  void navigator.locks.request(own, () => new Promise(() => {}));
+  return {
+    write: async (text) => localStorage.setItem(own, JSON.stringify({ modified: Date.now(), text })),
+    clear: async () => localStorage.removeItem(own),
+    left: async () => {
+      const running = new Set((await navigator.locks.query()).held?.map((l) => l.name));
+      return Object.keys(localStorage)
+        .filter((k) => k.startsWith(PREFIX) && k !== own && !running.has(k))
+        .map((k) => ({ id: k, ...(JSON.parse(localStorage.getItem(k)!) as { modified: number; text: string }) }))
+        .sort((a, b) => b.modified - a.modified);
+    },
+    discard: async (id) => localStorage.removeItem(id),
+  };
+}

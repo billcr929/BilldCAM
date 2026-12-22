@@ -176,6 +176,9 @@ select.fld { padding: 0 4px; }
 .tp-settings { padding: 4px 8px 10px 32px; }
 .btn.on { border-color: #177274; color: #177274; background: #E3F1F1; }
 .modal-foot.gap { gap: 8px; }
+.modal.wide { width: 460px; }
+.recovery-list { list-style: none; margin: 12px -4px 0; padding: 0 4px; max-height: 50vh; overflow: auto; }
+.recovery-row { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid #EEF0F2; }
 .sec-head .grow + .fld, .sec-head .btn { margin-left: 6px; }
 .fld.small { height: 24px; font-size: 12px; }
 .btn.link { border: none; background: none; padding: 2px 0; color: #177274; align-self: flex-start; }
