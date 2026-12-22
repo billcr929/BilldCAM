@@ -23,6 +23,16 @@ Everything drawn lives in `doc.sketch` (`src/core/model.ts`): a table of **point
 - `src/core/sketchQuery.ts` answers questions about the sketch (hit testing, box select, snap points, bounds) for both views.
 - `src/views/tools.ts` turns the user's clicks into an `addCurves` command. Selection, the tool in use and snaps are view state, not saved.
 
+## Dimensions, constraints and fillets
+
+`doc.constraints` holds geometric constraints (horizontal, tangent, equal …) and dimensions. A dimension with a number drives the sketch; one with `null` is a reference dimension that only shows the size. They refer to points and curves by id, or to the origin and the axes.
+
+- `applyCommand` ends every command with `settle()` (`src/core/settle.ts`), which moves the sketch back in line with its constraints or refuses the command. So a new command that edits the sketch doesn't have to know about constraints. Constraints whose geometry is gone are dropped there too.
+- Only geometry tied to a constraint is solved. A sketch without constraints goes through untouched.
+- `constraints.ts` turns each constraint into equations. `nearest.ts` finds the arrangement closest to where things are (what makes a drag feel right), then planegcs, FreeCAD's solver, makes it exact (`solver.ts`, the only file that touches it). Every answer is checked against our own equations before it is used.
+- `freedom.ts` works out which curves are fully defined and whether a new constraint adds anything. One that doesn't is refused, or added as a reference dimension.
+- Fillets and chamfers (`doc.fillets`) never change the sketch: it keeps its sharp corners, so dimensions measure to those and a radius can be changed or removed at any time. `finishedSketch()` in `fillets.ts` gives the outline with the corners applied. **Use it for anything that is drawn, built or cut**; use `doc.sketch` for editing. A loop's key ignores fillets, so rounding a corner doesn't lose what was built on the shape.
+
 ## Units
 
 The model stores every length in millimetres. Units (`in` / `mm`, default inches) only change how numbers are shown and typed (`src/core/units.ts`).

@@ -112,6 +112,62 @@ export interface BuildStep {
   readonly enabled: boolean;
 }
 
+/** Geometry every sketch has: X0 Y0 and the two axes. Constraints can refer to them. */
+export const ORIGIN = 'origin';
+export const X_AXIS = 'xAxis';
+export const Y_AXIS = 'yAxis';
+
+/** Rules about shape and position. */
+export type GeometricKind =
+  | 'coincident'
+  | 'pointOn'
+  | 'midpoint'
+  | 'horizontal'
+  | 'vertical'
+  | 'parallel'
+  | 'perpendicular'
+  | 'collinear'
+  | 'equal'
+  | 'tangent'
+  | 'concentric'
+  | 'symmetric'
+  | 'fix';
+
+/** Sizes with a number. */
+export type DimensionKind = 'distance' | 'distanceX' | 'distanceY' | 'radius' | 'diameter' | 'angle';
+
+export interface GeometricConstraint {
+  readonly id: string;
+  readonly kind: GeometricKind;
+  /** Point and curve ids (or the origin and axes), in the order constraints.ts puts them. */
+  readonly refs: readonly string[];
+}
+
+export interface Dimension {
+  readonly id: string;
+  readonly kind: DimensionKind;
+  readonly refs: readonly string[];
+  /** mm, or degrees for an angle. Null for a reference dimension: it shows the size and never sets it. */
+  readonly value: number | null;
+  /** Angles only: measure from a line's `b` end instead of its `a` end, for each of the two lines. */
+  readonly flip?: readonly [boolean, boolean];
+}
+
+export type Constraint = GeometricConstraint | Dimension;
+
+/**
+ * One size on many corners. The sketch keeps its sharp corners, so dimensions
+ * still measure to them; the rounded outline is worked out in fillets.ts.
+ */
+export interface Fillet {
+  readonly id: string;
+  readonly kind: 'fillet' | 'chamfer';
+  /** mm: the radius, or how far a chamfer runs along each side. */
+  readonly size: number;
+  /** Corner point ids. */
+  readonly points: readonly string[];
+}
+
 export interface BilldDocument {
   /** File format version, bumped when the .billd layout changes. */
   readonly version: 1;
@@ -120,6 +176,9 @@ export interface BilldDocument {
   readonly layers: readonly Layer[];
   readonly activeLayerId: string;
   readonly sketch: Sketch;
+  /** Dimensions and constraints on the sketch, by id. */
+  readonly constraints: Readonly<Record<string, Constraint>>;
+  readonly fillets: readonly Fillet[];
   /** The feature list, in build order. */
   readonly steps: readonly BuildStep[];
   /** Next number used to make ids, so commands stay repeatable. */
@@ -145,6 +204,8 @@ export function createDocument(units: Units = 'in'): BilldDocument {
     layers: [{ id: 'L1', name: 'Layer 1', color: LAYER_COLORS[0], visible: true, locked: false }],
     activeLayerId: 'L1',
     sketch: { points: {}, curves: {} },
+    constraints: {},
+    fillets: [],
     steps: [],
     nextId: 2,
   };

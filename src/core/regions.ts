@@ -11,13 +11,18 @@
 // Curves that cross without sharing a point don't split each other yet; that
 // comes with Trim.
 
+import { finishedSketch } from './fillets';
 import { angleOf, dist, sub, type Vec } from './geometry';
 import { curveEnds, type BilldDocument } from './model';
 import { curvePolyline, resolveCurve, visibleCurves, type ResolvedCurve } from './sketchQuery';
 
 export interface Loop {
-  /** Stable name: the loop's curve ids, sorted. */
+  /**
+   * Stable name: the loop's curve ids, sorted. Corner fillets go by the curves
+   * they join, so rounding a corner doesn't lose what was built on the shape.
+   */
   readonly key: string;
+  /** The sketch curves it runs along; not the arcs that fillets add. */
   readonly curveIds: readonly string[];
   /** Counter-clockwise outline, for drawing and inside tests. */
   readonly polygon: readonly Vec[];
@@ -80,13 +85,14 @@ function leaveAngle(pts: Vec[]): number {
 }
 
 function endpoints(doc: BilldDocument, c: ResolvedCurve): [string, string] | null {
-  const raw = doc.sketch.curves[c.id];
+  const raw = finishedSketch(doc).sketch.curves[c.id];
   return raw ? curveEnds(raw) : null;
 }
 
 /** Closed loops on the shown layers, or on every layer (`all`) for building, which ignores hiding. */
 export function findLoops(doc: BilldDocument, all = false): Loop[] {
-  const curves = all ? Object.values(doc.sketch.curves).map((c) => resolveCurve(doc.sketch, c)) : visibleCurves(doc);
+  const { sketch, corners } = finishedSketch(doc);
+  const curves = all ? Object.values(sketch.curves).map((c) => resolveCurve(sketch, c)) : visibleCurves(doc);
   const loops: Loop[] = [];
 
   // Circles close on themselves.
@@ -138,7 +144,8 @@ export function findLoops(doc: BilldDocument, all = false): Loop[] {
     const area = signedArea(poly);
     if (area <= 1e-9) continue; // the outside of a group of curves
     const ids = face.map((i) => half[i]!.curveId);
-    loops.push({ key: [...ids].sort().join(','), curveIds: ids, polygon: poly, area });
+    const names = corners.size ? [...new Set(ids.flatMap((id) => corners.get(id)?.joins ?? [id]))] : ids;
+    loops.push({ key: [...names].sort().join(','), curveIds: ids.filter((id) => !corners.has(id)), polygon: poly, area });
   }
   return loops;
 }
@@ -207,7 +214,7 @@ export function shapeAndInside(doc: BilldDocument, loops: readonly Loop[], curve
   for (const l of loops) if (l === outline || encloses(outline, l)) for (const id of l.curveIds) ids.add(id);
   // Loose curves fully inside count too.
   for (const c of visibleCurves(doc)) {
-    if (ids.has(c.id)) continue;
+    if (ids.has(c.id) || !doc.sketch.curves[c.id]) continue;
     if (curvePolyline(c, 0.1).every((p) => pointInPolygon(p, outline.polygon))) ids.add(c.id);
   }
   return [...ids];
@@ -216,7 +223,8 @@ export function shapeAndInside(doc: BilldDocument, loops: readonly Loop[], curve
 /** Every curve joined to this one through shared points. */
 export function connectedChain(doc: BilldDocument, curveId: string): string[] {
   const byPoint = new Map<string, string[]>();
-  const shown = new Set(visibleCurves(doc).map((c) => c.id));
+  const layers = new Set(doc.layers.filter((l) => l.visible).map((l) => l.id));
+  const shown = new Set(Object.values(doc.sketch.curves).filter((c) => layers.has(c.layerId)).map((c) => c.id));
   for (const c of Object.values(doc.sketch.curves)) {
     if (!shown.has(c.id)) continue;
     const pts = curveEnds(c) ?? [];

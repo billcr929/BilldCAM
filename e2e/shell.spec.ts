@@ -79,3 +79,8 @@ test('pans and zooms the 2D view without errors', async ({ page }) => {
   await page.mouse.up({ button: 'middle' });
   await page.keyboard.press('Home');
 });
+
+test('the constraint solver loads', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForFunction(() => (window as unknown as { billdcam: { solverReady(): boolean } }).billdcam.solverReady());
+});
