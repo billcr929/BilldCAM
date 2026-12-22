@@ -15,11 +15,17 @@ interface Props {
   selection: ReadonlySet<string>;
   /** How many things are picked (an area counts once), for the label. */
   count: number;
+  /** Width and height change together. */
+  lock: boolean;
+  onLock(lock: boolean): void;
+  /** Picked shapes with a gap in their outline. */
+  open: number;
+  onCloseShapes(): void;
   dispatch(cmd: Command): string | null;
   onError(message: string): void;
 }
 
-export function SelectionBar({ doc, selection, count, dispatch, onError }: Props) {
+export function SelectionBar({ doc, selection, count, lock, onLock, open, onCloseShapes, dispatch, onError }: Props) {
   const [dx, setDx] = useState('');
   const [dy, setDy] = useState('');
   const [angle, setAngle] = useState('');
@@ -62,7 +68,7 @@ export function SelectionBar({ doc, selection, count, dispatch, onError }: Props
   const setSize = (field: SizeField, text: string) => {
     const mm = parseLength(text, doc.units);
     if (mm === null) return onError('Not a length');
-    const cmd = resizeCommand(doc, ids, field, mm);
+    const cmd = resizeCommand(doc, ids, field, mm, lock);
     if (typeof cmd === 'string') return onError(cmd);
     const err = dispatch(cmd);
     if (err) onError(err);
@@ -94,6 +100,11 @@ export function SelectionBar({ doc, selection, count, dispatch, onError }: Props
       {sizeFields.map(([field, label, mm]) => (
         <SizeBox key={field} label={label} mm={mm} units={doc.units} onSet={(text) => setSize(field, text)} />
       ))}
+      {size?.kind === 'box' && !size.even && (
+        <button className={'btn small' + (lock ? ' on' : '')} aria-pressed={lock} title="Keep proportions" onClick={() => onLock(!lock)}>
+          Lock
+        </button>
+      )}
       {sizeFields.length > 0 && <span className="opts-sep" />}
       <label>
         Move X
@@ -119,12 +130,21 @@ export function SelectionBar({ doc, selection, count, dispatch, onError }: Props
       <button className="btn small" onClick={() => send(mirrorAbout(center, 'y'))}>
         Flip V
       </button>
+      {open > 0 && (
+        <>
+          <span className="opts-sep" />
+          <span className="opts-open">{open} open</span>
+          <button className="btn small" onClick={onCloseShapes}>
+            Close shapes…
+          </button>
+        </>
+      )}
     </div>
   );
 }
 
 /** A box that shows the current size and sets a new one on Enter or when you leave it. */
-function SizeBox({ label, mm, units, onSet }: { label: string; mm: number; units: Units; onSet(text: string): void }) {
+export function SizeBox({ label, mm, units, onSet }: { label: string; mm: number; units: Units; onSet(text: string): void }) {
   const shown = formatLength(mm, units, false);
   const [text, setText] = useState(shown);
   useEffect(() => setText(shown), [shown]);

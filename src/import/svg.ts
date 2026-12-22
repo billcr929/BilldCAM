@@ -1,6 +1,8 @@
 /**
  * Copyright 2026 Franja (Frank) Povazanj
- * Modified for BilldCAM, 2026: text import removed; imports point at BilldCAM's profile shim.
+ * Modified for BilldCAM, 2026: text import removed; imports point at BilldCAM's profile shim;
+ * px, pt and other SVG units, style sheets, hidden artwork, clones, skews, squashed circles and
+ * packed arc flags are read the way a browser reads them.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -37,6 +39,21 @@ const SVG_SILENT_TAGS = new Set([
   'title',
 ])
 
+/** SVG measures in px, 96 to the inch, unless the file says otherwise. */
+const PX_PER_INCH = 96
+const PX_PER_UNIT: Record<string, number> = {
+  '': 1,
+  px: 1,
+  pt: PX_PER_INCH / 72,
+  pc: PX_PER_INCH / 6,
+  in: PX_PER_INCH,
+  mm: PX_PER_INCH / 25.4,
+  cm: PX_PER_INCH / 2.54,
+  q: PX_PER_INCH / 101.6,
+}
+
+const SVG_GROUP_TAGS = new Set(['svg', 'g', 'a', 'switch'])
+
 interface SvgUnitContext {
   sourceUnits: ImportContext['targetUnits']
   targetUnits: ImportContext['targetUnits']
@@ -63,48 +80,28 @@ function convertSvgUserValue(value: number, units: SvgUnitContext): number {
   return convertLength(value * units.userUnitScale, units.sourceUnits, units.targetUnits)
 }
 
-function parseExplicitLength(value: string | null | undefined): { value: number; units: ImportContext['targetUnits'] } | null {
-  if (!value) {
-    return null
-  }
-
-  const trimmed = value.trim()
-  const parsed = Number.parseFloat(trimmed)
-  if (!Number.isFinite(parsed)) {
-    return null
-  }
-
-  const unit = trimmed.slice(String(parsed).length).trim().toLowerCase()
-  if (unit === 'mm') {
-    return { value: parsed, units: 'mm' }
-  }
-  if (unit === 'in') {
-    return { value: parsed, units: 'inch' }
-  }
-  if (unit === 'cm') {
-    return { value: parsed * 10, units: 'mm' }
-  }
-
-  return null
+function splitLength(value: string | null | undefined): { value: number; unit: string } | null {
+  const match = /^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*([a-zA-Z%]*)\s*$/.exec(value ?? '')
+  return match ? { value: Number.parseFloat(match[1]), unit: match[2].toLowerCase() } : null
 }
 
+/** A size on the <svg> element, as a real-world length. `real` is false for px and bare numbers. */
+function parseRootLength(value: string | null | undefined): { value: number; units: ImportContext['targetUnits']; real: boolean } | null {
+  const length = splitLength(value)
+  if (!length || length.value <= 0) return null
+  if (length.unit === 'mm') return { value: length.value, units: 'mm', real: true }
+  if (length.unit === 'cm') return { value: length.value * 10, units: 'mm', real: true }
+  const px = PX_PER_UNIT[length.unit]
+  if (px === undefined) return null
+  return { value: (length.value * px) / PX_PER_INCH, units: 'inch', real: length.unit !== '' && length.unit !== 'px' }
+}
+
+/** A length inside the drawing. Units there are multiples of the drawing's own px. */
 function parseSvgLength(value: string | null | undefined, units: SvgUnitContext): number {
-  if (!value) {
-    return 0
-  }
-
-  const trimmed = value.trim()
-  const parsed = Number.parseFloat(trimmed)
-  if (!Number.isFinite(parsed)) {
-    return 0
-  }
-
-  const explicit = parseExplicitLength(trimmed)
-  if (explicit) {
-    return convertLength(explicit.value, explicit.units, units.targetUnits)
-  }
-
-  return convertSvgUserValue(parsed, units)
+  const length = splitLength(value)
+  if (!length) return 0
+  const px = PX_PER_UNIT[length.unit]
+  return px === undefined ? 0 : convertSvgUserValue(length.value * px, units)
 }
 
 function parseTransform(transformText: string | null | undefined, units: SvgUnitContext): AffineMatrix2D {
@@ -154,6 +151,12 @@ function parseTransform(transformText: string | null | undefined, units: SvgUnit
         )
         break
       }
+      case 'skewX':
+        next = { a: 1, b: 0, c: Math.tan(((args[0] ?? 0) * Math.PI) / 180), d: 1, e: 0, f: 0 }
+        break
+      case 'skewY':
+        next = { a: 1, b: Math.tan(((args[0] ?? 0) * Math.PI) / 180), c: 0, d: 1, e: 0, f: 0 }
+        break
       case 'matrix':
         next = {
           a: args[0] ?? 1,
@@ -190,7 +193,7 @@ function parseStyleProperties(styleText: string | null | undefined): Map<string,
           return null
         }
         const key = entry.slice(0, separatorIndex).trim().toLowerCase()
-        const value = entry.slice(separatorIndex + 1).trim()
+        const value = entry.slice(separatorIndex + 1).replace(/!\s*important/i, '').trim()
         return key && value ? [key, value] : null
       })
       .filter((entry): entry is [string, string] => entry !== null),
@@ -437,8 +440,27 @@ function roundedRectProfile(x: number, y: number, w: number, h: number, rx: numb
 }
 
 function tokenizePathData(pathData: string): string[] {
-  const matches = pathData.match(/[AaCcHhLlMmQqSsTtVvZz]|[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?/g)
-  return matches ?? []
+  const tokens: string[] = []
+  const pattern = /([AaCcHhLlMmQqSsTtVvZz])|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g
+  let inArc = false
+  let argument = 0
+  for (let match = pattern.exec(pathData); match; match = pattern.exec(pathData)) {
+    if (match[1]) {
+      inArc = match[1].toUpperCase() === 'A'
+      argument = 0
+    } else if (inArc) {
+      // An arc's two flags are single digits that may run into the next number: "a5 5 0 013 4".
+      const flag = argument % 7 === 3 || argument % 7 === 4
+      argument += 1
+      if (flag && match[0].length > 1 && /^[01]/.test(match[0])) {
+        tokens.push(match[0][0])
+        pattern.lastIndex = match.index + 1
+        continue
+      }
+    }
+    tokens.push(match[0])
+  }
+  return tokens
 }
 
 function quadraticToBezier(current: Point, control: Point, end: Point): Extract<Segment, { type: 'bezier' }> {
@@ -480,6 +502,8 @@ function svgArcToBeziers(
   sweep: boolean,
   end: Point,
 ): Array<Extract<Segment, { type: 'bezier' }>> {
+  rx = Math.abs(rx)
+  ry = Math.abs(ry)
   if (rx <= 1e-9 || ry <= 1e-9) {
     return [{
       type: 'bezier',
@@ -888,7 +912,11 @@ function parseElementProfiles(
     const cy = parseSvgLength(element.getAttribute('cy'), units)
     const r = parseSvgLength(element.getAttribute('r'), units)
     if (r > 0) {
-      const profile = transformProfile(circleProfile(cx, cy, r), matrix)
+      // A circle squashed or slanted by a transform is an ellipse.
+      const scaleX = Math.hypot(matrix.a, matrix.b)
+      const scaleY = Math.hypot(matrix.c, matrix.d)
+      const stays = Math.abs(scaleX - scaleY) <= 1e-6 * scaleX && Math.abs(matrix.a * matrix.c + matrix.b * matrix.d) <= 1e-6 * scaleX * scaleX
+      const profile = transformProfile(stays ? circleProfile(cx, cy, r) : ellipseProfile(cx, cy, r, r), matrix)
       profiles.push({ name, profile })
     }
     return profiles
@@ -950,7 +978,41 @@ function parseSvgDocument(text: string): Document {
   if (document.documentElement.tagName.toLowerCase() !== 'svg') {
     throw new Error('File is not a valid SVG document.')
   }
+  inlineStyleSheets(document)
   return document
+}
+
+/** Copy the rules of <style> sheets (how Illustrator saves colours) onto the elements they match. */
+function inlineStyleSheets(document: Document) {
+  const css = Array.from(document.querySelectorAll('style'))
+    .map((sheet) => sheet.textContent ?? '')
+    .join('\n')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/<!\[CDATA\[|\]\]>|<!--|-->/g, '')
+  const rules: Array<{ selector: string; body: string; weight: number }> = []
+  for (const match of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    for (const selector of match[1].split(',').map((entry) => entry.trim())) {
+      if (!selector || selector.startsWith('@')) continue
+      const count = (pattern: RegExp) => (selector.match(pattern) ?? []).length
+      rules.push({ selector, body: match[2], weight: count(/#/g) * 10000 + count(/[.[:]/g) * 100 + count(/(^|[\s>+~])[a-zA-Z]/g) })
+    }
+  }
+  if (rules.length === 0) return
+  // Later entries win when a style is read, so weaker rules go first and the element's own style last.
+  rules.sort((a, b) => a.weight - b.weight)
+  const styles = new Map<Element, string[]>()
+  for (const rule of rules) {
+    let matched: Element[]
+    try {
+      matched = Array.from(document.querySelectorAll(rule.selector))
+    } catch {
+      continue
+    }
+    for (const element of matched) styles.set(element, [...(styles.get(element) ?? []), rule.body])
+  }
+  for (const [element, bodies] of styles) {
+    element.setAttribute('style', [...bodies, element.getAttribute('style') ?? ''].join(';'))
+  }
 }
 
 function appendUniqueWarning(warnings: string[], message: string) {
@@ -960,126 +1022,39 @@ function appendUniqueWarning(warnings: string[], message: string) {
 }
 
 function inspectSvgContent(document: Document, warnings: string[]) {
-  const hasText = document.querySelector('text') !== null
-  const hasTextPath = document.querySelector('textPath') !== null
-  const hasClipPath = document.querySelector('clipPath') !== null
-  const hasMask = document.querySelector('mask') !== null
-  const hasFilter = document.querySelector('filter') !== null
-  const hasUse = document.querySelector('use') !== null
-  const hasImage = document.querySelector('image') !== null
-  const hasForeignObject = document.querySelector('foreignObject') !== null
-  const hasPattern = document.querySelector('pattern') !== null
-  const hasSymbol = document.querySelector('symbol') !== null
-
-  if (hasText) {
-    appendUniqueWarning(
-      warnings,
-      'SVG contains live text. Import uses fallback outline fonts; convert text to paths for exact results.',
-    )
-  }
-
-  if (hasTextPath) {
-    appendUniqueWarning(
-      warnings,
-      'SVG uses text on a path. Convert text to paths before export for accurate geometry.',
-    )
-  }
-
-  if (hasClipPath || hasMask) {
-    appendUniqueWarning(
-      warnings,
-      'SVG uses clipping or masking. Geometry import ignores those effects; expand artwork to paths before export.',
-    )
-  }
-
-  if (hasFilter) {
-    appendUniqueWarning(
-      warnings,
-      'SVG uses filters or visual effects. Geometry import ignores filters.',
-    )
-  }
-
-  if (hasUse || hasSymbol) {
-    appendUniqueWarning(
-      warnings,
-      'SVG uses cloned or symbol-based elements. Expand clones before export if geometry is missing.',
-    )
-  }
-
-  if (hasImage || hasPattern || hasForeignObject) {
-    appendUniqueWarning(
-      warnings,
-      'SVG contains raster, pattern, or embedded HTML content that geometry import does not convert.',
-    )
-  }
+  const has = (tag: string) => document.querySelector(tag) !== null
+  if (has('text')) appendUniqueWarning(warnings, 'Text skipped: convert it to paths first.')
+  if (has('image')) appendUniqueWarning(warnings, 'Pictures skipped.')
+  if (has('clipPath') || has('mask')) appendUniqueWarning(warnings, 'Clipping and masks ignored.')
 }
 
+/** How big one drawing unit is. Without real units in the file, 96 px make an inch, as in a browser. */
 function inspectSvgRoot(document: Document): ImportInspection {
   const root = document.documentElement
   const warnings: string[] = []
-  const width = parseExplicitLength(root.getAttribute('width'))
-  const height = parseExplicitLength(root.getAttribute('height'))
+  const width = parseRootLength(root.getAttribute('width'))
+  const height = parseRootLength(root.getAttribute('height'))
   const viewBox = (root.getAttribute('viewBox') ?? '')
     .trim()
     .split(/[\s,]+/)
     .map((entry) => Number.parseFloat(entry))
     .filter((entry) => Number.isFinite(entry))
-
-  const rootUnits = width?.units ?? height?.units ?? null
-  if (width && height && width.units !== height.units) {
-    warnings.push('SVG width and height use different units. Review the source units before importing.')
-  }
-
-  if (rootUnits && viewBox.length === 4) {
-    const scales: number[] = []
-    const viewBoxWidth = Math.abs(viewBox[2])
-    const viewBoxHeight = Math.abs(viewBox[3])
-
-    if (width && viewBoxWidth > 1e-9) {
-      scales.push(width.value / viewBoxWidth)
-    }
-    if (height && viewBoxHeight > 1e-9) {
-      scales.push(height.value / viewBoxHeight)
-    }
-
-    if (scales.length > 0) {
-      const scale = scales[0]
-      if (scales.some((entry) => Math.abs(entry - scale) > Math.max(1e-6, Math.abs(scale) * 0.01))) {
-        warnings.push('SVG width/viewBox and height/viewBox imply different scales. Using the first detected scale.')
-      }
-
-      inspectSvgContent(document, warnings)
-      return {
-        detectedUnits: rootUnits,
-        sourceUnitScale: scale,
-        unitsReliable: true,
-        summary: 'Detected source units from SVG size and viewBox.',
-        warnings,
-        layers: [],
-      }
-    }
-  }
-
-  if (rootUnits) {
-    warnings.push('SVG declares physical size but no usable viewBox. Unitless geometry will be treated as the detected units.')
-    inspectSvgContent(document, warnings)
-    return {
-      detectedUnits: rootUnits,
-      sourceUnitScale: 1,
-      unitsReliable: false,
-      summary: 'Detected source units from SVG size attributes.',
-      warnings,
-      layers: [],
-    }
-  }
-
-  warnings.push('Could not detect SVG source units from the file.')
   inspectSvgContent(document, warnings)
+
+  const boxWidth = viewBox.length === 4 ? viewBox[2] : 0
+  const boxHeight = viewBox.length === 4 ? viewBox[3] : 0
+  const scales: Array<{ units: ImportContext['targetUnits']; scale: number; real: boolean }> = []
+  if (width && boxWidth > 1e-9) scales.push({ units: width.units, scale: width.value / boxWidth, real: width.real })
+  if (height && boxHeight > 1e-9) scales.push({ units: height.units, scale: height.value / boxHeight, real: height.real })
+  // A drawing that doesn't fill its page is fitted inside it, never stretched.
+  const inMm = (entry: { units: ImportContext['targetUnits']; scale: number }) => convertLength(entry.scale, entry.units, 'mm')
+  const fitted = scales.sort((a, b) => inMm(a) - inMm(b))[0]
+  const real = fitted ? fitted.real : Boolean(width?.real || height?.real)
   return {
-    detectedUnits: null,
-    sourceUnitScale: 1,
-    unitsReliable: false,
-    summary: 'No explicit physical SVG units detected.',
+    detectedUnits: fitted ? fitted.units : 'inch',
+    sourceUnitScale: fitted ? fitted.scale : 1 / PX_PER_INCH,
+    unitsReliable: real,
+    summary: real ? 'Size read from the file.' : 'No real units; 96 px to the inch.',
     warnings,
     layers: [],
   }
@@ -1114,44 +1089,78 @@ export function importSvgString(text: string, context: ImportContext): ImportPar
     strokeOpacity: 1,
   }
 
-  const visit = (element: Element, inheritedMatrix: AffineMatrix2D, inheritedPresentation: SvgPresentationContext) => {
-    const nextMatrix = multiplyMatrix(inheritedMatrix, parseTransform(element.getAttribute('transform'), units))
+  const hidden: ImportedShape[] = []
+
+  const visit = (
+    element: Element,
+    inheritedMatrix: AffineMatrix2D,
+    inheritedPresentation: SvgPresentationContext,
+    inheritedVisible: boolean,
+    cloneDepth: number,
+  ) => {
     const tagName = element.tagName.toLowerCase()
+    if (SVG_SILENT_TAGS.has(tagName) || presentationValue(element, 'display')?.toLowerCase() === 'none') {
+      return
+    }
+    const visibility = presentationValue(element, 'visibility')?.toLowerCase()
+    const visible = visibility ? visibility === 'visible' : inheritedVisible
+    const nextMatrix = multiplyMatrix(inheritedMatrix, parseTransform(element.getAttribute('transform'), units))
     const nextPresentation = resolvePresentationContext(element, inheritedPresentation, units)
 
-    if (['svg', 'g'].includes(tagName)) {
+    if (SVG_GROUP_TAGS.has(tagName)) {
       for (const child of Array.from(element.children)) {
-        visit(child, nextMatrix, nextPresentation)
+        visit(child, nextMatrix, nextPresentation, visible, cloneDepth)
       }
       return
     }
 
-    if (SVG_SILENT_TAGS.has(tagName)) {
+    if (tagName === 'use') {
+      const id = (element.getAttribute('href') ?? element.getAttribute('xlink:href') ?? '').replace(/^#/, '')
+      const target = id ? byId.get(id) : undefined
+      if (!target || cloneDepth >= 8) return
+      const moved = multiplyMatrix(nextMatrix, {
+        ...identityMatrix(),
+        e: parseSvgLength(element.getAttribute('x'), units),
+        f: parseSvgLength(element.getAttribute('y'), units),
+      })
+      if (target.tagName.toLowerCase() !== 'symbol') {
+        visit(target, moved, nextPresentation, visible, cloneDepth + 1)
+        return
+      }
+      const inner = multiplyMatrix(moved, symbolMatrix(target, element, units))
+      const symbolPresentation = resolvePresentationContext(target, nextPresentation, units)
+      for (const child of Array.from(target.children)) visit(child, inner, symbolPresentation, visible, cloneDepth + 1)
       return
     }
 
-    const profiles = parseElementProfiles(element, units, nextMatrix, nextPresentation)
-    if (profiles.length === 0) {
-      warnings.push(`Skipped unsupported or empty SVG element <${tagName}>.`)
-      return
-    }
-
-    for (const entry of profiles) {
+    for (const entry of parseElementProfiles(element, units, nextMatrix, nextPresentation)) {
       if (isProfileDegenerate(entry.profile)) {
         continue
       }
 
-      shapes.push({
-        name: entry.name,
-        sourceType: 'svg',
-        layerName: null,
-        profile: entry.profile,
-        hasFill: hasVisiblePaint(nextPresentation.fill, nextPresentation.opacity, nextPresentation.fillOpacity),
-        hasStroke: hasVisiblePaint(nextPresentation.stroke, nextPresentation.opacity, nextPresentation.strokeOpacity),
-      })
+      const hasFill = hasVisiblePaint(nextPresentation.fill, nextPresentation.opacity, nextPresentation.fillOpacity)
+      const hasStroke = hasVisiblePaint(nextPresentation.stroke, nextPresentation.opacity, nextPresentation.strokeOpacity)
+      // Unpainted shapes (icon sets carry an invisible square around the artwork) are left out.
+      const list = visible && (hasFill || hasStroke) ? shapes : hidden
+      list.push({ name: entry.name, sourceType: 'svg', layerName: null, profile: entry.profile, hasFill, hasStroke })
     }
   }
 
-  visit(document.documentElement, identityMatrix(), rootPresentation)
-  return { shapes, warnings }
+  const byId = new Map<string, Element>()
+  for (const element of Array.from(document.querySelectorAll('[id]'))) byId.set(element.getAttribute('id') ?? '', element)
+
+  visit(document.documentElement, identityMatrix(), rootPresentation, true, 0)
+  // A file where nothing is painted is a bare drawing: keep all of it.
+  return { shapes: shapes.length > 0 ? shapes : hidden, warnings }
+}
+
+/** How a <symbol> with its own viewBox is fitted into the <use> that shows it. */
+function symbolMatrix(symbol: Element, use: Element, units: SvgUnitContext): AffineMatrix2D {
+  const box = (symbol.getAttribute('viewBox') ?? '').trim().split(/[\s,]+/).map(Number)
+  const width = parseSvgLength(use.getAttribute('width'), units)
+  const height = parseSvgLength(use.getAttribute('height'), units)
+  if (box.length !== 4 || !box.every(Number.isFinite) || box[2] <= 0 || box[3] <= 0 || width <= 0 || height <= 0) return identityMatrix()
+  const [x, y, w, h] = box.map((value) => convertSvgUserValue(value, units))
+  const scale = Math.min(width / w, height / h)
+  return { a: scale, b: 0, c: 0, d: scale, e: (width - w * scale) / 2 - x * scale, f: (height - h * scale) / 2 - y * scale }
 }
