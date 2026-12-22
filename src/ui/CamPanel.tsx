@@ -7,7 +7,7 @@ import type { BilldDocument, OpKind, ToolCut, Toolpath } from '../core/model';
 import type { ToolpathPatch } from '../core/camCommands';
 import { OPS_FOR } from '../cam/recognize';
 import { formatTime, totalSeconds, type CamPlan, type PlannedRow } from '../cam/plan';
-import { ChipLoad, CutFields, NumField, OptLength, OptPercent, Seg, TextField } from './fields';
+import { ChipLoad, CutFields, NumField, OptField, OptLength, OptPercent, Seg, TextField } from './fields';
 import { evalLength, type NameLookup } from '../core/expr';
 import { formatLength, parseLength, type Units } from '../core/units';
 import { toolGroups } from '../cam/materials';
@@ -534,6 +534,28 @@ function Settings(props: {
           ]}
           onChange={(v) => patch({ direction: v })}
         />
+      </div>
+      <div className="form-row">
+        <span className="form-label">Leave on sides</span>
+        <OptField
+          label="Material to leave on sides"
+          value={tp.leaveSides === undefined ? '' : formatLength(tp.leaveSides, u, false)}
+          placeholder="0"
+          read={(t) => parseLength(t, u)}
+          onValue={(v) => patch({ leaveSides: v === 0 ? undefined : v })}
+        />
+        {(tp.leaveSides ?? 0) < 0 && <span className="muted">past the line</span>}
+      </div>
+      <div className="form-row">
+        <span className="form-label">Leave on bottom</span>
+        <OptField
+          label="Material to leave on bottom"
+          value={tp.leaveBottom === undefined ? '' : formatLength(tp.leaveBottom, u, false)}
+          placeholder="0"
+          read={(t) => parseLength(t, u)}
+          onValue={(v) => patch({ leaveBottom: v === 0 ? undefined : v })}
+        />
+        {(tp.leaveBottom ?? 0) < 0 && <span className="muted">{row.depth !== null && row.through ? 'into the spoilboard' : 'below the depth'}</span>}
       </div>
       {isProfile && (
         <>

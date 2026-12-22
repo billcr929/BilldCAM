@@ -16,6 +16,7 @@ import { MATERIALS } from './materials';
 import { createGrid, heightAt, simulate, type SimGrid } from './sim';
 import { HARD_MAPLE, IN, centredStock, coasterWayA, coasterWayB, rectCommand, run } from './testJobs';
 import { createDocument } from '../core/model';
+import { parseDocument, serializeDocument } from '../core/file';
 
 const r4 = (v: number) => Math.round(v * 1e4) / 1e4;
 
@@ -741,5 +742,66 @@ describe('safe to run, round 2', () => {
     // Once an earlier toolpath cleared it, the later one starts at its start depth.
     const after = planCam(run(base, tp('Top', undefined, 0.15 * IN), tp('Deep', 0.15 * IN, 0.05 * IN))).rows[1]!;
     expect(levels(after)[0]).toBeLessThan(stockTop - 0.15 * IN + 1e-6);
+  });
+});
+
+describe('material to leave', () => {
+  const base = run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN) });
+  const loops = [...findLoops(base, true)].sort((a, b) => a.area - b.area);
+  const inner = loops[0]!.key;
+  const outer = loops[loops.length - 1]!.key;
+  const add = (t: Record<string, unknown>) => run(base, { type: 'addToolpath', toolpath: { name: 'L', toolId: 'em250', direction: 'climb', tabs: 0, enabled: true, ...t } as never });
+  const cuts = (d: BilldDocument) => planCam(d).rows[0]!.moves.filter((m) => m.kind === 'cut');
+  const extent = (d: BilldDocument) => Math.max(...cuts(d).map((m) => m.x));
+  const low = (d: BilldDocument) => Math.min(...cuts(d).map((m) => m.z));
+
+  it('moves the walls and floor of a pocket, both ways', () => {
+    const plain = add({ op: 'pocket', shapes: [inner], cutDepth: 0.2 * IN });
+    const leave = add({ op: 'pocket', shapes: [inner], cutDepth: 0.2 * IN, leaveSides: 1, leaveBottom: 0.5 });
+    expect(extent(plain) - extent(leave)).toBeCloseTo(1, 1);
+    expect(low(leave) - low(plain)).toBeCloseTo(0.5, 6);
+  });
+
+  it('a negative number on a cutout cuts past the line and into the spoilboard, keeping the tabs on the stock bottom', () => {
+    const plain = add({ op: 'profileOutside', shapes: [outer], cutDepth: 0.5 * IN, tabs: 2 });
+    const over = add({ op: 'profileOutside', shapes: [outer], cutDepth: 0.5 * IN, tabs: 2, leaveSides: -0.3, leaveBottom: -0.4 });
+    const row = planCam(over).rows[0]!;
+    expect(row.error).toBeNull();
+    expect(extent(plain) - extent(over)).toBeCloseTo(0.3, 1);
+    expect(low(over)).toBeCloseTo(-0.4, 6);
+    // Tabs still stand 1/8" above the stock bottom, not above the deeper cut.
+    const tabTop = 0.125 * IN;
+    expect(cuts(plain).some((m) => Math.abs(m.z - tabTop) < 1e-6)).toBe(true);
+    expect(cuts(over).some((m) => Math.abs(m.z - tabTop) < 1e-6)).toBe(true);
+    expect(cuts(over).some((m) => Math.abs(m.z - (tabTop - 0.4)) < 1e-6)).toBe(false);
+  });
+
+  it('an overcut asked for is not called a gouge, but a positive leave still is checked', () => {
+    // The pocket's own walls are the part: cutting 0.3 mm past them is what was asked.
+    const over = add({ op: 'pocket', shapes: [inner], cutDepth: 0.2 * IN, leaveSides: -0.3 });
+    expect(planCam(over).rows[0]!.error).toBeNull();
+    expect(planCam(add({ op: 'pocket', shapes: [inner], cutDepth: 0.2 * IN, leaveBottom: 0.2 * IN })).rows[0]!.error).toBe('Material to leave on the bottom is as deep as the cut');
+  });
+
+  it('works on a job with no 3D steps: a cutout of a drawn shape, straight through, with tabs', () => {
+    let doc = run(createDocument('in'), rectCommand(-40, -30, 40, 30));
+    const [key] = findLoops(doc, true).map((l) => l.key) as [string];
+    doc = run(
+      doc,
+      { type: 'setStock', stock: centredStock(120, { thickness: { kind: 'custom', t: 0.5 * IN } }) },
+      { type: 'addToolpath', toolpath: { name: 'Cut', op: 'profileOutside', toolId: 'em250', direction: 'climb', tabs: 3, enabled: true, shapes: [key], cutDepthExpr: 'Stock.thickness', leaveSides: -0.05 * IN } },
+    );
+    const row = planCam(doc).rows[0]!;
+    expect(row.error).toBeNull();
+    expect(row.through).toBe(true);
+    const xs = row.moves.filter((m) => m.kind === 'cut').map((m) => m.x);
+    expect(Math.max(...xs)).toBeCloseTo(40 + 3.175 - 0.05 * IN, 1);
+  });
+
+  it('saves and opens', () => {
+    const d = add({ op: 'pocket', shapes: [inner], cutDepth: 0.2 * IN, leaveSides: -0.3, leaveBottom: 0.25 });
+    const back = parseDocument(serializeDocument(d));
+    expect(back.toolpaths[0]!.leaveSides).toBe(-0.3);
+    expect(back.toolpaths[0]!.leaveBottom).toBe(0.25);
   });
 });

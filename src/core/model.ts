@@ -255,6 +255,12 @@ export interface Toolpath {
   readonly cutDepthUnits?: Units;
   readonly bottomFinish?: BottomFinish;
   readonly sideFinish?: SideFinish;
+  /**
+   * Material to leave on the walls and floor, mm. Negative cuts past the line
+   * or below the cut depth (into the spoilboard on a through cut).
+   */
+  readonly leaveSides?: number;
+  readonly leaveBottom?: number;
 }
 
 export interface BilldDocument {
