@@ -556,6 +556,7 @@ function Settings(props: {
           read={(t) => parseLength(t, u)}
           onValue={(v) => patch({ leaveSides: v === 0 ? undefined : v })}
         />
+        {(tp.leaveSides ?? 0) < 0 && <span className="muted">past the line</span>}
       </div>
       <div className="form-row">
         <span className="form-label">Leave on bottom</span>
@@ -566,6 +567,7 @@ function Settings(props: {
           read={(t) => parseLength(t, u)}
           onValue={(v) => patch({ leaveBottom: v === 0 ? undefined : v })}
         />
+        {(tp.leaveBottom ?? 0) < 0 && <span className="muted">{row.depth !== null && row.through ? 'into the spoilboard' : 'below the depth'}</span>}
       </div>
       {isProfile && (
         <>
