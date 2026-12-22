@@ -252,7 +252,8 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
   // Roughing leaves the finish allowances on the walls and floor.
   if (spec.op === 'pocket') {
     const rough = sideLeave > 0 ? offset(region, -sideLeave) : region;
-    const roughs = floorLeave < top - bottom - 1e-9;
+    // Roughing also runs when only the wood above the start is left to step down through.
+    const roughs = floorLeave < top - bottom - 1e-9 || from > top + 1e-9;
     error = roughs ? pocket(rough, from, bottom + floorLeave, p, list) : null;
     // Floor passes share the allowance; with none left they run again at the floor.
     const levels = Array.from({ length: bf?.passes ?? 0 }, (_, i) => bottom + (floorLeave * (bf!.passes - 1 - i)) / bf!.passes);
