@@ -669,6 +669,12 @@ describe('safe to run, round 2', () => {
     expect(zs[0]).toBeGreaterThanOrEqual(r4(stockTop - step) - 1e-4);
     zs.forEach((z, i) => i > 0 && expect(zs[i - 1]! - z).toBeLessThanOrEqual(step + 1e-4));
     expect(zs.at(-1)).toBeCloseTo(stockTop - 0.2 * IN, 3);
+    // Also when the floor finish takes the whole depth and there's no roughing.
+    const fin = planCam(run(base, { ...tp('Fin', 0.15 * IN, 0.02 * IN), toolpath: { ...tp('Fin', 0.15 * IN, 0.02 * IN).toolpath, bottomFinish: { passes: 2, leave: 0.03 * IN, stepover: 0.3 } } })).rows[0]!;
+    expect(fin.error).toBeNull();
+    const fz = levels(fin);
+    expect(fz[0]).toBeGreaterThanOrEqual(r4(stockTop - step) - 1e-4);
+    fz.forEach((z, i) => i > 0 && expect(fz[i - 1]! - z).toBeLessThanOrEqual(step + 1e-4));
     // Once an earlier toolpath cleared it, the later one starts at its start depth.
     const after = planCam(run(base, tp('Top', undefined, 0.15 * IN), tp('Deep', 0.15 * IN, 0.05 * IN))).rows[1]!;
     expect(levels(after)[0]).toBeLessThan(stockTop - 0.15 * IN + 1e-6);
