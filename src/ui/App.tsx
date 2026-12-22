@@ -25,13 +25,14 @@ import type { AddCurves } from '../core/sketchCommands';
 import { MenuBar, type Menu } from './MenuBar';
 import { ENABLED_TOOLS, TOOLS, Toolbar, type ViewMode } from './Toolbar';
 import { useDocument, useStore } from './useStore';
-import type { Material, Stock, XYZero } from '../core/model';
+import type { Stock, XYZero } from '../core/model';
 import { FILE_EXTENSION, parseDocument, serializeDocument } from '../core/file';
 import { depthsForShapes, planCam } from '../cam/plan';
 import { camModel } from '../cam/recognize';
 import { modelHeight, resolveStock, stockRect } from '../cam/stock';
-import { loadMaterials, saveMaterial } from './library';
-import { BitsPanel } from './BitList';
+import { jobMaterial, keepBit, materialFrom, type BitLibrary } from '../cam/bitLibrary';
+import { loadLibrary, saveLibrary } from './library';
+import { BitLibraryScreen } from './BitLibraryScreen';
 import { exportGcode, postJob, simPrograms } from '../cam/export';
 import { createGrid, simulate, type SimGrid } from '../cam/sim';
 import { MM_PER_INCH } from '../core/units';
@@ -47,7 +48,7 @@ declare const __APP_VERSION__: string;
  * Stock setup for a new job: the sizes are empty, for the user to enter. The
  * board's front left corner sits at 0,0, where X/Y zero starts too.
  */
-function emptyStock(): Stock {
+function emptyStock(library: BitLibrary): Stock {
   return {
     size: { kind: 'box', minX: 0, minY: 0, maxX: NaN, maxY: NaN },
     thickness: { kind: 'custom', t: NaN },
@@ -55,7 +56,7 @@ function emptyStock(): Stock {
     zZero: 'top',
     xyZero: { kind: 'anchor', fx: 0, fy: 0 },
     safeZ: 0.2 * MM_PER_INCH,
-    material: loadMaterials()[0]!,
+    material: materialFrom(library, library.materials[0]!.id)!,
   };
 }
 
@@ -90,9 +91,11 @@ export function App() {
   const view2d = useRef<ViewHandle>(null);
   const importInput = useRef<HTMLInputElement>(null);
   const view3d = useRef<View3DHandle>(null);
+  /** The user's bits and their numbers, kept on this computer. */
+  const [library, setLibrary] = useState(loadLibrary);
   // CAM view state: the stock setup being edited, what it is picking, the picked row, the simulation.
   // A new job opens on stock setup. `untouchedStock` is that empty setup, until something in it changes.
-  const [untouchedStock, setUntouchedStock] = useState<Stock | null>(emptyStock);
+  const [untouchedStock, setUntouchedStock] = useState<Stock | null>(() => emptyStock(library));
   const [stockDraft, setStockDraft] = useState<Stock | null>(untouchedStock);
   const [stockPick, setStockPick] = useState<StockPick | null>(null);
   const [pickedRow, setPickedRow] = useState<string | null>(null);
@@ -100,14 +103,8 @@ export function App() {
   const [tpShapePick, setTpShapePick] = useState<string | null>(null);
   /** The toolpath whose settings are open in the CAM panel. */
   const [openToolpath, setOpenToolpath] = useState<string | null>(null);
-  /** The bit list being edited on the Bits screen (not saved until OK). */
-  const [bitsDraft, setBitsDraft] = useState<Material | null>(null);
-  const openBits = () => {
-    setStockDraft(null);
-    setStockPick(null);
-    setCamOpen(true);
-    setBitsDraft(doc.stock?.material ?? loadMaterials()[0]!);
-  };
+  /** The bit library screen, and the toolpath it is picking a bit for. */
+  const [bitsOpen, setBitsOpen] = useState<{ toolpath: string | null } | null>(null);
   const [sim, setSim] = useState<SimGrid | null>(null);
   const [gcodeMenu, setGcodeMenu] = useState(false);
   /** Where the job was last saved or opened from. */
@@ -319,7 +316,6 @@ export function App() {
   // Stock setup: start from the job's stock, or from the biggest outline plus 1/2" (shown, not saved until OK).
   // Sizes that can't be read from the drawing or the model are left empty.
   const openStockSetup = () => {
-    setBitsDraft(null);
     setBuild(null);
     setOffsetOpen(false);
     setTool('select');
@@ -327,13 +323,42 @@ export function App() {
     setCamOpen(true);
     if (doc.stock) return setStockDraft(doc.stock);
     const outline = [...findLoops(doc, true)].sort((a, b) => b.area - a.area)[0];
-    const empty = emptyStock();
+    const empty = emptyStock(library);
     setStockDraft({
       ...empty,
       size: outline ? { kind: 'shape', key: outline.key, margin: 0.5 * MM_PER_INCH } : empty.size,
       thickness: modelHeight(camModel(doc)) !== null ? { kind: 'model' } : empty.thickness,
     });
     if (view !== '2d') show('2d');
+  };
+  const keepLibrary = (next: BitLibrary) => {
+    setLibrary(next);
+    if (!saveLibrary(next)) showError('Couldn’t save the bit library on this computer');
+  };
+  /** OK in the bit library: bring what changed into the open job, and keep the library even if the job can't take it. */
+  const saveBits = (next: BitLibrary, picked?: string) => {
+    const inUse = new Set(doc.toolpaths.map((t) => t.toolId));
+    if (doc.stock) {
+      const material = jobMaterial(doc.stock.material, library, next, inUse, picked);
+      if (JSON.stringify(material) !== JSON.stringify(doc.stock.material)) {
+        const err = store.dispatch({ type: 'setStock', stock: { ...doc.stock, material } });
+        if (err) showError(err);
+      }
+      const id = bitsOpen?.toolpath;
+      if (picked && id && doc.toolpaths.find((t) => t.id === id)?.toolId !== picked) {
+        const err = store.dispatch({ type: 'updateToolpath', id, patch: { toolId: picked } });
+        if (err) showError(err);
+      }
+    }
+    // A stock setup still open holds its own copy of the material.
+    if (stockDraft) {
+      const draft = { ...stockDraft, material: jobMaterial(stockDraft.material, library, next, inUse) };
+      // Changing bits doesn't count as starting on the stock.
+      if (stockDraft === untouchedStock) setUntouchedStock(draft);
+      setStockDraft(draft);
+    }
+    if (next !== library) keepLibrary(next);
+    setBitsOpen(null);
   };
   const closeStockSetup = () => {
     setStockDraft(null);
@@ -348,7 +373,6 @@ export function App() {
       return showError('Set up stock first');
     }
     if (stockDraft) return showError('Stock setup is still open');
-    if (bitsDraft) return showError('The bit list is still open');
     // One line of a shape stands for the whole shape.
     const whole = new Set([...picked].flatMap((id) => (id.startsWith(AREA) ? [id] : connectedChain(doc, id))));
     const shapes = toolpathShapes(whole, findLoops(doc, true), regions, op);
@@ -518,11 +542,10 @@ export function App() {
     store.replace(createDocument());
     setJobPath(null);
     setSelection(new Set());
-    const empty = emptyStock();
+    const empty = emptyStock(library);
     setUntouchedStock(empty);
     setStockDraft(empty);
     setStockPick(null);
-    setBitsDraft(null);
     setCamOpen(true);
     setBuild(null);
   };
@@ -531,6 +554,8 @@ export function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // The bit library covers the app: no drawing, deleting or undoing behind it.
+      if (bitsOpen) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
@@ -635,7 +660,7 @@ export function App() {
       label: 'CAM',
       items: [
         { label: 'Stock setup…', onSelect: openStockSetup },
-        { label: 'Bits…', onSelect: openBits },
+        { label: 'Bit library…', onSelect: () => setBitsOpen({ toolpath: null }) },
         { separator: true, label: '' },
         ...ALL_OPS.map((op) => ({ label: `${OP_NAMES[op]}…`, onSelect: () => newToolpath(op) })),
         { separator: true, label: '' },
@@ -824,38 +849,24 @@ export function App() {
           simulating={!!sim}
           onSimulate={simulateJob}
           onSave={startSaveGcode}
-          onEditBits={openBits}
-          bitsSetup={
-            bitsDraft && (
-              <BitsPanel
-                units={doc.units}
-                material={bitsDraft}
-                onChange={setBitsDraft}
-                onCancel={() => setBitsDraft(null)}
-                onOK={() => {
-                  if (doc.stock) {
-                    const err = store.dispatch({ type: 'setStock', stock: { ...doc.stock, material: bitsDraft } });
-                    if (err) return showError(err);
-                  }
-                  saveMaterial(bitsDraft);
-                  setBitsDraft(null);
-                }}
-              />
-            )
-          }
+          bitCount={library.tools.length}
+          onOpenBits={(toolpath) => setBitsOpen({ toolpath })}
           shapePick={tpShapePick}
           onShapePick={(id) => {
             if (id && view !== '2d') show('2d');
             setTpShapePick(id);
           }}
-          onSavedToBit={() => {
+          onSavedToBit={(toolId) => {
             const m = store.getDocument().stock?.material;
-            if (m) saveMaterial(m);
+            const next = m && keepBit(library, m, toolId);
+            if (next) keepLibrary(next);
+            else showError('Saved in this job only: the library has a different bit under that name');
           }}
           stockSetup={
             stockDraft && (
               <StockPanel
                 doc={doc}
+                library={library}
                 draft={stockDraft}
                 box={draftBox ?? 'Working…'}
                 modelHeight={draftModel ? modelHeight(draftModel) : null}
@@ -877,8 +888,6 @@ export function App() {
                 onOK={() => {
                   const err = store.dispatch({ type: 'setStock', stock: stockDraft });
                   if (err) return showError(err);
-                  // Bits and numbers carry over to the next job.
-                  saveMaterial(stockDraft.material);
                   closeStockSetup();
                   // Nothing drawn yet: show the whole board to draw on.
                   if (Object.keys(doc.sketch.curves).length === 0) setTimeout(() => view2d.current?.home(), 50);
@@ -888,6 +897,16 @@ export function App() {
           }
         />
       </div>
+      {bitsOpen && (
+        <BitLibraryScreen
+          units={doc.units}
+          library={library}
+          job={doc.stock?.material ?? null}
+          pickFor={doc.toolpaths.find((t) => t.id === bitsOpen.toolpath) ?? null}
+          onCancel={() => setBitsOpen(null)}
+          onSave={saveBits}
+        />
+      )}
       {gcodeMenu && (
         <div className="modal-back" onClick={() => setGcodeMenu(false)}>
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="gcode-title" onClick={(e) => e.stopPropagation()}>

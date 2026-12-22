@@ -152,9 +152,10 @@ describe('proposals', () => {
     ]);
   });
 
-  it('ships no cutting numbers: a toolpath with none set says what to enter, and no G-code is written', () => {
+  it('a bit with no numbers says what to enter, and no G-code is written', () => {
     for (const m of MATERIALS) expect(m.cuts).toEqual([]);
-    const stock = centredStock(5 * IN, { material: MATERIALS[0]! });
+    const blank = { ...MATERIALS[0]!, tools: MATERIALS[0]!.tools.map(({ start: _start, ...t }) => t) };
+    const stock = centredStock(5 * IN, { material: blank });
     const doc = accepted(run(coasterWayA(), { type: 'setStock', stock }));
     const plan = planCam(doc);
     expect(plan.rows.map((r) => r.error)).toEqual([
@@ -166,6 +167,16 @@ describe('proposals', () => {
     const tp = doc.toolpaths[1]!;
     const d2 = run(doc, { type: 'updateToolpath', id: tp.id, patch: { rpm: 18000, feed: 1500, plunge: 500, stepdown: 3 } });
     expect(planCam(d2).rows[1]!.error).toBeNull();
+  });
+
+  it('cuts with the bit’s starting values until the user’s own numbers for the material', () => {
+    const doc = accepted(run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN, { material: MATERIALS[0]! }) }));
+    expect(planCam(doc).rows.map((r) => r.error)).toEqual([null, null]);
+    expect(planCam(doc).rows[0]!.cut).toEqual(MATERIALS[0]!.tools[0]!.start);
+    const mine = run(doc, { type: 'setStock', stock: { ...doc.stock!, material: { ...MATERIALS[0]!, cuts: [{ toolId: 'em250', feed: 1000 }] } } });
+    expect(planCam(mine).rows[0]!.cut).toEqual({ ...MATERIALS[0]!.tools[0]!.start, feed: 1000 });
+    const own = run(mine, { type: 'updateToolpath', id: mine.toolpaths[0]!.id, patch: { feed: 900 } });
+    expect(planCam(own).rows[0]!.cut!.feed).toBe(900);
   });
 
   it('keeps accepted toolpaths tied to their feature and flags them when it is gone', () => {

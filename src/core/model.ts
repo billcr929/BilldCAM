@@ -112,10 +112,10 @@ export interface BuildStep {
   readonly enabled: boolean;
 }
 
-/** A cutter in the tool library. */
 /** Kinds of bit, in the order the bit list groups them. */
 export type ToolType = 'flat' | 'ball' | 'vbit';
 
+/** A cutter in the bit library. */
 export interface Tool {
   readonly id: string;
   readonly name: string;
@@ -127,14 +127,17 @@ export interface Tool {
   readonly flutes: number;
   /** The number used in tool-change G-code (T1, T2 …). */
   readonly number: number;
+  /** The user's own notes: maker, part number, what it is good for. */
+  readonly notes?: string;
+  /** The bit's starting values: used in any material the user hasn't entered numbers for. */
+  readonly start?: CutNumbers;
 }
 
 /**
- * How hard to push one tool in one material. BilldCAM ships no numbers: the
- * user types their own, and a value left empty stops G-code from being saved.
+ * How hard to push a bit. A number that isn't set anywhere (toolpath, material
+ * or the bit's starting values) stops G-code from being saved.
  */
-export interface ToolCut {
-  readonly toolId: string;
+export interface CutNumbers {
   readonly rpm?: number;
   /** mm/min */
   readonly feed?: number;
@@ -144,6 +147,11 @@ export interface ToolCut {
   readonly stepdown?: number;
   /** Fraction of the tool diameter, 0.05 to 0.9. */
   readonly stepover?: number;
+}
+
+/** The user's numbers for one tool in one material. BilldCAM ships none of these. */
+export interface ToolCut extends CutNumbers {
+  readonly toolId: string;
 }
 
 /**

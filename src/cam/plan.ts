@@ -97,13 +97,13 @@ export function resolveCut(spec: ToolpathSpec, m: Material): { tool: Tool; cut: 
   if (!tool) return 'Its bit is not in the material’s list';
   if (tool.type !== 'flat') return `${tool.name} can’t cut this yet`;
   const base: ToolCut | undefined = m.cuts.find((c) => c.toolId === tool.id);
-  const pick = (k: keyof ResolvedCut): number | undefined => spec[k] ?? base?.[k];
+  const pick = (k: keyof ResolvedCut): number | undefined => spec[k] ?? base?.[k] ?? tool.start?.[k];
   const rpm = pick('rpm');
   const feed = pick('feed');
   const plunge = pick('plunge');
   const stepdown = pick('stepdown');
   const stepover = pick('stepover');
-  // Nothing is filled in for the user: a missing number stops the toolpath.
+  // A number set nowhere stops the toolpath.
   const missing = [
     [rpm, 'spindle speed'],
     [feed, 'feed'],

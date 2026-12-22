@@ -6,6 +6,7 @@ import {
   LAYER_COLORS,
   curvePointIds,
   type BilldDocument,
+  type CutNumbers,
   type BuildStep,
   type Go,
   type Layer,
@@ -192,20 +193,24 @@ function parseStock(raw: unknown, doc: BilldDocument): Stock | null {
   const m = raw.material;
   if (typeof m.id !== 'string' || typeof m.name !== 'string' || typeof m.pocketTool !== 'string' || typeof m.profileTool !== 'string') throw bad();
   if (!Array.isArray(m.tools) || !Array.isArray(m.cuts) || !num(m.tabWidth) || !num(m.tabHeight)) throw bad();
+  const cutNumbers = (c: Record<string, unknown>): CutNumbers => {
+    const out: Record<string, number> = {};
+    for (const k of ['rpm', 'feed', 'plunge', 'stepdown', 'stepover']) {
+      const v = c[k];
+      if (v === undefined) continue;
+      if (!num(v)) throw bad();
+      out[k] = v;
+    }
+    return out;
+  };
   const tools = m.tools.map((t): Tool => {
     if (!isObject(t) || typeof t.id !== 'string' || typeof t.name !== 'string' || !num(t.diameter) || !num(t.flutes) || !num(t.number)) throw bad();
     if (t.type !== 'flat' && t.type !== 'ball' && t.type !== 'vbit') throw bad();
-    return { id: t.id, name: t.name, type: t.type as Tool['type'], diameter: t.diameter, flutes: t.flutes, number: t.number, ...(num(t.angle) ? { angle: t.angle } : {}) };
+    return { id: t.id, name: t.name, type: t.type as Tool['type'], diameter: t.diameter, flutes: t.flutes, number: t.number, ...(num(t.angle) ? { angle: t.angle } : {}), ...(typeof t.notes === 'string' ? { notes: t.notes } : {}), ...(isObject(t.start) ? { start: cutNumbers(t.start) } : {}) };
   });
-  const cuts = m.cuts.map((c) => {
+  const cuts = m.cuts.map((c): ToolCut => {
     if (!isObject(c) || typeof c.toolId !== 'string') throw bad();
-    const out: Record<string, unknown> = { toolId: c.toolId };
-    for (const k of ['rpm', 'feed', 'plunge', 'stepdown', 'stepover'] as const) {
-      if (c[k] === undefined) continue;
-      if (!num(c[k])) throw bad();
-      out[k] = c[k];
-    }
-    return out as unknown as ToolCut;
+    return { toolId: c.toolId, ...cutNumbers(c) };
   });
   const stock: Stock = {
     size,

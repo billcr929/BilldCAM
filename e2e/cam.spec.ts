@@ -69,20 +69,21 @@ test('cuts the coaster: stock setup, show and OK, simulate, Mach3 G-code', async
   await expect(page.getByTestId('stock-summary')).toContainText('5.000" × 5.000" × 0.500"');
   await expect(page.getByTestId('stock-summary')).toContainText('Z zero top · X/Y centre');
 
-  // Bits have their own screen. BilldCAM ships no cutting numbers; the user types their own for each bit.
-  await cam(page).getByRole('button', { name: 'Edit bits' }).click();
-  const bits = page.getByRole('group', { name: 'Bits setup' });
+  // Bits live in the library. Materials ship no numbers; the user types their own over the bit's starting values.
+  await cam(page).getByRole('button', { name: 'Bit library' }).click();
+  const bits = page.getByRole('dialog', { name: 'Bit library' });
   const bit = '1/4" Flat End Mill';
   // Bits are grouped by type, smallest first.
-  await expect(bits.locator('.bit-head .grow')).toHaveText(['1/8" Flat End Mill', '1/4" Flat End Mill']);
+  await expect(bits.locator('.lib-name')).toHaveText(['1/16" Flat End Mill', '1/8" Flat End Mill', '1/4" Flat End Mill', '1" Surfacing', '1/8" Ball Nose', '1/4" Ball Nose', '60° V-bit', '90° V-bit']);
   await bits.getByRole('button', { name: bit }).click();
-  await expect(bits.getByLabel(`${bit} feed rate`)).toHaveValue('');
-  for (const [box, v] of [['spindle speed', '18000'], ['feed rate', '60'], ['plunge rate', '20'], ['pass depth', '0.125'], ['stepover', '40']]) {
-    await bits.getByLabel(`${bit} ${box}`).fill(v);
-    await bits.getByLabel(`${bit} ${box}`).press('Enter');
+  await expect(bits.getByLabel('Feed rate')).toHaveValue('');
+  await expect(bits.getByLabel('Feed rate')).toHaveAttribute('placeholder', '80.0');
+  for (const [box, v] of [['Spindle speed', '18000'], ['Feed rate', '60'], ['Plunge rate', '20'], ['Pass depth', '0.125'], ['Stepover', '40']]) {
+    await bits.getByLabel(box!).fill(v!);
+    await bits.getByLabel(box!).press('Enter');
   }
   await bits.getByRole('button', { name: 'OK' }).click();
-  await expect(cam(page).getByText('Numbers for Hard maple')).toBeVisible();
+  await expect(bits).toHaveCount(0);
 
   // Smart CAM suggests a pocket and the outline only when asked; OK accepts them.
   await expect(cam(page).getByText('No toolpaths')).toBeVisible();
@@ -138,13 +139,12 @@ test('G-code always has the last edit, even when saved straight after it', async
   await buildCoaster(page);
   await cam(page).getByRole('button', { name: 'Set up' }).click();
   await page.getByRole('group', { name: 'Stock setup' }).getByRole('button', { name: 'OK' }).click();
-  await cam(page).getByRole('button', { name: 'Edit bits' }).click();
-  const bits = page.getByRole('group', { name: 'Bits setup' });
-  const bit = '1/4" Flat End Mill';
-  await bits.getByRole('button', { name: bit }).click();
-  for (const [box, v] of [['spindle speed', '18000'], ['feed rate', '60'], ['plunge rate', '20'], ['pass depth', '0.125'], ['stepover', '40']]) {
-    await bits.getByLabel(`${bit} ${box}`).fill(v);
-    await bits.getByLabel(`${bit} ${box}`).press('Enter');
+  await cam(page).getByRole('button', { name: 'Bit library' }).click();
+  const bits = page.getByRole('dialog', { name: 'Bit library' });
+  await bits.getByRole('button', { name: '1/4" Flat End Mill' }).click();
+  for (const [box, v] of [['Spindle speed', '18000'], ['Feed rate', '60'], ['Plunge rate', '20'], ['Pass depth', '0.125'], ['Stepover', '40']] as const) {
+    await bits.getByLabel(box, { exact: true }).fill(v);
+    await bits.getByLabel(box, { exact: true }).press('Enter');
   }
   await bits.getByRole('button', { name: 'OK' }).click();
   await cam(page).getByRole('button', { name: 'Suggest' }).click();
@@ -200,9 +200,10 @@ test('saves the job with its stock and toolpaths, and opens it again', async ({ 
   await page.getByRole('group', { name: 'Stock setup' }).getByRole('button', { name: 'OK' }).click();
   await cam(page).getByRole('button', { name: 'Suggest' }).click();
   await cam(page).getByRole('button', { name: 'OK' }).click();
-  // No cutting numbers entered: the toolpaths say so and no G-code can be saved.
-  await expect(cam(page).getByText('Enter spindle speed, feed, plunge, pass depth for 1/4" Flat End Mill')).toBeVisible();
-  await expect(cam(page).getByRole('button', { name: 'Save G-code' })).toBeDisabled();
+  // Nothing typed yet: it cuts with the bit's starting values, and says so.
+  await expect(cam(page).getByRole('button', { name: 'Save G-code' })).toBeEnabled();
+  await cam(page).getByRole('button', { name: 'Settings for Pocket1' }).click();
+  await expect(cam(page).getByText('Starting values')).toBeVisible();
   const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')]);
   expect(download.suggestedFilename()).toBe('job.billd');
   const path = (await download.path())!;
@@ -265,11 +266,13 @@ test('makes a toolpath by hand: pick shapes, depths, finishing, save to bit', as
   await cam(page).getByLabel('Cut depth').fill('0.2');
   await cam(page).getByLabel('Cut depth').press('Enter');
   await expect(cam(page).getByLabel('Cut depth')).toHaveValue('0.200');
-  await expect(cam(page).getByText('Enter spindle speed, feed, plunge, pass depth, stepover for 1/4" Flat End Mill')).toBeVisible();
+  await expect(cam(page).getByText('Starting values')).toBeVisible();
   for (const [box, v] of [['Spindle speed', '18000'], ['Feed rate', '60'], ['Plunge rate', '20'], ['Pass depth', '0.125'], ['Stepover', '40']]) {
     await cam(page).getByLabel(box, { exact: true }).fill(v);
     await cam(page).getByLabel(box, { exact: true }).press('Enter');
   }
+  // Plunge and stepover match the starting values, so they still count as such until saved.
+  await expect(cam(page).getByText('Starting values: plunge, stepover')).toBeVisible();
   await expect(cam(page).locator('.tp-error')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Save G-code' })).toBeEnabled();
 
@@ -301,6 +304,7 @@ test('makes a toolpath by hand: pick shapes, depths, finishing, save to bit', as
   // Save to bit: the numbers become the bit's, and the toolpath follows the bit.
   await cam(page).getByRole('button', { name: 'Save to bit' }).click();
   await expect(cam(page).getByRole('button', { name: 'Save to bit' })).toHaveCount(0);
+  await expect(cam(page).getByText('Starting values')).toHaveCount(0);
   await expect(cam(page).getByLabel('Feed rate')).toHaveValue('60.0');
   const doc = await page.evaluate(() => (window as unknown as { billdcam: { getDocument(): { stock: { material: { cuts: { toolId: string; feed: number }[] } } } } }).billdcam.getDocument());
   expect(doc.stock.material.cuts.find((c) => c.toolId === 'em250')!.feed).toBeCloseTo(60 * 25.4, 6);

@@ -1,33 +1,29 @@
-// The user's own materials and bits, kept on this computer so the next job
-// starts with them. A job file still carries its own copy, so it opens the
-// same anywhere.
+// Where the bit library is kept: on this computer, in the app's own storage.
 
-import type { Material } from '../core/model';
-import { MATERIALS } from '../cam/materials';
+import { fromMaterials, readLibrary, starterLibrary, type BitLibrary } from '../cam/bitLibrary';
 
-const KEY = 'billdcam.materials.v1';
+const KEY = 'billdcam.library.v2';
+/** Bit lists per material, from before the library. Read once, never written. */
+const OLD_KEY = 'billdcam.materials.v1';
 
-export function loadMaterials(): Material[] {
+function stored(key: string): unknown {
   try {
-    const raw = localStorage.getItem(KEY);
-    const saved = raw ? (JSON.parse(raw) as Material[]) : [];
-    if (!Array.isArray(saved)) return [...MATERIALS];
-    // Starter materials the user never changed still show, after their own.
-    const ids = new Set(saved.map((m) => m.id));
-    return [...saved, ...MATERIALS.filter((m) => !ids.has(m.id))];
+    return JSON.parse(localStorage.getItem(key) ?? 'null');
   } catch {
-    return [...MATERIALS];
+    return null;
   }
 }
 
-/** Keep `m` (its bits and numbers) for later jobs. */
-export function saveMaterial(m: Material): void {
+export function loadLibrary(): BitLibrary {
+  return readLibrary(stored(KEY)) ?? fromMaterials(stored(OLD_KEY)) ?? starterLibrary();
+}
+
+/** False when the computer wouldn't store it. */
+export function saveLibrary(lib: BitLibrary): boolean {
   try {
-    const raw = localStorage.getItem(KEY);
-    const saved = raw ? (JSON.parse(raw) as Material[]) : [];
-    const list = Array.isArray(saved) ? saved.filter((x) => x.id !== m.id) : [];
-    localStorage.setItem(KEY, JSON.stringify([...list, m]));
+    localStorage.setItem(KEY, JSON.stringify(lib));
+    return true;
   } catch {
-    // Storage may be off; the job file still has the material.
+    return false;
   }
 }
