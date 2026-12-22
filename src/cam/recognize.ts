@@ -174,7 +174,8 @@ export function recognize(doc: BilldDocument, model: BuiltModel, stock: StockBox
       stepIds: ext.map((s) => s.id),
     });
     for (const h of inner) {
-      const hole: Paths64 = [[...h].reverse()];
+      // A part standing inside the hole is not part of the hole.
+      const hole: Paths64 = minus([[...h].reverse()], footprint);
       const cut = stepsAt(zMin, 'bottom', ['cut'], hole, false);
       holes.push({
         key: cut.length ? `hole:${cut.map((s) => s.id).join('+')}:${placeKey(hole)}` : `hole:${placeKey(hole)}`,

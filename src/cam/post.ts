@@ -112,7 +112,8 @@ export function writeProgram(job: PostJob, def: PostDefinition = MACH3): string 
   let y = NaN;
   let z = NaN;
   let f = '';
-  let toolNumber: number | null = null;
+  let toolId: string | null = null;
+  let rpm = NaN;
   const safeZ = job.safe - job.zero.z;
   /** The number as the machine will read it, mm. */
   const written = (mm: number) => Number(fmt(mm)) / k;
@@ -145,16 +146,22 @@ export function writeProgram(job: PostJob, def: PostDefinition = MACH3): string 
       if (h.includes('{operationDescription}')) continue;
       emit(fill(h, opVars));
     }
-    if (toolNumber !== null && toolNumber !== op.tool.number) {
+    if (toolId !== null && toolId !== op.tool.id) {
       // Lift before the bit comes out.
       emit(`${def.motion.rapidCommand} Z${fmt(safeZ)}`);
-      g = def.motion.rapidCommand;
-      z = safeZ;
       for (const c of def.toolChange.commands) emit(fill(c, opVars));
+      // After a tool change nothing is assumed about where the machine is:
+      // the next move lifts to safe Z before going across, and feed is written again.
+      g = '';
+      x = y = z = NaN;
+      f = '';
+      rpm = NaN;
     }
-    if (toolNumber !== op.tool.number) {
-      emit(`${def.feedSpeed.spindleOnCW} ${def.feedSpeed.rpmCommand}${Math.round(op.cut.rpm)}`);
-      toolNumber = op.tool.number;
+    toolId = op.tool.id;
+    // The spindle is (re)started whenever the speed changes, same bit or not.
+    if (Math.round(op.cut.rpm) !== rpm) {
+      rpm = Math.round(op.cut.rpm);
+      emit(`${def.feedSpeed.spindleOnCW} ${def.feedSpeed.rpmCommand}${rpm}`);
     }
     for (const m of def.motion.arcInterpolation ? fitArcs(op.moves) : op.moves) {
       const mx = m.x - job.zero.x;
@@ -223,7 +230,7 @@ export function gcodeFiles(job: PostJob, mode: 'perBit' | 'single', def: PostDef
   const runs: PostOperation[][] = [];
   for (const op of job.operations) {
     const last = runs[runs.length - 1];
-    if (last && last[0]!.tool.number === op.tool.number) last.push(op);
+    if (last && last[0]!.tool.id === op.tool.id) last.push(op);
     else runs.push([op]);
   }
   return runs.map((ops, i) => ({

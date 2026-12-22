@@ -10,10 +10,10 @@ import { FillRule, union, xor, type Paths64 } from 'clipper2-ts';
 import { findLoops } from '../core/regions';
 import { evalLength, type NameLookup } from '../core/expr';
 import type { BuiltModel } from '../core/solid';
-import { SCALE, areaMm2, offset } from './clip';
+import { SCALE, areaMm2, meet, offset, sweptByLoops, unite } from './clip';
 import { MoveList, moveSeconds, type Move } from './moves';
 import { pocket } from './pocket';
-import { profile } from './profile';
+import { profile, profileLoops } from './profile';
 import { OPS_FOR, camModel, recognize, uncutSteps, type CamFeature } from './recognize';
 import { resolveStock, type StockBox } from './stock';
 
@@ -191,7 +191,16 @@ function targetOf(doc: BilldDocument, feature: CamFeature | null, spec: Toolpath
   return { region, top, bottom: bottom!, through: bottom! <= stock.bottom + 1e-6 };
 }
 
-function planRow(doc: BilldDocument, feature: CamFeature | null, toolpath: Toolpath | null, spec: ToolpathSpec, m: Material, stock: StockBox, values: NameLookup): PlannedRow {
+/** True when the area swept between `top` and `bottom` overlaps material the finished model keeps there. */
+function cutsIntoModel(model: BuiltModel, swept: Paths64, top: number, bottom: number): boolean {
+  let keep: Paths64 = [];
+  for (const sl of model.slabs) if (sl.z1 > bottom + 1e-4 && sl.z0 < top - 1e-4) keep = unite(keep, sl.paths as Paths64);
+  if (keep.length === 0) return false;
+  // A hair of slack for curves turned into short lines.
+  return areaMm2(meet(swept, offset(keep, -0.05))) > 0.05;
+}
+
+function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | null, toolpath: Toolpath | null, spec: ToolpathSpec, m: Material, stock: StockBox, values: NameLookup): PlannedRow {
   const target = targetOf(doc, feature, spec, stock, values);
   const known = typeof target === 'string' ? { through: false, depth: null } : { through: target.through, depth: target.top - target.bottom };
   const empty = { feature, toolpath, spec, moves: [] as Move[], seconds: 0, ...known };
@@ -203,7 +212,8 @@ function planRow(doc: BilldDocument, feature: CamFeature | null, toolpath: Toolp
   const { region, top, bottom, through } = target;
   const radius = tool.diameter / 2;
   const climb = spec.direction === 'climb';
-  const p = { r: radius, stepover: cut.stepover * tool.diameter, stepdown: cut.stepdown, climb, ramp: spec.plungeStraight ? null : { angle: spec.rampAngle } };
+  // Nothing above the stock top is wood; below it nothing is assumed cleared by other toolpaths.
+  const p = { r: radius, stepover: cut.stepover * tool.diameter, stepdown: cut.stepdown, climb, clear: stock.top, ramp: spec.plungeStraight ? null : { angle: spec.rampAngle } };
   const bf = spec.op === 'pocket' ? spec.bottomFinish : undefined;
   const sf = spec.sideFinish;
   if (bf && bf.stepover === undefined) return { ...empty, tool, cut, error: 'Enter the bottom finish stepover' };
@@ -217,10 +227,11 @@ function planRow(doc: BilldDocument, feature: CamFeature | null, toolpath: Toolp
   // Roughing leaves the finish allowances on the walls and floor.
   if (spec.op === 'pocket') {
     const rough = sideLeave > 0 ? offset(region, -sideLeave) : region;
-    error = floorLeave < top - bottom - 1e-9 ? pocket(rough, top, bottom + floorLeave, p, list) : null;
+    const roughs = floorLeave < top - bottom - 1e-9;
+    error = roughs ? pocket(rough, top, bottom + floorLeave, p, list) : null;
     // Floor passes share the allowance; with none left they run again at the floor.
     const levels = Array.from({ length: bf?.passes ?? 0 }, (_, i) => bottom + (floorLeave * (bf!.passes - 1 - i)) / bf!.passes);
-    if (!error && bf) error = pocket(rough, bottom + floorLeave, bottom, { ...p, stepover: bf.stepover! * tool.diameter }, list, levels);
+    if (!error && bf) error = pocket(rough, bottom + floorLeave, bottom, { ...p, stepover: bf.stepover! * tool.diameter, clear: roughs ? bottom + floorLeave : stock.top }, list, levels);
   } else error = profile(region, top, bottom, side, { ...p, r: radius + sideLeave }, tabs, list);
   // Then the walls, one step at a time, ending exactly on the line.
   for (let k = 1; !error && sf && k <= sf.passes; k++) {
@@ -229,6 +240,19 @@ function planRow(doc: BilldDocument, feature: CamFeature | null, toolpath: Toolp
     error = profile(region, top, bottom, side, fp, tabs, list);
   }
   if (error) return { ...empty, tool, cut, error };
+  // Never cut into what the model keeps: a neighbouring part closer than the
+  // bit, or a part standing inside a hole.
+  let swept: Paths64;
+  if (spec.op === 'pocket') swept = region;
+  else {
+    const toPaths = (ls: readonly (readonly (readonly [number, number])[])[]) => ls.map((l) => l.map(([x, y]) => ({ x: Math.round(x * SCALE), y: Math.round(y * SCALE) })));
+    swept = [];
+    for (const r of new Set([radius, radius + sideLeave])) {
+      const loops = profileLoops(region, side, { ...p, r });
+      if (typeof loops !== 'string') swept = unite(swept, sweptByLoops(toPaths(loops), radius));
+    }
+  }
+  if (cutsIntoModel(model, swept, top, bottom)) return { ...empty, tool, cut, error: 'The bit would cut into the part next to it' };
   const seconds = moveSeconds(list.moves, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID });
   return { feature, toolpath, spec, tool, cut, moves: list.moves, error: null, seconds, ...known };
 }
@@ -246,7 +270,7 @@ export function planCam(doc: BilldDocument): CamPlan {
   const rows = doc.toolpaths.map((t) => {
     const f = t.shapes ? null : byKey.get(t.key) ?? null;
     if (!t.enabled) return { feature: f, toolpath: t, spec: t, tool: null, cut: null, moves: [], error: null, seconds: 0, through: false, depth: null };
-    return planRow(doc, f, t, t, m, stock, values);
+    return planRow(doc, model, f, t, t, m, stock, values);
   });
   const taken = new Set(doc.toolpaths.map((t) => t.key));
   const proposals = cuttingOrder(
@@ -254,7 +278,7 @@ export function planCam(doc: BilldDocument): CamPlan {
   ).map((spec) => {
     const { id: _id, ...rest } = spec;
     void _id;
-    return planRow(doc, byKey.get(rest.key)!, null, rest, m, stock, values);
+    return planRow(doc, model, byKey.get(rest.key)!, null, rest, m, stock, values);
   });
   return { stock, features, rows, proposals, uncut, values };
 }
