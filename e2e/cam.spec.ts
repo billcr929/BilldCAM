@@ -103,6 +103,23 @@ test('cuts the coaster: stock setup, show and OK, simulate, Mach3 G-code', async
   await expect(cam(page).getByLabel('Feed rate')).toHaveValue('60.0');
   await expect(cam(page).getByLabel('Cut depth')).toHaveValue('0.500');
 
+  // Ramping is on, with no angle filled in; one can be typed, and ramping turned off.
+  await expect(cam(page).getByLabel('Ramp in')).toBeChecked();
+  const angle = cam(page).getByLabel('Ramp angle');
+  await expect(angle).toHaveValue('');
+  await angle.fill('60');
+  await angle.press('Enter');
+  await expect(angle).toHaveValue('');
+  await angle.fill('3');
+  await angle.press('Enter');
+  await expect(angle).toHaveValue('3');
+  if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS });
+  await angle.fill('');
+  await angle.press('Enter');
+  await cam(page).getByLabel('Ramp in').click();
+  await expect(angle).toHaveCount(0);
+  await cam(page).getByLabel('Ramp in').click();
+
   // Simulate shows the cut in 3D.
   await cam(page).getByRole('button', { name: 'Simulate' }).click();
   await expect(page.getByTestId('view-3d')).toBeVisible();
@@ -271,4 +288,21 @@ test('a suggestion opens for editing like any toolpath', async ({ page }) => {
   await cam(page).getByLabel('Cut depth').fill('0.1');
   await cam(page).getByLabel('Cut depth').press('Enter');
   await expect(cam(page).getByText('1/4" Flat End Mill · 0.100"')).toBeVisible();
+});
+
+test('drags a toolpath to change the cutting order', async ({ page }) => {
+  await buildCoaster(page);
+  await cam(page).getByRole('button', { name: 'Set up' }).click();
+  await page.getByRole('group', { name: 'Stock setup' }).getByRole('button', { name: 'OK' }).click();
+  await cam(page).getByRole('button', { name: 'Suggest' }).click();
+  await cam(page).getByRole('button', { name: 'OK' }).click();
+  await expect(page.getByTestId('toolpath-0')).toContainText('Pocket1');
+  const row0 = (await page.getByTestId('toolpath-0').boundingBox())!;
+  const handle = (await cam(page).getByLabel('Drag Extrude1 outline').boundingBox())!;
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(row0.x + row0.width / 2, row0.y + 8, { steps: 8 });
+  await page.mouse.up();
+  await expect(page.getByTestId('toolpath-0')).toContainText('Extrude1 outline');
+  await expect(page.getByTestId('toolpath-1')).toContainText('Pocket1');
 });

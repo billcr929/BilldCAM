@@ -250,8 +250,15 @@ export interface Toolpath {
   /** Equations (see core/expr.ts) that replace startDepth / cutDepth and follow the model. */
   readonly startDepthExpr?: string;
   readonly cutDepthExpr?: string;
+  /** Units plain numbers in each equation were typed in, so switching the job's units doesn't change them. */
+  readonly startDepthUnits?: Units;
+  readonly cutDepthUnits?: Units;
   readonly bottomFinish?: BottomFinish;
   readonly sideFinish?: SideFinish;
+  /** Go straight down into the material instead of ramping. */
+  readonly plungeStraight?: boolean;
+  /** Steepest ramp, degrees. Unset: each pass ramps down over a whole lap. */
+  readonly rampAngle?: number;
 }
 
 export interface BilldDocument {

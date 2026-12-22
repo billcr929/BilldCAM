@@ -81,11 +81,29 @@ describe('save to bit', () => {
       type: 'addToolpath',
       toolpath: {
         name: 'Mine', op: 'pocket', toolId: 'em250', direction: 'climb', tabs: 0, enabled: true, shapes: ['a', 'b'],
-        startDepth: 0, cutDepth: 3, bottomFinish: { passes: 1, leave: 0.2, stepover: 0.2 }, sideFinish: { passes: 2, step: 0.1, reverse: true },
+        startDepth: 0, cutDepth: 3, bottomFinish: { passes: 1, leave: 0.2, stepover: 0.2 }, sideFinish: { passes: 2, step: 0.1, reverse: true }, rampAngle: 3, plungeStraight: true,
       },
     });
     expect(parseDocument(serializeDocument(doc)).toolpaths).toEqual(doc.toolpaths);
     const bad = applyCommand(doc, { type: 'updateToolpath', id: doc.toolpaths[0]!.id, patch: { sideFinish: { passes: 0, reverse: false } } });
     expect(bad.ok ? null : bad.error).toBe('Finish passes must be 1 to 10');
+  });
+});
+
+describe('cutting order', () => {
+  it('moves a toolpath, and new ones keep the order the user set', () => {
+    let doc = run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN) });
+    doc = run(doc, { type: 'acceptToolpaths', toolpaths: planCam(doc).proposals.map((p) => p.spec) });
+    const [pocket, outline] = doc.toolpaths.map((t) => t.id) as [string, string];
+    doc = run(doc, { type: 'moveToolpath', id: outline, to: 0 });
+    expect(doc.toolpaths.map((t) => t.id)).toEqual([outline, pocket]);
+    // Changing an operation doesn't reorder.
+    doc = run(doc, { type: 'updateToolpath', id: pocket, patch: { op: 'profileInside' } });
+    expect(doc.toolpaths.map((t) => t.id)).toEqual([outline, pocket]);
+    // A new pocket goes after the last pocket-or-earlier one, here at the top.
+    doc = run(doc, { type: 'addToolpath', toolpath: { name: 'P', op: 'pocket', toolId: 'em250', direction: 'climb', tabs: 0, enabled: true, shapes: [] } });
+    expect(doc.toolpaths.map((t) => t.name)).toEqual(['P', 'Extrude1 outline', 'Pocket1']);
+    const bad = applyCommand(doc, { type: 'moveToolpath', id: 'T999', to: 0 });
+    expect(bad.ok ? null : bad.error).toBe('That toolpath is gone');
   });
 });
