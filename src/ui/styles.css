@@ -176,6 +176,7 @@ select.fld { padding: 0 4px; }
 .tp-settings { padding: 4px 8px 10px 32px; }
 .btn.on { border-color: #177274; color: #177274; background: #E3F1F1; }
 .modal-foot.gap { gap: 8px; }
+.modal .unread { margin: 6px 0 0; padding-left: 18px; line-height: 1.5; max-height: 200px; overflow: auto; }
 .sec-head .grow + .fld, .sec-head .btn { margin-left: 6px; }
 .fld.small { height: 24px; font-size: 12px; }
 .btn.link { border: none; background: none; padding: 2px 0; color: #177274; align-self: flex-start; }

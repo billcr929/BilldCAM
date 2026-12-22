@@ -81,5 +81,7 @@ describe('DocumentStore', () => {
     store.replace(createDocument('mm'));
     expect(store.isDirty()).toBe(false);
     expect(store.canUndo()).toBe(false);
+    store.replace(createDocument('mm'), true);
+    expect(store.isDirty()).toBe(true);
   });
 });
