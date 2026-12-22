@@ -6,6 +6,7 @@ import { fitCurve } from './fitCurve';
 import { add, bezierAt, dist, len, lerp, mul, polar, sub, TAU, type Vec } from './geometry';
 import { curveEnds, findLayer, type BezierCurve, type BilldDocument, type LineCurve, type Pattern, type Profile, type SketchCurve, type SketchPoint } from './model';
 import { curvePointAt, curvesAtPoints, handleAt, leaving, openEnds, planGaps } from './nodes';
+import { changeSetups, mapSame } from './setups';
 import { MIN_LENGTH, pruneOrphans } from './sketchCommands';
 import { curvePolyline, resolveCurve } from './sketchQuery';
 
@@ -116,10 +117,11 @@ class Draft {
     const next = { ...this.doc, sketch: pruneOrphans(this.sketch()), steps, patterns, nextId: this.next };
     if (this.became.size === 0) return { ok: true, doc: next };
     // Hand-picked toolpaths and stock name their shapes the same way.
-    const toolpaths = next.toolpaths.map((t) => (t.shapes ? { ...t, shapes: t.shapes.map(rename) } : t));
-    const size = next.stock?.size;
-    const stock = next.stock && size?.kind === 'shape' ? { ...next.stock, size: { ...size, key: rename(size.key) } } : next.stock;
-    return { ok: true, doc: { ...next, toolpaths, stock } };
+    const renamed = changeSetups(next, {
+      toolpaths: (list) => mapSame(list, (t) => (t.shapes ? { ...t, shapes: t.shapes.map(rename) } : t)),
+      stock: (s) => (s.size.kind === 'shape' ? { ...s, size: { ...s.size, key: rename(s.size.key) } } : s),
+    });
+    return { ok: true, doc: renamed };
   }
 }
 
@@ -214,10 +216,9 @@ function weld(doc: BilldDocument, pairs: readonly { from: string; to: string; at
   const into = new Map(pairs.map((p) => [p.from, p.to]));
   const to = (id: string) => into.get(id) ?? id;
   // X/Y zero set on an end that moves goes with it.
-  const zero = doc.stock?.xyZero;
-  const stock = doc.stock && zero?.kind === 'point' ? { ...doc.stock, xyZero: { ...zero, pointId: to(zero.pointId) } } : doc.stock;
+  const zeroed = changeSetups(moved.doc, { stock: (s) => (s.xyZero.kind === 'point' && into.has(s.xyZero.pointId) ? { ...s, xyZero: { ...s.xyZero, pointId: to(s.xyZero.pointId) } } : s) });
   const patterns = moved.doc.patterns.map((p) => (p.layout.kind === 'circle' && p.layout.pointId !== undefined ? { ...p, layout: { ...p.layout, pointId: to(p.layout.pointId) } } : p));
-  const d = new Draft({ ...moved.doc, stock, patterns });
+  const d = new Draft({ ...zeroed, patterns });
   for (const c of Object.values(d.curves)) {
     if (c.kind === 'line' && (into.has(c.a) || into.has(c.b))) d.curves[c.id] = { ...c, a: to(c.a), b: to(c.b) };
     else if (c.kind === 'bezier' && (into.has(c.a) || into.has(c.b))) d.curves[c.id] = { ...c, a: to(c.a), b: to(c.b) };

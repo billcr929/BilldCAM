@@ -81,6 +81,15 @@ What it can't see: slivers thinner than its grid (0.25 mm or more), including ta
 
 `doc.sheets` holds how many sheets there are and which one is active. The parts of all sheets are in the one model, side by side; `src/cam/sheets.ts` picks out the active sheet's parts, and stock, zero, toolpaths and simulation are worked out for that sheet. `exportSheets` writes them all. On a nested job, holes made by the same step are one feature, wherever the parts ended up.
 
+## Boards
+
+A job can hold several stock setups, laid out on the canvas like artboards, all in one `.billd` file. A job with one stock has no `doc.boards`, and its file is as it always was. The app calls each one stock (the word on every label); the code says board, because `doc.stock` is already the open one's setup.
+
+- The open board's setup **is** `doc.stock`, `doc.sheets` and `doc.toolpaths`; the other boards keep theirs in `doc.boards` (`setup: null` marks the open one). So everything written for "the stock" works on the open board without knowing about boards. `src/core/boardCommands.ts` has the commands; opening a board is view state, not an undo step.
+- The sketch and the model are shared. A part belongs to the board it covers most of (`src/cam/boards.ts`), and `planCam` only sees the open board's parts, so each board gets its own thickness and heights. Boards may not overlap: making one bigger, or nesting more sheets on it, pushes the others to the right with everything on them.
+- G-code is always one board per file. `exportBoards` writes them all, or none if one can't be cut.
+- Sheets from one nest stay on one board and share its toolpaths, until Split makes each a board of its own.
+
 ## Units
 
 The model stores every length in millimetres. Units (`in` / `mm`, default inches) only change how numbers are shown and typed (`src/core/units.ts`).

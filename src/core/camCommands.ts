@@ -11,7 +11,7 @@ export type ToolpathSpec = Omit<Toolpath, 'id'>;
 export type ToolpathPatch = Partial<Omit<Toolpath, 'id' | 'key' | 'exprs'>> & { readonly exprs?: Readonly<Record<string, string | undefined>> };
 
 export type CamCommand =
-  | { readonly type: 'setStock'; readonly stock: Stock }
+  | { readonly type: 'setStock'; readonly stock: Stock; /** Jobs with boards: the open board's new name. */ readonly boardName?: string }
   | { readonly type: 'clearStock' }
   /** Accept smart CAM proposals; they are placed in cutting order. */
   | { readonly type: 'acceptToolpaths'; readonly toolpaths: readonly ToolpathSpec[] }
@@ -169,6 +169,7 @@ export function applyCamCommand(doc: BilldDocument, cmd: CamCommand): Result {
     }
     case 'clearStock':
       if (!doc.stock) return { ok: true, doc };
+      if (doc.boards) return { ok: false, error: 'Remove one from the stock list instead' };
       return { ok: true, doc: { ...doc, stock: null } };
     case 'acceptToolpaths': {
       if (!doc.stock) return { ok: false, error: 'Set up stock first' };

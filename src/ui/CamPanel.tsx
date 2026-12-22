@@ -3,6 +3,7 @@
 
 import { useContext, useMemo, useState, type ReactNode } from 'react';
 import type { Command } from '../core/commands';
+import type { BoardBox } from '../cam/boards';
 import type { BilldDocument, CutNumbers, OpKind, Toolpath } from '../core/model';
 import { CUT_KEYS, bitFor, validRampAngle, type ToolpathPatch } from '../core/camCommands';
 import { OPS_FOR } from '../cam/recognize';
@@ -38,6 +39,14 @@ interface Props {
   /** Nesting, shown in place of the list while it is open. */
   nestSetup: ReactNode | null;
   onSetUpStock(): void;
+  /** Every board with its stock worked out; empty in a job with just the one stock. */
+  boards: readonly BoardBox[];
+  /** Built parts lying on no board. */
+  offBoards: number;
+  onOpenBoard(id: string): void;
+  onAddBoard(): void;
+  /** Make every nested sheet a board of its own. */
+  onSplitSheets(): void;
   /** Make a toolpath from the selected shapes, or start picking them. */
   onNewToolpath(op: OpKind): void;
   /** The toolpath (id) whose settings are open. */
@@ -269,7 +278,39 @@ export function CamPanel(props: Props) {
         <>
           <div className="sec-head">
             <span className="lbl">Stock</span>
+            {stock && (
+              <button className="btn small" onClick={props.onAddBoard}>
+                Add stock
+              </button>
+            )}
           </div>
+          {props.boards.length > 0 && (
+            <ul className="tp-list" aria-label="Stock list">
+              {props.boards.map(({ board, setup, stock: s }) => {
+                const on = board.setup === null;
+                const sheets = setup.sheets?.count ?? 1;
+                return (
+                  <li key={board.id} className={'tp-row board-row' + (on ? ' picked' : '') + (typeof s === 'string' ? ' bad' : '')}>
+                    <button className="board-open" aria-pressed={on} onClick={() => props.onOpenBoard(board.id)}>
+                      <span className="tp-name">{board.name}</span>
+                      <span className="tp-sub">
+                        {typeof s === 'string' ? s : [s.maxX - s.minX, s.maxY - s.minY, s.top - s.bottom].map((v) => formatLength(v, u)).join(' × ')}
+                        {sheets > 1 && ` · ${sheets} sheets`}
+                      </span>
+                      <span className="tp-sub">{setup.stock.material.name}</span>
+                    </button>
+                    {on && (
+                      <button className="btn small" onClick={props.onSetUpStock}>
+                        Edit
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {props.offBoards > 0 && <div className="tp-error board-note">{props.offBoards === 1 ? '1 part isn’t on any stock' : `${props.offBoards} parts aren’t on any stock`}</div>}
+          {props.boards.length === 0 && (
           <div className="card stock-card">
             {stock ? (
               <div className="stock-sum" data-testid="stock-summary">
@@ -291,6 +332,7 @@ export function CamPanel(props: Props) {
               {stock ? 'Edit' : 'Set up'}
             </button>
           </div>
+          )}
           {doc.sheets && doc.sheets.count > 1 && (
             <div className="sheet-pick" role="group" aria-label="Sheet">
               <button className="ib" aria-label="Previous sheet" title="Previous sheet" disabled={doc.sheets.active === 0} onClick={() => send({ type: 'setActiveSheet', index: doc.sheets!.active - 1 })}>
@@ -302,6 +344,12 @@ export function CamPanel(props: Props) {
               <button className="ib" aria-label="Next sheet" title="Next sheet" disabled={doc.sheets.active === doc.sheets.count - 1} onClick={() => send({ type: 'setActiveSheet', index: doc.sheets!.active + 1 })}>
                 <Icon name="right" width={2} />
               </button>
+              <span className="grow" />
+              {stock && (
+                <button className="btn small" title="Make each sheet its own stock" onClick={props.onSplitSheets}>
+                  Split
+                </button>
+              )}
             </div>
           )}
           <div className="sec-head">

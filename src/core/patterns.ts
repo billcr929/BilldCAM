@@ -12,7 +12,7 @@
 // row of pockets stays a row of pockets when the count changes.
 
 import { rotateAbout, transformCurves, translate, apply, movePoints, type Affine, type MovePoints, type TransformCurves } from './editCommands';
-import type { Vec } from './geometry';
+import type { Box, Vec } from './geometry';
 import {
   curvePointIds,
   findLayer,
@@ -24,8 +24,10 @@ import {
   type Sketch,
   type SketchCurve,
   type SketchPoint,
+  type Toolpath,
 } from './model';
 import type { NodeCommand } from './nodeCommands';
+import { changeSetups, mapSame } from './setups';
 import { deleteCurves, pruneOrphans, type DeleteCurves } from './sketchCommands';
 import { boundsOf, resolveCurve } from './sketchQuery';
 
@@ -322,13 +324,13 @@ export function slimPicks(doc: BilldDocument): BilldDocument {
     const profiles = withoutImplied(doc, s.profiles);
     return profiles === s.profiles ? s : { ...s, profiles };
   });
-  const toolpaths = doc.toolpaths.map((t) => {
+  const slim = (t: Toolpath): Toolpath => {
     if (!t.shapes) return t;
     const shapes = withoutImplied(doc, t.shapes.map((key) => ({ kind: 'shape', key })));
     return shapes.length === t.shapes.length ? t : { ...t, shapes: shapes.map((p) => p.key) };
-  });
-  const same = steps.every((s, i) => s === doc.steps[i]) && toolpaths.every((t, i) => t === doc.toolpaths[i]);
-  return same ? doc : { ...doc, steps, toolpaths };
+  };
+  const next = steps.every((s, i) => s === doc.steps[i]) ? doc : { ...doc, steps };
+  return changeSetups(next, { toolpaths: (list) => mapSame(list, slim) });
 }
 
 // ---- Commands ----
@@ -428,15 +430,22 @@ export function applyPatternCommand(doc: BilldDocument, cmd: PatternCommand): Re
   // The copies become shapes of their own: what covered them through the pattern now names them.
   const copies = copyIds(doc, p);
   const only = { ...doc, patterns: [p] };
-  return {
-    ok: true,
-    doc: {
-      ...doc,
-      patterns: patterns.map((x) => (x.of.includes(p.id) ? { ...x, of: x.of.filter((o) => o !== p.id), sources: [...x.sources, ...copies] } : x)),
-      steps: doc.steps.map((s) => ({ ...s, profiles: withCopies(only, s.profiles) })),
-      toolpaths: doc.toolpaths.map((t) => (t.shapes ? { ...t, shapes: keysWithCopies(only, t.shapes) } : t)),
-    },
+  const next = {
+    ...doc,
+    patterns: patterns.map((x) => (x.of.includes(p.id) ? { ...x, of: x.of.filter((o) => o !== p.id), sources: [...x.sources, ...copies] } : x)),
+    steps: doc.steps.map((s) => ({ ...s, profiles: withCopies(only, s.profiles) })),
   };
+  // A toolpath takes the copies on its own stock; those on other stock were never its to cut.
+  const shapes = (t: Toolpath, on: Box | null) => (t.shapes ? { ...t, shapes: keysWithCopies(only, t.shapes).filter((k) => t.shapes!.includes(k) || !on || isOn(doc, k, on)) } : t);
+  return { ok: true, doc: changeSetups(next, { toolpaths: (list, on) => list.map((t) => shapes(t, on)) }) };
+}
+
+/** Is the middle of a shape within a box? */
+function isOn(doc: BilldDocument, key: string, b: Box): boolean {
+  const at = boundsOf(key.split(',').flatMap((id) => (doc.sketch.curves[id] ? [resolveCurve(doc.sketch, doc.sketch.curves[id]!)] : [])));
+  if (!at) return false;
+  const [x, y] = [(at.minX + at.maxX) / 2, (at.minY + at.maxY) / 2];
+  return x >= b.minX && x <= b.maxX && y >= b.minY && y <= b.maxY;
 }
 
 /** Whether the selection holds a pattern's originals, and all of its copies too. */

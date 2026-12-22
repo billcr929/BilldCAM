@@ -6,9 +6,7 @@
 import type { BilldDocument, BuildStep, Material, Tool, ToolCut, Toolpath } from '../core/model';
 import type { ToolpathSpec } from '../core/camCommands';
 import { bitFor, cuttingOrder } from '../core/camCommands';
-import { FillRule, union, xor, type Paths64 } from 'clipper2-ts';
-import { keysWithCopies } from '../core/patterns';
-import { findLoops } from '../core/regions';
+import { FillRule, xor, type Paths64 } from 'clipper2-ts';
 import { evalLength, plainName, type Named, type NameLookup } from '../core/expr';
 import { resolveToolpath } from '../core/formulas';
 import { variableLookup } from '../core/variables';
@@ -18,7 +16,8 @@ import { MoveList, moveSeconds, type Move } from './moves';
 import { pocket } from './pocket';
 import { profile, profileLoops, type TabPlan } from './profile';
 import { OPS_FOR, camModel, featureFor, recognize, uncutSteps, type CamFeature } from './recognize';
-import { modelOnSheet, piecesOn } from './sheets';
+import { boardSpans, boardUnder, modelOnBoard } from './boards';
+import { modelOnSheet, piecesOn, shapesRegion } from './sheets';
 import { resolveStock, type StockBox } from './stock';
 import { vcarve, wallSlope, type VCarveJob, type VCarveResult } from './vcarve';
 
@@ -171,6 +170,22 @@ export function camValues(doc: BilldDocument, model: BuiltModel, stock: StockBox
   return (name) => variable(name) ?? map.get(name);
 }
 
+/**
+ * The area of picked shapes on the open board, or why it can't be cut. A
+ * pattern can reach over several boards: its copies on the others are theirs
+ * to cut, but a shape that was picked itself has to be here.
+ */
+function pickedRegion(doc: BilldDocument, keys: readonly string[]): Paths64 | string {
+  const all = shapesRegion(doc, keys);
+  if (!all) return 'A picked shape is gone from the sketch';
+  if (!doc.boards) return all;
+  const spans = boardSpans(doc);
+  const open = doc.boards.find((b) => b.setup === null)!.id;
+  const here = (p: Paths64) => boardUnder(spans, p) === open;
+  if (!pieces(shapesRegion(doc, keys, false) ?? []).every(here)) return 'A picked shape isn’t on this stock';
+  return pieces(all).filter(here).flat();
+}
+
 /** The area and heights a toolpath cuts, from its feature or picked shapes, with its own depths. */
 function targetOf(doc: BilldDocument, feature: CamFeature | null, spec: ToolpathSpec, stock: StockBox, values: NameLookup): Target | string {
   let region: Paths64;
@@ -178,8 +193,8 @@ function targetOf(doc: BilldDocument, feature: CamFeature | null, spec: Toolpath
   let bottom: number | null;
   if (spec.shapes) {
     if (spec.shapes.length === 0) return 'Pick the shapes to cut';
-    const r = shapesRegion(doc, spec.shapes);
-    if (!r) return 'A picked shape is gone from the sketch';
+    const r = pickedRegion(doc, spec.shapes);
+    if (typeof r === 'string') return r;
     region = doc.sheets && doc.sheets.count > 1 ? piecesOn(doc.sheets, stock, r).flat() : r;
     top = stock.top;
     bottom = null;
@@ -422,7 +437,7 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
 }
 
 export function planCam(doc: BilldDocument): CamPlan {
-  const whole = camModel(doc);
+  const whole = modelOnBoard(doc, camModel(doc));
   const stock = resolveStock(doc, whole);
   const uncut = uncutSteps(doc);
   if (typeof stock === 'string' || !doc.stock) return { stock, features: [], rows: [], proposals: [], uncut, values: camValues(doc, whole, null) };
@@ -455,8 +470,8 @@ export function planCam(doc: BilldDocument): CamPlan {
     if (nested) {
       const away = f || t.shapes ? undefined : featureFor(others, t.key);
       if (away && (away.key === t.key || !taken.has(away.key))) return idle(t, spec, away);
-      const picked = t.shapes?.length ? shapesRegion(doc, t.shapes) : null;
-      if (picked && piecesOn(doc.sheets!, stock, picked).length === 0) return idle(t, spec, null);
+      const picked = t.shapes?.length ? pickedRegion(doc, t.shapes) : 'none';
+      if (typeof picked !== 'string' && piecesOn(doc.sheets!, stock, picked).length === 0) return idle(t, spec, null);
     }
     return planRow(doc, model, f, t, spec, m, stock, values, cleared, neighbours(doc, t));
   });
@@ -485,19 +500,6 @@ export function formatTime(seconds: number): string {
   const m = Math.floor((s % 3600) / 60);
   const ss = s % 60;
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${String(ss).padStart(2, '0')}` : `${m}:${String(ss).padStart(2, '0')}`;
-}
-
-/** The area of picked shapes: shapes inside other picked shapes become islands. Null if one is gone. */
-export function shapesRegion(doc: BilldDocument, keys: readonly string[]): Paths64 | null {
-  const loops = findLoops(doc, true);
-  const byKey = new Map(loops.map((l) => [l.key, l]));
-  // Even-odd below: a shape listed twice would cancel itself out, so each comes once.
-  const picked = [...new Set(keysWithCopies(doc, keys))].map((k) => byKey.get(k));
-  if (picked.some((l) => !l)) return null;
-  return union(
-    picked.map((l) => l!.polygon.map(([x, y]) => ({ x: Math.round(x * SCALE), y: Math.round(y * SCALE) }))),
-    FillRule.EvenOdd,
-  );
 }
 
 /**

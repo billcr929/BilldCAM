@@ -6,6 +6,7 @@ import { rotateAbout, type Affine } from '../core/editCommands';
 import { encloses, findLoops, pointInPolygon, type Loop } from '../core/regions';
 import type { Vec } from '../core/geometry';
 import type { BilldDocument, Sheets } from '../core/model';
+import { BOARD_GAP, curvesOnBoard } from '../cam/boards';
 import type { ApplyNest, NestMove } from '../core/nestCommand';
 import { SCALE } from '../core/solid';
 import { curvePolyline, resolveCurve } from '../core/sketchQuery';
@@ -120,6 +121,18 @@ export function findParts(doc: BilldDocument, picked: ReadonlySet<string>): Foun
   return { parts: parts.filter(on), rest: parts.filter((p) => !on(p)), sheet };
 }
 
+/**
+ * The parts to nest on the open board: the picked ones, wherever they are;
+ * with nothing picked, every part that isn't lying on another board.
+ */
+export function partsToNest(doc: BilldDocument, picked: ReadonlySet<string>): Found {
+  const found = findParts(doc, picked);
+  const others = (doc.boards ?? []).filter((b) => b.setup !== null).map((b) => new Set(curvesOnBoard(doc, b.id)));
+  if (picked.size > 0 || others.length === 0) return found;
+  const elsewhere = (p: Part) => others.some((o) => p.curveIds.some((id) => o.has(id)));
+  return { ...found, parts: found.parts.filter((p) => !elsewhere(p)), rest: found.parts.filter(elsewhere) };
+}
+
 export interface NestSettings {
   /** The first sheet. */
   readonly box: Sheets['box'];
@@ -128,14 +141,12 @@ export interface NestSettings {
   readonly angles: readonly number[];
 }
 
-/** Room between sheets on the canvas, mm. */
-const BETWEEN = 50.8;
 
 /** Distance between sheets: as it is when the sheets haven't changed, so parts left alone stay on theirs. */
 export function pitchFor(doc: BilldDocument, box: Sheets['box']): number {
   const w = box.maxX - box.minX;
   const s = doc.sheets;
-  return s && Math.abs(s.box.maxX - s.box.minX - w) < 1e-6 ? s.pitch : w + BETWEEN;
+  return s && Math.abs(s.box.maxX - s.box.minX - w) < 1e-6 ? s.pitch : w + BOARD_GAP;
 }
 
 /** What the nester is asked, or why it can't be. Quantities are in the order of `found.parts`. */

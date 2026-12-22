@@ -6,6 +6,7 @@ import {
   LAYER_COLORS,
   curvePointIds,
   type BilldDocument,
+  type Board,
   type CutNumbers,
   type BuildStep,
   type Go,
@@ -30,6 +31,7 @@ import { checkStock, validRampAngle } from './camCommands';
 import { depthUnitsWritten, settleValues } from './formulas';
 import { checkLayout, repeatPatterns, slimPicks } from './patterns';
 import { applyVariableCommand } from './variables';
+import { checkBoardName } from './boardCommands';
 import { checkSheets } from './nestCommand';
 
 export const FILE_EXTENSION = 'billd';
@@ -89,18 +91,43 @@ export function parseDocument(text: string): BilldDocument {
   const base: BilldDocument = { version: 1, units: raw.units, layers, activeLayerId, sketch, variables: [], patterns: [], steps, stock: null, toolpaths: [], nextId };
   const stock = parseStock(raw.stock, base);
   const toolpaths = parseToolpaths(raw.toolpaths, stock);
-  const tpHighest = Math.max(0, ...toolpaths.map((t) => Number(/^[A-Z](\d+)$/.exec(t.id)?.[1] ?? 0)));
   const variables = parseVariables(raw.variables, base);
   const patterns = parsePatterns(raw.patterns);
   const patHighest = Math.max(0, ...patterns.map((p) => Number(p.id.slice(1))));
   const varHighest = Math.max(0, ...variables.map((v) => Number(/^[A-Z](\d+)$/.exec(v.id)?.[1] ?? 0)));
   const sheets = parseSheets(raw.sheets);
+  const boards = parseBoards(raw.boards, base, stock);
+  const later = [...toolpaths, ...(boards ?? []).flatMap((b) => [b, ...(b.setup?.toolpaths ?? [])])].map((t) => t.id);
+  if (new Set(later).size !== later.length) throw new BilldFileError('Stock list is damaged: a toolpath is in two places');
+  const laterHighest = Math.max(0, ...later.map((id) => Number(/^[A-Z](\d+)$/.exec(id)?.[1] ?? 0)));
   // Equations are worked out again, so a file edited by hand opens with the numbers its equations give.
-  const settled = settleValues(depthUnitsWritten({ ...base, stock, ...(sheets ? { sheets } : {}), toolpaths, variables, patterns, nextId: Math.max(nextId, tpHighest + 1, varHighest + 1, patHighest + 1) }));
+  const settled = settleValues(depthUnitsWritten({ ...base, stock, ...(sheets ? { sheets } : {}), toolpaths, ...(boards ? { boards } : {}), variables, patterns, nextId: Math.max(nextId, laterHighest + 1, varHighest + 1, patHighest + 1) }));
   if (typeof settled === 'string') throw new BilldFileError(settled);
   const doc = repeatPatterns(settled);
   if (typeof doc === 'string') throw new BilldFileError(doc);
   return slimPicks(doc);
+}
+
+/** Boards. Jobs with just the one stock have none. The open one's setup is the job's own stock and toolpaths. */
+function parseBoards(raw: unknown, base: BilldDocument, open: Stock | null): Board[] | null {
+  if (raw === undefined || raw === null) return null;
+  const bad = (why = 'Stock list is damaged') => new BilldFileError(why);
+  if (!Array.isArray(raw) || !open) throw bad();
+  const boards = raw.map((b): Board => {
+    if (!isObject(b) || typeof b.id !== 'string' || typeof b.name !== 'string') throw bad();
+    if (b.setup === null) return { id: b.id, name: b.name, setup: null };
+    if (!isObject(b.setup)) throw bad();
+    const stock = parseStock(b.setup.stock, base);
+    if (!stock) throw bad();
+    const sheets = parseSheets(b.setup.sheets);
+    return { id: b.id, name: b.name, setup: { stock, ...(sheets ? { sheets } : {}), toolpaths: parseToolpaths(b.setup.toolpaths, stock) } };
+  });
+  if (boards.filter((b) => b.setup === null).length !== 1) throw bad();
+  for (const b of boards) {
+    const err = checkBoardName(boards, b.name, b.id);
+    if (err) throw bad(`Stock list is damaged: ${err}`);
+  }
+  return boards;
 }
 
 /** Equations typed into boxes, by box. */

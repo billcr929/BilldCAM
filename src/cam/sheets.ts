@@ -1,12 +1,14 @@
 // Nested jobs: the model holds the parts of every sheet, but only one sheet is
 // on the machine at a time. This picks out what stands on the active one.
 
-import type { Paths64 } from 'clipper2-ts';
+import { FillRule, union, type Paths64 } from 'clipper2-ts';
 import type { BilldDocument, Sheets, Toolpath } from '../core/model';
+import { findLoops } from '../core/regions';
 import type { BuiltModel } from '../core/solid';
 import type { CamPlan } from './plan';
 import { featureFor, type CamFeature } from './recognize';
-import { centre, meet, offset, pieces, unite } from './clip';
+import { SCALE, centre, meet, offset, pieces, unite } from './clip';
+import { keysWithCopies } from '../core/patterns';
 import type { StockBox } from './stock';
 
 /** The active sheet's part of an area: the pieces whose middle is nearer it than the next sheet. */
@@ -44,3 +46,17 @@ export function rekeyHoles(plan: CamPlan, toolpaths: readonly Toolpath[]): Recor
   return out;
 }
 
+/**
+ * The area of picked shapes, with their patterns' copies unless `copies` is
+ * false: shapes inside other picked shapes become islands. Null if one is gone.
+ */
+export function shapesRegion(doc: BilldDocument, keys: readonly string[], copies = true): Paths64 | null {
+  const byKey = new Map(findLoops(doc, true).map((l) => [l.key, l]));
+  // Even-odd below: a shape listed twice would cancel itself out, so each comes once.
+  const picked = [...new Set(copies ? keysWithCopies(doc, keys) : keys)].map((k) => byKey.get(k));
+  if (picked.some((l) => !l)) return null;
+  return union(
+    picked.map((l) => l!.polygon.map(([x, y]) => ({ x: Math.round(x * SCALE), y: Math.round(y * SCALE) }))),
+    FillRule.EvenOdd,
+  );
+}

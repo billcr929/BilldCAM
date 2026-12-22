@@ -6,6 +6,7 @@
 import { apply, type Affine } from './editCommands';
 import type { Vec } from './geometry';
 import { carryPatterns, loosenPatterns } from './patterns';
+import { changeSetups } from './setups';
 import { curvePointIds, findLayer, type BilldDocument, type Profile, type Sheets, type SketchCurve, type SketchPoint, type Toolpath } from './model';
 
 export interface NestMove {
@@ -180,7 +181,16 @@ export function applyNest(before: BilldDocument, cmd: ApplyNest): Result {
       if (was && (!now || now.x !== was.x || now.y !== was.y)) stock = { ...stock, xyZero: { kind: 'xy', x: was.x, y: was.y } };
     }
   }
-  return { ok: true, doc: { ...doc, sketch: { points, curves }, steps, stock, sheets: cmd.sheets, toolpaths, patterns, nextId: next } };
+  // Other stock whose zero was on a part taken from it keeps the zero where it was.
+  const others = changeSetups(doc, {
+    stock: (s) => {
+      if (s.xyZero.kind !== 'point') return s;
+      const was = old.points[s.xyZero.pointId];
+      const now = points[s.xyZero.pointId];
+      return was && (!now || now.x !== was.x || now.y !== was.y) ? { ...s, xyZero: { kind: 'xy', x: was.x, y: was.y } } : s;
+    },
+  });
+  return { ok: true, doc: { ...others, sketch: { points, curves }, steps, stock, sheets: cmd.sheets, toolpaths, patterns, nextId: next } };
 }
 
 /** Do the straight lines of a shape have this box? */

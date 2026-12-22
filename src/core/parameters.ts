@@ -132,7 +132,7 @@ export function listParameters(doc: BilldDocument, resolved?: (t: Toolpath) => {
   }
   for (const s of doc.steps) add(s.id, s.name, STEP_BOXES, stepNumbers(s), s.exprs, false, (key, v, expr) => setStep(s, key, v, expr));
   const stock = doc.stock;
-  if (stock) add('stock', 'Stock', STOCK_BOXES, stockNumbers(stock), stock.exprs, false, (key, v, expr) => setStock(stock, key, v, expr));
+  if (stock) add('stock', doc.boards?.find((b) => b.setup === null)?.name ?? 'Stock', STOCK_BOXES, stockNumbers(stock), stock.exprs, false, (key, v, expr) => setStock(stock, key, v, expr));
   for (const t of doc.toolpaths) {
     const r = resolved?.(t);
     for (const [key, label] of [['startDepth', 'Start depth'], ['cutDepth', t.op === 'vcarve' ? 'Flat depth' : 'Cut depth']] as const) {

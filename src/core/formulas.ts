@@ -13,6 +13,7 @@ import { checkStock, checkToolpath } from './camCommands';
 import { evalBox, namesIn, ownerOf, plainName, renameIn, withUnits, type BoxKind, type NameLookup } from './expr';
 import { checkSpec } from './stepCommands';
 import { checkLayout, wholeCounts } from './patterns';
+import { changeSetups, mapSame } from './setups';
 import type { Units } from './units';
 import { settleVariables, variableLookup } from './variables';
 
@@ -83,18 +84,20 @@ function numbers(exprs: Exprs, boxes: Boxes, units: Units, lookup: NameLookup): 
 function mapExprs(doc: BilldDocument, change: (text: string, kind: BoxKind, who: string) => string): BilldDocument {
   const all = (exprs: Exprs, boxes: Boxes, who: string): Exprs =>
     Object.fromEntries(Object.entries(exprs).map(([k, t]) => [k, change(t, boxes[k]?.kind ?? 'length', who)]));
-  return {
+  const next = {
     ...doc,
     variables: doc.variables.map((v) => (v.expr === undefined ? v : { ...v, expr: change(v.expr, v.kind, v.name) })),
     patterns: doc.patterns.map((p) => (p.exprs ? { ...p, exprs: all(p.exprs, PATTERN_BOXES, p.name) } : p)),
     steps: doc.steps.map((s) => (s.exprs ? { ...s, exprs: all(s.exprs, STEP_BOXES, s.name) } : s)),
-    stock: doc.stock?.exprs ? { ...doc.stock, exprs: all(doc.stock.exprs, STOCK_BOXES, 'Stock') } : doc.stock,
-    toolpaths: doc.toolpaths.map((t) => {
+  };
+  return changeSetups(next, {
+    stock: (s, name) => (s.exprs ? { ...s, exprs: all(s.exprs, STOCK_BOXES, name) } : s),
+    toolpaths: (list) => mapSame(list, (t) => {
       if (!t.exprs && t.startDepthExpr === undefined && t.cutDepthExpr === undefined) return t;
       const depth = (key: 'startDepthExpr' | 'cutDepthExpr') => (t[key] === undefined ? {} : { [key]: change(t[key]!, 'length', t.name) });
       return { ...t, ...depth('startDepthExpr'), ...depth('cutDepthExpr'), ...(t.exprs ? { exprs: all(t.exprs, TOOLPATH_BOXES, t.name) } : {}) };
     }),
-  };
+  });
 }
 
 /** Names of everything whose equations use the variable or step called `name`. */
@@ -123,17 +126,17 @@ export function unitsWritten(doc: BilldDocument): BilldDocument {
  * (cutDepthUnits). This writes them into the equation, as everywhere else.
  */
 export function depthUnitsWritten(doc: BilldDocument): BilldDocument {
-  if (!doc.toolpaths.some((t) => t.startDepthUnits || t.cutDepthUnits)) return doc;
   const lookup = variableLookup(doc.variables);
   const written = (text: string | undefined, units: Units | undefined) =>
     text === undefined || units === undefined || units === doc.units ? text : withUnits(text, 'length', units, lookup);
-  const toolpaths = doc.toolpaths.map((t) => {
+  const fix = (t: Toolpath): Toolpath => {
+    if (!t.startDepthUnits && !t.cutDepthUnits) return t;
     const { startDepthUnits, cutDepthUnits, ...rest } = t;
     const start = written(t.startDepthExpr, startDepthUnits);
     const cut = written(t.cutDepthExpr, cutDepthUnits);
     return { ...rest, ...(start === undefined ? {} : { startDepthExpr: start }), ...(cut === undefined ? {} : { cutDepthExpr: cut }) };
-  });
-  return { ...doc, toolpaths };
+  };
+  return changeSetups(doc, { toolpaths: (list) => mapSame(list, fix) });
 }
 
 function settleStep(doc: BilldDocument, step: BuildStep, at: number, lookup: NameLookup): BuildStep | string {
@@ -161,13 +164,13 @@ function settlePattern(doc: BilldDocument, p: Pattern, lookup: NameLookup): Patt
   return err ? `${p.name}: ${err}` : { ...p, layout };
 }
 
-function settleStock(doc: BilldDocument, stock: Stock, lookup: NameLookup): Stock | string {
+function settleStock(doc: BilldDocument, stock: Stock, name: string, lookup: NameLookup): Stock | string {
   if (!stock.exprs) return stock;
   // Equations only stay for the boxes this stock has.
   const inUse = (k: string) => (k === 'thickness' ? stock.thickness.kind === 'custom' : k === 'safeZ' || (k === 'margin') === (stock.size.kind === 'shape'));
   const exprs = Object.fromEntries(Object.entries(stock.exprs).filter(([k]) => inUse(k)));
   const n = numbers(exprs, STOCK_BOXES, doc.units, lookup);
-  if (typeof n === 'string') return `Stock: ${n}`;
+  if (typeof n === 'string') return `${name}: ${n}`;
   let size = stock.size;
   if (size.kind === 'shape') size = { ...size, margin: n.margin ?? size.margin };
   else {
@@ -184,7 +187,7 @@ function settleStock(doc: BilldDocument, stock: Stock, lookup: NameLookup): Stoc
     ...(Object.keys(exprs).length ? { exprs } : {}),
   };
   const err = checkStock(doc, next);
-  return err && !checkStock(doc, stock) ? `Stock: ${err}` : next;
+  return err && !checkStock(doc, stock) ? `${name}: ${err}` : next;
 }
 
 /** Brings every number that comes from a variable up to date, or says which one can't be. */
@@ -212,12 +215,16 @@ export function settleValues(doc: BilldDocument): BilldDocument | string {
     }
     next = { ...next, steps };
   }
-  if (doc.stock?.exprs) {
-    const stock = settleStock(next, doc.stock, lookup);
-    if (typeof stock === 'string') return stock;
-    next = { ...next, stock };
-  }
-  return next;
+  let error: string | null = null;
+  const settled = changeSetups(next, {
+    stock: (s, name) => {
+      const r = settleStock(next, s, name, lookup);
+      if (typeof r !== 'string') return r;
+      error ??= r;
+      return s;
+    },
+  });
+  return error ?? settled;
 }
 
 /** A toolpath with its equations worked out, or what is wrong with one. */
