@@ -79,3 +79,13 @@ test('pans and zooms the 2D view without errors', async ({ page }) => {
   await page.mouse.up({ button: 'middle' });
   await page.keyboard.press('Home');
 });
+
+test('the toolbar fits a narrow window', async ({ page }) => {
+  for (const width of [1440, 1241, 1180, 1161, 1100, 900]) {
+    await page.setViewportSize({ width, height: 700 });
+    const tools = page.getByRole('toolbar', { name: 'Tools' });
+    await expect(tools.getByRole('button', { name: 'Pattern' })).toBeVisible();
+    for (const name of ['3D', 'CAM']) await expect(tools.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 });
+    expect(await tools.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
+  }
+});

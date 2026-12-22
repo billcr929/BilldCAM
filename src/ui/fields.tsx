@@ -44,8 +44,8 @@ interface BoxProps {
   wide?: boolean;
 }
 
-/** `optional` boxes may be left empty, which sends undefined. */
-function Box(props: BoxProps & { optional?: boolean; placeholder?: string; grow?: boolean; onValue(v: number | undefined, expr?: string): void }) {
+/** `optional` boxes may be left empty, which sends undefined. When `onValue` returns false the change was refused, and the box goes back. */
+function Box(props: BoxProps & { optional?: boolean; placeholder?: string; grow?: boolean; onValue(v: number | undefined, expr?: string): boolean | void }) {
   const { label, value, kind, linked, optional } = props;
   const names = useContext(BoxNamesContext);
   const expr = linked ? props.expr : undefined;
@@ -67,7 +67,7 @@ function Box(props: BoxProps & { optional?: boolean; placeholder?: string; grow?
     if (typeof v === 'string') return refuse(v);
     // A box that doesn't follow the equation shows the number it gave.
     if (read.expr && !linked) setText(shown);
-    props.onValue(v, linked ? read.expr : undefined);
+    if (props.onValue(v, linked ? read.expr : undefined) === false) setText(shown);
   };
   return (
     <input

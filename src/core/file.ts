@@ -11,6 +11,8 @@ import {
   type Go,
   type Layer,
   type Level,
+  type Pattern,
+  type PatternLayout,
   type Profile,
   type Sketch,
   type SketchCurve,
@@ -25,6 +27,7 @@ import {
 import { dist } from './geometry';
 import { checkStock, validRampAngle } from './camCommands';
 import { depthUnitsWritten, settleValues } from './formulas';
+import { checkLayout, repeatPatterns, slimPicks } from './patterns';
 import { applyVariableCommand } from './variables';
 
 export const FILE_EXTENSION = 'billd';
@@ -81,16 +84,20 @@ export function parseDocument(text: string): BilldDocument {
   const highest = Math.max(0, ...allIds.map((id) => Number(/^[A-Z](\d+)$/.exec(id)?.[1] ?? 0)));
   const nextId = Math.max(typeof raw.nextId === 'number' ? Math.trunc(raw.nextId) : 0, highest + 1);
 
-  const base: BilldDocument = { version: 1, units: raw.units, layers, activeLayerId, sketch, variables: [], steps, stock: null, toolpaths: [], nextId };
+  const base: BilldDocument = { version: 1, units: raw.units, layers, activeLayerId, sketch, variables: [], patterns: [], steps, stock: null, toolpaths: [], nextId };
   const stock = parseStock(raw.stock, base);
   const toolpaths = parseToolpaths(raw.toolpaths, stock);
   const tpHighest = Math.max(0, ...toolpaths.map((t) => Number(/^[A-Z](\d+)$/.exec(t.id)?.[1] ?? 0)));
   const variables = parseVariables(raw.variables, base);
+  const patterns = parsePatterns(raw.patterns);
+  const patHighest = Math.max(0, ...patterns.map((p) => Number(p.id.slice(1))));
   const varHighest = Math.max(0, ...variables.map((v) => Number(/^[A-Z](\d+)$/.exec(v.id)?.[1] ?? 0)));
   // Equations are worked out again, so a file edited by hand opens with the numbers its equations give.
-  const doc = settleValues(depthUnitsWritten({ ...base, stock, toolpaths, variables, nextId: Math.max(nextId, tpHighest + 1, varHighest + 1) }));
+  const settled = settleValues(depthUnitsWritten({ ...base, stock, toolpaths, variables, patterns, nextId: Math.max(nextId, tpHighest + 1, varHighest + 1, patHighest + 1) }));
+  if (typeof settled === 'string') throw new BilldFileError(settled);
+  const doc = repeatPatterns(settled);
   if (typeof doc === 'string') throw new BilldFileError(doc);
-  return doc;
+  return slimPicks(doc);
 }
 
 /** Equations typed into boxes, by box. */
@@ -116,6 +123,33 @@ function parseVariables(raw: unknown, base: BilldDocument): Variable[] {
     const out: Variable = { id: v.id, name: v.name, kind: v.kind, value: v.value, ...(v.expr !== undefined ? { expr: v.expr } : {}) };
     doc = { ...doc, variables: [...doc.variables, out] };
     return out;
+  });
+}
+
+/** Patterns. Files from before them have none. Their copies are made again from the originals. */
+function parsePatterns(raw: unknown): Pattern[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) throw new BilldFileError('Patterns are damaged');
+  const ids = new Set<string>();
+  return raw.map((p, i) => {
+    const bad = () => new BilldFileError(`Pattern ${i + 1} is damaged`);
+    const strings = (v: unknown): string[] => {
+      if (!Array.isArray(v) || !v.every((x) => typeof x === 'string')) throw bad();
+      return v as string[];
+    };
+    if (!isObject(p) || typeof p.id !== 'string' || !/^A\d+$/.test(p.id) || ids.has(p.id) || typeof p.name !== 'string' || !isObject(p.layout)) throw bad();
+    const of = strings(p.of);
+    if (!of.every((x) => ids.has(x))) throw bad();
+    ids.add(p.id);
+    const l = p.layout;
+    let layout: PatternLayout;
+    if (l.kind === 'grid' && num(l.cols) && num(l.dx) && num(l.rows) && num(l.dy) && num(l.angle)) {
+      layout = { kind: 'grid', cols: l.cols, dx: l.dx, rows: l.rows, dy: l.dy, angle: l.angle };
+    } else if (l.kind === 'circle' && num(l.count) && num(l.x) && num(l.y) && num(l.sweep)) {
+      layout = { kind: 'circle', count: l.count, x: l.x, y: l.y, sweep: l.sweep, turn: l.turn !== false, ...(typeof l.pointId === 'string' ? { pointId: l.pointId } : {}) };
+    } else throw bad();
+    if (checkLayout(layout)) throw bad();
+    return { id: p.id, name: p.name, sources: strings(p.sources), of, layout, cuts: p.cuts !== false, skip: strings(p.skip), ...parseExprs(p.exprs, bad) };
   });
 }
 

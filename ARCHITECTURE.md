@@ -34,6 +34,17 @@ Everything drawn lives in `doc.sketch` (`src/core/model.ts`): a table of **point
 - `src/core/formulas.ts` lists every box that can hold an equation. After each command, `applyCommand` works out variables, steps and stock again; a change that would leave a box with a value it can't take is refused, so the job never holds a bad number. Toolpath equations can also use the model's values (`Pocket1.depth`), so `cam/plan.ts` works those out, and a bad one stops that toolpath.
 - Sketch sizes, moves, offsets and bits take the number once and don't keep the equation. Bits are shared between jobs, and sketch sizes will follow variables through dimensions.
 - Renaming a variable or step rewrites the equations that use it. Changing the job's units first writes the old units into them, so no size changes.
+- `src/core/parameters.ts` lists the same boxes for the parameter table, each with the command that changes it. A new box goes in both files.
+
+## Patterns
+
+`doc.patterns` holds repeats the user can change later: some source curves and a layout (rows and columns, or around a circle). `src/core/patterns.ts` does all of it.
+
+- Copies are real curves in the sketch, so everything that reads the sketch sees them. They are made again after every command that changes the sketch or a pattern, and are never edited themselves; a pattern picked whole moves as a whole, a copy on its own can't be changed, and deleting one skips its place.
+- A copy's id comes from its source, its pattern and its place (`C4~A9.2`), so it stays the same curve when the count or spacing changes.
+- Steps and toolpaths store only the originals. `withCopies` adds the copies when the model or a toolpath is worked out, unless the pattern has Repeat cuts turned off.
+- Smart CAM gives a pattern's holes, pockets or parts one toolpath, which grows and shrinks with the pattern.
+- Counts from an equation are rounded down.
 
 ## CAM
 

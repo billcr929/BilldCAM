@@ -3,14 +3,15 @@
 // It is pure: same document + same command = same result, nothing mutated.
 
 import { LAYER_COLORS, type BilldDocument, type Layer, findLayer } from './model';
-import { movePoints, transformCurves, type MovePoints, type TransformCurves } from './editCommands';
-import { addCurves, deleteCurves, withoutLayerCurves, type AddCurves, type DeleteCurves } from './sketchCommands';
+import { type MovePoints, type TransformCurves } from './editCommands';
+import { addCurves, withoutLayerCurves, type AddCurves, type DeleteCurves } from './sketchCommands';
 import { applyNodeCommand, tidyImport, type NodeCommand } from './nodeCommands';
 import { applyStepCommand, type StepCommand } from './stepCommands';
 import { applyCamCommand, type CamCommand } from './camCommands';
 import { applyVariableCommand, variableNamed, type VariableCommand } from './variables';
 import { renameEverywhere, settleValues, unitsWritten, whoUses } from './formulas';
 import { NAME, plainName } from './expr';
+import { applyPatternCommand, editAroundPatterns, nodesAroundPatterns, repeatPatterns, slimPicks, type PatternCommand } from './patterns';
 import type { Units } from './units';
 
 export type Command =
@@ -31,6 +32,7 @@ export type Command =
   | NodeCommand
   | CamCommand
   | VariableCommand
+  | PatternCommand
   /** Add geometry read from a file on a new layer, as one undo step. */
   | { type: 'importSketch'; layerName: string; points: AddCurves['points']; curves: AddCurves['curves'] };
 
@@ -73,7 +75,10 @@ export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
   if (typeof named === 'string') return fail(doc, named);
   // A change that would leave a box with a value it can't take is refused, so the job always builds.
   const settled = settleValues(named);
-  return typeof settled === 'string' ? fail(doc, settled) : { ok: true, doc: settled };
+  if (typeof settled === 'string') return fail(doc, settled);
+  const sameSketch = settled.sketch === doc.sketch && settled.patterns === doc.patterns;
+  const repeated = sameSketch ? settled : repeatPatterns(settled);
+  return typeof repeated === 'string' ? fail(doc, repeated) : { ok: true, doc: slimPicks(repeated) };
 }
 
 /** Equations follow a variable or step that was renamed; one that is in use can't be deleted or given an unusable name. */
@@ -161,9 +166,8 @@ function run(doc: BilldDocument, cmd: Command): CommandResult {
       return { ok: true, doc: { ...doc, layers, activeLayerId, sketch: withoutLayerCurves(doc.sketch, cmd.id) } };
     }
 
-    case 'addCurves':
-    case 'deleteCurves': {
-      const r = cmd.type === 'addCurves' ? addCurves(doc, cmd) : deleteCurves(doc, cmd);
+    case 'addCurves': {
+      const r = addCurves(doc, cmd);
       return r.ok ? r : fail(doc, r.error);
     }
 
@@ -192,7 +196,9 @@ function run(doc: BilldDocument, cmd: Command): CommandResult {
     case 'breakNodes':
     case 'shapeNodes':
     case 'convertCurves': {
-      const r = applyNodeCommand(doc, cmd);
+      const base = nodesAroundPatterns(doc, cmd);
+      if (typeof base === 'string') return fail(doc, base);
+      const r = applyNodeCommand(base.doc, base.cmd);
       return r.ok ? r : fail(doc, r.error);
     }
 
@@ -215,9 +221,18 @@ function run(doc: BilldDocument, cmd: Command): CommandResult {
       return r.ok ? r : fail(doc, r.error);
     }
 
+    case 'addPattern':
+    case 'updatePattern':
+    case 'renamePattern':
+    case 'deletePattern': {
+      const r = applyPatternCommand(doc, cmd);
+      return r.ok ? r : fail(doc, r.error);
+    }
+
     case 'transformCurves':
-    case 'movePoints': {
-      const r = cmd.type === 'transformCurves' ? transformCurves(doc, cmd) : movePoints(doc, cmd);
+    case 'movePoints':
+    case 'deleteCurves': {
+      const r = editAroundPatterns(doc, cmd);
       return r.ok ? r : fail(doc, r.error);
     }
   }

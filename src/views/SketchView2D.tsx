@@ -30,6 +30,7 @@ import { formatLength } from '../core/units';
 import { readBox } from '../core/expr';
 import { NumField, whole } from '../ui/fields';
 import { variableLookup } from '../core/variables';
+import { patternWith } from '../core/patterns';
 import { chooseGrid, fitBox, homeCamera, pan, screenToWorld, worldToScreen, zoomAt, type Camera2D, type Size } from './camera2d';
 import {
   buildCommand,
@@ -72,6 +73,8 @@ interface Props {
   selection: ReadonlySet<string>;
   /** Closed areas of the sketch, worked out by the app from the model. */
   regions: readonly Region[];
+  /** The sketch with a pattern being set up; its copies (`dashed`) are drawn dashed. */
+  preview?: { readonly doc: BilldDocument; readonly dashed: ReadonlySet<string> } | null;
   /** New curves to show dashed before they are added (offset preview). */
   ghost?: AddCurves | null;
   snapToGrid: boolean;
@@ -86,6 +89,8 @@ interface Props {
   onOffsetDrag?(world: Vec): void;
   /** Right-click menu actions the app carries out. */
   onOffset?(): void;
+  /** Repeat what is picked, or change the pattern it belongs to. */
+  onPattern?(id: string | null): void;
   onBuild?(kind: 'extrude' | 'cut' | 'carve'): void;
   /** Toolpaths the right-click menu offers; `run` gets what to cut (curve ids and areas). */
   toolpathItems?: readonly { readonly label: string; run(picked: ReadonlySet<string>): void }[];
@@ -182,6 +187,7 @@ type Press =
 
 export function SketchView2D(props: Props) {
   const { doc, tool, options, onOptions, selection, regions, ghost, snapToGrid, onSelect, dispatch, onError, onToolDone, ref } = props;
+  const { preview: patternPreview, onPattern } = props;
   const { offsetMode, onOffsetDrag, onOffset, onBuild, toolpathItems, onNodes, onCloseShapes, depth, camOverlay, camPick } = props;
   const [menu, setMenu] = useState<{ x: number; y: number; curveId: string | null; area: string | null } | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -202,10 +208,10 @@ export function SketchView2D(props: Props) {
 
   // While dragging, draw what the model would look like after the drop.
   const shown = useMemo(() => {
-    if (!dragCmd) return doc;
+    if (!dragCmd) return patternPreview?.doc ?? doc;
     const r = applyCommand(doc, dragCmd);
     return r.ok ? r.doc : doc;
-  }, [doc, dragCmd]);
+  }, [doc, dragCmd, patternPreview]);
 
   const targets = useMemo(() => snapTargets(doc), [doc]);
   const pickable = useMemo(() => pickableCurves(doc), [doc]);
@@ -399,7 +405,9 @@ export function SketchView2D(props: Props) {
       if (hover?.curveId) hoverIds.add(hover.curveId);
       else if (hover?.areaKey) for (const id of regions.find((r) => r.key === hover.areaKey)?.outer.curveIds ?? []) hoverIds.add(id);
     }
-    drawSketch(ctx, cam, size, shown, lit, hoverIds, detailed && !props.nodeMode);
+    const dashed = dragCmd ? undefined : patternPreview?.dashed;
+    drawSketch(ctx, cam, size, shown, lit, hoverIds, detailed && !props.nodeMode, dashed);
+    if (dashed) drawGhost(ctx, cam, size, visibleCurves(shown).filter((c) => dashed.has(c.id)));
     if (camOverlay) drawCamOverlay(ctx, cam, size, camOverlay);
     if (props.nodeMode) nodes.draw(ctx);
     else if (tool === 'select') drawOpenEnds(ctx, cam, size, gaps);
@@ -781,6 +789,7 @@ export function SketchView2D(props: Props) {
     );
   }
   if (menu) {
+    const mine = menu.curveId ? patternWith(doc, menu.curveId) : undefined;
     // Menu actions work on what is picked, or on the shape under the cursor if nothing is.
     const target = () => {
       if (menu.curveId && !selection.has(menu.curveId) && ![...selection].some((s) => s.startsWith(AREA))) onSelect(new Set([menu.curveId]));
@@ -800,6 +809,8 @@ export function SketchView2D(props: Props) {
     }
     menuItems.push(
       { label: 'Offset…', key: 'O', run: () => (target(), onOffset?.()) },
+      { label: 'Pattern…', run: () => (target(), onPattern?.(null)) },
+      ...(mine ? [{ label: `Edit ${mine.name}…`, run: () => onPattern?.(mine.id) }] : []),
       { label: 'Extrude…', run: () => (target(), onBuild?.('extrude')) },
       { label: 'Cut…', run: () => (target(), onBuild?.('cut')) },
       { label: 'Carve…', run: () => (target(), onBuild?.('carve')) },
@@ -1037,9 +1048,9 @@ function tracePath(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, pts
 }
 
 /** Sketch curves, layer by layer, skipping hidden layers. */
-function drawSketch(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, doc: BilldDocument, selection: ReadonlySet<string>, hoverIds: ReadonlySet<string>, points: boolean) {
+function drawSketch(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, doc: BilldDocument, selection: ReadonlySet<string>, hoverIds: ReadonlySet<string>, points: boolean, leaveOut?: ReadonlySet<string>) {
   const colors = new Map(doc.layers.map((l) => [l.id, l.color]));
-  const curves = visibleCurves(doc);
+  const curves = visibleCurves(doc).filter((c) => !leaveOut?.has(c.id));
   const stroke = (c: ResolvedCurve, color: string, width: number) => {
     ctx.beginPath();
     traceCurve(ctx, cam, size, c);

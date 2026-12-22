@@ -15,6 +15,9 @@ import { SketchView2D, type ViewHandle } from '../views/SketchView2D';
 import { bitFor } from '../core/camCommands';
 import { ALL_OPS, CamPanel, OP_NAMES } from './CamPanel';
 import { Icon } from './icons';
+import { ParameterTable } from './ParameterTable';
+import { PatternBar, type PickedCenter } from './PatternBar';
+import { copyOf, keysWithCopies } from '../core/patterns';
 import { LeftPanel } from './LeftPanel';
 import { IMPORT_ACCEPT, importCommand, importedMessage } from './importFile';
 import { OffsetBar, type Side } from './OffsetBar';
@@ -94,6 +97,12 @@ export function App() {
   const [offsetSide, setOffsetSide] = useState<Side>('out');
   const [build, setBuild] = useState<BuildTarget | null>(null);
   const [buildPreview, setBuildPreview] = useState<Command | null>(null);
+  /** The pattern bar: a new pattern (id null) or one being changed. */
+  const [pattern, setPattern] = useState<{ id: string | null } | null>(null);
+  const [patternCmd, setPatternCmd] = useState<Command | null>(null);
+  const [centerPick, setCenterPick] = useState(false);
+  const [pickedCenter, setPickedCenter] = useState<PickedCenter | null>(null);
+  const [tableOpen, setTableOpen] = useState(false);
   const [depthMode, setDepthMode] = useState<DepthMode>('off');
   /** The build bar box waiting for a face click, and the last face clicked. */
   const [facePick, setFacePick] = useState<FaceSlot | null>(null);
@@ -159,11 +168,19 @@ export function App() {
 
   // The model, and the model with the step being built, shown in both views until OK.
   const model = useMemo(() => buildModel(doc), [doc]);
+  const patternResult = useMemo(() => (patternCmd ? applyCommand(doc, patternCmd) : null), [doc, patternCmd]);
   const previewDoc = useMemo(() => {
+    if (patternResult?.ok) return patternResult.doc;
     if (!buildPreview) return null;
     const r = applyCommand(doc, buildPreview);
     return r.ok ? r.doc : null;
-  }, [doc, buildPreview]);
+  }, [doc, buildPreview, patternResult]);
+  const patternPreview = useMemo(() => {
+    if (!patternResult?.ok) return null;
+    const next = patternResult.doc;
+    const id = pattern?.id ?? next.patterns[next.patterns.length - 1]?.id;
+    return { doc: next, dashed: new Set(Object.keys(next.sketch.curves).filter((c) => copyOf(c)?.pattern === id)) };
+  }, [patternResult, pattern]);
   const shownModel = useMemo(() => (previewDoc ? buildModel(previewDoc) : model), [previewDoc, model]);
   const previewError = useMemo(() => {
     if (!previewDoc || !buildPreview) return null;
@@ -195,7 +212,7 @@ export function App() {
     const idsOf = (keys: readonly string[]) => keys.flatMap((k) => loops.find((l) => l.key === k)?.curveIds ?? []);
     // The shapes a hand-made toolpath cuts show as picked while it is picked in the list.
     const tp = stockDraft ? undefined : doc.toolpaths.find((t) => t.shapes && (t.key === pickedRow || t.id === tpShapePick));
-    const shapeIds = size?.kind === 'shape' ? idsOf([size.key]) : tp ? idsOf(tp.shapes!) : [];
+    const shapeIds = size?.kind === 'shape' ? idsOf([size.key]) : tp ? idsOf(keysWithCopies(doc, tp.shapes!)) : [];
     return { stock: outline, zero: box ? [box.zero.x, box.zero.y] : null, paths, shapeIds };
   }, [doc, stockDraft, draftBox, plan, pickedRow, tpShapePick]);
   const cam3d = useMemo((): Cam3D | null => {
@@ -218,6 +235,12 @@ export function App() {
     if (build?.stepId && !editingStep) setBuild(null);
   }, [build, editingStep]);
   useEffect(() => {
+    if (pattern?.id && !doc.patterns.some((p) => p.id === pattern.id)) setPattern(null);
+  }, [pattern, doc]);
+  useEffect(() => {
+    if (!pattern) setCenterPick(false);
+  }, [pattern]);
+  useEffect(() => {
     if (!build) setFacePick(null);
   }, [build]);
 
@@ -238,12 +261,22 @@ export function App() {
     pickFace({ kind: 'value', stepId: s.id, value: s.kind === 'extrude' ? 'top' : 'bottom' });
   };
 
+  const openPattern = (id: string | null) => {
+    closeBars();
+    setTool('select');
+    if (view !== '2d' && !id) show('2d');
+    // Its originals show picked while a pattern is changed.
+    const p = id ? doc.patterns.find((x) => x.id === id) : undefined;
+    if (p) setSelection(new Set(p.sources));
+    setPattern({ id });
+  };
   /** Close whatever bar is open over the canvas. */
   const closeBars = () => {
     setOffsetOpen(false);
     setCloseOpen(false);
     setNodesOn(false);
     setBuild(null);
+    setPattern(null);
   };
   const openNodes = () => {
     closeBars();
@@ -305,6 +338,7 @@ export function App() {
       if (build && !build.stepId && build.kind === (id === 'ext' ? 'extrude' : id)) return setBuild(null);
       return openBuild(id === 'ext' ? 'extrude' : id);
     }
+    if (id === 'pat') return pattern && !pattern.id ? setPattern(null) : openPattern(null);
     if (id === 'nodes') return nodesOn ? setNodesOn(false) : openNodes();
     const offsetWasOpen = offsetOpen;
     closeBars();
@@ -458,6 +492,16 @@ export function App() {
     setTpShapePick(shapes.length === 0 ? id : null);
   };
   const camPick = useMemo((): CamPick | null => {
+    if (centerPick) {
+      return {
+        kind: 'point',
+        snaps: [],
+        onPoint: (t) => {
+          setPickedCenter((c) => ({ x: t.p[0], y: t.p[1], ...(t.pointId ? { pointId: t.pointId } : {}), n: (c?.n ?? 0) + 1 }));
+          setCenterPick(false);
+        },
+      };
+    }
     const tp = tpShapePick && !stockDraft ? doc.toolpaths.find((t) => t.id === tpShapePick && t.shapes) : undefined;
     if (tp) {
       return {
@@ -465,8 +509,11 @@ export function App() {
         onShape: (p, tol) => {
           // Each click adds a shape, or takes it off again.
           const loops = findLoops(doc, true);
-          const hit = loopAt(loops, p, tol);
-          if (!hit) return;
+          const at = loopAt(loops, p, tol);
+          if (!at) return;
+          // A copy that came with its original is taken off along with it.
+          const own = tp.shapes!.find((k) => k === at.key || keysWithCopies(doc, [k]).includes(at.key));
+          const hit = loops.find((l) => l.key === own) ?? at;
           // A V-carve takes a shape with everything inside it: artwork comes as one piece.
           const keysHit = tp.op === 'vcarve' ? loopsWithin(loops, hit).map((l) => l.key) : [hit.key];
           const rest = tp.shapes!.filter((k) => !keysHit.includes(k));
@@ -525,7 +572,7 @@ export function App() {
         setStockPick(null);
       },
     };
-  }, [stockDraft, stockPick, draftBox, doc, showError, tpShapePick, store, plan]);
+  }, [stockDraft, stockPick, draftBox, doc, showError, tpShapePick, store, plan, centerPick]);
 
   /** A shape's name for the stock panel: what it is and its size. */
   const shapeName = (key: string): string | null => {
@@ -657,6 +704,10 @@ export function App() {
         setCloseOpen(false);
       } else if (!mod && e.key === 'Escape' && offsetOpen) {
         setOffsetOpen(false);
+      } else if (!mod && e.key === 'Escape' && centerPick) {
+        setCenterPick(false);
+      } else if (!mod && e.key === 'Escape' && pattern) {
+        setPattern(null);
       } else if (!mod && e.key === 'Escape' && facePick) {
         setFacePick(null);
       } else if (!mod && e.key === 'Escape' && build) {
@@ -708,6 +759,7 @@ export function App() {
         { label: 'Depth: greyscale', checked: depthMode === 'grey', onSelect: () => setDepthMode('grey') },
         { label: 'Depth: heat map', checked: depthMode === 'heat', onSelect: () => setDepthMode('heat') },
         { separator: true, label: '' },
+        { label: 'Parameters', checked: tableOpen, onSelect: () => setTableOpen((o) => !o) },
         { label: 'Side panel', checked: leftOpen, onSelect: () => setLeftOpen((o) => !o) },
         { label: 'CAM panel', checked: camOpen, onSelect: () => setCamOpen((o) => !o) },
       ],
@@ -767,18 +819,23 @@ export function App() {
         units={doc.units}
         onUnits={(units) => store.dispatch({ type: 'setUnits', units })}
       />
-      <Toolbar tool={nodesOn ? 'nodes' : offsetOpen ? 'off' : build && !build.stepId ? (build.kind === 'extrude' ? 'ext' : build.kind) : tool} onTool={pickTool} view={view} camOpen={camOpen} onView={show} onToggleCam={() => setCamOpen((o) => !o)} />
+      <Toolbar tool={nodesOn ? 'nodes' : offsetOpen ? 'off' : pattern && !pattern.id ? 'pat' : build && !build.stepId ? (build.kind === 'extrude' ? 'ext' : build.kind) : tool} onTool={pickTool} view={view} camOpen={camOpen} onView={show} onToggleCam={() => setCamOpen((o) => !o)} />
       <div className="main">
         <LeftPanel
           doc={doc}
           results={model.steps}
           editingStep={build?.stepId ?? null}
           onEditStep={(id) => (facePick ? pickStepFace(id) : editStep(id))}
+          editingPattern={pattern?.id ?? null}
+          onEditPattern={openPattern}
+          tableOpen={tableOpen}
+          onTable={() => setTableOpen((o) => !o)}
           open={leftOpen}
           onToggle={() => setLeftOpen((o) => !o)}
           dispatch={store.dispatch}
           onError={showError}
         />
+        <div className="center">
         <main className="canvas-area">
           <div className="view" style={{ display: view === '2d' ? 'block' : 'none' }}>
             <SketchView2D
@@ -790,6 +847,8 @@ export function App() {
               selection={selection}
               regions={regions}
               ghost={ghost}
+              preview={patternPreview}
+              onPattern={openPattern}
               snapToGrid={snapToGrid}
               onSelect={setSelection}
               dispatch={store.dispatch}
@@ -808,7 +867,7 @@ export function App() {
               onCloseShapes={openCloseShapes}
               markOpen={closeOpen && selectedCurves.size === 0 ? pickableIds : null}
               nodeMode={nodesOn ? { selected: nodes, onSelect: setNodes, run: editNodes } : null}
-              picking={build !== null}
+              picking={build !== null || pattern !== null}
               onPickPoint={facePick ? (p) => pickFace(faceAt(doc, p, buildIndex)) : undefined}
               depth={shownDepth === 'off' ? null : { mode: shownDepth, levels: depthLevels, layers: depthPaint }}
               camOverlay={camOverlay}
@@ -849,6 +908,29 @@ export function App() {
             />
           )}
           {view === '2d' && nodesOn && <NodeBar doc={doc} curveIds={selectedCurves} nodes={nodes} onNodes={setNodes} dispatch={editNodes} onError={showError} />}
+          {pattern && (
+            <PatternBar
+              key={pattern.id ?? 'new'}
+              doc={doc}
+              id={pattern.id}
+              curveIds={selectedCurves}
+              picking={centerPick}
+              onPicking={(on) => {
+                if (on && view !== '2d') show('2d');
+                setCenterPick(on);
+              }}
+              center={pickedCenter}
+              onPreview={setPatternCmd}
+              previewError={patternResult && !patternResult.ok ? patternResult.error : null}
+              onClose={() => setPattern(null)}
+              onApply={(cmd) => {
+                const err = store.dispatch(cmd);
+                if (err) return showError(err);
+                setPattern(null);
+                setSelection(new Set());
+              }}
+            />
+          )}
           {build && (
             <BuildBar
               key={build.stepId ?? `new-${build.kind}`}
@@ -872,7 +954,7 @@ export function App() {
           {view === '2d' && (
             <DepthControl mode={shownDepth} onMode={setDepthMode} levels={depthLevels} units={doc.units} />
           )}
-          {view === '2d' && !offsetOpen && !closeOpen && !nodesOn && !build && tool === 'select' && selectedCurves.size > 0 && (
+          {view === '2d' && !offsetOpen && !closeOpen && !nodesOn && !build && !pattern && tool === 'select' && selectedCurves.size > 0 && (
             <SelectionBar doc={doc} selection={selectedCurves} count={selection.size} lock={lockSize} onLock={setLockSize} open={openCount} onCloseShapes={openCloseShapes} dispatch={store.dispatch} onError={showError} />
           )}
           {toast && (
@@ -923,6 +1005,8 @@ export function App() {
             </button>
           </div>
         </main>
+        {tableOpen && <ParameterTable doc={doc} plan={plan} dispatch={store.dispatch} onError={showError} onClose={() => setTableOpen(false)} />}
+        </div>
         <CamPanel
           doc={doc}
           plan={plan}

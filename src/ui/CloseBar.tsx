@@ -6,7 +6,9 @@ import type { BilldDocument } from '../core/model';
 import type { CloseHow } from '../core/nodeCommands';
 import { openShapeCount, planGaps } from '../core/nodes';
 import type { AddCurves } from '../core/sketchCommands';
-import { formatLength, parseLength } from '../core/units';
+import { readBox } from '../core/expr';
+import { formatLength } from '../core/units';
+import { variableLookup } from '../core/variables';
 
 interface Props {
   doc: BilldDocument;
@@ -23,7 +25,8 @@ export function CloseBar({ doc, curveIds, onPreview, dispatch, onError, onClose 
   const [how, setHow] = useState<CloseHow>('join');
 
   const ids = useMemo(() => [...curveIds], [curveIds]);
-  const gap = parseLength(text, doc.units);
+  const read = readBox(text, 'length', doc.units, variableLookup(doc.variables));
+  const gap = typeof read === 'string' ? null : read.value;
   const plan = useMemo(() => planGaps(doc, ids, gap !== null && gap > 0 ? gap : 0), [doc, ids, gap]);
   const open = useMemo(() => openShapeCount(doc, ids), [doc, ids]);
 

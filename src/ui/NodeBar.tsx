@@ -4,7 +4,8 @@ import { useMemo } from 'react';
 import type { Command } from '../core/commands';
 import { curveEnds, type BilldDocument } from '../core/model';
 import { chainsOf, curvesAtPoints } from '../core/nodes';
-import { parseLength } from '../core/units';
+import { readBox } from '../core/expr';
+import { variableLookup } from '../core/variables';
 import { SizeBox } from './SelectionBar';
 
 interface Props {
@@ -33,8 +34,10 @@ export function NodeBar({ doc, curveIds, nodes, onNodes, dispatch, onError }: Pr
     return !err;
   };
   const moveTo = (axis: 'x' | 'y', text: string) => {
-    const mm = parseLength(text, doc.units);
-    if (mm === null || !only) return onError('Not a length');
+    if (!only) return;
+    const read = readBox(text, 'length', doc.units, variableLookup(doc.variables));
+    if (typeof read === 'string') return onError(read);
+    const mm = read.value;
     send({ type: 'movePoints', moves: [{ id: only.id, x: axis === 'x' ? mm : only.x, y: axis === 'y' ? mm : only.y }] });
   };
   const button = (label: string, enabled: boolean, run: () => void) => (

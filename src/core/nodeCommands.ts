@@ -4,7 +4,7 @@
 import { movePoints } from './editCommands';
 import { fitCurve } from './fitCurve';
 import { add, bezierAt, dist, len, lerp, mul, polar, sub, TAU, type Vec } from './geometry';
-import { curveEnds, findLayer, type BezierCurve, type BilldDocument, type LineCurve, type Profile, type SketchCurve, type SketchPoint } from './model';
+import { curveEnds, findLayer, type BezierCurve, type BilldDocument, type LineCurve, type Pattern, type Profile, type SketchCurve, type SketchPoint } from './model';
 import { curvePointAt, curvesAtPoints, handleAt, leaving, openEnds, planGaps } from './nodes';
 import { MIN_LENGTH, pruneOrphans } from './sketchCommands';
 import { curvePolyline, resolveCurve } from './sketchQuery';
@@ -40,6 +40,8 @@ class Draft {
   readonly curves: Record<string, SketchCurve>;
   /** Which curves took the place of a curve, so build steps can keep hold of their shapes. */
   private readonly became = new Map<string, readonly string[]>();
+  /** Lines drawn across a gap, and the curves at their two ends. */
+  readonly bridges = new Map<string, readonly string[]>();
   private next: number;
   private readonly doc: BilldDocument;
 
@@ -96,10 +98,22 @@ class Draft {
       if (c === this.doc.sketch.curves[c.id] || c.kind !== 'line') continue;
       if (c.a === c.b || dist(this.at(c.a), this.at(c.b)) < MIN_LENGTH) return { ok: false, error: 'A line would have no length' };
     }
-    const rename = (key: string) => [...new Set(key.split(',').flatMap((id) => this.became.get(id) ?? [id]))].sort().join(',');
+    // A pattern's copy (C4~A9.2) is made again from its original, so it is replaced the same way.
+    const pieces = (id: string): readonly string[] => {
+      const at = id.indexOf('~');
+      const [own, place] = at < 0 ? [id, ''] : [id.slice(0, at), id.slice(at)];
+      return this.became.get(own)?.map((x) => x + place) ?? [id];
+    };
+    const rename = (key: string) => [...new Set(key.split(',').flatMap(pieces))].sort().join(',');
+    const patterns = this.doc.patterns.map((p): Pattern => {
+      const sources = new Set(p.sources.flatMap(pieces));
+      // A line across a gap in a repeated shape is repeated too.
+      for (const [id, ends] of this.bridges) if (ends.every((e) => sources.has(e))) sources.add(id);
+      return sources.size === p.sources.length && p.sources.every((id) => sources.has(id)) ? p : { ...p, sources: [...sources] };
+    });
     const profile = (p: Profile): Profile => (p.kind === 'shape' ? { ...p, key: rename(p.key) } : { ...p, key: rename(p.key), holes: p.holes.map(rename) });
     const steps = this.became.size === 0 ? this.doc.steps : this.doc.steps.map((s) => ({ ...s, profiles: s.profiles.map(profile) }));
-    const next = { ...this.doc, sketch: pruneOrphans(this.sketch()), steps, nextId: this.next };
+    const next = { ...this.doc, sketch: pruneOrphans(this.sketch()), steps, patterns, nextId: this.next };
     if (this.became.size === 0) return { ok: true, doc: next };
     // Hand-picked toolpaths and stock name their shapes the same way.
     const toolpaths = next.toolpaths.map((t) => (t.shapes ? { ...t, shapes: t.shapes.map(rename) } : t));
@@ -186,6 +200,7 @@ function joinEnds(doc: BilldDocument, a: string, b: string, how: CloseHow, at?: 
   if (atA[0] === atB[0] && atA[0]!.kind === 'line') throw new NodeError('One line can’t close');
   const id = d.curveId();
   d.curves[id] = { id, layerId: atA[0]!.layerId, kind: 'line', a, b };
+  d.bridges.set(id, [atA[0]!.id, atB[0]!.id]);
   return d.done();
 }
 
@@ -201,7 +216,8 @@ function weld(doc: BilldDocument, pairs: readonly { from: string; to: string; at
   // X/Y zero set on an end that moves goes with it.
   const zero = doc.stock?.xyZero;
   const stock = doc.stock && zero?.kind === 'point' ? { ...doc.stock, xyZero: { ...zero, pointId: to(zero.pointId) } } : doc.stock;
-  const d = new Draft({ ...moved.doc, stock });
+  const patterns = moved.doc.patterns.map((p) => (p.layout.kind === 'circle' && p.layout.pointId !== undefined ? { ...p, layout: { ...p.layout, pointId: to(p.layout.pointId) } } : p));
+  const d = new Draft({ ...moved.doc, stock, patterns });
   for (const c of Object.values(d.curves)) {
     if (c.kind === 'line' && (into.has(c.a) || into.has(c.b))) d.curves[c.id] = { ...c, a: to(c.a), b: to(c.b) };
     else if (c.kind === 'bezier' && (into.has(c.a) || into.has(c.b))) d.curves[c.id] = { ...c, a: to(c.a), b: to(c.b) };

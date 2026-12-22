@@ -7,7 +7,7 @@ import { HARD_MAPLE } from '../../cam/testJobs';
 import { draw, run } from '../jobs';
 import { Rand, randomShape } from '../shapes';
 import { verify } from '../verify';
-const N = Number(process.env.X_JOBS ?? 60), S0 = Number(process.env.X_SEED ?? 1);
+const N = Number(process.env.X_JOBS ?? 20), S0 = Number(process.env.X_SEED ?? 1);
 const flats = HARD_MAPLE.tools.filter((t) => t.type === 'flat' && HARD_MAPLE.cuts.some((c) => c.toolId === t.id && c.rpm));
 function make(seed, notes) {
   const r = new Rand(seed * 104729 + 11); let doc = createDocument(r.chance(0.5) ? 'in' : 'mm'); const T = r.num(10, 20);

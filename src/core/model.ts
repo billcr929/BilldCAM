@@ -112,6 +112,43 @@ export interface Variable {
   readonly expr?: string;
 }
 
+/**
+ * Where a pattern's copies go. Counts include the original. `grid`: columns
+ * along `angle` (degrees), rows square to them; spacing is from one shape to
+ * the same spot on the next, and may be negative. `circle`: spread over
+ * `sweep` degrees about x, y (counter-clockwise when positive).
+ */
+export type PatternLayout =
+  | { readonly kind: 'grid'; readonly cols: number; /** mm */ readonly dx: number; readonly rows: number; readonly dy: number; readonly angle: number }
+  | {
+      readonly kind: 'circle';
+      readonly count: number;
+      /** mm; kept on the point named by `pointId` when there is one. */
+      readonly x: number;
+      readonly y: number;
+      readonly pointId?: string;
+      readonly sweep: number;
+      /** Copies turn as they go around; otherwise they stay upright. */
+      readonly turn: boolean;
+    };
+
+/** Shapes repeated in rows and columns or around a centre; see core/patterns.ts. */
+export interface Pattern {
+  readonly id: string;
+  readonly name: string;
+  /** The original curves. */
+  readonly sources: readonly string[];
+  /** Earlier patterns repeated whole, along with their originals in `sources`. */
+  readonly of: readonly string[];
+  readonly layout: PatternLayout;
+  /** Steps and toolpaths on the original also cover the copies. */
+  readonly cuts: boolean;
+  /** Places left empty. */
+  readonly skip: readonly string[];
+  /** Equations behind the numbers in `layout`, by the same names. */
+  readonly exprs?: Exprs;
+}
+
 /** One entry in the feature list: "start from X, go Y" on some picked areas. */
 export interface BuildStep {
   readonly id: string;
@@ -309,6 +346,8 @@ export interface BilldDocument {
   readonly activeLayerId: string;
   readonly sketch: Sketch;
   readonly variables: readonly Variable[];
+  /** In the order they were made; a pattern can repeat earlier ones. */
+  readonly patterns: readonly Pattern[];
   /** The feature list, in build order. */
   readonly steps: readonly BuildStep[];
   /** Set up by the user from the CAM panel; there is never a default. */
@@ -339,6 +378,7 @@ export function createDocument(units: Units = 'in'): BilldDocument {
     activeLayerId: 'L1',
     sketch: { points: {}, curves: {} },
     variables: [],
+    patterns: [],
     steps: [],
     stock: null,
     toolpaths: [],
