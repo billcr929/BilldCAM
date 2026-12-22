@@ -69,20 +69,20 @@ test('cuts the coaster: stock setup, show and OK, simulate, Mach3 G-code', async
   await expect(page.getByTestId('stock-summary')).toContainText('5.000" × 5.000" × 0.500"');
   await expect(page.getByTestId('stock-summary')).toContainText('Z zero top · X/Y centre');
 
-  // Bits have their own screen. BilldCAM ships no cutting numbers; the user types their own for each bit.
-  await cam(page).getByRole('button', { name: 'Edit bits' }).click();
-  const bits = page.getByRole('group', { name: 'Bits setup' });
+  // Bits live in the library. BilldCAM ships no cutting numbers; the user types their own for each bit.
+  await cam(page).getByRole('button', { name: 'Bit library' }).click();
+  const bits = page.getByRole('dialog', { name: 'Bit library' });
   const bit = '1/4" Flat End Mill';
   // Bits are grouped by type, smallest first.
-  await expect(bits.locator('.bit-head .grow')).toHaveText(['1/8" Flat End Mill', '1/4" Flat End Mill']);
+  await expect(bits.locator('.lib-name')).toHaveText(['1/8" Flat End Mill', '1/4" Flat End Mill']);
   await bits.getByRole('button', { name: bit }).click();
-  await expect(bits.getByLabel(`${bit} feed rate`)).toHaveValue('');
-  for (const [box, v] of [['spindle speed', '18000'], ['feed rate', '60'], ['plunge rate', '20'], ['pass depth', '0.125'], ['stepover', '40']]) {
-    await bits.getByLabel(`${bit} ${box}`).fill(v);
-    await bits.getByLabel(`${bit} ${box}`).press('Enter');
+  await expect(bits.getByLabel('Feed rate')).toHaveValue('');
+  for (const [box, v] of [['Spindle speed', '18000'], ['Feed rate', '60'], ['Plunge rate', '20'], ['Pass depth', '0.125'], ['Stepover', '40']]) {
+    await bits.getByLabel(box!).fill(v!);
+    await bits.getByLabel(box!).press('Enter');
   }
   await bits.getByRole('button', { name: 'OK' }).click();
-  await expect(cam(page).getByText('Numbers for Hard maple')).toBeVisible();
+  await expect(bits).toHaveCount(0);
 
   // Smart CAM suggests a pocket and the outline only when asked; OK accepts them.
   await expect(cam(page).getByText('No toolpaths')).toBeVisible();

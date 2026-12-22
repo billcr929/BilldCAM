@@ -112,10 +112,10 @@ export interface BuildStep {
   readonly enabled: boolean;
 }
 
-/** A cutter in the tool library. */
 /** Kinds of bit, in the order the bit list groups them. */
 export type ToolType = 'flat' | 'ball' | 'vbit';
 
+/** A cutter in the bit library. */
 export interface Tool {
   readonly id: string;
   readonly name: string;
@@ -127,6 +127,8 @@ export interface Tool {
   readonly flutes: number;
   /** The number used in tool-change G-code (T1, T2 …). */
   readonly number: number;
+  /** The user's own notes: maker, part number, what it is good for. */
+  readonly notes?: string;
 }
 
 /**

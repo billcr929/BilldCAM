@@ -1,7 +1,7 @@
 // Starter tool library and materials. They carry no feeds or speeds: Bill's
 // call (12-21) is that BilldCAM doesn't hand out cutting numbers. The user
-// enters their own for each bit in stock setup (saved with the job) or on a
-// toolpath, and G-code can't be saved while any are missing.
+// enters their own for each bit in the bit library (copied into the job) or on
+// a toolpath, and G-code can't be saved while any are missing.
 
 import type { Material, Tool, ToolType } from '../core/model';
 import { MM_PER_INCH } from '../core/units';

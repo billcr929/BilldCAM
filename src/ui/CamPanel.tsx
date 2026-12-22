@@ -27,9 +27,10 @@ interface Props {
   onToggle(): void;
   /** The stock setup, shown in place of the list while it is open. */
   stockSetup: ReactNode | null;
-  /** The Bits screen, shown in place of the list while it is open. */
-  bitsSetup: ReactNode | null;
-  onEditBits(): void;
+  /** Bits in the library. */
+  bitCount: number;
+  /** Open the bit library, to pick a toolpath's bit when given one. */
+  onOpenBits(toolpath: string | null): void;
   onSetUpStock(): void;
   /** The row picked in the list (feature key), drawn stronger on the canvas. */
   picked: string | null;
@@ -43,7 +44,7 @@ interface Props {
   shapePick: string | null;
   onShapePick(id: string | null): void;
   /** A toolpath's numbers were saved to its bit: keep them for later jobs. */
-  onSavedToBit(): void;
+  onSavedToBit(toolId: string): void;
 }
 
 function depthText(row: PlannedRow, doc: BilldDocument): string {
@@ -196,7 +197,8 @@ export function CamPanel(props: Props) {
             send={send}
             picking={props.shapePick === tp.id}
             onPicking={(on) => props.onShapePick(on ? tp.id : null)}
-            onSavedToBit={props.onSavedToBit}
+            onSavedToBit={() => props.onSavedToBit(tp.toolId)}
+            onOpenBits={() => props.onOpenBits(tp.id)}
             stockTop={box?.top ?? 0}
             values={plan!.values}
             onError={onError}
@@ -209,12 +211,12 @@ export function CamPanel(props: Props) {
   return (
     <aside className="panel panel-right" aria-label="CAM panel">
       <div className="cam-head">
-        <span className="cam-title">{props.stockSetup ? 'Stock setup' : props.bitsSetup ? 'Bits' : 'CAM'}</span>
+        <span className="cam-title">{props.stockSetup ? 'Stock setup' : 'CAM'}</span>
         <button className="ib" onClick={onToggle} aria-label="Collapse CAM panel" title="Collapse">
           <Icon name="right" width={2} />
         </button>
       </div>
-      {props.stockSetup ?? props.bitsSetup ?? (
+      {props.stockSetup ?? (
         <>
           <div className="sec-head">
             <span className="lbl">Stock</span>
@@ -245,11 +247,10 @@ export function CamPanel(props: Props) {
           </div>
           <div className="card stock-card">
             <div className="stock-sum">
-              <div className="strong">{material ? `${material.tools.length} bits` : 'Bit list'}</div>
-              {material && <div className="muted">Numbers for {material.name}</div>}
+              <div className="strong">{props.bitCount === 1 ? '1 bit' : `${props.bitCount} bits`}</div>
             </div>
-            <button className="btn small" aria-label="Edit bits" onClick={props.onEditBits}>
-              Edit
+            <button className="btn small" aria-label="Bit library" onClick={() => props.onOpenBits(null)}>
+              Library
             </button>
           </div>
           <div className="sec-head">
@@ -393,6 +394,7 @@ function Settings(props: {
   picking: boolean;
   onPicking(on: boolean): void;
   onSavedToBit(): void;
+  onOpenBits(): void;
   /** Model height of the stock top, mm. */
   stockTop: number;
   values: NameLookup;
@@ -455,7 +457,7 @@ function Settings(props: {
           onSet={(v) => patch({ cutDepth: v.value, cutDepthExpr: v.expr })}
         />
       </div>
-      <div className="form-row">
+      <div className="form-row one">
         <span className="form-label">Bit</span>
         <select className="fld grow" aria-label="Bit" value={tp.toolId} onChange={(e) => patch({ toolId: e.target.value })}>
           {toolGroups(m.tools).map((g) => (
@@ -468,6 +470,9 @@ function Settings(props: {
             </optgroup>
           ))}
         </select>
+        <button className="btn small" aria-label="Pick bit from library" onClick={props.onOpenBits}>
+          Library
+        </button>
       </div>
       <CutFields
         units={u}

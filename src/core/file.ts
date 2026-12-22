@@ -195,7 +195,7 @@ function parseStock(raw: unknown, doc: BilldDocument): Stock | null {
   const tools = m.tools.map((t): Tool => {
     if (!isObject(t) || typeof t.id !== 'string' || typeof t.name !== 'string' || !num(t.diameter) || !num(t.flutes) || !num(t.number)) throw bad();
     if (t.type !== 'flat' && t.type !== 'ball' && t.type !== 'vbit') throw bad();
-    return { id: t.id, name: t.name, type: t.type as Tool['type'], diameter: t.diameter, flutes: t.flutes, number: t.number, ...(num(t.angle) ? { angle: t.angle } : {}) };
+    return { id: t.id, name: t.name, type: t.type as Tool['type'], diameter: t.diameter, flutes: t.flutes, number: t.number, ...(num(t.angle) ? { angle: t.angle } : {}), ...(typeof t.notes === 'string' ? { notes: t.notes } : {}) };
   });
   const cuts = m.cuts.map((c) => {
     if (!isObject(c) || typeof c.toolId !== 'string') throw bad();
