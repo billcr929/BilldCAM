@@ -159,6 +159,7 @@ function run(doc: BilldDocument, cmd: Command): CommandResult {
     case 'addDimension':
     case 'setDimension':
     case 'setDimensionReference':
+    case 'moveDimension':
     case 'deleteConstraints': {
       const r = applyConstraintCommand(doc, cmd);
       return r.ok ? r : fail(doc, r.error);

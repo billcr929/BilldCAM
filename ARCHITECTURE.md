@@ -31,7 +31,10 @@ Everything drawn lives in `doc.sketch` (`src/core/model.ts`): a table of **point
 - Only geometry tied to a constraint is solved. A sketch without constraints goes through untouched.
 - `constraints.ts` turns each constraint into equations. `nearest.ts` finds the arrangement closest to where things are (what makes a drag feel right), then planegcs, FreeCAD's solver, makes it exact (`solver.ts`, the only file that touches it). Every answer is checked against our own equations before it is used.
 - `freedom.ts` works out which curves are fully defined and whether a new constraint adds anything. One that doesn't is refused, or added as a reference dimension.
-- Fillets and chamfers (`doc.fillets`) never change the sketch: it keeps its sharp corners, so dimensions measure to those and a radius can be changed or removed at any time. `finishedSketch()` in `fillets.ts` gives the outline with the corners applied. **Use it for anything that is drawn, built or cut**; use `doc.sketch` for editing. A loop's key ignores fillets, so rounding a corner doesn't lose what was built on the shape.
+- Finished corners (`doc.fillets`) never change the sketch: it keeps its sharp corners, so dimensions measure to those and a radius can be changed or removed at any time. `finishedSketch()` in `fillets.ts` gives the outline with the corners applied. **Use it for anything that is drawn, built or cut**; use `doc.sketch` for editing. A loop's key ignores fillets, so rounding a corner doesn't lose what was built on the shape.
+- Dog bones and T-bones are the same thing with another shape: the space a bit of that size sweeps as it goes into the corner. They hold the bit's radius; the screen shows its diameter.
+- `infer.ts` adds what a shape was drawn with (level lines, square corners, smooth joins) the first time it gets a dimension or constraint from the screen, so typing a rectangle's width doesn't skew it. Shapes nobody dimensions stay free.
+- On screen: `useSketchTools.ts` holds the picks of the Dimension, Constrain and Fillet tools and sends the commands. While one is open it takes the 2D view's clicks through the `picker` prop. `dimensionPlace.ts` decides which dimension the picks mean, `dimensionLayout.ts` where its lines go, and `SketchMarks.tsx` draws them over the canvas.
 
 ## CAM
 
