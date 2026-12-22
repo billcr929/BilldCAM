@@ -16,3 +16,9 @@ Clipper2 polygon clipping (npm package clipper2-ts, used unchanged as a dependen
   https://github.com/PolyClipping/Clipper2
   Copyright Angus Johnson 2010-2025
   Licensed under the Boost Software License 1.0.
+
+HarfBuzz text shaping (npm package harfbuzzjs, used unchanged as a dependency)
+  https://github.com/harfbuzz/harfbuzzjs, a WebAssembly build of
+  https://github.com/harfbuzz/harfbuzz
+  Copyright (c) 2019-2026 The harfbuzzjs project authors, and the HarfBuzz authors
+  harfbuzzjs is licensed under the MIT License, HarfBuzz under the "Old MIT" license.

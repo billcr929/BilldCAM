@@ -35,6 +35,7 @@ The model stores every length in millimetres. Units (`in` / `mm`, default inches
 | `src/views` | 2D and 3D views and their camera maths | Read the model, send commands. |
 | `src/ui` | Panels, menus, toolbar, theme | Read the model, send commands. |
 | `src/import` | SVG and DXF readers (copied from PureCutCNC, see NOTICE) and `toSketch.ts`, which turns their shapes into sketch curves | Checked by `tsconfig.import.json` with the original code's settings. Doesn't import from the rest of the app. |
+| `src/text` | Text to outlines. `font.ts` is the only file that talks to HarfBuzz (kerning, ligatures, script fonts); `outline.ts` joins overlapping letters into clean curves; `text.ts` lays out lines and hands the result to the sketch | Works from font file bytes, offline. No React, no DOM. |
 | `e2e` | Browser smoke tests of the whole app | |
 | `src-tauri` | The native Windows window and installer | Kept thin; logic stays in TypeScript. |
 
