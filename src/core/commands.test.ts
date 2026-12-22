@@ -19,7 +19,8 @@ describe('new document', () => {
     expect(doc.layers).toHaveLength(1);
     expect(doc.layers[0]?.name).toBe('Layer 1');
     expect(doc.activeLayerId).toBe('L1');
-    expect(doc).not.toHaveProperty('stock');
+    expect(doc.stock).toBeNull();
+    expect(doc.toolpaths).toEqual([]);
   });
 });
 

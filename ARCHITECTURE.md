@@ -23,6 +23,26 @@ Everything drawn lives in `doc.sketch` (`src/core/model.ts`): a table of **point
 - `src/core/sketchQuery.ts` answers questions about the sketch (hit testing, box select, snap points, bounds) for both views.
 - `src/views/tools.ts` turns the user's clicks into an `addCurves` command. Selection, the tool in use and snaps are view state, not saved.
 
+## Dimensions, constraints and fillets
+
+`doc.constraints` holds geometric constraints (horizontal, tangent, equal …) and dimensions. A dimension with a number drives the sketch; one with `null` is a reference dimension that only shows the size. They refer to points and curves by id, or to the origin and the axes.
+
+- `applyCommand` ends every command with `settle()` (`src/core/settle.ts`), which moves the sketch back in line with its constraints or refuses the command. So a new command that edits the sketch doesn't have to know about constraints. Constraints whose geometry is gone are dropped there too.
+- Only geometry tied to a constraint is solved. A sketch without constraints goes through untouched.
+- `constraints.ts` turns each constraint into equations. `nearest.ts` finds the arrangement closest to where things are (what makes a drag feel right), then planegcs, FreeCAD's solver, makes it exact (`solver.ts`, the only file that touches it). Every answer is checked against our own equations before it is used.
+- `freedom.ts` works out which curves are fully defined and whether a new constraint adds anything. One that doesn't is refused, or added as a reference dimension.
+- Fillets and chamfers (`doc.fillets`) never change the sketch: it keeps its sharp corners, so dimensions measure to those and a radius can be changed or removed at any time. `finishedSketch()` in `fillets.ts` gives the outline with the corners applied. **Use it for anything that is drawn, built or cut**; use `doc.sketch` for editing. A loop's key ignores fillets, so rounding a corner doesn't lose what was built on the shape.
+
+## CAM
+
+Stock and accepted toolpaths are part of the model (`doc.stock`, `doc.toolpaths`), set by commands in `src/core/camCommands.ts`. Everything else about cutting is worked out from the model each time, in `src/cam`, and never stored:
+
+- `recognize.ts` reads the finished 3D model (not the steps that built it) and finds what has to be cut: stock above the model (surface), pockets, through holes and outlines. So a recess cut down into a block and one left by extruding a ring around it give the same toolpaths. Steps are only used to name what it found.
+- `plan.ts` turns those features into toolpaths: accepted ones keep their settings (anything not set follows the stock's material), features with no toolpath yet come back as proposals for the user to OK.
+- `pocket.ts` and `profile.ts` make the moves. Every move stays inside the area the tool may be in, so walls can't be gouged.
+- `post.ts` writes G-code from a post-processor definition (`post/mach3.json`, PureCutCNC's format).
+- `sim.ts` reads the written G-code back (with PureCutCNC's parser) and cuts a height grid with it. The tests compare that grid with the model, and `golden/` holds the exact G-code for known jobs: a change that alters a toolpath fails there. Update them on purpose with `UPDATE_GOLDEN=1 npx vitest run src/cam/post.test.ts`.
+
 ## Units
 
 The model stores every length in millimetres. Units (`in` / `mm`, default inches) only change how numbers are shown and typed (`src/core/units.ts`).
@@ -32,8 +52,10 @@ The model stores every length in millimetres. Units (`in` / `mm`, default inches
 | Folder | What it holds | Rules |
 |---|---|---|
 | `src/core` | Model, commands, store, file format, units | No React, no DOM, no three.js. Fully unit-tested. |
+| `src/cam` | Smart CAM, toolpaths, G-code, simulator | No React, no DOM, no three.js. Fully unit-tested, with golden G-code. |
 | `src/views` | 2D and 3D views and their camera maths | Read the model, send commands. |
 | `src/ui` | Panels, menus, toolbar, theme | Read the model, send commands. |
+| `src/cam/purecut` | G-code parser copied from PureCutCNC (see NOTICE) | Checked by `tsconfig.import.json` with the original code's settings. |
 | `src/import` | SVG and DXF readers (copied from PureCutCNC, see NOTICE) and `toSketch.ts`, which turns their shapes into sketch curves | Checked by `tsconfig.import.json` with the original code's settings. Doesn't import from the rest of the app. |
 | `e2e` | Browser smoke tests of the whole app | |
 | `src-tauri` | The native Windows window and installer | Kept thin; logic stays in TypeScript. |
@@ -41,5 +63,5 @@ The model stores every length in millimetres. Units (`in` / `mm`, default inches
 ## Quality rules
 
 - Every change comes as a small pull request that runs the unit tests, the browser smoke tests and the Windows installer build.
-- New behaviour in `src/core` comes with unit tests. Later stages add golden G-code tests for anything that makes toolpaths.
+- New behaviour in `src/core` comes with unit tests. Anything that makes toolpaths is checked by golden G-code and by simulating the G-code against the model.
 - UI is light theme, terse labels, no tips text (see the approved screens).

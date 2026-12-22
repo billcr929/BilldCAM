@@ -8,6 +8,7 @@
 // rather than guessed at.
 
 import { add, angleOf, ccwSweep, cross, dist, dot, mul, polar, sub, TAU, type Vec } from './geometry';
+import { finishedSketch } from './fillets';
 import type { BilldDocument } from './model';
 import { signedArea } from './regions';
 import type { AddCurves, CurveInput, PointInput } from './sketchCommands';
@@ -188,18 +189,22 @@ function selfCrosses(poly: readonly Vec[]): boolean {
 
 /**
  * The closed path through some curves, counter-clockwise, or null if they
- * don't make exactly one closed loop.
+ * don't make exactly one closed loop. Rounded corners between them come along.
  */
-export function closedPath(doc: BilldDocument, curveIds: readonly string[]): Seg[] | null {
-  const at = (id: string): Vec => [doc.sketch.points[id]!.x, doc.sketch.points[id]!.y];
-  const curves = curveIds.map((id) => doc.sketch.curves[id]);
+export function closedPath(doc: BilldDocument, picked: readonly string[]): Seg[] | null {
+  const { sketch, corners, usedUp } = finishedSketch(doc);
+  const own = new Set(picked);
+  const curveIds = picked.filter((id) => !usedUp.has(id));
+  for (const [id, c] of corners) if (c.joins.every((j) => own.has(j) || usedUp.has(j))) curveIds.push(id);
+  const at = (id: string): Vec => [sketch.points[id]!.x, sketch.points[id]!.y];
+  const curves = curveIds.map((id) => sketch.curves[id]);
   if (curves.length === 0 || curves.some((c) => !c || c.kind === 'circle' || c.kind === 'bezier')) return null;
   const left = new Set(curveIds);
   const first = curves[0]!;
   const ends = (c: NonNullable<(typeof curves)[number]>): [string, string] =>
     c.kind === 'line' ? [c.a, c.b] : c.kind === 'arc' ? [c.start, c.end] : ['', ''];
   const toSeg = (id: string, forward: boolean): Seg => {
-    const c = doc.sketch.curves[id]!;
+    const c = sketch.curves[id]!;
     if (c.kind === 'line') return forward ? { kind: 'line', a: at(c.a), b: at(c.b) } : { kind: 'line', a: at(c.b), b: at(c.a) };
     if (c.kind !== 'arc') throw new Error('circle');
     const ctr = at(c.center);
@@ -216,7 +221,7 @@ export function closedPath(doc: BilldDocument, curveIds: readonly string[]): Seg
     let next: string | null = null;
     let forward = true;
     for (const id of left) {
-      const [a, b] = ends(doc.sketch.curves[id]!);
+      const [a, b] = ends(sketch.curves[id]!);
       if (a === here || b === here) {
         next = id;
         forward = a === here;
@@ -226,7 +231,7 @@ export function closedPath(doc: BilldDocument, curveIds: readonly string[]): Seg
     if (!next) return null;
     path.push(toSeg(next, forward));
     left.delete(next);
-    const [a, b] = ends(doc.sketch.curves[next]!);
+    const [a, b] = ends(sketch.curves[next]!);
     here = forward ? b : a;
   }
   if (here !== startPt) return null;

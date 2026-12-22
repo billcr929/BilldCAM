@@ -17,6 +17,6 @@
     "types": ["vite/client"]
   },
   "include": ["src", "vite.config.ts"],
-  "exclude": ["src/import"],
+  "exclude": ["src/import", "src/cam/purecut"],
   "references": [{ "path": "./tsconfig.import.json" }]
 }

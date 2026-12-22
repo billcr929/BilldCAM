@@ -7,6 +7,8 @@ import {
   curvePointIds,
   type BilldDocument,
   type BuildStep,
+  type Constraint,
+  type Fillet,
   type Go,
   type Layer,
   type Level,
@@ -15,8 +17,14 @@ import {
   type SketchCurve,
   type SketchPoint,
   type StartFrom,
+  type Stock,
+  type Tool,
+  type ToolCut,
+  type Toolpath,
 } from './model';
+import { isDimension, orderRefs } from './constraints';
 import { dist } from './geometry';
+import { checkStock } from './camCommands';
 
 export const FILE_EXTENSION = 'billd';
 const FORMAT = 'billdcam';
@@ -66,13 +74,19 @@ export function parseDocument(text: string): BilldDocument {
 
   const sketch = parseSketch(raw.sketch, ids);
   const steps = parseSteps(raw.steps);
+  const constraints = parseConstraints(raw.constraints, sketch);
+  const fillets = parseFillets(raw.fillets, sketch);
 
   // nextId must stay above every id number already used.
-  const allIds = [...ids, ...Object.keys(sketch.points), ...Object.keys(sketch.curves), ...steps.map((s) => s.id)];
+  const allIds = [...ids, ...Object.keys(sketch.points), ...Object.keys(sketch.curves), ...steps.map((s) => s.id), ...Object.keys(constraints), ...fillets.map((f) => f.id)];
   const highest = Math.max(0, ...allIds.map((id) => Number(/^[A-Z](\d+)$/.exec(id)?.[1] ?? 0)));
   const nextId = Math.max(typeof raw.nextId === 'number' ? Math.trunc(raw.nextId) : 0, highest + 1);
 
-  return { version: 1, units: raw.units, layers, activeLayerId, sketch, steps, nextId };
+  const base: BilldDocument = { version: 1, units: raw.units, layers, activeLayerId, sketch, constraints, fillets, steps, stock: null, toolpaths: [], nextId };
+  const stock = parseStock(raw.stock, base);
+  const toolpaths = parseToolpaths(raw.toolpaths, stock);
+  const tpHighest = Math.max(0, ...toolpaths.map((t) => Number(/^[A-Z](\d+)$/.exec(t.id)?.[1] ?? 0)));
+  return { ...base, stock, toolpaths, nextId: Math.max(nextId, tpHighest + 1) };
 }
 
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -154,5 +168,172 @@ function parseSteps(raw: unknown): BuildStep[] {
     if (s.kind !== 'carve') return step;
     const a = num(s.wallAngle) && s.wallAngle >= 0 && s.wallAngle < 89 ? s.wallAngle : 30;
     return { ...step, wallAngle: a };
+  });
+}
+
+/** Dimensions and constraints. Files from before stage 6 have none. */
+function parseConstraints(raw: unknown, sketch: Sketch): Record<string, Constraint> {
+  if (raw === undefined) return {};
+  if (!isObject(raw)) throw new BilldFileError('Constraints are damaged');
+  const out: Record<string, Constraint> = {};
+  for (const [id, c] of Object.entries(raw)) {
+    const bad = () => new BilldFileError(`Constraint ${id} is damaged`);
+    if (!isObject(c) || c.id !== id || typeof c.kind !== 'string' || !Array.isArray(c.refs) || !c.refs.every((r) => typeof r === 'string')) throw bad();
+    const kind = c.kind as Constraint['kind'];
+    const refs = orderRefs(sketch, kind, c.refs as string[]);
+    if (!refs) throw bad();
+    // Kept in the order they were saved: it says which end of a size stays put.
+    const base = { id, kind, refs: c.refs as string[] } as Constraint;
+    if (!isDimension(base)) {
+      out[id] = base;
+      continue;
+    }
+    if (c.value !== null && !(num(c.value) && c.value > 0 && (kind !== 'angle' || c.value < 180))) throw bad();
+    const flip = c.flip;
+    if (kind === 'angle' && !(Array.isArray(flip) && flip.length === 2 && flip.every((f) => typeof f === 'boolean'))) throw bad();
+    out[id] = { ...base, value: c.value as number | null, ...(kind === 'angle' ? { flip: flip as [boolean, boolean] } : {}) };
+  }
+  return out;
+}
+
+function parseFillets(raw: unknown, sketch: Sketch): Fillet[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) throw new BilldFileError('Fillets are damaged');
+  const ids = new Set<string>();
+  const corners = new Set<string>();
+  return raw.map((f, i) => {
+    const bad = () => new BilldFileError(`Fillet ${i + 1} is damaged`);
+    if (!isObject(f) || typeof f.id !== 'string' || ids.has(f.id) || (f.kind !== 'fillet' && f.kind !== 'chamfer') || !num(f.size) || f.size <= 0) throw bad();
+    ids.add(f.id);
+    if (!Array.isArray(f.points) || f.points.length === 0) throw bad();
+    for (const p of f.points) {
+      if (typeof p !== 'string' || !Object.hasOwn(sketch.points, p) || corners.has(p)) throw bad();
+      corners.add(p);
+    }
+    return { id: f.id, kind: f.kind, size: f.size, points: f.points as string[] };
+  });
+}
+
+/** Stock setup. Files from before stage 5 have none. */
+function parseStock(raw: unknown, doc: BilldDocument): Stock | null {
+  if (raw === undefined || raw === null) return null;
+  const bad = (why = 'Stock setup is damaged') => new BilldFileError(why);
+  if (!isObject(raw) || !isObject(raw.size) || !isObject(raw.thickness) || !isObject(raw.xyZero) || !isObject(raw.material)) throw bad();
+  // Rebuild the object field by field, so nothing unexpected rides along in the job.
+  const z = raw.size;
+  const size: Stock['size'] =
+    z.kind === 'box' && num(z.minX) && num(z.minY) && num(z.maxX) && num(z.maxY)
+      ? { kind: 'box', minX: z.minX, minY: z.minY, maxX: z.maxX, maxY: z.maxY }
+      : z.kind === 'shape' && typeof z.key === 'string' && num(z.margin)
+        ? { kind: 'shape', key: z.key, margin: z.margin }
+        : (() => {
+            throw bad();
+          })();
+  const th = raw.thickness;
+  const thickness: Stock['thickness'] = th.kind === 'custom' && num(th.t) ? { kind: 'custom', t: th.t } : { kind: 'model' };
+  const xy = raw.xyZero;
+  let xyZero: Stock['xyZero'];
+  if (xy.kind === 'anchor' && (xy.fx === 0 || xy.fx === 0.5 || xy.fx === 1) && (xy.fy === 0 || xy.fy === 0.5 || xy.fy === 1)) xyZero = { kind: 'anchor', fx: xy.fx, fy: xy.fy };
+  else if (xy.kind === 'point' && typeof xy.pointId === 'string') xyZero = { kind: 'point', pointId: xy.pointId };
+  else if (xy.kind === 'xy' && num(xy.x) && num(xy.y)) xyZero = { kind: 'xy', x: xy.x, y: xy.y };
+  else throw bad();
+  const m = raw.material;
+  if (typeof m.id !== 'string' || typeof m.name !== 'string' || typeof m.pocketTool !== 'string' || typeof m.profileTool !== 'string') throw bad();
+  if (!Array.isArray(m.tools) || !Array.isArray(m.cuts) || !num(m.tabWidth) || !num(m.tabHeight)) throw bad();
+  const tools = m.tools.map((t): Tool => {
+    if (!isObject(t) || typeof t.id !== 'string' || typeof t.name !== 'string' || !num(t.diameter) || !num(t.flutes) || !num(t.number)) throw bad();
+    if (t.type !== 'flat' && t.type !== 'ball' && t.type !== 'vbit') throw bad();
+    return { id: t.id, name: t.name, type: t.type as Tool['type'], diameter: t.diameter, flutes: t.flutes, number: t.number, ...(num(t.angle) ? { angle: t.angle } : {}) };
+  });
+  const cuts = m.cuts.map((c) => {
+    if (!isObject(c) || typeof c.toolId !== 'string') throw bad();
+    const out: Record<string, unknown> = { toolId: c.toolId };
+    for (const k of ['rpm', 'feed', 'plunge', 'stepdown', 'stepover'] as const) {
+      if (c[k] === undefined) continue;
+      if (!num(c[k])) throw bad();
+      out[k] = c[k];
+    }
+    return out as unknown as ToolCut;
+  });
+  const stock: Stock = {
+    size,
+    thickness,
+    modelAt: raw.modelAt === 'bottom' ? 'bottom' : 'top',
+    zZero: raw.zZero === 'bottom' ? 'bottom' : 'top',
+    xyZero,
+    safeZ: num(raw.safeZ) ? raw.safeZ : 5.08,
+    material: { id: m.id, name: m.name, pocketTool: m.pocketTool, profileTool: m.profileTool, tools, cuts, tabWidth: m.tabWidth, tabHeight: m.tabHeight },
+  };
+  const err = checkStock(doc, stock);
+  if (err) throw bad(`Stock setup is damaged: ${err}`);
+  return stock;
+}
+
+const OPS = new Set(['pocket', 'profileOutside', 'profileInside']);
+
+/** Accepted toolpaths. Files from before stage 5 have none. */
+function parseToolpaths(raw: unknown, stock: Stock | null): Toolpath[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) throw new BilldFileError('Toolpath list is damaged');
+  if (raw.length && !stock) throw new BilldFileError('Toolpaths need a stock setup');
+  const ids = new Set<string>();
+  const tools = new Set(stock?.material.tools.map((t) => t.id));
+  return raw.map((t, i) => {
+    const bad = () => new BilldFileError(`Toolpath ${i + 1} is damaged`);
+    if (!isObject(t) || typeof t.id !== 'string' || ids.has(t.id) || typeof t.key !== 'string' || typeof t.name !== 'string') throw bad();
+    ids.add(t.id);
+    if (typeof t.op !== 'string' || !OPS.has(t.op) || typeof t.toolId !== 'string' || !tools.has(t.toolId)) throw bad();
+    const opt = (k: string, ok: (v: number) => boolean) => {
+      const v = t[k];
+      if (v === undefined) return {};
+      if (!num(v) || !ok(v)) throw bad();
+      return { [k]: v };
+    };
+    const p = (v: number) => v > 0;
+    if (!num(t.tabs) || !Number.isInteger(t.tabs) || t.tabs < 0 || t.tabs > 32) throw bad();
+    const extra: Partial<Toolpath> = {};
+    if (t.shapes !== undefined) {
+      if (!Array.isArray(t.shapes) || !t.shapes.every((k) => typeof k === 'string')) throw bad();
+      Object.assign(extra, { shapes: t.shapes });
+    }
+    Object.assign(extra, opt('startDepth', (v) => v >= 0), opt('cutDepth', p));
+    for (const k of ['startDepthUnits', 'cutDepthUnits'] as const) {
+      if (t[k] === undefined) continue;
+      if (t[k] !== 'in' && t[k] !== 'mm') throw bad();
+      Object.assign(extra, { [k]: t[k] });
+    }
+    for (const k of ['startDepthExpr', 'cutDepthExpr'] as const) {
+      if (t[k] === undefined) continue;
+      if (typeof t[k] !== 'string') throw bad();
+      Object.assign(extra, { [k]: t[k] });
+    }
+    const bf = t.bottomFinish;
+    if (bf !== undefined) {
+      if (!isObject(bf) || !num(bf.leave) || bf.leave < 0 || (bf.stepover !== undefined && !num(bf.stepover))) throw bad();
+      Object.assign(extra, { bottomFinish: { passes: num(bf.passes) ? bf.passes : 1, leave: bf.leave, ...(num(bf.stepover) ? { stepover: bf.stepover } : {}) } });
+    }
+    const sf = t.sideFinish;
+    if (sf !== undefined) {
+      if (!isObject(sf) || !num(sf.passes) || (sf.step !== undefined && !num(sf.step))) throw bad();
+      Object.assign(extra, {
+        sideFinish: { passes: sf.passes, reverse: sf.reverse === true, ...(num(sf.step) ? { step: sf.step } : {}), ...(num(sf.depth) ? { depth: sf.depth } : {}) },
+      });
+    }
+    return {
+      id: t.id,
+      key: t.key,
+      name: t.name,
+      op: t.op as Toolpath['op'],
+      toolId: t.toolId,
+      ...opt('rpm', p),
+      ...opt('feed', p),
+      ...opt('plunge', p),
+      ...opt('stepdown', p),
+      ...opt('stepover', (v) => v >= 0.05 && v <= 0.9),
+      direction: t.direction === 'conventional' ? 'conventional' : 'climb',
+      tabs: t.tabs,
+      enabled: t.enabled !== false,
+      ...extra,
+    };
   });
 }
