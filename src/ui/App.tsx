@@ -32,10 +32,12 @@ import { camModel } from '../cam/recognize';
 import { modelHeight, resolveStock } from '../cam/stock';
 import { loadMaterials, saveMaterial } from './library';
 import { BitsPanel } from './BitList';
+import { BoxNamesContext, type BoxNames } from './fields';
+import { variableLookup } from '../core/variables';
 import { exportGcode, postJob, simPrograms } from '../cam/export';
 import { createGrid, simulate, type SimGrid } from '../cam/sim';
 import { MM_PER_INCH } from '../core/units';
-import { StockPanel, type StockPick } from './StockPanel';
+import { StockPanel, withSize, type StockPick } from './StockPanel';
 import { boxSnaps, type CamOverlay, type CamPick } from '../views/camOverlay';
 import type { Cam3D } from '../views/ModelView3D';
 import { askSavePath, baseName, openFile, saveFiles, saveTo } from './platform';
@@ -215,6 +217,8 @@ export function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  const boxNames = useMemo((): BoxNames => ({ units: doc.units, lookup: variableLookup(doc.variables), onError: showError }), [doc.units, doc.variables, showError]);
+
   const pickTool = (id: string) => {
     if (id === 'ext' || id === 'cut' || id === 'carve') {
       if (build && !build.stepId && build.kind === (id === 'ext' ? 'extrude' : id)) return setBuild(null);
@@ -338,7 +342,7 @@ export function App() {
       return {
         kind: 'rect',
         onRect: (a, b) => {
-          setStockDraft({ ...stockDraft, size: { kind: 'box', minX: Math.min(a[0], b[0]), minY: Math.min(a[1], b[1]), maxX: Math.max(a[0], b[0]), maxY: Math.max(a[1], b[1]) } });
+          setStockDraft(withSize(stockDraft, { kind: 'box', minX: Math.min(a[0], b[0]), minY: Math.min(a[1], b[1]), maxX: Math.max(a[0], b[0]), maxY: Math.max(a[1], b[1]) }));
           setStockPick(null);
         },
       };
@@ -351,7 +355,7 @@ export function App() {
           const hit = loopAt(findLoops(doc, true), p, tol);
           if (!hit) return showError('Click a closed shape');
           const margin = stockDraft.size.kind === 'shape' ? stockDraft.size.margin : 0.5 * MM_PER_INCH;
-          setStockDraft({ ...stockDraft, size: { kind: 'shape', key: hit.key, margin } });
+          setStockDraft(withSize(stockDraft, { kind: 'shape', key: hit.key, margin }));
           setStockPick(null);
         },
       };
@@ -578,6 +582,7 @@ export function App() {
   ];
 
   return (
+    <BoxNamesContext.Provider value={boxNames}>
     <div className="app">
       <input
         ref={importInput}
@@ -851,5 +856,6 @@ export function App() {
         </div>
       )}
     </div>
+    </BoxNamesContext.Provider>
   );
 }

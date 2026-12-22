@@ -1,15 +1,15 @@
 // The permanent CAM side panel: stock summary, the toolpath list with smart CAM
 // proposals waiting for OK, and Simulate / Save G-code.
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useContext, useMemo, useState, type ReactNode } from 'react';
 import type { Command } from '../core/commands';
 import type { BilldDocument, OpKind, ToolCut, Toolpath } from '../core/model';
-import type { ToolpathPatch } from '../core/camCommands';
+import { CUT_KEYS, type CutNumbers, type ToolpathPatch } from '../core/camCommands';
 import { OPS_FOR } from '../cam/recognize';
 import { formatTime, totalSeconds, type CamPlan, type PlannedRow } from '../cam/plan';
-import { ChipLoad, CutFields, NumField, OptLength, OptPercent, Seg, TextField } from './fields';
+import { BoxNamesContext, ChipLoad, CutFields, NumField, OptLength, OptPercent, Seg, TextField, whole } from './fields';
 import { evalLength, type NameLookup } from '../core/expr';
-import { formatLength, parseLength, type Units } from '../core/units';
+import { formatLength, type Units } from '../core/units';
 import { toolGroups } from '../cam/materials';
 import { Icon } from './icons';
 import { zeroName } from './StockPanel';
@@ -199,7 +199,6 @@ export function CamPanel(props: Props) {
             onSavedToBit={props.onSavedToBit}
             stockTop={box?.top ?? 0}
             values={plan!.values}
-            onError={onError}
           />
         )}
       </li>
@@ -327,18 +326,14 @@ export function CamPanel(props: Props) {
   );
 }
 
-const CUT_KEYS = ['rpm', 'feed', 'plunge', 'stepdown', 'stepover'] as const;
 /** A toolpath's own numbers, leaving out the ones it doesn't set. */
-function defined(tp: Toolpath): Partial<Record<(typeof CUT_KEYS)[number], number>> {
-  const out: Partial<Record<(typeof CUT_KEYS)[number], number>> = {};
+function defined(tp: Toolpath): CutNumbers {
+  const out: CutNumbers = {};
   for (const k of CUT_KEYS) if (tp[k] !== undefined) out[k] = tp[k];
   return out;
 }
 
-/**
- * A depth box that takes a length or an equation (Pocket1.depth + 0.05).
- * Shows the equation when there is one, else the value used.
- */
+/** A depth box: the toolpath's own depth or equation, else what its feature gives. */
 function DepthField(props: {
   label: string;
   units: Units;
@@ -347,45 +342,36 @@ function DepthField(props: {
   /** What is used when nothing is set (from the feature), mm. */
   fallback: number | undefined;
   zero?: boolean;
-  check(expr: string): number | string;
   onSet(v: { value?: number; expr?: string }): void;
-  onError(m: string): void;
 }) {
-  const u = props.units;
-  const shown = props.expr ?? (props.value !== undefined ? formatLength(props.value, u, false) : props.fallback !== undefined ? formatLength(props.fallback, u, false) : '');
-  const [text, setText] = useState(shown);
-  useEffect(() => setText(shown), [shown]);
-  const commit = () => {
-    const t = text.trim();
-    if (t === shown) return;
-    if (!t) return props.onSet({});
-    const n = parseLength(t, u);
-    if (n !== null) {
-      if (n < 0 || (n === 0 && !props.zero)) return (setText(shown), props.onError(`${props.label} must be more than zero`));
-      return props.onSet({ value: n });
-    }
-    const v = props.check(t);
-    if (typeof v === 'string') return (setText(shown), props.onError(`${props.label}: ${v}`));
-    props.onSet({ expr: t });
-  };
+  const { lookup } = useContext(BoxNamesContext);
+  const now = props.expr === undefined ? props.value ?? props.fallback : evalLength(props.expr, props.units, lookup);
   return (
-    <input
-      className={'fld grow' + (props.expr ? ' expr' : '')}
-      aria-label={props.label}
-      value={text}
-      title={props.expr ? `= ${formatLength(Math.max(0, props.check(props.expr) as number), u)}` : undefined}
-      onChange={(e) => setText(e.target.value)}
-      onFocus={(e) => e.target.select()}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') commit();
-        if (e.key === 'Escape') setText(shown);
-      }}
+    <OptLength
+      label={props.label}
+      units={props.units}
+      mm={typeof now === 'number' ? now : undefined}
+      zero={props.zero}
+      grow
+      linked
+      expr={props.expr}
+      onValue={(value, expr) => props.onSet(expr ? { expr } : { value })}
     />
   );
 }
 
-function Settings(props: {
+/** Boxes in a toolpath can use the model's values (Pocket1.depth) as well as variables. */
+function Settings(props: SettingsProps) {
+  const names = useContext(BoxNamesContext);
+  const own = useMemo(() => ({ ...names, lookup: props.values }), [names, props.values]);
+  return (
+    <BoxNamesContext.Provider value={own}>
+      <SettingsForm {...props} />
+    </BoxNamesContext.Provider>
+  );
+}
+
+interface SettingsProps {
   doc: BilldDocument;
   row: PlannedRow;
   tp: Toolpath;
@@ -396,9 +382,12 @@ function Settings(props: {
   /** Model height of the stock top, mm. */
   stockTop: number;
   values: NameLookup;
-  onError(m: string): void;
-}) {
-  const { doc, row, tp, send } = props;
+}
+
+function SettingsForm(props: SettingsProps) {
+  const { doc, row, send } = props;
+  // The toolpath with its equations worked out, so boxes and hints show real numbers.
+  const tp: Toolpath = { ...props.tp, ...row.spec };
   const u = doc.units;
   const m = doc.stock!.material;
   const tool = m.tools.find((t) => t.id === tp.toolId);
@@ -412,7 +401,8 @@ function Settings(props: {
   const [advOpen, setAdvOpen] = useState(false);
   const advanced = advOpen || !!bf || !!sf;
   const cut = { ...base, ...defined(tp) };
-  const check = (e: string) => evalLength(e, u, props.values);
+  /** A box that keeps equations under `key`. */
+  const linked = (key: string) => ({ linked: true, expr: tp.exprs?.[key] });
   return (
     <div className="tp-settings form">
       <div className="form-row">
@@ -437,8 +427,6 @@ function Settings(props: {
           value={tp.startDepth}
           expr={tp.startDepthExpr}
           fallback={f ? Math.max(0, props.stockTop - f.top) : 0}
-          check={check}
-          onError={props.onError}
           onSet={(v) => patch({ startDepth: v.value, startDepthExpr: v.expr })}
         />
       </div>
@@ -450,8 +438,6 @@ function Settings(props: {
           value={tp.cutDepth}
           expr={tp.cutDepthExpr}
           fallback={f ? f.top - f.bottom : undefined}
-          check={check}
-          onError={props.onError}
           onSet={(v) => patch({ cutDepth: v.value, cutDepthExpr: v.expr })}
         />
       </div>
@@ -476,7 +462,8 @@ function Settings(props: {
         flutes={tool?.flutes ?? 2}
         pocket={tp.op === 'pocket'}
         noChip
-        onChange={(k, v) => patch({ [k]: v === undefined || v === base[k] ? undefined : v })}
+        exprs={tp.exprs ?? {}}
+        onChange={(k, v, e) => patch({ [k]: v === undefined || (v === base[k] && !e) ? undefined : v, exprs: { [k]: e } })}
       />
       <div className="form-row">
         <span className="form-label">Direction</span>
@@ -500,7 +487,7 @@ function Settings(props: {
           {tp.tabs > 0 && (
             <div className="form-row sub">
               <span className="form-label">Number</span>
-              <NumField label="Number of tabs" value={String(tp.tabs)} read={(t) => (/^\d+$/.test(t.trim()) && Number(t) >= 1 ? Number(t) : null)} onValue={(v) => patch({ tabs: v })} />
+              <NumField label="Number of tabs" value={String(tp.tabs)} kind="number" accept={whole(1, 32)} {...linked('tabs')} onValue={(v, e) => patch({ tabs: v, exprs: { tabs: e } })} />
               <span className="muted">
                 {formatLength(m.tabWidth, u)} × {formatLength(m.tabHeight, u)}
               </span>
@@ -533,16 +520,16 @@ function Settings(props: {
                 <>
                   <div className="form-row sub">
                     <span className="form-label">Passes</span>
-                    <NumField label="Bottom finish passes" value={String(bf.passes)} read={passesOf} onValue={(v) => patch({ bottomFinish: { ...bf, passes: v } })} />
+                    <NumField label="Bottom finish passes" value={String(bf.passes)} kind="number" accept={whole(1, 10)} {...linked('bottom.passes')} onValue={(v, e) => patch({ bottomFinish: { ...bf, passes: v }, exprs: { 'bottom.passes': e } })} />
                   </div>
                   <div className="form-row sub">
                     <span className="form-label">Depth</span>
-                    <OptLength label="Bottom finish depth" mm={bf.leave} units={u} zero onValue={(v) => patch({ bottomFinish: { ...bf, leave: v ?? 0 } })} />
+                    <OptLength label="Bottom finish depth" mm={bf.leave} units={u} zero {...linked('bottom.leave')} onValue={(v, e) => patch({ bottomFinish: { ...bf, leave: v ?? 0 }, exprs: { 'bottom.leave': e } })} />
                     <span className="muted">{u === 'in' ? 'in' : 'mm'} left for it</span>
                   </div>
                   <div className="form-row sub">
                     <span className="form-label">Stepover</span>
-                    <OptPercent label="Bottom finish stepover" value={bf.stepover} onValue={(v) => patch({ bottomFinish: { ...bf, stepover: v } })} />
+                    <OptPercent label="Bottom finish stepover" value={bf.stepover} {...linked('bottom.stepover')} onValue={(v, e) => patch({ bottomFinish: { ...bf, stepover: v }, exprs: { 'bottom.stepover': e } })} />
                     <span className="muted">% of diameter</span>
                   </div>
                 </>
@@ -557,16 +544,16 @@ function Settings(props: {
             <>
               <div className="form-row sub">
                 <span className="form-label">Passes</span>
-                <NumField label="Side finish passes" value={String(sf.passes)} read={passesOf} onValue={(v) => patch({ sideFinish: { ...sf, passes: v } })} />
+                <NumField label="Side finish passes" value={String(sf.passes)} kind="number" accept={whole(1, 10)} {...linked('side.passes')} onValue={(v, e) => patch({ sideFinish: { ...sf, passes: v }, exprs: { 'side.passes': e } })} />
               </div>
               <div className="form-row sub">
                 <span className="form-label">Depth</span>
-                <OptLength label="Side finish depth" mm={sf.depth ?? cut.stepdown} units={u} onValue={(v) => patch({ sideFinish: { ...sf, depth: v === cut.stepdown ? undefined : v } })} />
+                <OptLength label="Side finish depth" mm={sf.depth ?? cut.stepdown} units={u} {...linked('side.depth')} onValue={(v, e) => patch({ sideFinish: { ...sf, depth: v === cut.stepdown && !e ? undefined : v }, exprs: { 'side.depth': e } })} />
                 <span className="muted">{u === 'in' ? 'in' : 'mm'} per pass down</span>
               </div>
               <div className="form-row sub">
                 <span className="form-label">Stepover</span>
-                <OptLength label="Side finish stepover" mm={sf.step} units={u} onValue={(v) => patch({ sideFinish: { ...sf, step: v } })} />
+                <OptLength label="Side finish stepover" mm={sf.step} units={u} {...linked('side.step')} onValue={(v, e) => patch({ sideFinish: { ...sf, step: v }, exprs: { 'side.step': e } })} />
                 <span className="muted">{u === 'in' ? 'in' : 'mm'} per pass</span>
               </div>
               <label className="form-row check sub">
@@ -583,7 +570,7 @@ function Settings(props: {
             <button
               className="btn small"
               title="Make these numbers the bit's numbers for this material"
-              onClick={() => send({ type: 'saveToBit', id: tp.id }) && props.onSavedToBit()}
+              onClick={() => send({ type: 'saveToBit', id: tp.id, numbers: defined(tp) }) && props.onSavedToBit()}
             >
               Save to bit
             </button>
@@ -600,5 +587,3 @@ function Settings(props: {
     </div>
   );
 }
-
-const passesOf = (t: string) => (/^\d+$/.test(t.trim()) && Number(t) >= 1 && Number(t) <= 10 ? Number(t) : null);

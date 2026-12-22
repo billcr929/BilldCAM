@@ -5,7 +5,7 @@ import { useState } from 'react';
 import type { Material, Tool, ToolCut, ToolType } from '../core/model';
 import { formatLength, type Units } from '../core/units';
 import { TOOL_TYPES, toolGroups } from '../cam/materials';
-import { CutFields, LengthField, NumField, TextField } from './fields';
+import { CutFields, LengthField, NumField, TextField, above, between, whole } from './fields';
 
 export function BitList({ units: u, material: m, onChange }: { units: Units; material: Material; onChange(m: Material): void }) {
   const [open, setOpen] = useState<string | null>(null);
@@ -68,20 +68,20 @@ export function BitList({ units: u, material: m, onChange }: { units: Units; mat
                     </div>
                     <div className="form-row">
                       <span className="form-label">Diameter</span>
-                      <LengthField label="Diameter" mm={t.diameter} units={u} onValue={(v) => v > 0 && setTool(t.id, { diameter: v })} />
+                      <LengthField label="Diameter" mm={t.diameter} units={u} accept={above} onValue={(v) => setTool(t.id, { diameter: v })} />
                       <span className="form-label">Flutes</span>
-                      <NumField label="Flutes" value={String(t.flutes)} read={(x) => (/^\d+$/.test(x.trim()) && Number(x) >= 1 && Number(x) <= 8 ? Number(x) : null)} onValue={(v) => setTool(t.id, { flutes: v })} />
+                      <NumField label="Flutes" value={String(t.flutes)} kind="number" accept={whole(1, 8)} onValue={(v) => setTool(t.id, { flutes: v })} />
                     </div>
                     {t.type === 'vbit' && (
                       <div className="form-row">
                         <span className="form-label">Angle</span>
-                        <NumField label="Angle" value={String(t.angle ?? 90)} read={(x) => (Number(x) > 0 && Number(x) < 180 ? Number(x) : null)} onValue={(v) => setTool(t.id, { angle: v })} />
+                        <NumField label="Angle" value={String(t.angle ?? 90)} kind="number" accept={between(0, 180)} onValue={(v) => setTool(t.id, { angle: v })} />
                         <span className="muted">°</span>
                       </div>
                     )}
                     <div className="form-row">
                       <span className="form-label">Tool no.</span>
-                      <NumField label="Tool number" value={String(t.number)} read={(x) => (/^\d+$/.test(x.trim()) && Number(x) >= 1 ? Number(x) : null)} onValue={(v) => setTool(t.id, { number: v })} />
+                      <NumField label="Tool number" value={String(t.number)} kind="number" accept={whole(1, 9999)} onValue={(v) => setTool(t.id, { number: v })} />
                     </div>
                     <CutFields
                       units={u}

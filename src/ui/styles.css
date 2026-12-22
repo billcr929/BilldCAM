@@ -188,5 +188,13 @@ select.fld { padding: 0 4px; }
 .bit-row.open { border-color: #177274; }
 .bit-head { width: 100%; display: flex; gap: 8px; align-items: center; padding: 6px 8px; border: none; background: none; cursor: pointer; font-size: 13px; text-align: left; }
 .bit-edit { padding: 4px 8px 8px; border-top: 1px solid #EEF0F2; }
+.fld.num.expr { width: 128px; }
 .fld.expr { color: #177274; font-family: ui-monospace, monospace; font-size: 12px; }
 .adv { display: flex; flex-direction: column; gap: 6px; padding-left: 20px; border-left: 2px solid #E3F1F1; }
+.var-row .layer-name { font-weight: 500; }
+.var-row .fld { height: 24px; font-size: 12px; font-family: inherit; }
+.var-row .fld.num, .var-row .fld.num.expr { width: 84px; flex: none; }
+.var-row select.fld { width: 56px; flex: none; padding: 0 2px; }
+.var-row .hover-only { display: none; }
+.var-row:hover .hover-only, .var-row:focus-within .hover-only { display: flex; visibility: visible; }
+.var-worth { padding: 0 6px 3px; font-size: 11px; text-align: right; color: #5B6470; }

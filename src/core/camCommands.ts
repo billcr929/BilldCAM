@@ -1,9 +1,14 @@
 // Commands for the CAM panel: stock setup and accepted toolpaths.
 
-import type { BilldDocument, Material, Stock, Toolpath } from './model';
+import type { BilldDocument, Exprs, Material, Stock, Toolpath } from './model';
 
 export type ToolpathSpec = Omit<Toolpath, 'id'>;
-export type ToolpathPatch = Partial<Omit<Toolpath, 'id' | 'key'>>;
+/**
+ * `exprs` holds only the boxes that change: an equation, or undefined to take
+ * it away. A cutting number or tab count sent without one replaces the equation
+ * behind it; finish passes are sent whole, so theirs go only when named here.
+ */
+export type ToolpathPatch = Partial<Omit<Toolpath, 'id' | 'key' | 'exprs'>> & { readonly exprs?: Readonly<Record<string, string | undefined>> };
 
 export type CamCommand =
   | { readonly type: 'setStock'; readonly stock: Stock }
@@ -13,13 +18,17 @@ export type CamCommand =
   /** A toolpath made by hand: it cuts picked shapes, and its key is its own id. */
   | { readonly type: 'addToolpath'; readonly toolpath: Omit<ToolpathSpec, 'key'> }
   | { readonly type: 'updateToolpath'; readonly id: string; readonly patch: ToolpathPatch }
-  /** Make a toolpath's own cutting numbers the bit's numbers for this material. */
-  | { readonly type: 'saveToBit'; readonly id: string }
+  /**
+   * Make a toolpath's own cutting numbers the bit's numbers for this material.
+   * `numbers` are what its equations work out to now; the bit keeps plain numbers.
+   */
+  | { readonly type: 'saveToBit'; readonly id: string; readonly numbers?: CutNumbers }
   | { readonly type: 'deleteToolpath'; readonly id: string };
 
 type Result = { ok: true; doc: BilldDocument } | { ok: false; error: string };
 
-const CUT_KEYS = ['rpm', 'feed', 'plunge', 'stepdown', 'stepover'] as const;
+export const CUT_KEYS = ['rpm', 'feed', 'plunge', 'stepdown', 'stepover'] as const;
+export type CutNumbers = Partial<Record<(typeof CUT_KEYS)[number], number>>;
 
 const pos = (v: number) => Number.isFinite(v) && v > 0;
 
@@ -69,7 +78,7 @@ export function checkStock(doc: BilldDocument, s: Stock): string | null {
   return checkMaterial(s.material);
 }
 
-function checkToolpath(doc: BilldDocument, t: ToolpathPatch): string | null {
+export function checkToolpath(doc: BilldDocument, t: ToolpathPatch): string | null {
   if (t.name !== undefined && !t.name.trim()) return 'Name is empty';
   if (t.op !== undefined && t.op !== 'pocket' && t.op !== 'profileOutside' && t.op !== 'profileInside') return 'Unknown operation';
   if (t.toolId !== undefined && !doc.stock?.material.tools.some((x) => x.id === t.toolId)) return 'That bit is not in the material’s list';
@@ -79,6 +88,7 @@ function checkToolpath(doc: BilldDocument, t: ToolpathPatch): string | null {
   if (t.startDepth !== undefined && !(Number.isFinite(t.startDepth) && t.startDepth >= 0)) return 'Start depth can’t be less than zero';
   if (t.cutDepth !== undefined && !pos(t.cutDepth)) return 'Cut depth must be more than zero';
   for (const e of [t.startDepthExpr, t.cutDepthExpr]) if (e !== undefined && (typeof e !== 'string' || !e.trim())) return 'Equation is empty';
+  for (const e of Object.values(t.exprs ?? {})) if (e !== undefined && (typeof e !== 'string' || !e.trim())) return 'Equation is empty';
   const bf = t.bottomFinish;
   if (bf) {
     if (!(Number.isInteger(bf.passes) && bf.passes >= 1 && bf.passes <= 10)) return 'Finish passes must be 1 to 10';
@@ -92,6 +102,11 @@ function checkToolpath(doc: BilldDocument, t: ToolpathPatch): string | null {
     if (sf.depth !== undefined && !pos(sf.depth)) return 'Finish pass depth must be more than zero';
   }
   return checkCut(t);
+}
+
+function patchExprs(old: Exprs | undefined, patch: Readonly<Record<string, string | undefined>>): Exprs | undefined {
+  const next = Object.entries({ ...old, ...patch }).filter((e): e is [string, string] => e[1] !== undefined);
+  return next.length ? Object.fromEntries(next) : undefined;
 }
 
 const RANK: Record<Toolpath['op'], number> = { pocket: 0, profileInside: 1, profileOutside: 2 };
@@ -148,12 +163,15 @@ export function applyCamCommand(doc: BilldDocument, cmd: CamCommand): Result {
       if (!t || !doc.stock) return { ok: false, error: 'That toolpath is gone' };
       const m = doc.stock.material;
       const own: Record<string, number> = {};
-      for (const k of CUT_KEYS) if (t[k] !== undefined) own[k] = t[k]!;
+      for (const k of CUT_KEYS) if (t[k] !== undefined) own[k] = cmd.numbers?.[k] ?? t[k]!;
       if (Object.keys(own).length === 0) return { ok: false, error: 'Nothing to save' };
+      const err = checkCut(own);
+      if (err) return { ok: false, error: err };
       const old = m.cuts.find((c) => c.toolId === t.toolId);
       const cuts = [...m.cuts.filter((c) => c.toolId !== t.toolId), { ...old, ...own, toolId: t.toolId }];
-      const cleared = { ...t };
+      const cleared = { ...t, exprs: patchExprs(t.exprs, Object.fromEntries(CUT_KEYS.map((k) => [k, undefined]))) };
       for (const k of CUT_KEYS) delete (cleared as Record<string, unknown>)[k];
+      if (!cleared.exprs) delete cleared.exprs;
       return {
         ok: true,
         doc: { ...doc, stock: { ...doc.stock, material: { ...m, cuts } }, toolpaths: doc.toolpaths.map((x) => (x.id === t.id ? cleared : x)) },
@@ -166,6 +184,13 @@ export function applyCamCommand(doc: BilldDocument, cmd: CamCommand): Result {
       if (err) return { ok: false, error: err };
       const patch: Record<string, unknown> = { ...cmd.patch };
       if (patch.name !== undefined) patch.name = (patch.name as string).trim();
+      const replaced: Record<string, undefined> = {};
+      for (const k of Object.keys(t.exprs ?? {})) {
+        const [finish] = k.split('.');
+        const gone = finish === 'bottom' ? 'bottomFinish' in patch && !patch.bottomFinish : finish === 'side' ? 'sideFinish' in patch && !patch.sideFinish : k in patch;
+        if (gone) replaced[k] = undefined;
+      }
+      patch.exprs = patchExprs(t.exprs, { ...replaced, ...cmd.patch.exprs });
       // A patch value of undefined means "follow the material again".
       const updated = { ...t, ...patch } as Toolpath;
       for (const k of Object.keys(patch)) if (patch[k] === undefined) delete (updated as unknown as Record<string, unknown>)[k];

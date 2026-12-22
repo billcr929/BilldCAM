@@ -7,6 +7,9 @@ import { movePoints, transformCurves, type MovePoints, type TransformCurves } fr
 import { addCurves, deleteCurves, withoutLayerCurves, type AddCurves, type DeleteCurves } from './sketchCommands';
 import { applyStepCommand, type StepCommand } from './stepCommands';
 import { applyCamCommand, type CamCommand } from './camCommands';
+import { applyVariableCommand, variableNamed, type VariableCommand } from './variables';
+import { renameEverywhere, settleValues, unitsWritten, whoUses } from './formulas';
+import { NAME, plainName } from './expr';
 import type { Units } from './units';
 
 export type Command =
@@ -25,6 +28,7 @@ export type Command =
   | MovePoints
   | StepCommand
   | CamCommand
+  | VariableCommand
   /** Add geometry read from a file on a new layer, as one undo step. */
   | { type: 'importSketch'; layerName: string; points: AddCurves['points']; curves: AddCurves['curves'] };
 
@@ -59,11 +63,47 @@ function uniqueLayerName(doc: BilldDocument): string {
   }
 }
 
+/** Run a command, then bring every number that comes from an equation up to date. */
 export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
+  const r = run(doc, cmd);
+  if (!r.ok || r.doc === doc) return r;
+  const named = keepNames(doc, r.doc);
+  if (typeof named === 'string') return fail(doc, named);
+  // A change that would leave a box with a value it can't take is refused, so the job always builds.
+  const settled = settleValues(named);
+  return typeof settled === 'string' ? fail(doc, settled) : { ok: true, doc: settled };
+}
+
+/** Equations follow a variable or step that was renamed; one that is in use can't be deleted or given an unusable name. */
+function keepNames(before: BilldDocument, after: BilldDocument): BilldDocument | string {
+  let doc = after;
+  for (const list of ['variables', 'steps'] as const) {
+    if (before[list] === after[list]) continue;
+    const now = new Map<string, string>(after[list].map((x) => [x.id, x.name]));
+    for (const { id, name } of before[list]) {
+      const next = now.get(id);
+      if (next === name) continue;
+      if (list === 'steps' && next !== undefined && variableNamed(after, next)) return `${next} is already a variable`;
+      const users = whoUses(before, name).filter((u) => u !== name);
+      if (users.length === 0) continue;
+      // A deleted step turns the toolpaths that used it red; a deleted variable would take numbers away everywhere.
+      if (next === undefined) {
+        if (list === 'variables') return `${name} is used by ${users.join(', ')}`;
+        continue;
+      }
+      if (!NAME.test(next.replace(/\s+/g, ''))) return `${name} is used by ${users.join(', ')}; use only letters, numbers and _`;
+      if (plainName(next) !== plainName(name) || list === 'variables') doc = renameEverywhere(doc, name, next);
+    }
+  }
+  return doc;
+}
+
+function run(doc: BilldDocument, cmd: Command): CommandResult {
   switch (cmd.type) {
     case 'setUnits':
       if (cmd.units !== 'in' && cmd.units !== 'mm') return fail(doc, 'Units must be in or mm');
-      return { ok: true, doc: { ...doc, units: cmd.units } };
+      if (cmd.units === doc.units) return { ok: true, doc };
+      return { ok: true, doc: { ...unitsWritten(doc), units: cmd.units } };
 
     case 'addLayer': {
       const id = `L${doc.nextId}`;
@@ -126,7 +166,7 @@ export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
     }
 
     case 'importSketch': {
-      const withLayer = applyCommand(doc, { type: 'addLayer', name: cmd.layerName });
+      const withLayer = run(doc, { type: 'addLayer', name: cmd.layerName });
       if (!withLayer.ok) return withLayer;
       const r = addCurves(withLayer.doc, { type: 'addCurves', points: cmd.points, curves: cmd.curves });
       return r.ok ? r : fail(doc, r.error);
@@ -150,6 +190,13 @@ export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
     case 'saveToBit':
     case 'deleteToolpath': {
       const r = applyCamCommand(doc, cmd);
+      return r.ok ? r : fail(doc, r.error);
+    }
+
+    case 'addVariable':
+    case 'updateVariable':
+    case 'deleteVariable': {
+      const r = applyVariableCommand(doc, cmd);
       return r.ok ? r : fail(doc, r.error);
     }
 

@@ -27,7 +27,10 @@ import {
   type ResolvedCurve,
   type SnapTarget,
 } from '../core/sketchQuery';
-import { formatLength, parseLength, parseNumber } from '../core/units';
+import { formatLength } from '../core/units';
+import { readBox } from '../core/expr';
+import { NumField, whole } from '../ui/fields';
+import { variableLookup } from '../core/variables';
 import { chooseGrid, fitBox, homeCamera, pan, screenToWorld, worldToScreen, zoomAt, type Camera2D, type Size } from './camera2d';
 import {
   buildCommand,
@@ -329,13 +332,15 @@ export function SketchView2D(props: Props) {
   }, []);
 
   /** Typed sizes, in mm and degrees; blank or unreadable boxes are left out. */
-  const typedValues = (): FieldValues => {
+  const typedValues = (onUnread?: (why: string) => void): FieldValues => {
     const out: FieldValues = {};
+    const lookup = variableLookup(doc.variables);
     for (const f of toolFields) {
       const text = fields[f.key]?.trim();
       if (!text) continue;
-      const v = f.kind === 'angle' ? parseNumber(text) : parseLength(text, doc.units);
-      if (v !== null) out[f.key] = v;
+      const v = readBox(f.kind === 'angle' ? text.replace('°', '') : text, f.kind === 'angle' ? 'number' : 'length', doc.units, lookup);
+      if (typeof v !== 'string') out[f.key] = v.value;
+      else onUnread?.(`${f.label}: ${v}`);
     }
     return out;
   };
@@ -476,7 +481,11 @@ export function SketchView2D(props: Props) {
     const first: Pick = picks[0] ?? { p: [0, 0], pointId: pointAt(doc.sketch, [0, 0]) };
     const p0 = first.p;
     const cursor = picks.length === 0 ? p0 : (hover?.snapped?.p ?? hover?.world ?? [p0[0] + 1, p0[1]]);
-    const pick = pickFromValues(tool, p0, cursor, typedValues());
+    // A box that can't be read stops here, rather than drawing at some other size.
+    let unread: string | null = null;
+    const typed = typedValues((why) => (unread ??= why));
+    if (unread) return onError(unread);
+    const pick = pickFromValues(tool, p0, cursor, typed);
     if (!pick) {
       onError('Size must be more than zero');
       return;
@@ -815,19 +824,7 @@ export function SketchView2D(props: Props) {
           {tool === 'poly' && (
             <label>
               Sides
-              <input
-                className="fld num"
-                type="number"
-                min={3}
-                max={64}
-                step={1}
-                aria-label="Sides"
-                value={options.sides}
-                onChange={(e) => {
-                  const n = Math.round(Number(e.target.value));
-                  if (n >= 3 && n <= 64) onOptions({ ...options, sides: n });
-                }}
-              />
+              <NumField label="Sides" value={String(options.sides)} kind="number" accept={whole(3, 64)} onValue={(sides) => onOptions({ ...options, sides })} />
             </label>
           )}
           {toolFields.map((f, i) => (
