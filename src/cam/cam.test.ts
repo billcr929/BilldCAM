@@ -573,6 +573,16 @@ describe('safe to run, round 2', () => {
     for (let x = -36; x <= 36; x += 0.5) for (let y = -9; y <= 9; y += 0.5) expect(heightAt(grid, x, y), `${x},${y}`).toBeLessThan(8 + 0.01);
   }, 30_000);
 
+  it('curved pockets at an ordinary stepover are not refused over hairline slivers', () => {
+    for (const [rx, ry] of [[60, 25], [45, 45], [80, 12]] as const) {
+      for (const so of [0.38, 0.4, 0.45]) {
+        const ring = Array.from({ length: 720 }, (_, i) => ({ x: Math.round(Math.cos((i / 720) * 2 * Math.PI) * rx * 1000), y: Math.round(Math.sin((i / 720) * 2 * Math.PI) * ry * 1000) }));
+        const res = pocketRings([ring], { r: 3.175, stepover: so * 6.35, stepdown: 3, climb: true });
+        expect(typeof res, `${rx}x${ry} at ${so}`).not.toBe('string');
+      }
+    }
+  });
+
   it('side finish passes keep the tabs the roughing left', () => {
     const tri: Command = { type: 'addCurves', points: [{ x: -40, y: -30 }, { x: 30, y: -30 }, { x: -40, y: 35 }], curves: [{ kind: 'line', a: 0, b: 1 }, { kind: 'line', a: 1, b: 2 }, { kind: 'line', a: 2, b: 0 }] };
     const { doc: d0, inner } = part(tri, 0, true);
