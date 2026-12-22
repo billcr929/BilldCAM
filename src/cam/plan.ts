@@ -171,13 +171,13 @@ function targetOf(doc: BilldDocument, feature: CamFeature | null, spec: Toolpath
   let startDepth = spec.startDepth;
   let cutDepth = spec.cutDepth;
   if (spec.startDepthExpr !== undefined) {
-    const v = evalLength(spec.startDepthExpr, doc.units, values);
+    const v = evalLength(spec.startDepthExpr, spec.startDepthUnits ?? doc.units, values);
     if (typeof v === 'string') return `Start depth: ${v}`;
     if (v < 0) return 'Start depth can’t be less than zero';
     startDepth = v;
   }
   if (spec.cutDepthExpr !== undefined) {
-    const v = evalLength(spec.cutDepthExpr, doc.units, values);
+    const v = evalLength(spec.cutDepthExpr, spec.cutDepthUnits ?? doc.units, values);
     if (typeof v === 'string') return `Cut depth: ${v}`;
     if (v <= 0) return 'Cut depth must be more than zero';
     cutDepth = v;

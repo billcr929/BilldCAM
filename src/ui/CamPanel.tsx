@@ -429,7 +429,6 @@ function DepthField(props: {
       className={'fld grow' + (props.expr ? ' expr' : '')}
       aria-label={props.label}
       value={text}
-      title={props.expr ? `= ${formatLength(Math.max(0, props.check(props.expr) as number), u)}` : undefined}
       onChange={(e) => setText(e.target.value)}
       onFocus={(e) => e.target.select()}
       onBlur={commit}
@@ -468,6 +467,7 @@ function Settings(props: {
   const [advOpen, setAdvOpen] = useState(false);
   const advanced = advOpen || !!bf || !!sf;
   const cut = { ...base, ...defined(tp) };
+  // New text is read in the job's units; a stored equation in the units it was typed in.
   const check = (e: string) => evalLength(e, u, props.values);
   return (
     <div className="tp-settings form">
@@ -495,7 +495,7 @@ function Settings(props: {
           fallback={f ? Math.max(0, props.stockTop - f.top) : 0}
           check={check}
           onError={props.onError}
-          onSet={(v) => patch({ startDepth: v.value, startDepthExpr: v.expr })}
+          onSet={(v) => patch({ startDepth: v.value, startDepthExpr: v.expr, startDepthUnits: v.expr ? u : undefined })}
         />
       </div>
       <div className="form-row">
@@ -508,7 +508,7 @@ function Settings(props: {
           fallback={f ? f.top - f.bottom : undefined}
           check={check}
           onError={props.onError}
-          onSet={(v) => patch({ cutDepth: v.value, cutDepthExpr: v.expr })}
+          onSet={(v) => patch({ cutDepth: v.value, cutDepthExpr: v.expr, cutDepthUnits: v.expr ? u : undefined })}
         />
       </div>
       <div className="form-row">

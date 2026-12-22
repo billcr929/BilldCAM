@@ -249,6 +249,11 @@ function parseToolpaths(raw: unknown, stock: Stock | null): Toolpath[] {
       Object.assign(extra, { shapes: t.shapes });
     }
     Object.assign(extra, opt('startDepth', (v) => v >= 0), opt('cutDepth', p));
+    for (const k of ['startDepthUnits', 'cutDepthUnits'] as const) {
+      if (t[k] === undefined) continue;
+      if (t[k] !== 'in' && t[k] !== 'mm') throw bad();
+      Object.assign(extra, { [k]: t[k] });
+    }
     for (const k of ['startDepthExpr', 'cutDepthExpr'] as const) {
       if (t[k] === undefined) continue;
       if (typeof t[k] !== 'string') throw bad();
