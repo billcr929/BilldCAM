@@ -238,3 +238,15 @@ test('picks corners one by one, by line, and with a box', async ({ page }) => {
   await bar.getByRole('button', { name: 'Apply' }).click();
   expect((await getDoc(page)).fillets).toMatchObject([{ kind: 'dogbone', size: 3.175 }]);
 });
+
+test('stock setup and Dimension don’t both take the clicks', async ({ page }) => {
+  await rectangle(page);
+  await tool(page, 'Dimension');
+  await page.getByRole('button', { name: 'Set up', exact: true }).click();
+  const setup = page.getByRole('group', { name: 'Stock setup' });
+  await expect(setup).toBeVisible();
+  await expect(page.getByRole('toolbar').getByRole('button', { name: 'Dimension', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  await setup.getByRole('button', { name: 'Pick shape' }).click();
+  await tool(page, 'Dimension');
+  await expect(setup.getByRole('button', { name: 'Pick shape' })).toHaveAttribute('aria-pressed', 'false');
+});

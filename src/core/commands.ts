@@ -9,6 +9,7 @@ import { applyStepCommand, type StepCommand } from './stepCommands';
 import { applyConstraintCommand, type ConstraintCommand } from './constraintCommands';
 import { applyFilletCommand, type FilletCommand } from './fillets';
 import { settle } from './settle';
+import { applyCamCommand, type CamCommand } from './camCommands';
 import type { Units } from './units';
 
 export type Command =
@@ -28,6 +29,7 @@ export type Command =
   | StepCommand
   | ConstraintCommand
   | FilletCommand
+  | CamCommand
   /** Add geometry read from a file on a new layer, as one undo step. */
   | { type: 'importSketch'; layerName: string; points: AddCurves['points']; curves: AddCurves['curves'] };
 
@@ -167,6 +169,18 @@ function run(doc: BilldDocument, cmd: Command): CommandResult {
     case 'setFillet':
     case 'deleteFillet': {
       const r = applyFilletCommand(doc, cmd);
+      return r.ok ? r : fail(doc, r.error);
+    }
+
+    case 'setStock':
+    case 'clearStock':
+    case 'acceptToolpaths':
+    case 'addToolpath':
+    case 'updateToolpath':
+    case 'saveToBit':
+    case 'moveToolpath':
+    case 'deleteToolpath': {
+      const r = applyCamCommand(doc, cmd);
       return r.ok ? r : fail(doc, r.error);
     }
 

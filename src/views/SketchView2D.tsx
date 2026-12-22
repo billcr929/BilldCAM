@@ -11,7 +11,7 @@ import { scaleAbout, stretchAbout, translate } from '../core/editCommands';
 import { arcThrough, dist, sub, type Box, type Vec } from '../core/geometry';
 import { curveEnds, curvePointIds, type BilldDocument } from '../core/model';
 import type { AddCurves } from '../core/sketchCommands';
-import { connectedChain, findLoops, regionAt, shapeAndInside, type Region } from '../core/regions';
+import { connectedChain, findLoops, loopAt, regionAt, shapeAndInside, type Region } from '../core/regions';
 import {
   curveAt,
   boundsOf,
@@ -47,6 +47,7 @@ import {
 import { theme } from '../ui/theme';
 import type { Shape } from '../core/solid';
 import { depthColor, depthT, type DepthMode } from './depthColors';
+import { drawCamOverlay, type CamOverlay, type CamPick } from './camOverlay';
 
 /** Selection entries for areas are the area's key with this in front; the rest are curve ids. */
 export { AREA } from '../core/picks';
@@ -101,6 +102,10 @@ interface Props {
   overlay?(shown: BilldDocument, cam: Camera2D, size: Size): ReactNode;
   /** Depth shading: the model seen from above, each flat area at its height. */
   depth?: { mode: DepthMode; levels: readonly { z: number; shapes: readonly Shape[] }[]; layers: readonly { z: number; shapes: readonly Shape[] }[] } | null;
+  /** CAM: stock outline, X/Y zero and toolpaths drawn over the sketch. */
+  camOverlay?: CamOverlay | null;
+  /** CAM picking: clicks pick a point or drag out a rectangle instead of selecting. */
+  camPick?: CamPick | null;
   ref?: Ref<ViewHandle>;
 }
 
@@ -171,11 +176,12 @@ type Press =
   | { kind: 'move'; screen: Vec; world: Vec; grab: Vec; ids: string[]; moved: boolean }
   | { kind: 'resize'; screen: Vec; world: Vec; ids: string[]; box: Box; handle: Handle; even: boolean; grab: Vec; moved: boolean }
   | { kind: 'radius'; screen: Vec; world: Vec; id: string; center: Vec; r: number; moved: boolean }
-  | { kind: 'offset'; screen: Vec; world: Vec; moved: boolean };
+  | { kind: 'offset'; screen: Vec; world: Vec; moved: boolean }
+  | { kind: 'camRect'; screen: Vec; world: Vec };
 
 export function SketchView2D(props: Props) {
   const { doc, tool, options, onOptions, selection, regions, ghost, snapToGrid, onSelect, dispatch, onError, onToolDone, ref } = props;
-  const { offsetMode, onOffsetDrag, onOffset, onBuild, depth, picker, trial, free } = props;
+  const { offsetMode, onOffsetDrag, onOffset, onBuild, depth, picker, trial, free, camOverlay, camPick } = props;
   const [menu, setMenu] = useState<{ x: number; y: number; curveId: string | null } | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fieldRefs = useRef<(HTMLInputElement | null)[]>([]);
@@ -373,8 +379,10 @@ export function SketchView2D(props: Props) {
       drawAreas(ctx, cam, size, regions, selection, hoverArea);
     }
     // Picked areas show their outline as picked too; the area under the cursor shows its outline as hovered.
-    const lit = new Set([...selection, ...selectedCurveIds()]);
+    const lit = new Set([...selection, ...selectedCurveIds(), ...(camOverlay?.shapeIds ?? [])]);
     const hoverIds = new Set<string>();
+    // Picking a stock shape: the shape under the cursor shows as hovered.
+    if (camPick?.kind === 'shape' && hover) for (const id of loopAt(findLoops(doc, true), hover.world, (PICK_PX * 1.5) / cam.scale)?.curveIds ?? []) hoverIds.add(id);
     if (tool === 'select' && !dragCmd && !picker) {
       if (hover?.curveId) hoverIds.add(hover.curveId);
       else if (hover?.areaKey) for (const id of regions.find((r) => r.key === hover.areaKey)?.outer.curveIds ?? []) hoverIds.add(id);
@@ -382,6 +390,7 @@ export function SketchView2D(props: Props) {
     for (const id of picker?.picked ?? []) lit.add(id);
     if (picker?.hot) hoverIds.add(picker.hot);
     drawSketch(ctx, cam, size, shown, lit, hoverIds, free);
+    if (camOverlay) drawCamOverlay(ctx, cam, size, camOverlay);
     if (tool !== 'select' && hover) {
       const cursor = cursorPick(hover.snapped ?? { kind: 'grid', p: hover.world })?.p ?? hover.snapped?.p ?? hover.world;
       if (picks.length > 0) {
@@ -414,6 +423,9 @@ export function SketchView2D(props: Props) {
       }
     }
     if (box) drawBox(ctx, cam, size, box.from, box.to);
+    if (box && camPick?.kind === 'rect' && hover) {
+      drawLabel(ctx, hover.screen, `${formatLength(Math.abs(box.to[0] - box.from[0]), doc.units)} × ${formatLength(Math.abs(box.to[1] - box.from[1]), doc.units)}`);
+    }
   });
 
   const toWorld = (e: React.PointerEvent<HTMLCanvasElement>): { world: Vec; screen: Vec } => {
@@ -513,6 +525,19 @@ export function SketchView2D(props: Props) {
     }
     if (e.button !== 0 || !cam) return;
     const { world, screen } = toWorld(e);
+    if (camPick?.kind === 'point') {
+      camPick.onPoint(snapAt(world, [...targets, ...camPick.snaps]));
+      return;
+    }
+    if (camPick?.kind === 'shape') {
+      camPick.onShape(world, (PICK_PX * 1.5) / cam.scale);
+      return;
+    }
+    if (camPick?.kind === 'rect') {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      press.current = { kind: 'camRect', screen, world: snapAt(world).p };
+      return;
+    }
     if (props.onPickPoint) {
       props.onPickPoint(world);
       return;
@@ -570,6 +595,16 @@ export function SketchView2D(props: Props) {
     if (!cam) return;
     const { world, screen } = toWorld(e);
     const pr = press.current;
+    if (pr?.kind === 'camRect') {
+      const s = snapAt(world);
+      setBox({ from: pr.world, to: s.p });
+      setHover({ world, screen, snapped: s, curveId: null, areaKey: null });
+      return;
+    }
+    if (camPick) {
+      setHover({ world, screen, snapped: snapAt(world, camPick.kind === 'point' ? [...targets, ...camPick.snaps] : targets), curveId: null, areaKey: null });
+      return;
+    }
     if (pr) {
       const far = pr.kind === 'box' ? dist(pr.screen, screen) > DRAG_PX : pr.kind !== 'offset' ? pr.moved || dist(pr.screen, screen) > DRAG_PX : false;
       if (pr.kind === 'resize' && far) {
@@ -645,6 +680,12 @@ export function SketchView2D(props: Props) {
     press.current = null;
     if (!pr || !cam) return;
     e.currentTarget.releasePointerCapture(e.pointerId);
+    if (pr.kind === 'camRect') {
+      const b = box;
+      setBox(null);
+      if (b && camPick?.kind === 'rect' && Math.abs(b.to[0] - b.from[0]) > 1e-6 && Math.abs(b.to[1] - b.from[1]) > 1e-6) camPick.onRect(b.from, b.to);
+      return;
+    }
 
     // A finished drag: send the one command for the whole drag.
     if (pr.kind === 'offset' && pr.moved) return;
@@ -748,7 +789,7 @@ export function SketchView2D(props: Props) {
     return b ? handleSpots(b).find((x) => dist(x.s, hover.screen) <= PICK_PX + 1)?.h ?? null : null;
   })();
   const handleCursor = (h: Handle) => (h.hx === 0 ? 'ns-resize' : h.hy === 0 ? 'ew-resize' : h.hx === h.hy ? 'nesw-resize' : 'nwse-resize');
-  const cursor = props.onPickPoint || (picker && !picker.hot)
+  const cursor = props.onPickPoint || camPick || (picker && !picker.hot)
     ? 'crosshair'
     : picker
       ? 'pointer'
