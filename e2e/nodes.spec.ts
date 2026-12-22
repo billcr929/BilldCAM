@@ -1,0 +1,140 @@
+import { expect, test, type Page } from '@playwright/test';
+
+// Import artwork, close its shapes and edit it node by node.
+
+let errors: string[] = [];
+type App = { billdcam: { fitView(...b: number[]): void; getDocument(): Doc } };
+interface Doc {
+  sketch: { points: Record<string, { x: number; y: number }>; curves: Record<string, { kind: string }> };
+}
+
+test.beforeEach(async ({ page }) => {
+  errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await page.goto('/');
+  await expect(page.getByTestId('view-2d')).toBeVisible();
+});
+test.afterEach(() => {
+  expect(errors, 'errors in the page').toEqual([]);
+});
+
+const getDoc = (page: Page) => page.evaluate(() => (window as unknown as App).billdcam.getDocument());
+const kinds = async (page: Page) => Object.values((await getDoc(page)).sketch.curves).map((c) => c.kind).sort();
+const nodes = async (page: Page) =>
+  Object.values((await getDoc(page)).sketch.points)
+    .map((p) => [Number((p.x / 25.4).toFixed(3)), Number((p.y / 25.4).toFixed(3))])
+    .sort((a, b) => a[0]! - b[0]! || a[1]! - b[1]!);
+
+async function load(page: Page, body: string) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="12in" height="12in" viewBox="0 0 12 12" fill="none" stroke="black">${body}</svg>`;
+  await page.getByTestId('import-file').setInputFiles({ name: 'art.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(svg) });
+  await expect(page.getByRole('status')).toContainText('Imported');
+  await page.waitForTimeout(100); // the view fits the drawing just after it is in
+  await page.evaluate(() => (window as unknown as App).billdcam.fitView(0, 0, 12 * 25.4, 12 * 25.4));
+}
+async function at(page: Page, xIn: number, yIn: number): Promise<[number, number]> {
+  const box = (await page.getByTestId('view-2d').boundingBox())!;
+  const side = 12 * 25.4;
+  const scale = Math.min((box.width - 80) / side, (box.height - 80) / side);
+  return [box.x + box.width / 2 + (xIn * 25.4 - side / 2) * scale, box.y + box.height / 2 - (yIn * 25.4 - side / 2) * scale];
+}
+async function clickAt(page: Page, x: number, y: number, modifiers: 'Shift'[] = []) {
+  for (const m of modifiers) await page.keyboard.down(m);
+  await page.mouse.click(...(await at(page, x, y)));
+  for (const m of modifiers) await page.keyboard.up(m);
+}
+async function drag(page: Page, from: [number, number], to: [number, number]) {
+  await page.mouse.move(...(await at(page, ...from)));
+  await page.mouse.down();
+  await page.mouse.move(...(await at(page, ...to)), { steps: 8 });
+  await page.mouse.up();
+}
+const bar = (page: Page, name: string) => page.getByRole('group', { name, exact: true });
+
+test('imported artwork comes in picked, and sizes in proportion', async ({ page }) => {
+  await load(page, '<rect x="1" y="1" width="8" height="4"/>');
+  const sel = bar(page, 'Selection');
+  await expect(sel).toContainText('4 selected');
+  await sel.getByLabel('W').fill('4');
+  await sel.getByLabel('W').press('Enter');
+  await expect(sel.getByLabel('H')).toHaveValue('2.000');
+});
+
+test('closes gaps in imported shapes', async ({ page }) => {
+  // An outline that stops 0.05" short, and a wide-open U.
+  await load(page, '<path d="M0 12L6 12L6 6L0 6L0 11.95"/><path d="M8 4L8 0L11 0L11 4"/>');
+  await expect(page.getByRole('status')).toContainText('2 open');
+  await bar(page, 'Selection').getByRole('button', { name: 'Close shapes…' }).click();
+  const close = bar(page, 'Close shapes');
+  await expect(close).toContainText('Next gap 0.05');
+  await expect(close.getByRole('button', { name: 'Close gaps' })).toBeDisabled();
+  await close.getByLabel('Largest gap').fill('0.1');
+  await close.getByRole('button', { name: 'Close 1 gap' }).click();
+  expect(await kinds(page)).toHaveLength(7);
+  await expect(close).toContainText('1 open');
+  await close.getByRole('button', { name: 'Done' }).click();
+  // The U: right-click, close with a line.
+  await page.mouse.click(...(await at(page, 8, 10)), { button: 'right' });
+  await page.getByRole('menuitem', { name: 'Close with line' }).click();
+  expect(await kinds(page)).toHaveLength(8);
+  await expect(bar(page, 'Selection')).not.toContainText('open');
+});
+
+test('adds, moves and deletes nodes', async ({ page }) => {
+  await load(page, '<path d="M0 12L6 12L6 6L0 6Z"/>');
+  await page.keyboard.press('n');
+  const box = await at(page, 6, 3);
+  await page.mouse.dblclick(...box);
+  expect(await kinds(page)).toHaveLength(5);
+  await drag(page, [6, 3], [8, 3]);
+  expect(await nodes(page)).toContainEqual([8, 3]);
+  // Still the picked node: type its position, then delete it.
+  await bar(page, 'Nodes').getByLabel('X').fill('9');
+  await bar(page, 'Nodes').getByLabel('X').press('Enter');
+  expect(await nodes(page)).toContainEqual([9, 3]);
+  await bar(page, 'Nodes').getByRole('button', { name: 'Delete' }).click();
+  expect(await nodes(page)).toEqual([[0, 0], [0, 6], [6, 0], [6, 6]]);
+  await page.keyboard.press('Control+z');
+  expect(await nodes(page)).toContainEqual([9, 3]);
+});
+
+test('moves several nodes together', async ({ page }) => {
+  await load(page, '<path d="M0 12L6 12L6 6L0 6Z"/>');
+  await page.keyboard.press('n');
+  await drag(page, [5, -0.5], [7, 7]); // box around the right side
+  await expect(bar(page, 'Nodes')).toContainText('2 nodes');
+  await drag(page, [6, 6], [8, 7]);
+  expect(await nodes(page)).toEqual([[0, 0], [0, 6], [8, 1], [8, 7]]);
+});
+
+test('smooths a corner and bends it with a handle', async ({ page }) => {
+  await load(page, '<path d="M0 12L4 6L8 12Z"/>');
+  await page.keyboard.press('n');
+  await clickAt(page, 4, 6);
+  await bar(page, 'Nodes').getByRole('button', { name: 'Smooth' }).click();
+  expect(await kinds(page)).toEqual(['bezier', 'bezier', 'line']);
+  // Handles lie level through the node, a third of each side long.
+  const reach = Math.hypot(4, 6) / 3;
+  await drag(page, [4 + reach, 6], [6, 8]);
+  const pts = await nodes(page);
+  expect(pts).toContainEqual([6, 8]);
+  const other = pts.find((p) => Math.abs(p[0]! - (4 - reach * Math.SQRT1_2)) < 0.01);
+  expect(other![1]).toBeCloseTo(6 - reach * Math.SQRT1_2, 1);
+});
+
+test('breaks a shape and drops the end back to join it', async ({ page }) => {
+  await load(page, '<path d="M0 12L6 12L6 6L0 6Z"/>');
+  await page.keyboard.press('n');
+  await clickAt(page, 6, 6);
+  await bar(page, 'Nodes').getByRole('button', { name: 'Break' }).click();
+  await drag(page, [6, 6], [8, 8]);
+  expect(await nodes(page)).toHaveLength(5);
+  await drag(page, [8, 8], [6, 6]);
+  expect(await nodes(page)).toHaveLength(4);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(bar(page, 'Nodes')).toHaveCount(0);
+  await expect(bar(page, 'Selection')).toContainText('4 selected');
+  await expect(bar(page, 'Selection')).not.toContainText('open');
+});

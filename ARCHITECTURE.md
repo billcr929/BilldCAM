@@ -18,6 +18,8 @@ Everything drawn lives in `doc.sketch` (`src/core/model.ts`): a table of **point
 - Curves are line, arc, circle and cubic Bézier (whose two handles are sketch points too).
 - Areas (`src/core/regions.ts`) are worked out from the sketch whenever it changes and are never saved: closed loops, with the loops directly inside them as holes.
 - Offsets (`src/core/offset.ts`) keep arcs as true arcs and refuse results that would fold over themselves.
+- `src/core/nodes.ts` finds nodes, open ends and gaps; `src/core/nodeCommands.ts` changes shapes node by node (close, join, break, add, delete, smooth, convert). When a change swaps one curve for others, it also updates the curve ids that build steps use to name their shapes.
+- `src/views/nodeEdit.ts` is the mouse side of node editing.
 - Arcs always run counter-clockwise from `start` to `end`; the radius is the centre-to-start distance.
 - Each curve belongs to a layer. Deleting a layer deletes its curves. Points no curve uses are removed automatically.
 - `src/core/sketchQuery.ts` answers questions about the sketch (hit testing, box select, snap points, bounds) for both views.

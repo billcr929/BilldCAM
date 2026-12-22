@@ -117,6 +117,11 @@ export function curveAt(curves: readonly ResolvedCurve[], p: Vec, tol: number): 
   let best: ResolvedCurve | null = null;
   let bestD = tol;
   for (const c of curves) {
+    // A Bézier never leaves the box around its four points; most can be ruled out by it.
+    if (c.kind === 'bezier') {
+      if (Math.min(c.a[0], c.c1[0], c.c2[0], c.b[0]) > p[0] + tol || Math.max(c.a[0], c.c1[0], c.c2[0], c.b[0]) < p[0] - tol) continue;
+      if (Math.min(c.a[1], c.c1[1], c.c2[1], c.b[1]) > p[1] + tol || Math.max(c.a[1], c.c1[1], c.c2[1], c.b[1]) < p[1] - tol) continue;
+    }
     const d = distToCurve(c, p);
     if (d <= bestD) {
       best = c;
