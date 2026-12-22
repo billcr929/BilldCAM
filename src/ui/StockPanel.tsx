@@ -2,7 +2,7 @@
 // on the canvas straight away and go into the job on OK.
 
 import { stockRect } from '../cam/stock';
-import type { BilldDocument, Stock, XYZero } from '../core/model';
+import type { BilldDocument, Side, Stock, TwoSided, XYZero } from '../core/model';
 import { formatLength, type Units } from '../core/units';
 import { useMemo } from 'react';
 import { LengthField, Seg } from './fields';
@@ -44,6 +44,23 @@ export function zeroName(z: XYZero, units: Units): string {
   if (z.kind === 'point') return 'Sketch point';
   return `${formatLength(z.x, units)}, ${formatLength(z.y, units)}`;
 }
+
+/** Where X/Y zero is set when a face of a two-sided job is cut (see sideBoxes in cam/turn.ts). */
+export function sideZeroName(stock: Stock, side: Side, units: Units): string {
+  const two = stock.twoSided;
+  const z = stock.xyZero;
+  if (!two || side === two.first) return zeroName(z, units);
+  if (two.pins) return 'Not moved';
+  if (z.kind !== 'anchor') return 'Same spot on the board';
+  const other = (f: 0 | 0.5 | 1) => (1 - f) as 0 | 0.5 | 1;
+  return anchorName(two.turn === 'leftRight' ? { ...z, fx: other(z.fx) } : { ...z, fy: other(z.fy) });
+}
+
+/** Pins a new two-sided setup starts with, mm. The two distances differ, so the board only fits one way round. */
+const DEFAULT_PINS = {
+  in: { diameter: 6.35, near: 6.35, far: 12.7, into: 6.35 },
+  mm: { diameter: 6, near: 6, far: 12, into: 6 },
+};
 
 export function StockPanel(props: Props) {
   const { doc, draft, box, modelHeight, picking, onPicking, onDraft } = props;
@@ -195,6 +212,11 @@ export function StockPanel(props: Props) {
       </div>
 
       <div className="sec-head">
+        <span className="lbl">Sides</span>
+      </div>
+      <SidesForm draft={draft} units={u} set={set} />
+
+      <div className="sec-head">
         <span className="lbl">Material</span>
       </div>
       <div className="form">
@@ -238,6 +260,83 @@ export function StockPanel(props: Props) {
           OK
         </button>
       </div>
+    </div>
+  );
+}
+
+function SidesForm({ draft, units, set }: { draft: Stock; units: Units; set(patch: Partial<Stock>): void }) {
+  const two = draft.twoSided;
+  const pins = two?.pins;
+  const change = (patch: Partial<TwoSided>) => two && set({ twoSided: { ...two, ...patch } });
+  const pin = (label: string, k: keyof typeof DEFAULT_PINS.in, zero = false) =>
+    pins && (
+      <div className="form-row sub">
+        <span className="form-label">{label}</span>
+        <LengthField label={label} mm={pins[k]} units={units} onValue={(v) => (v > 0 || (zero && v === 0)) && change({ pins: { ...pins, [k]: v } })} />
+      </div>
+    );
+  const leftRight = two?.turn === 'leftRight';
+  return (
+    <div className="form">
+      <div className="form-row">
+        <Seg
+          label="Sides"
+          value={two ? 'two' : 'one'}
+          options={[
+            ['one', 'One'],
+            ['two', 'Two'],
+          ]}
+          onChange={(v) => set({ twoSided: v === 'two' ? (two ?? { turn: 'leftRight', first: 'top' }) : undefined })}
+        />
+      </div>
+      {two && (
+        <>
+          <div className="form-row">
+            <span className="form-label">Turn</span>
+            <Seg
+              label="Turn"
+              value={two.turn}
+              options={[
+                ['leftRight', 'Left to right'],
+                ['frontBack', 'Front to back'],
+              ]}
+              onChange={(v) => change({ turn: v })}
+            />
+          </div>
+          <div className="form-row">
+            <span className="form-label">First</span>
+            <Seg
+              label="First side"
+              value={two.first}
+              options={[
+                ['top', 'Top'],
+                ['bottom', 'Bottom'],
+              ]}
+              onChange={(v) => change({ first: v })}
+            />
+          </div>
+          <div className="form-row">
+            <span className="form-label">Align by</span>
+            <Seg
+              label="Align by"
+              value={pins ? 'pins' : 'zero'}
+              options={[
+                ['zero', 'X/Y zero'],
+                ['pins', 'Pins'],
+              ]}
+              onChange={(v) => change({ pins: v === 'pins' ? (pins ?? DEFAULT_PINS[units]) : undefined })}
+            />
+          </div>
+          {pin('Pin diameter', 'diameter')}
+          {pin(leftRight ? 'From front' : 'From left', 'near')}
+          {pin(leftRight ? 'From back' : 'From right', 'far')}
+          {pin('Into table', 'into', true)}
+          <div className="form-row">
+            <span className="form-label">Second zero</span>
+            <span data-testid="second-zero">{sideZeroName(draft, two.first === 'top' ? 'bottom' : 'top', units)}</span>
+          </div>
+        </>
+      )}
     </div>
   );
 }

@@ -3,7 +3,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Command } from '../core/commands';
-import type { BilldDocument, OpKind, ToolCut, Toolpath } from '../core/model';
+import type { BilldDocument, OpKind, Side, ToolCut, Toolpath } from '../core/model';
 import type { ToolpathPatch } from '../core/camCommands';
 import { OPS_FOR } from '../cam/recognize';
 import { formatTime, totalSeconds, type CamPlan, type PlannedRow } from '../cam/plan';
@@ -12,7 +12,8 @@ import { evalLength, type NameLookup } from '../core/expr';
 import { formatLength, parseLength, type Units } from '../core/units';
 import { toolGroups } from '../cam/materials';
 import { Icon } from './icons';
-import { zeroName } from './StockPanel';
+import { sideZeroName, zeroName } from './StockPanel';
+import { SIDES } from '../cam/turn';
 
 export const OP_NAMES: Record<OpKind, string> = {
   pocket: 'Pocket',
@@ -39,6 +40,9 @@ interface Props {
   simulating: boolean;
   onSimulate(): void;
   onSave(): void;
+  /** The face whose toolpaths are listed, in a two-sided job. */
+  side: Side;
+  onSide(side: Side): void;
   /** The hand-made toolpath whose shapes are being clicked in the 2D view. */
   shapePick: string | null;
   onShapePick(id: string | null): void;
@@ -50,6 +54,8 @@ function depthText(row: PlannedRow, doc: BilldDocument): string {
   if (row.depth === null) return '—';
   return row.through ? `Through (${formatLength(row.depth, doc.units)})` : formatLength(row.depth, doc.units);
 }
+
+const SIDE_NAMES: Record<Side, string> = { top: 'Top', bottom: 'Bottom' };
 
 const ALL_OPS: readonly OpKind[] = ['pocket', 'profileInside', 'profileOutside'];
 
@@ -89,6 +95,8 @@ export function CamPanel(props: Props) {
   };
   const stock = doc.stock;
   const box = plan && typeof plan.stock !== 'string' ? plan.stock : null;
+  const two = plan?.two ?? null;
+  const shown = plan ? plan.rows.filter((r) => !two || r.side === props.side) : [];
   const u = doc.units;
   const material = stock?.material;
   const accept = () => {
@@ -110,7 +118,7 @@ export function CamPanel(props: Props) {
     const before = new Set(doc.toolpaths.map((t) => t.id));
     const ok = send({
       type: 'addToolpath',
-      toolpath: { name: `${OP_NAMES[op]} ${n}`, op, toolId: op === 'pocket' ? material.pocketTool : material.profileTool, direction: 'climb', tabs: 0, enabled: true, shapes: [] },
+      toolpath: { name: `${OP_NAMES[op]} ${n}`, op, toolId: op === 'pocket' ? material.pocketTool : material.profileTool, direction: 'climb', tabs: 0, enabled: true, shapes: [], ...(two && props.side === 'bottom' ? { side: 'bottom' as const } : {}) },
     });
     if (!ok) return;
     // The command's id is the doc's next id; open it and start picking shapes.
@@ -170,7 +178,8 @@ export function CamPanel(props: Props) {
           e.preventDefault();
           if (!drag || proposal) return;
           const from = doc.toolpaths.findIndex((t) => t.id === drag);
-          let to = index + (dropBelow ? 1 : 0);
+          // The list may show one face only; the cutting order runs over both.
+          let to = doc.toolpaths.findIndex((t) => t.id === tp!.id) + (dropBelow ? 1 : 0);
           if (from < to) to--;
           send({ type: 'moveToolpath', id: drag, to });
           endDrag();
@@ -207,6 +216,7 @@ export function CamPanel(props: Props) {
               {proposal && <span className="tag">New</span>}
             </div>
             <div className="tp-sub">
+              {proposal && two && `${SIDE_NAMES[r.side]} · `}
               {r.tool?.name ?? material?.tools.find((t) => t.id === r.spec.toolId)?.name ?? '—'} · {depthText(r, doc)}
               {!r.error && r.seconds > 0 && ` · ${formatTime(r.seconds)}`}
             </div>
@@ -254,9 +264,11 @@ export function CamPanel(props: Props) {
             picking={props.shapePick === tp.id}
             onPicking={(on) => props.onShapePick(on ? tp.id : null)}
             onSavedToBit={props.onSavedToBit}
-            stockTop={box?.top ?? 0}
+            stockTop={(two ? two.boxes[props.side].top : box?.top) ?? 0}
             values={plan!.values}
             onError={onError}
+            sides={!!two}
+            onSide={props.onSide}
           />
         )}
       </li>
@@ -286,8 +298,14 @@ export function CamPanel(props: Props) {
                 </div>
                 <div className="muted">{stock.material.name}</div>
                 <div className="muted">
-                  Z zero {stock.zZero} · X/Y {zeroName(stock.xyZero, u).toLowerCase()}
+                  Z zero {stock.zZero} · X/Y {(two ? sideZeroName(stock, props.side, u) : zeroName(stock.xyZero, u)).toLowerCase()}
                 </div>
+                {stock.twoSided && (
+                  <div className="muted">
+                    {SIDE_NAMES[stock.twoSided.first]} first · turn {stock.twoSided.turn === 'leftRight' ? 'left to right' : 'front to back'}
+                  </div>
+                )}
+                {two?.pinLength != null && <div className="muted">Pins up to {formatLength(two.pinLength, u)} long</div>}
                 {plan && typeof plan.stock === 'string' && <div className="tp-error">{plan.stock}</div>}
               </div>
             ) : (
@@ -335,10 +353,23 @@ export function CamPanel(props: Props) {
               </>
             )}
           </div>
+          {two && (
+            <div className="side-tabs seg-group" role="group" aria-label="Side">
+              {SIDES.map((s) => {
+                const on = plan!.rows.filter((r) => r.side === s);
+                const bad = on.some((r) => r.toolpath?.enabled && r.error);
+                return (
+                  <button key={s} className={'seg' + (props.side === s ? ' on' : '') + (bad ? ' bad' : '')} aria-pressed={props.side === s} onClick={() => props.onSide(s)}>
+                    {SIDE_NAMES[s]} ({on.length})
+                  </button>
+                );
+              })}
+            </div>
+          )}
           <div className="cam-body">
             {!stock && <div className="empty">Set up stock first</div>}
-            {stock && plan && plan.rows.length === 0 && proposals.length === 0 && <div className="empty">{suggesting ? 'Nothing to suggest' : 'No toolpaths'}</div>}
-            {plan && plan.rows.length > 0 && <ul className="tp-list">{plan.rows.map((r, i) => row(r, false, i))}</ul>}
+            {stock && plan && shown.length === 0 && proposals.length === 0 && <div className="empty">{suggesting ? 'Nothing to suggest' : 'No toolpaths'}</div>}
+            {shown.length > 0 && <ul className="tp-list">{shown.map((r, i) => row(r, false, i))}</ul>}
             {proposals.length > 0 && (
               <>
                 <ul className="tp-list proposals">{proposals.map((r) => row(r, true))}</ul>
@@ -359,7 +390,7 @@ export function CamPanel(props: Props) {
                     <div className="tp-main">
                       <div className="tp-text">
                         <div className="tp-name">{s.name}</div>
-                        <div className="tp-sub">V-carve not available yet</div>
+                        <div className="tp-sub">{s.kind === 'cut' ? 'Cut from the bottom, but the stock is set to one side' : 'V-carve not available yet'}</div>
                       </div>
                     </div>
                   </li>
@@ -453,6 +484,9 @@ function Settings(props: {
   stockTop: number;
   values: NameLookup;
   onError(m: string): void;
+  /** A two-sided job. */
+  sides: boolean;
+  onSide(side: Side): void;
 }) {
   const { doc, row, tp, send } = props;
   const u = doc.units;
@@ -483,6 +517,20 @@ function Settings(props: {
           <button className={'btn small face-pick' + (props.picking ? ' on' : '')} aria-pressed={props.picking} onClick={() => props.onPicking(!props.picking)}>
             Pick shapes
           </button>
+        </div>
+      )}
+      {props.sides && (tp.shapes || f?.kind === 'hole' || f?.kind === 'outline') && (
+        <div className="form-row">
+          <span className="form-label">Cut from</span>
+          <Seg
+            label="Cut from"
+            value={tp.side ?? 'top'}
+            options={[
+              ['top', 'Top'],
+              ['bottom', 'Bottom'],
+            ]}
+            onChange={(v) => patch({ side: v === 'bottom' ? 'bottom' : undefined }) && props.onSide(v)}
+          />
         </div>
       )}
       <div className="form-row">

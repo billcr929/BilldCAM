@@ -258,7 +258,7 @@ function StepRow(props: {
           aria-current={active}
         >
           <span className="step-name">{step.name}</span>
-          {error ? <span className="step-error">{error}</span> : <span className="step-size">{stepSize(result, units)}</span>}
+          {error ? <span className="step-error">{error}</span> : <span className="step-size">{step.side === 'bottom' ? `Bottom ${stepSize(result, units)}` : stepSize(result, units)}</span>}
         </button>
       )}
       <button className="ib hover-only" onClick={() => send({ type: 'deleteStep', id: step.id })} aria-label={`Delete ${step.name}`}>

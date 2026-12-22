@@ -5,7 +5,8 @@
 // model is kept as a stack of slabs: between two heights, the part's cross
 // section is the same everywhere. An extrude adds its area to the slabs it
 // spans. A cut or carve removes its area from its floor all the way up, the way
-// a router bit coming down from above would. Polygon maths is done by Clipper2
+// a router bit coming down from above would; one made from underneath removes it
+// from its floor all the way down. Polygon maths is done by Clipper2
 // in whole micrometres, so results don't drift with rounding.
 //
 // Heights are millimetres above the sketch (Z = 0), the model's own measuring
@@ -28,7 +29,7 @@ import {
   type PolyPath64,
 } from 'clipper2-ts';
 import type { Vec } from './geometry';
-import type { BilldDocument, BuildStep, Level, Profile } from './model';
+import type { BilldDocument, BuildStep, Level, Profile, Side } from './model';
 import { findLoops, type Loop } from './regions';
 
 /** Clipper units per mm: one micrometre. */
@@ -129,6 +130,11 @@ class Stack {
     for (const s of this.slabs) if (s.z0 >= z - Z_TOL) s.paths = difference(s.paths, f, FillRule.NonZero);
   }
 
+  /** Turn it upside down: heights change sign. Cuts from underneath are made this way up. */
+  flip() {
+    this.slabs = this.slabs.map((s) => ({ z0: -s.z1, z1: -s.z0, paths: s.paths })).reverse();
+  }
+
   /** Top of the material under `f`, or null if there is none. */
   topUnder(f: Paths64): number | null {
     for (let i = this.slabs.length - 1; i >= 0; i--) {
@@ -176,19 +182,24 @@ export function buildModel(doc: BilldDocument): BuiltModel {
   };
 
   doc.steps.forEach((step, i) => {
+    // From underneath: the same work, done with the part upside down.
+    const under = step.side === 'bottom' && step.kind !== 'extrude';
+    if (under) stack.flip();
     try {
       const f = footprint(step.profiles, loops);
-      const { top, bottom } = heights(step, f, stack, (l) => levelZ(l, i));
+      const { top, bottom } = heights(step, f, stack, (l) => (under ? -levelZ(l, i) : levelZ(l, i)));
       if (top - bottom < Z_TOL) throw new StepError('It has no height');
       if (step.enabled) {
         if (step.kind === 'extrude') stack.add(f, bottom, top);
         else if (step.kind === 'carve' && (step.wallAngle ?? 0) > 0) carveTapered(stack, f, top, bottom, step.wallAngle!);
         else stack.cut(f, bottom);
       }
-      results.push({ id: step.id, top, bottom, error: null });
+      results.push(under ? { id: step.id, top: -bottom, bottom: -top, error: null } : { id: step.id, top, bottom, error: null });
     } catch (e) {
       if (!(e instanceof StepError)) throw e;
       results.push({ id: step.id, top: null, bottom: null, error: e.message });
+    } finally {
+      if (under) stack.flip();
     }
   });
 
@@ -200,6 +211,22 @@ export function buildModel(doc: BilldDocument): BuiltModel {
     zMax: slabs.length ? slabs[slabs.length - 1]!.z1 : null,
     slabs,
   };
+}
+
+/** The model upside down: each height z becomes zSum - z. Seen from above, so left and right stay put. */
+export function flipModel(model: BuiltModel, zSum = 0): BuiltModel {
+  const z = (v: number | null) => (v === null ? null : zSum - v);
+  return {
+    steps: model.steps.map((s) => ({ ...s, top: z(s.bottom), bottom: z(s.top) })),
+    zMin: z(model.zMax),
+    zMax: z(model.zMin),
+    slabs: model.slabs.map((s) => ({ z0: zSum - s.z1, z1: zSum - s.z0, paths: s.paths })).reverse(),
+  };
+}
+
+/** The height a step stops at: an extrude's top, or the floor of a cut (above its opening when cut from underneath). */
+export function stepFace(s: Pick<BuildStep, 'kind' | 'side'>): 'top' | 'bottom' {
+  return s.kind === 'extrude' || s.side === 'bottom' ? 'top' : 'bottom';
 }
 
 /** Height of each layer of a sloped carve wall, mm. Smaller looks smoother and costs more. */
@@ -384,31 +411,34 @@ function shapeContains(s: Shape, p: Vec): boolean {
 }
 
 /**
- * The face you see from above at point p, as a value a step can start from or go to:
+ * The face you see from above (or from underneath) at point p, as a value a step can start from or go to:
  * the latest step above `before` whose top (extrude) or floor (cut, carve) is that face.
  * A face no step names (it can happen where steps overlap) comes back as its height.
  * Null where nothing is built.
  */
-export function faceAt(doc: BilldDocument, p: Vec, before: number = doc.steps.length): Level | null {
+export function faceAt(doc: BilldDocument, p: Vec, before: number = doc.steps.length, side: Side = 'top'): Level | null {
   const earlier = { ...doc, steps: doc.steps.slice(0, before) };
   const model = buildModel(earlier);
-  const level = topView(model).find((l) => l.shapes.some((s) => shapeContains(s, p)));
-  if (!level) return null;
+  const under = side === 'bottom';
+  const seen = topView(under ? flipModel(model) : model).find((l) => l.shapes.some((s) => shapeContains(s, p)));
+  if (!seen) return null;
+  const level = { z: under ? -seen.z : seen.z };
   const loops = new Map(findLoops(doc, true).map((l) => [l.key, l]));
   const here: Paths64 = [toPath([[p[0] - 0.001, p[1] - 0.001], [p[0] + 0.001, p[1] - 0.001], [p[0] + 0.001, p[1] + 0.001], [p[0] - 0.001, p[1] + 0.001]])];
   for (let j = earlier.steps.length - 1; j >= 0; j--) {
     const s = earlier.steps[j]!;
     const r = model.steps[j]!;
     if (!s.enabled || r.error || r.top === null || r.bottom === null) continue;
-    const z = s.kind === 'extrude' ? r.top : r.bottom;
-    if (Math.abs(z - level.z) > Z_TOL) continue;
+    // From underneath an extrude shows its bottom.
+    const value = s.kind === 'extrude' ? (under ? 'bottom' : 'top') : stepFace(s);
+    if (Math.abs(r[value]! - level.z) > Z_TOL) continue;
     let f: Paths64;
     try {
       f = footprint(s.profiles, loops);
     } catch {
       continue;
     }
-    if (area(intersect(f, here, FillRule.NonZero)) > 0) return { kind: 'value', stepId: s.id, value: s.kind === 'extrude' ? 'top' : 'bottom' };
+    if (area(intersect(f, here, FillRule.NonZero)) > 0) return { kind: 'value', stepId: s.id, value };
   }
   return { kind: 'height', z: level.z };
 }

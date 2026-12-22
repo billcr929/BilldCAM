@@ -2,9 +2,12 @@
 // where the machine's zero sits. Heights here are model heights (mm above the
 // sketch); G-code moves them to the machine's zero only when it is written.
 
+import type { Paths64 } from 'clipper2-ts';
 import type { BilldDocument, Stock } from '../core/model';
 import type { BuiltModel } from '../core/solid';
 import { findLoops } from '../core/regions';
+import { MIN_AREA, areaMm2, meet } from './clip';
+import { discs, pinCentres } from './turn';
 
 export interface StockBox {
   readonly minX: number;
@@ -80,6 +83,15 @@ export function resolveStock(doc: BilldDocument, model: BuiltModel): StockBox | 
   } else {
     x = xy.x;
     y = xy.y;
+  }
+  if (stock.twoSided?.pins) {
+    const { diameter } = stock.twoSided.pins;
+    const at = pinCentres(stock, rect);
+    const edge = diameter / 2;
+    if (at.some((p) => p.x - edge < rect.minX || p.x + edge > rect.maxX || p.y - edge < rect.minY || p.y + edge > rect.maxY)) return 'A pin is off the stock';
+    if (Math.hypot(at[1]!.x - at[0]!.x, at[1]!.y - at[0]!.y) < diameter + 1) return 'The pins are too close together';
+    const holes = discs(at, edge);
+    if (model.slabs.some((s) => areaMm2(meet(s.paths as Paths64, holes)) > MIN_AREA)) return 'A pin is inside the part';
   }
   return { ...rect, bottom, top, zero: { x, y, z: stock.zZero === 'top' ? top : bottom }, safe: top + stock.safeZ };
 }

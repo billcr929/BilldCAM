@@ -41,6 +41,16 @@ A normal test run does a couple of dozen jobs. For a long one: `SAFETY_JOBS=2000
 
 What it can't see: slivers thinner than its grid (0.25 mm or more), including tall splinters one grid cell wide that a bit clips on its way past, clamps, bit and holder length, and anything about the machine itself.
 
+### Two-sided parts
+
+A cut or carve step can be made from the bottom (`BuildStep.side`), and `doc.stock.twoSided` says how the board is turned over, which face is cut first and what lines it up again. `src/cam/turn.ts` holds the geometry:
+
+- The second face is worked out with the board as it lies then: the model turned half a turn about the stock's middle. The turned stock fills the same space, so pockets, profiles, checks and the G-code writer don't know about sides. Views turn the moves back, because everything on screen is drawn as seen from the top.
+- Without pins, X/Y zero goes back on the same corner of the board, so the board's exact size doesn't matter. With pins, the machine's zero stays put; the pins stand on the line the board turns about, so their holes land on themselves.
+- Holes and outlines wait for the second face. If the first face is cut down all over, the second one is planned on the thinner board.
+- Each face gets its own G-code files. Bottom features have keys starting `under/`.
+- `src/safety/twoSided.ts` cuts made-up jobs on both faces and puts them back together, with its own turning maths.
+
 ## Units
 
 The model stores every length in millimetres. Units (`in` / `mm`, default inches) only change how numbers are shown and typed (`src/core/units.ts`).

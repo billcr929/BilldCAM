@@ -23,7 +23,8 @@ export interface Cam3D {
   readonly sim: SimGrid | null;
 }
 
-export type ViewPreset = 'top' | 'front' | 'iso';
+/** `bottom` is the underside as a page turned left to right shows it; `bottomFlipped`, turned front to back. */
+export type ViewPreset = 'top' | 'bottom' | 'bottomFlipped' | 'front' | 'iso';
 /** Perspective shows depth; orthographic keeps parallel walls parallel (true sizes from the top or front). */
 export type Projection = 'perspective' | 'orthographic';
 
@@ -78,7 +79,7 @@ export function placeCamera(camera: THREE.PerspectiveCamera | THREE.Orthographic
   const span = b ? Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]) : AREA;
   const d = b ? Math.max(span * 2.4, 60) : AREA * 2.6;
   const dir =
-    preset === 'top' ? new THREE.Vector3(0, -0.0001, 1) : preset === 'front' ? new THREE.Vector3(0, -1, 0.0001) : new THREE.Vector3(-0.7, -1, 0.75);
+    preset === 'top' ? new THREE.Vector3(0, -0.0001, 1) : preset === 'bottom' ? new THREE.Vector3(0, 0.0001, -1) : preset === 'bottomFlipped' ? new THREE.Vector3(0, -0.0001, -1) : preset === 'front' ? new THREE.Vector3(0, -1, 0.0001) : new THREE.Vector3(-0.7, -1, 0.75);
   camera.position.copy(target).addScaledVector(dir.normalize(), d);
   if (camera instanceof THREE.OrthographicCamera) {
     // Show the same area the perspective camera would at its target.
@@ -270,7 +271,7 @@ export function buildCam(cam: Cam3D): THREE.Group {
     group.add(seg(cut, PATH_COLOR, p.on ? 1 : 0.6));
     if (p.on && !cam.sim) group.add(seg(rapid, theme.axisX, 0.5));
   }
-  if (cam.sim) group.add(simMesh(cam.sim));
+  if (cam.sim) group.add(cam.sim.under ? twoSidedMesh(cam.sim, cam.sim.under) : simMesh(cam.sim));
   return group;
 }
 
@@ -308,6 +309,49 @@ export function simMesh(g: SimGrid): THREE.Mesh {
   side(Array.from({ length: ny }, (_, j) => j * nx + nx - 1), false);
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos.subarray(0, v * 3), 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: WOOD, roughness: 0.85, side: THREE.DoubleSide }));
+}
+
+/** A simulated two-sided part: its cut top and bottom, joined round the edge, open where a cut goes through. */
+export function twoSidedMesh(g: SimGrid, under: Float32Array): THREE.Mesh {
+  const { nx, ny } = g;
+  const n = nx * ny;
+  const pos = new Float32Array(n * 6);
+  const gone = new Uint8Array(n);
+  for (let j = 0; j < ny; j++)
+    for (let i = 0; i < nx; i++) {
+      const k = j * nx + i;
+      let hi = g.h[k]!;
+      let lo = under[k]!;
+      if (hi - lo < 0.01) {
+        // Nothing left: the two sheets meet here, which closes the walls of the hole.
+        gone[k] = 1;
+        hi = lo = Math.min(g.top, Math.max(g.bottom, (hi + lo) / 2));
+      }
+      pos.set([g.x0 + i * g.cell, g.y0 + j * g.cell, hi], k * 3);
+      pos.set([g.x0 + i * g.cell, g.y0 + j * g.cell, lo], (n + k) * 3);
+    }
+  const idx: number[] = [];
+  for (let j = 0; j < ny - 1; j++)
+    for (let i = 0; i < nx - 1; i++) {
+      const a = j * nx + i;
+      if (gone[a] && gone[a + 1] && gone[a + nx] && gone[a + nx + 1]) continue;
+      idx.push(a, a + 1, a + nx + 1, a, a + nx + 1, a + nx);
+      idx.push(n + a, n + a + nx + 1, n + a + 1, n + a, n + a + nx, n + a + nx + 1);
+    }
+  const wall = (a: number, b: number) => idx.push(a, n + a, n + b, a, n + b, b);
+  for (let i = 0; i < nx - 1; i++) {
+    wall(i, i + 1);
+    wall((ny - 1) * nx + i, (ny - 1) * nx + i + 1);
+  }
+  for (let j = 0; j < ny - 1; j++) {
+    wall(j * nx, (j + 1) * nx);
+    wall(j * nx + nx - 1, (j + 1) * nx + nx - 1);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setIndex(idx);
   geo.computeVertexNormals();
   return new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: WOOD, roughness: 0.85, side: THREE.DoubleSide }));
@@ -358,7 +402,11 @@ export function ModelView3D({ doc, model, projection, cam, ref }: Props) {
       sketch: new THREE.Group(),
       solid: new THREE.Group(),
       cam: new THREE.Group(),
-      render: () => renderer.render(scene, s.camera),
+      render: () => {
+        // From underneath, the grid would lie over the part.
+        s.grid.visible = s.camera.position.z >= 0;
+        renderer.render(scene, s.camera);
+      },
     };
     sceneRef.current = s;
     framed.current = modelBounds(modelRef.current) !== null;

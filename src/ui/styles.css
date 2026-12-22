@@ -172,6 +172,9 @@ select.fld { padding: 0 4px; }
 .tp-row.off .tp-name { color: #8A929C; }
 .tp-op { width: 118px; flex: none; }
 .tag { font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #177274; background: #E3F1F1; border-radius: 3px; padding: 1px 4px; }
+.side-tabs { margin: 0 12px 8px; flex: none; }
+.side-tabs .seg { flex: 1; }
+.side-tabs .seg.bad:not(.on) { color: #B4532A; }
 .tp-ok { display: flex; justify-content: flex-end; padding: 6px 12px 10px; }
 .tp-settings { padding: 4px 8px 10px 32px; }
 .btn.on { border-color: #177274; color: #177274; background: #E3F1F1; }
