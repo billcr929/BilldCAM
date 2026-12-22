@@ -1,18 +1,18 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { applyCommand, type Command } from '../core/commands';
-import { profilesFromSelection, selectionFromProfiles } from '../core/picks';
+import { profilesFromSelection, selectionFromProfiles, toolpathShapes } from '../core/picks';
 import { buildModel, depthLayers, faceAt, topView } from '../core/solid';
-import type { Level, StepKind } from '../core/model';
+import type { Level, OpKind, StepKind } from '../core/model';
 import type { DepthMode } from '../views/depthColors';
 import { BuildBar, type BuildTarget, type FaceSlot } from './BuildBar';
 import { DepthControl } from './DepthControl';
-import { findLoops, findRegions, loopAt, pointInPolygon } from '../core/regions';
+import { connectedChain, findLoops, findRegions, loopAt, pointInPolygon } from '../core/regions';
 import { pickableCurves } from '../core/sketchQuery';
 import { AREA } from '../views/SketchView2D';
 import { DEFAULT_OPTIONS, isDrawTool, type ToolId, type ToolOptions } from '../views/tools';
 import { ModelView3D, type Projection, type View3DHandle } from '../views/ModelView3D';
 import { SketchView2D, type ViewHandle } from '../views/SketchView2D';
-import { CamPanel } from './CamPanel';
+import { ALL_OPS, CamPanel, OP_NAMES } from './CamPanel';
 import { Icon } from './icons';
 import { LeftPanel } from './LeftPanel';
 import { IMPORT_ACCEPT, importCommand } from './importFile';
@@ -29,7 +29,7 @@ import type { Material, Stock, XYZero } from '../core/model';
 import { FILE_EXTENSION, parseDocument, serializeDocument } from '../core/file';
 import { depthsForShapes, planCam } from '../cam/plan';
 import { camModel } from '../cam/recognize';
-import { modelHeight, resolveStock } from '../cam/stock';
+import { modelHeight, resolveStock, stockRect } from '../cam/stock';
 import { loadMaterials, saveMaterial } from './library';
 import { BitsPanel } from './BitList';
 import { exportGcode, postJob, simPrograms } from '../cam/export';
@@ -42,6 +42,22 @@ import { askSavePath, baseName, openFile, saveFiles, saveTo } from './platform';
 import { createDocument } from '../core/model';
 
 declare const __APP_VERSION__: string;
+
+/**
+ * Stock setup for a new job: the sizes are empty, for the user to enter. The
+ * board's front left corner sits at 0,0, where X/Y zero starts too.
+ */
+function emptyStock(): Stock {
+  return {
+    size: { kind: 'box', minX: 0, minY: 0, maxX: NaN, maxY: NaN },
+    thickness: { kind: 'custom', t: NaN },
+    modelAt: 'top',
+    zZero: 'top',
+    xyZero: { kind: 'anchor', fx: 0, fy: 0 },
+    safeZ: 0.2 * MM_PER_INCH,
+    material: loadMaterials()[0]!,
+  };
+}
 
 export function App() {
   const store = useStore();
@@ -75,11 +91,15 @@ export function App() {
   const importInput = useRef<HTMLInputElement>(null);
   const view3d = useRef<View3DHandle>(null);
   // CAM view state: the stock setup being edited, what it is picking, the picked row, the simulation.
-  const [stockDraft, setStockDraft] = useState<Stock | null>(null);
+  // A new job opens on stock setup. `untouchedStock` is that empty setup, until something in it changes.
+  const [untouchedStock, setUntouchedStock] = useState<Stock | null>(emptyStock);
+  const [stockDraft, setStockDraft] = useState<Stock | null>(untouchedStock);
   const [stockPick, setStockPick] = useState<StockPick | null>(null);
   const [pickedRow, setPickedRow] = useState<string | null>(null);
   /** The hand-made toolpath whose shapes are being clicked. */
   const [tpShapePick, setTpShapePick] = useState<string | null>(null);
+  /** The toolpath whose settings are open in the CAM panel. */
+  const [openToolpath, setOpenToolpath] = useState<string | null>(null);
   /** The bit list being edited on the Bits screen (not saved until OK). */
   const [bitsDraft, setBitsDraft] = useState<Material | null>(null);
   const openBits = () => {
@@ -145,7 +165,10 @@ export function App() {
   useEffect(() => setSim(null), [doc]);
   const camOverlay = useMemo((): CamOverlay | null => {
     const box = stockDraft ? (typeof draftBox === 'string' ? null : draftBox) : plan && typeof plan.stock !== 'string' ? plan.stock : null;
-    if (!box && !plan) return null;
+    // A board with no thickness yet still shows from above.
+    const flat = stockDraft && !box ? stockRect(doc, stockDraft) : null;
+    const outline = box ?? (typeof flat === 'string' ? null : flat);
+    if (!outline && !plan) return null;
     const paths = stockDraft || !plan ? [] : [...plan.rows, ...plan.proposals].filter((r) => !r.toolpath || r.toolpath.enabled).map((r) => ({ moves: r.moves, on: r.spec.key === pickedRow }));
     // While setting up stock from a shape, that shape shows as picked.
     const size = stockDraft?.size;
@@ -154,7 +177,7 @@ export function App() {
     // The shapes a hand-made toolpath cuts show as picked while it is picked in the list.
     const tp = stockDraft ? undefined : doc.toolpaths.find((t) => t.shapes && (t.key === pickedRow || t.id === tpShapePick));
     const shapeIds = size?.kind === 'shape' ? idsOf([size.key]) : tp ? idsOf(tp.shapes!) : [];
-    return { stock: box, zero: box ? [box.zero.x, box.zero.y] : null, paths, shapeIds };
+    return { stock: outline, zero: box ? [box.zero.x, box.zero.y] : null, paths, shapeIds };
   }, [doc, stockDraft, draftBox, plan, pickedRow, tpShapePick]);
   const cam3d = useMemo((): Cam3D | null => {
     if (!camOverlay) return null;
@@ -200,6 +223,8 @@ export function App() {
     setOffsetOpen(false);
     setTool('select');
     editSelection.current = null;
+    // Building instead: stock is then set up from the model, so the empty setup steps aside.
+    if (stockDraft && stockDraft === untouchedStock) closeStockSetup();
     setBuild({ stepId: null, kind });
   };
   const editStep = (id: string) => {
@@ -291,7 +316,8 @@ export function App() {
     if (w.billdcam) w.billdcam.fitView = (minX: number, minY: number, maxX: number, maxY: number) => view2d.current?.fit(minX, minY, maxX, maxY);
   }, []);
 
-  // Stock setup: start from the job's stock, or from the model's outline plus 1/2" (shown, not saved until OK).
+  // Stock setup: start from the job's stock, or from the biggest outline plus 1/2" (shown, not saved until OK).
+  // Sizes that can't be read from the drawing or the model are left empty.
   const openStockSetup = () => {
     setBitsDraft(null);
     setBuild(null);
@@ -301,21 +327,48 @@ export function App() {
     setCamOpen(true);
     if (doc.stock) return setStockDraft(doc.stock);
     const outline = [...findLoops(doc, true)].sort((a, b) => b.area - a.area)[0];
-    const half = 3 * MM_PER_INCH;
+    const empty = emptyStock();
     setStockDraft({
-      size: outline ? { kind: 'shape', key: outline.key, margin: 0.5 * MM_PER_INCH } : { kind: 'box', minX: -half, minY: -half, maxX: half, maxY: half },
-      thickness: { kind: 'model' },
-      modelAt: 'top',
-      zZero: 'top',
-      xyZero: { kind: 'anchor', fx: 0, fy: 0 },
-      safeZ: 0.2 * MM_PER_INCH,
-      material: loadMaterials()[0]!,
+      ...empty,
+      size: outline ? { kind: 'shape', key: outline.key, margin: 0.5 * MM_PER_INCH } : empty.size,
+      thickness: modelHeight(camModel(doc)) !== null ? { kind: 'model' } : empty.thickness,
     });
     if (view !== '2d') show('2d');
   };
   const closeStockSetup = () => {
     setStockDraft(null);
     setStockPick(null);
+  };
+  /** A toolpath straight from the drawing: it cuts the selected shapes, or waits for them to be clicked. */
+  const newToolpath = (op: OpKind, picked: ReadonlySet<string> = selection) => {
+    const material = doc.stock?.material;
+    setCamOpen(true);
+    if (!material) {
+      if (!stockDraft) openStockSetup();
+      return showError('Set up stock first');
+    }
+    if (stockDraft) return showError('Stock setup is still open');
+    if (bitsDraft) return showError('The bit list is still open');
+    // One line of a shape stands for the whole shape.
+    const whole = new Set([...picked].flatMap((id) => (id.startsWith(AREA) ? [id] : connectedChain(doc, id))));
+    const shapes = toolpathShapes(whole, findLoops(doc, true), regions, op);
+    const { plan } = planNow();
+    const depths = plan ? depthsForShapes(doc, plan, shapes) : null;
+    const id = `T${doc.nextId}`;
+    const n = doc.toolpaths.filter((t) => t.op === op).length + 1;
+    const err = store.dispatch({
+      type: 'addToolpath',
+      toolpath: { name: `${OP_NAMES[op]} ${n}`, op, toolId: op === 'pocket' ? material.pocketTool : material.profileTool, direction: 'climb', tabs: 0, enabled: true, shapes, ...depths },
+    });
+    if (err) return showError(err);
+    if (picked.size > 0 && shapes.length === 0) showError('Nothing closed is selected');
+    setBuild(null);
+    setOffsetOpen(false);
+    setTool('select');
+    setOpenToolpath(id);
+    setPickedRow(id);
+    if (shapes.length === 0 && view !== '2d') show('2d');
+    setTpShapePick(shapes.length === 0 ? id : null);
   };
   const camPick = useMemo((): CamPick | null => {
     const tp = tpShapePick && !stockDraft ? doc.toolpaths.find((t) => t.id === tpShapePick && t.shapes) : undefined;
@@ -465,7 +518,12 @@ export function App() {
     store.replace(createDocument());
     setJobPath(null);
     setSelection(new Set());
-    closeStockSetup();
+    const empty = emptyStock();
+    setUntouchedStock(empty);
+    setStockDraft(empty);
+    setStockPick(null);
+    setBitsDraft(null);
+    setCamOpen(true);
     setBuild(null);
   };
 
@@ -578,6 +636,9 @@ export function App() {
       items: [
         { label: 'Stock setup…', onSelect: openStockSetup },
         { label: 'Bits…', onSelect: openBits },
+        { separator: true, label: '' },
+        ...ALL_OPS.map((op) => ({ label: `${OP_NAMES[op]}…`, onSelect: () => newToolpath(op) })),
+        { separator: true, label: '' },
         { label: 'Simulate', checked: !!sim, disabled: !plan?.rows.some((r) => r.toolpath?.enabled), onSelect: simulateJob },
         { label: 'Save G-code…', disabled: !plan?.rows.some((r) => r.toolpath?.enabled), onSelect: startSaveGcode },
       ],
@@ -642,6 +703,7 @@ export function App() {
                 setOffsetOpen(true);
               }}
               onBuild={openBuild}
+              toolpathItems={ALL_OPS.map((op) => ({ label: `${OP_NAMES[op]} toolpath…`, run: (picked) => newToolpath(op, picked) }))}
               picking={build !== null}
               onPickPoint={facePick ? (p) => pickFace(faceAt(doc, p, buildIndex)) : undefined}
               depth={shownDepth === 'off' ? null : { mode: shownDepth, levels: depthLevels, layers: depthPaint }}
@@ -752,6 +814,9 @@ export function App() {
           open={camOpen}
           onToggle={() => setCamOpen((o) => !o)}
           onSetUpStock={openStockSetup}
+          onNewToolpath={newToolpath}
+          expanded={openToolpath}
+          onExpand={setOpenToolpath}
           picked={pickedRow}
           onPick={setPickedRow}
           dispatch={store.dispatch}
@@ -815,6 +880,8 @@ export function App() {
                   // Bits and numbers carry over to the next job.
                   saveMaterial(stockDraft.material);
                   closeStockSetup();
+                  // Nothing drawn yet: show the whole board to draw on.
+                  if (Object.keys(doc.sketch.curves).length === 0) setTimeout(() => view2d.current?.home(), 50);
                 }}
               />
             )

@@ -10,7 +10,7 @@ import { FillRule, union, xor, type Paths64 } from 'clipper2-ts';
 import { findLoops } from '../core/regions';
 import { evalLength, type NameLookup } from '../core/expr';
 import type { BuiltModel } from '../core/solid';
-import { SCALE, areaMm2, meet, minus, offset, sweptByLoops, unite } from './clip';
+import { MIN_AREA, SCALE, areaMm2, meet, minus, offset, sweptByLoops, unite } from './clip';
 import { MoveList, moveLengths, type Move } from './moves';
 import { pocket } from './pocket';
 import { profile, profileLoops, type TabPlan } from './profile';
@@ -200,10 +200,28 @@ function cutsIntoModel(model: BuiltModel, swept: Paths64, top: number, bottom: n
   return areaMm2(meet(swept, offset(keep, -0.05))) > 0.05;
 }
 
+/**
+ * Parts cut out by other toolpaths made from picked shapes. There may be no
+ * model to say what has to stay, so an outside profile must keep off them. A
+ * shape inside another isn't a neighbour: that is a raised part on a board.
+ */
+function neighbours(doc: BilldDocument, t: Toolpath): Paths64 {
+  const cutOut = (x: Toolpath) => x.enabled && x.op === 'profileOutside' && x.shapes !== undefined;
+  const own = cutOut(t) ? shapesRegion(doc, t.shapes!) : null;
+  let out: Paths64 = [];
+  if (!own) return out;
+  for (const o of doc.toolpaths) {
+    if (o === t || !cutOut(o)) continue;
+    const r = shapesRegion(doc, o.shapes!);
+    if (r && areaMm2(meet(own, r)) < MIN_AREA) out = unite(out, r);
+  }
+  return out;
+}
+
 /** Areas earlier toolpaths cleared, and how deep. */
 type Cleared = { area: Paths64; floor: number }[];
 
-function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | null, toolpath: Toolpath | null, spec: ToolpathSpec, m: Material, stock: StockBox, values: NameLookup, cleared: Cleared): PlannedRow {
+function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | null, toolpath: Toolpath | null, spec: ToolpathSpec, m: Material, stock: StockBox, values: NameLookup, cleared: Cleared, beside: Paths64 = []): PlannedRow {
   const target = targetOf(doc, feature, spec, stock, values);
   const known = typeof target === 'string' ? { through: false, depth: null } : { through: target.through, depth: target.top - target.bottom };
   const empty = { feature, toolpath, spec, moves: [] as Move[], seconds: 0, ...known };
@@ -282,7 +300,9 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
     error = profile(region, from, bottom, side, fp, tabs, list, tabPlan);
   }
   if (error) return { ...empty, tool, cut, error };
-  if (cutsIntoModel(model, sweptAsDrawn, top, Math.max(bottom, depthBottom))) return { ...empty, tool, cut, error: 'The bit would cut into the part next to it' };
+  // Parts beside it are checked against the real path: leaving wood on the sides moves the bit closer to them.
+  const hitsNext = areaMm2(meet(swept, offset(beside, -0.05))) > 0.05;
+  if (hitsNext || cutsIntoModel(model, sweptAsDrawn, top, Math.max(bottom, depthBottom))) return { ...empty, tool, cut, error: 'The bit would cut into the part next to it' };
   cleared.push({ area: reached, floor: bottom });
   const len = moveLengths(list.moves);
   const seconds = 60 * (len.cut / cut.feed + len.plunge / cut.plunge + len.rapid / RAPID);
@@ -303,7 +323,7 @@ export function planCam(doc: BilldDocument): CamPlan {
   const rows = doc.toolpaths.map((t) => {
     const f = t.shapes ? null : byKey.get(t.key) ?? null;
     if (!t.enabled) return { feature: f, toolpath: t, spec: t, tool: null, cut: null, moves: [], error: null, seconds: 0, through: false, depth: null };
-    return planRow(doc, model, f, t, t, m, stock, values, cleared);
+    return planRow(doc, model, f, t, t, m, stock, values, cleared, neighbours(doc, t));
   });
   const taken = new Set(doc.toolpaths.map((t) => t.key));
   const clearedBySuggestions: Cleared = [...cleared];

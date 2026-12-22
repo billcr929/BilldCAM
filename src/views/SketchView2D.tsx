@@ -19,7 +19,6 @@ import {
   grabPoints,
   resolveCurve,
   pickableCurves,
-  sketchBounds,
   pointAt,
   snap,
   snapTargets,
@@ -44,6 +43,7 @@ import {
   type ToolId,
   type ToolOptions,
 } from './tools';
+import { jobBounds } from '../cam/stock';
 import { theme } from '../ui/theme';
 import type { Shape } from '../core/solid';
 import { depthColor, depthT, type DepthMode } from './depthColors';
@@ -82,6 +82,8 @@ interface Props {
   /** Right-click menu actions the app carries out. */
   onOffset?(): void;
   onBuild?(kind: 'extrude' | 'cut' | 'carve'): void;
+  /** Toolpaths the right-click menu offers; `run` gets what to cut (curve ids and areas). */
+  toolpathItems?: readonly { readonly label: string; run(picked: ReadonlySet<string>): void }[];
   /** A build step is open: clicks only pick shapes and areas for it, so no resize handles. */
   picking?: boolean;
   /** Set while a face is being picked: a left click reports where it landed instead of selecting. */
@@ -167,8 +169,8 @@ type Press =
 
 export function SketchView2D(props: Props) {
   const { doc, tool, options, onOptions, selection, regions, ghost, snapToGrid, onSelect, dispatch, onError, onToolDone, ref } = props;
-  const { offsetMode, onOffsetDrag, onOffset, onBuild, depth, camOverlay, camPick } = props;
-  const [menu, setMenu] = useState<{ x: number; y: number; curveId: string | null } | null>(null);
+  const { offsetMode, onOffsetDrag, onOffset, onBuild, toolpathItems, depth, camOverlay, camPick } = props;
+  const [menu, setMenu] = useState<{ x: number; y: number; curveId: string | null; area: string | null } | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fieldRefs = useRef<(HTMLInputElement | null)[]>([]);
   const [size, setSize] = useState<Size>({ width: 0, height: 0 });
@@ -253,10 +255,10 @@ export function SketchView2D(props: Props) {
     setCam(b ? fitBox(size, ...b) : homeCamera(size, doc.units));
   }, [cam, size, doc.units]);
 
-  // Home: fit the drawing, or the empty 12" x 12" area when nothing is drawn.
+  // Home: fit the drawing and the stock, or the empty 12" x 12" area when there is neither.
   const home = useCallback(() => {
     if (size.width === 0) return;
-    const b = sketchBounds(doc);
+    const b = jobBounds(doc);
     setCam(b ? fitBox(size, b.minX, b.minY, b.maxX, b.maxY, 60) : homeCamera(size, doc.units));
   }, [size, doc]);
   useImperativeHandle(
@@ -645,8 +647,10 @@ export function SketchView2D(props: Props) {
       // A right click that didn't pan: the shape menu.
       if (pd.button === 2 && Math.hypot(e.clientX - pd.startX, e.clientY - pd.startY) <= DRAG_PX && tool === 'select' && cam) {
         const { world, screen } = toWorld(e);
-        const hit = curveAt(pickable, world, PICK_PX / cam.scale)?.id ?? regionAt(pickableRegions, world)?.outer.curveIds[0] ?? null;
-        if (hit || selection.size > 0) setMenu({ x: screen[0], y: screen[1], curveId: hit });
+        const line = curveAt(pickable, world, PICK_PX / cam.scale)?.id;
+        const area = line ? null : regionAt(pickableRegions, world);
+        const hit = line ?? area?.outer.curveIds[0] ?? null;
+        if (hit || selection.size > 0) setMenu({ x: screen[0], y: screen[1], curveId: hit, area: area?.key ?? null });
       }
       return;
     }
@@ -737,6 +741,17 @@ export function SketchView2D(props: Props) {
       { label: 'Extrude…', run: () => (target(), onBuild?.('extrude')) },
       { label: 'Cut…', run: () => (target(), onBuild?.('cut')) },
       { label: 'Carve…', run: () => (target(), onBuild?.('carve')) },
+      ...(toolpathItems ?? []).map((item) => ({
+        label: item.label,
+        run: () => {
+          // What is picked if it was clicked, else the shape or area under the cursor.
+          const under = new Set(menu.area ? [AREA + menu.area] : [menu.curveId!]);
+          const hit = menu.area ? selection.has(AREA + menu.area) || selection.has(menu.curveId!) : !menu.curveId || selection.has(menu.curveId);
+          const picked = hit ? selection : under;
+          onSelect(picked);
+          item.run(picked);
+        },
+      })),
       {
         label: 'Delete',
         key: 'Del',
