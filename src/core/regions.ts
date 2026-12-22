@@ -11,7 +11,7 @@
 // Curves that cross without sharing a point don't split each other yet; that
 // comes with Trim.
 
-import { angleOf, dist, distToSegment, sub, type Vec } from './geometry';
+import { angleOf, dist, distToSegment, inBox, sub, type Box, type Vec } from './geometry';
 import { curveEnds, type BilldDocument } from './model';
 import { curvePolyline, resolveCurve, visibleCurves, type ResolvedCurve } from './sketchQuery';
 
@@ -174,16 +174,34 @@ function insidePoint(loop: Loop): Vec {
   return [(a[0] + b[0]) / 2 + n[0] * step, (a[1] + b[1]) / 2 + n[1] * step];
 }
 
+function boxAround(poly: readonly Vec[]): Box {
+  let [minX, minY, maxX, maxY] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const [x, y] of poly) {
+    minX = Math.min(minX, x);
+    minY = Math.min(minY, y);
+    maxX = Math.max(maxX, x);
+    maxY = Math.max(maxY, y);
+  }
+  return { minX, minY, maxX, maxY };
+}
+
 /** Does `outer` enclose `inner`? Loops don't cross, so one point decides. */
 function encloses(outer: Loop, inner: Loop): boolean {
   return outer !== inner && outer.area > inner.area && pointInPolygon(insidePoint(inner), outer.polygon);
 }
 
 export function findRegions(loops: readonly Loop[]): Region[] {
+  const boxes = new Map(loops.map((l) => [l, { box: boxAround(l.polygon), p: insidePoint(l) }]));
+  // As `encloses`, but most pairs are ruled out by their boxes: a pattern can have hundreds of shapes.
+  const within = (outer: Loop, l: Loop) => {
+    const b = boxes.get(outer)!.box;
+    const p = boxes.get(l)!.p;
+    return outer !== l && outer.area > l.area && inBox(p, b) && pointInPolygon(p, outer.polygon);
+  };
   return loops.map((outer) => {
-    const inside = loops.filter((l) => encloses(outer, l));
+    const inside = loops.filter((l) => within(outer, l));
     // Direct children only: not inside another loop that is also inside `outer`.
-    const holes = inside.filter((l) => !inside.some((m) => m !== l && encloses(m, l)));
+    const holes = inside.filter((l) => !inside.some((m) => within(m, l)));
     return { key: outer.key, outer, holes };
   });
 }

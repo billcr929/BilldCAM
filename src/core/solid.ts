@@ -29,6 +29,7 @@ import {
 } from 'clipper2-ts';
 import type { Vec } from './geometry';
 import type { BilldDocument, BuildStep, Level, Profile } from './model';
+import { withCopies } from './patterns';
 import { findLoops, type Loop } from './regions';
 
 /** Clipper units per mm: one micrometre. */
@@ -74,10 +75,11 @@ const toVec = (p: { x: number; y: number }): Vec => [p.x / SCALE, p.y / SCALE];
 
 class StepError extends Error {}
 
-/** The flat area a step works on, or a StepError saying why it can't be found. */
-function footprint(profiles: readonly Profile[], loops: ReadonlyMap<string, Loop>): Paths64 {
-  if (profiles.length === 0) throw new StepError('Nothing picked');
-  let out: Paths64 = [];
+/** The flat area a step works on, with the copies patterns make of it, or a StepError saying why it can't be found. */
+function footprint(doc: BilldDocument, picked: readonly Profile[], loops: ReadonlyMap<string, Loop>): Paths64 {
+  if (picked.length === 0) throw new StepError('Nothing picked');
+  const profiles = withCopies(doc, picked);
+  const all: Paths64 = [];
   for (const p of profiles) {
     const outer = loops.get(p.key);
     if (!outer) throw new StepError('A shape it used is gone; pick again');
@@ -87,8 +89,10 @@ function footprint(profiles: readonly Profile[], loops: ReadonlyMap<string, Loop
       if (holes.some((h) => !h)) throw new StepError('A shape it used is gone; pick again');
       piece = difference(piece, holes.map((h) => toPath(h!.polygon)), FillRule.NonZero);
     }
-    out = union(out, piece, FillRule.NonZero);
+    all.push(...piece);
   }
+  // Outlines run one way and holes the other, so one union joins them all.
+  const out = union(all, FillRule.NonZero);
   if (area(out) < MIN_AREA) throw new StepError('The picked area is empty');
   return out;
 }
@@ -177,7 +181,7 @@ export function buildModel(doc: BilldDocument): BuiltModel {
 
   doc.steps.forEach((step, i) => {
     try {
-      const f = footprint(step.profiles, loops);
+      const f = footprint(doc, step.profiles, loops);
       const { top, bottom } = heights(step, f, stack, (l) => levelZ(l, i));
       if (top - bottom < Z_TOL) throw new StepError('It has no height');
       if (step.enabled) {
@@ -352,7 +356,7 @@ export function depthLayers(model: BuiltModel): { readonly z: number; readonly s
 /** The step's flat area in Clipper units (µm), or null when it can't be found. */
 export function stepPaths(doc: BilldDocument, profiles: readonly Profile[], loops = new Map(findLoops(doc, true).map((l) => [l.key, l]))): Paths64 | null {
   try {
-    return footprint(profiles, loops);
+    return footprint(doc, profiles, loops);
   } catch (e) {
     if (e instanceof StepError) return null;
     throw e;
@@ -362,7 +366,7 @@ export function stepPaths(doc: BilldDocument, profiles: readonly Profile[], loop
 /** The step's flat area in mm, for drawing it picked or in a preview. */
 export function stepFootprint(doc: BilldDocument, profiles: readonly Profile[]): Shape[] | string {
   try {
-    const f = footprint(profiles, new Map(findLoops(doc, true).map((l) => [l.key, l])));
+    const f = footprint(doc, profiles, new Map(findLoops(doc, true).map((l) => [l.key, l])));
     return shapes(ClipType.Union, f, []);
   } catch (e) {
     if (e instanceof StepError) return e.message;
@@ -404,7 +408,7 @@ export function faceAt(doc: BilldDocument, p: Vec, before: number = doc.steps.le
     if (Math.abs(z - level.z) > Z_TOL) continue;
     let f: Paths64;
     try {
-      f = footprint(s.profiles, loops);
+      f = footprint(doc, s.profiles, loops);
     } catch {
       continue;
     }

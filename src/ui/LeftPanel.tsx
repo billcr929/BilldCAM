@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import type { Command } from '../core/commands';
-import type { BilldDocument, BuildStep, Layer } from '../core/model';
+import type { BilldDocument, BuildStep, Layer, Pattern } from '../core/model';
 import type { StepResult } from '../core/solid';
 import { formatLength, type Units } from '../core/units';
 import { Icon } from './icons';
 import { Variables } from './Variables';
+import { livePlaces } from '../core/patterns';
 
 interface Props {
   doc: BilldDocument;
@@ -13,13 +14,18 @@ interface Props {
   /** The step open in the build bar. */
   editingStep: string | null;
   onEditStep(id: string): void;
+  /** The pattern open in the pattern bar. */
+  editingPattern: string | null;
+  onEditPattern(id: string): void;
+  tableOpen: boolean;
+  onTable(): void;
   open: boolean;
   onToggle(): void;
   dispatch(cmd: Command): string | null;
   onError(message: string): void;
 }
 
-export function LeftPanel({ doc, results, editingStep, onEditStep, open, onToggle, dispatch, onError }: Props) {
+export function LeftPanel({ editingPattern, onEditPattern, tableOpen, onTable, doc, results, editingStep, onEditStep, open, onToggle, dispatch, onError }: Props) {
   if (!open) {
     return (
       <aside className="rail rail-left" aria-label="Side panel (collapsed)">
@@ -58,7 +64,20 @@ export function LeftPanel({ doc, results, editingStep, onEditStep, open, onToggl
         ))}
       </ul>
 
-      <Variables doc={doc} dispatch={dispatch} onError={onError} />
+      <Variables doc={doc} dispatch={dispatch} onError={onError} tableOpen={tableOpen} onTable={onTable} />
+
+      {doc.patterns.length > 0 && (
+        <>
+          <div className="sec-head sec-border">
+            <span className="lbl">Patterns</span>
+          </div>
+          <ul className="layer-list" aria-label="Patterns">
+            {doc.patterns.map((p) => (
+              <PatternRow key={p.id} pattern={p} active={p.id === editingPattern} onEdit={() => onEditPattern(p.id)} dispatch={dispatch} onError={onError} />
+            ))}
+          </ul>
+        </>
+      )}
 
       <div className="sec-head sec-border">
         <span className="lbl">Features</span>
@@ -158,6 +177,62 @@ function LayerRow({ layer, active, only, dispatch }: { layer: Layer; active: boo
         onClick={() => dispatch({ type: 'removeLayer', id: layer.id })}
         aria-label={`Delete ${layer.name}`}
       >
+        <Icon name="trash" size={14} color="#8A929C" />
+      </button>
+    </li>
+  );
+}
+
+/** How many shapes a pattern makes: "3 × 2", "8 around", and how many places are empty. */
+function patternSize(p: Pattern): string {
+  const l = p.layout;
+  const all = l.kind === 'grid' ? l.cols * l.rows : l.count;
+  const gone = all - 1 - livePlaces(p).length;
+  return (l.kind === 'grid' ? `${l.cols} × ${l.rows}` : `${l.count} around`) + (gone ? `, ${gone} removed` : '');
+}
+
+function PatternRow({ pattern: p, active, onEdit, dispatch, onError }: { pattern: Pattern; active: boolean; onEdit(): void; dispatch: Props['dispatch']; onError: Props['onError'] }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(p.name);
+  const send = (cmd: Command) => {
+    const err = dispatch(cmd);
+    if (err) onError(err);
+  };
+  const commit = () => {
+    setEditing(false);
+    if (draft.trim() && draft.trim() !== p.name) send({ type: 'renamePattern', id: p.id, name: draft });
+  };
+  return (
+    <li className={'row layer-row step-row' + (active ? ' active' : '')} data-testid={`pattern-${p.name}`}>
+      <Icon name="pat" size={16} color="#3B4450" />
+      {editing ? (
+        <input
+          className="fld layer-name-input"
+          autoFocus
+          value={draft}
+          aria-label="Pattern name"
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') commit();
+            if (e.key === 'Escape') setEditing(false);
+          }}
+        />
+      ) : (
+        <button
+          className="layer-name"
+          onClick={onEdit}
+          onDoubleClick={() => {
+            setDraft(p.name);
+            setEditing(true);
+          }}
+          aria-current={active}
+        >
+          <span className="step-name">{p.name}</span>
+          <span className="step-size">{patternSize(p)}</span>
+        </button>
+      )}
+      <button className="ib hover-only" onClick={() => send({ type: 'deletePattern', id: p.id, keep: false })} aria-label={`Delete ${p.name}`}>
         <Icon name="trash" size={14} color="#8A929C" />
       </button>
     </li>

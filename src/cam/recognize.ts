@@ -13,9 +13,10 @@
 //
 // Carves are left out here; V-carving arrives in a later stage.
 
-import type { Paths64 } from 'clipper2-ts';
+import { getBoundsPaths, type Paths64, type Rect64 } from 'clipper2-ts';
 import type { BilldDocument, BuildStep, OpKind } from '../core/model';
-import { buildModel, stepPaths, type BuiltModel } from '../core/solid';
+import { SCALE, buildModel, stepPaths, type BuiltModel } from '../core/solid';
+import { isRepeated, keysWithCopies } from '../core/patterns';
 import { findLoops } from '../core/regions';
 import { formatLength } from '../core/units';
 import type { StockBox } from './stock';
@@ -66,6 +67,8 @@ const placeKey = (p: Paths64) => {
   return `${mmKey(x)},${mmKey(y)}`;
 };
 
+const holesOf = (ids: readonly string[]) => `hole:${ids.join('+')}:`;
+
 export function recognize(doc: BilldDocument, model: BuiltModel, stock: StockBox): CamFeature[] {
   const out: CamFeature[] = [];
   if (model.zMin === null || model.zMax === null || model.slabs.length === 0) return out;
@@ -78,6 +81,11 @@ export function recognize(doc: BilldDocument, model: BuiltModel, stock: StockBox
     if (!areas.has(s.id)) areas.set(s.id, stepPaths(doc, s.profiles, loops));
     return areas.get(s.id)!;
   };
+  const boxes = new Map<string, Rect64[]>();
+  const boxesOf = (s: BuildStep) => {
+    if (!boxes.has(s.id)) boxes.set(s.id, areaOf(s)!.map((p) => getBoundsPaths([p])));
+    return boxes.get(s.id)!;
+  };
   /** Working steps whose `value` height is z and whose area meets `region` (grown a hair, so neighbours count). */
   const stepsAt = (z: number, value: 'top' | 'bottom', kinds: BuildStep['kind'][], region: Paths64, touch: boolean) =>
     doc.steps.filter((s) => {
@@ -86,8 +94,43 @@ export function recognize(doc: BilldDocument, model: BuiltModel, stock: StockBox
       const h = value === 'top' ? r.top : r.bottom;
       if (h === null || Math.abs(h - z) > 1e-4) return false;
       const a = areaOf(s);
-      return !!a && areaMm2(meet(a, touch ? offset(region, 0.01) : region)) > MIN_AREA;
+      if (!a) return false;
+      // Only outlines whose box reaches the region can matter: a pattern may have hundreds that don't.
+      const r2 = touch ? offset(region, 0.01) : region;
+      const box = getBoundsPaths(r2);
+      const close = a.filter((_, i) => {
+        const b = boxesOf(s)[i]!;
+        return b.left <= box.right && b.right >= box.left && b.top <= box.bottom && b.bottom >= box.top;
+      });
+      return close.length > 0 && areaMm2(meet(close, r2)) > MIN_AREA;
     });
+  /** Steps a pattern repeats: their holes are one feature, so it stays the same one when the pattern changes. */
+  const repeated = new Set(doc.patterns.length ? doc.steps.filter((s) => isRepeated(doc, s.profiles)).map((s) => s.id) : []);
+  /** Holes an extrude was drawn around, where a pattern repeats them: the group each belongs to. */
+  const families: { key: string; box: Rect64; area: number }[] = [];
+  if (doc.patterns.length) {
+    const left = new Set<string>();
+    for (const s of doc.steps) {
+      if (s.kind !== 'extrude' || !s.enabled) continue;
+      for (const p of s.profiles) if (p.kind === 'area') for (const h of p.holes) left.add(h);
+    }
+    for (const h of left) {
+      const all = keysWithCopies(doc, [h]);
+      if (all.length < 2) continue;
+      for (const k of all) {
+        const path = loops.get(k)?.polygon.map(([x, y]) => ({ x: Math.round(x * SCALE), y: Math.round(y * SCALE) }));
+        if (path) families.push({ key: `hole:around:${h}:*`, box: getBoundsPaths([path]), area: areaMm2([path]) });
+      }
+    }
+  }
+  const familyOf = (path: Paths64[number]) => {
+    if (!families.length) return null;
+    const b = getBoundsPaths([path]);
+    const a = areaMm2([path]);
+    const near = (p: number, q: number) => Math.abs(p - q) <= 10;
+    const same = (o: Rect64) => near(o.left, b.left) && near(o.right, b.right) && near(o.top, b.top) && near(o.bottom, b.bottom);
+    return families.find((f) => same(f.box) && Math.abs(f.area - a) < 0.01 * a)?.key ?? null;
+  };
   const names = (steps: BuildStep[]) => steps.map((s) => s.name).join(', ');
 
   // Everything the part covers from above.
@@ -151,10 +194,10 @@ export function recognize(doc: BilldDocument, model: BuiltModel, stock: StockBox
     const key = steps.length ? `pocket:${steps.map((s) => s.id).join('+')}:${mmKey(d.top)}` : `pocket@${mmKey(d.bottom)}:${placeKey(d.region)}`;
     const name = cuts.length ? names(cuts) : `Pocket to ${formatLength(d.bottom - zMin, doc.units)}`;
     const prev = byKey.get(key);
-    if (prev) byKey.set(key, { ...prev, region: unite(prev.region, d.region) });
+    if (prev) byKey.set(key, { ...prev, region: [...prev.region, ...d.region] });
     else byKey.set(key, { key, name, kind: 'pocket', region: d.region, top: d.top, bottom: d.bottom, through: false, stepIds: steps.map((s) => s.id) });
   }
-  out.push(...byKey.values());
+  for (const f of byKey.values()) out.push({ ...f, region: unite(f.region) });
 
   // Holes and outlines: the footprint's own holes are through-cuts, its outer edges are parts.
   const holes: CamFeature[] = [];
@@ -163,8 +206,14 @@ export function recognize(doc: BilldDocument, model: BuiltModel, stock: StockBox
     const [outer, ...inner] = piece;
     const part: Paths64 = [outer!];
     const ext = stepsAt(zMin, 'bottom', ['extrude'], part, false);
-    outlines.push({
-      key: ext.length ? `outline:${ext.map((s) => s.id).join('+')}` : `outline:${placeKey(part)}`,
+    const key = ext.length ? `outline:${ext.map((s) => s.id).join('+')}` : `outline:${placeKey(part)}`;
+    // Parts extruded by the same step are cut out by one toolpath.
+    const twin = outlines.findIndex((o) => o.key === key);
+    // One standing inside another's outline can't share its toolpath.
+    const apart = twin >= 0 && areaMm2(meet(outlines[twin]!.region, part)) < MIN_AREA;
+    if (apart) outlines[twin] = { ...outlines[twin]!, region: [...outlines[twin]!.region, outer!] };
+    else outlines.push({
+      key: twin >= 0 ? `${key}:${placeKey(part)}` : key,
       name: ext.length ? `${names(ext)} outline` : 'Outline',
       kind: 'outline',
       region: part,
@@ -177,8 +226,14 @@ export function recognize(doc: BilldDocument, model: BuiltModel, stock: StockBox
       // A part standing inside the hole is not part of the hole.
       const hole: Paths64 = minus([[...h].reverse()], footprint);
       const cut = stepsAt(zMin, 'bottom', ['cut'], hole, false);
+      const group = cut.length && cut.every((s) => repeated.has(s.id)) ? `${holesOf(cut.map((s) => s.id))}*` : cut.length ? null : familyOf(h);
+      const same = group ? holes.findIndex((x) => x.key === group) : -1;
+      if (same >= 0) {
+        holes[same] = { ...holes[same]!, region: [...holes[same]!.region, ...hole] };
+        continue;
+      }
       holes.push({
-        key: cut.length ? `hole:${cut.map((s) => s.id).join('+')}:${placeKey(hole)}` : `hole:${placeKey(hole)}`,
+        key: group ? group : cut.length ? `${holesOf(cut.map((s) => s.id))}${placeKey(hole)}` : `hole:${placeKey(hole)}`,
         name: cut.length ? names(cut) : 'Hole',
         kind: 'hole',
         region: hole,
@@ -203,4 +258,18 @@ export function recognize(doc: BilldDocument, model: BuiltModel, stock: StockBox
   }
   out.push(...outlines);
   return out;
+}
+
+/**
+ * The feature a toolpath cuts. One accepted for a single hole goes on to cut
+ * the whole pattern once that hole is repeated.
+ */
+export function featureFor(features: ReadonlyMap<string, CamFeature>, key: string): CamFeature | undefined {
+  const same = features.get(key);
+  if (same || !key.startsWith('hole:')) return same;
+  const group = features.get(key.replace(/[^:]*$/, '*'));
+  if (group) return group;
+  // A hole no cut made is known by its place alone.
+  const place = key.slice('hole:'.length);
+  return [...features.values()].find((f) => f.key.startsWith('hole:around:') && f.region.some((p) => placeKey([p]) === place));
 }

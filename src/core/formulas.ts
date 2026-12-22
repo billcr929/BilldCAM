@@ -7,24 +7,25 @@
 // (Pocket1.depth), so they are worked out when the toolpaths are planned
 // (resolveToolpath).
 
-import type { BilldDocument, BuildStep, Exprs, Stock, Toolpath } from './model';
+import type { BilldDocument, BuildStep, Exprs, Pattern, PatternLayout, Stock, Toolpath } from './model';
 import type { ToolpathSpec } from './camCommands';
 import { checkStock, checkToolpath } from './camCommands';
 import { evalBox, namesIn, ownerOf, plainName, renameIn, withUnits, type BoxKind, type NameLookup } from './expr';
 import { checkSpec } from './stepCommands';
+import { checkLayout, wholeCounts } from './patterns';
 import type { Units } from './units';
 import { settleVariables, variableLookup } from './variables';
 
 type Boxes = Readonly<Record<string, { readonly kind: BoxKind; readonly label: string }>>;
 
-const STEP_BOXES: Boxes = {
+export const STEP_BOXES: Boxes = {
   d: { kind: 'length', label: 'Distance' },
   startZ: { kind: 'length', label: 'Start height' },
   toZ: { kind: 'length', label: 'To height' },
   wallAngle: { kind: 'number', label: 'Wall angle' },
 };
 
-const STOCK_BOXES: Boxes = {
+export const STOCK_BOXES: Boxes = {
   margin: { kind: 'length', label: 'Margin' },
   width: { kind: 'length', label: 'Width' },
   length: { kind: 'length', label: 'Length' },
@@ -34,8 +35,20 @@ const STOCK_BOXES: Boxes = {
   safeZ: { kind: 'length', label: 'Safe Z' },
 };
 
+export const PATTERN_BOXES: Boxes = {
+  cols: { kind: 'number', label: 'Columns' },
+  dx: { kind: 'length', label: 'Column spacing' },
+  rows: { kind: 'number', label: 'Rows' },
+  dy: { kind: 'length', label: 'Row spacing' },
+  angle: { kind: 'number', label: 'Angle' },
+  count: { kind: 'number', label: 'Count' },
+  x: { kind: 'length', label: 'Center X' },
+  y: { kind: 'length', label: 'Center Y' },
+  sweep: { kind: 'number', label: 'Angle' },
+};
+
 /** Percentages are typed as 40 and kept as 0.4. */
-const TOOLPATH_BOXES: Boxes = {
+export const TOOLPATH_BOXES: Boxes = {
   rpm: { kind: 'number', label: 'Spindle' },
   feed: { kind: 'rate', label: 'Feed' },
   plunge: { kind: 'rate', label: 'Plunge' },
@@ -70,6 +83,7 @@ function mapExprs(doc: BilldDocument, change: (text: string, kind: BoxKind, who:
   return {
     ...doc,
     variables: doc.variables.map((v) => (v.expr === undefined ? v : { ...v, expr: change(v.expr, v.kind, v.name) })),
+    patterns: doc.patterns.map((p) => (p.exprs ? { ...p, exprs: all(p.exprs, PATTERN_BOXES, p.name) } : p)),
     steps: doc.steps.map((s) => (s.exprs ? { ...s, exprs: all(s.exprs, STEP_BOXES, s.name) } : s)),
     stock: doc.stock?.exprs ? { ...doc.stock, exprs: all(doc.stock.exprs, STOCK_BOXES, 'Stock') } : doc.stock,
     toolpaths: doc.toolpaths.map((t) => {
@@ -133,6 +147,17 @@ function settleStep(doc: BilldDocument, step: BuildStep, at: number, lookup: Nam
   return err && !checkSpec(doc, step, at, step.id) ? `${step.name}: ${err}` : next;
 }
 
+function settlePattern(doc: BilldDocument, p: Pattern, lookup: NameLookup): Pattern | string {
+  if (!p.exprs) return p;
+  const n = numbers(p.exprs, PATTERN_BOXES, doc.units, lookup);
+  if (typeof n === 'string') return `${p.name}: ${n}`;
+  const layout = wholeCounts({ ...p.layout, ...n } as PatternLayout, p.exprs);
+  const was = p.layout as unknown as Record<string, unknown>;
+  if (Object.entries(layout).every(([k, v]) => was[k] === v)) return p;
+  const err = checkLayout(layout);
+  return err ? `${p.name}: ${err}` : { ...p, layout };
+}
+
 function settleStock(doc: BilldDocument, stock: Stock, lookup: NameLookup): Stock | string {
   if (!stock.exprs) return stock;
   // Equations only stay for the boxes this stock has.
@@ -165,6 +190,16 @@ export function settleValues(doc: BilldDocument): BilldDocument | string {
   if (typeof variables === 'string') return variables;
   const lookup = variableLookup(variables);
   let next = variables === doc.variables ? doc : { ...doc, variables };
+  if (doc.patterns.some((p) => p.exprs)) {
+    const patterns: Pattern[] = [];
+    for (const p of doc.patterns) {
+      const r = settlePattern(next, p, lookup);
+      if (typeof r === 'string') return r;
+      patterns.push(r);
+    }
+    // The same list when nothing changed, so the copies aren't made again.
+    if (patterns.some((p, i) => p !== doc.patterns[i])) next = { ...next, patterns };
+  }
   if (doc.steps.some((s) => s.exprs)) {
     const steps: BuildStep[] = [];
     for (const [i, s] of doc.steps.entries()) {
