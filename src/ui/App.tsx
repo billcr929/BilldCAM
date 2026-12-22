@@ -1,8 +1,8 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { applyCommand, type Command } from '../core/commands';
 import { profilesFromSelection, selectionFromProfiles } from '../core/picks';
-import { buildModel, depthLayers, faceAt, topView } from '../core/solid';
-import type { Level, StepKind } from '../core/model';
+import { buildModel, depthLayers, faceAt, flipModel, stepFace, topView } from '../core/solid';
+import type { Level, Side, StepKind } from '../core/model';
 import type { DepthMode } from '../views/depthColors';
 import { BuildBar, type BuildTarget, type FaceSlot } from './BuildBar';
 import { DepthControl } from './DepthControl';
@@ -16,7 +16,7 @@ import { CamPanel } from './CamPanel';
 import { Icon } from './icons';
 import { LeftPanel } from './LeftPanel';
 import { IMPORT_ACCEPT, importCommand } from './importFile';
-import { OffsetBar, type Side } from './OffsetBar';
+import { OffsetBar, type Side as OffsetSide } from './OffsetBar';
 import { distToCurve, resolveCurve } from '../core/sketchQuery';
 import { formatLength } from '../core/units';
 import type { Vec } from '../core/geometry';
@@ -29,11 +29,13 @@ import type { Material, Stock, XYZero } from '../core/model';
 import { FILE_EXTENSION, parseDocument, serializeDocument } from '../core/file';
 import { depthsForShapes, planCam } from '../cam/plan';
 import { camModel } from '../cam/recognize';
-import { modelHeight, resolveStock } from '../cam/stock';
+import { modelHeight, resolveStock, stockRect } from '../cam/stock';
 import { loadMaterials, saveMaterial } from './library';
 import { BitsPanel } from './BitList';
-import { exportGcode, postJob, simPrograms } from '../cam/export';
-import { createGrid, simulate, type SimGrid } from '../cam/sim';
+import { exportGcode, postJobs } from '../cam/export';
+import { simulateJob as runSimulation } from '../cam/simulateJob';
+import type { SimGrid } from '../cam/sim';
+import { pinCentres, sideBoxes, turnMoves, turnOf, turnXY } from '../cam/turn';
 import { MM_PER_INCH } from '../core/units';
 import { StockPanel, type StockPick } from './StockPanel';
 import { boxSnaps, type CamOverlay, type CamPick } from '../views/camOverlay';
@@ -62,7 +64,7 @@ export function App() {
   const [offsetOpen, setOffsetOpen] = useState(false);
   const [ghost, setGhost] = useState<AddCurves | null>(null);
   const [offsetDistance, setOffsetDistance] = useState('');
-  const [offsetSide, setOffsetSide] = useState<Side>('out');
+  const [offsetSide, setOffsetSide] = useState<OffsetSide>('out');
   const [build, setBuild] = useState<BuildTarget | null>(null);
   const [buildPreview, setBuildPreview] = useState<Command | null>(null);
   const [depthMode, setDepthMode] = useState<DepthMode>('off');
@@ -78,6 +80,12 @@ export function App() {
   const [stockDraft, setStockDraft] = useState<Stock | null>(null);
   const [stockPick, setStockPick] = useState<StockPick | null>(null);
   const [pickedRow, setPickedRow] = useState<string | null>(null);
+  /** The face of a two-sided job the CAM panel lists, and the face the step being built is cut from. */
+  const [camSideTab, setCamSide] = useState<Side>('top');
+  const [buildSide, setBuildSide] = useState<Side>('top');
+  const camSide: Side = doc.stock?.twoSided ? camSideTab : 'top';
+  /** Depths are shown, and faces picked, on this face. */
+  const depthSide = build ? buildSide : camSide;
   /** The hand-made toolpath whose shapes are being clicked. */
   const [tpShapePick, setTpShapePick] = useState<string | null>(null);
   /** The bit list being edited on the Bits screen (not saved until OK). */
@@ -145,8 +153,33 @@ export function App() {
   useEffect(() => setSim(null), [doc]);
   const camOverlay = useMemo((): CamOverlay | null => {
     const box = stockDraft ? (typeof draftBox === 'string' ? null : draftBox) : plan && typeof plan.stock !== 'string' ? plan.stock : null;
-    if (!box && !plan) return null;
-    const paths = stockDraft || !plan ? [] : [...plan.rows, ...plan.proposals].filter((r) => !r.toolpath || r.toolpath.enabled).map((r) => ({ moves: r.moves, on: r.spec.key === pickedRow }));
+    if (!box && !plan && !stockDraft) return null;
+    // Everything is drawn as seen from the top, so the bottom's toolpaths are turned back.
+    const paths = stockDraft || !plan
+      ? []
+      : [...plan.rows, ...plan.proposals]
+          .filter((r) => (!r.toolpath || r.toolpath.enabled) && (!plan.two || r.side === camSide || r.spec.key === pickedRow))
+          .map((r) => ({ moves: r.side === 'bottom' && plan.two ? turnMoves(r.moves, plan.two.turn) : r.moves, on: r.spec.key === pickedRow }));
+    // Where the machine's zero is on the board: for the face listed, or the first one during setup.
+    const two = stockDraft ? stockDraft.twoSided : plan?.two ? doc.stock?.twoSided : undefined;
+    let zero = box?.zero;
+    let mirrored: 'x' | 'y' | null = null;
+    // During setup they show even where they can't stay, so it's plain which way to move them.
+    const rect = stockDraft ? stockRect(doc, stockDraft) : box;
+    const pins = two?.pins && rect && typeof rect !== 'string' ? { at: pinCentres(stockDraft ?? doc.stock!, rect), diameter: two.pins.diameter } : undefined;
+    if (box && two) {
+      const side = stockDraft ? two.first : camSide;
+      // The plan's stock has the top's zero; work from the one the user set.
+      const set = stockDraft ? box : resolveStock(doc, camModel(doc));
+      if (typeof set !== 'string') {
+        const turn = turnOf(two.turn, set);
+        zero = sideBoxes(stockDraft ?? doc.stock!, set, turn)[side].zero;
+        if (side === 'bottom') {
+          zero = turnXY(zero, turn);
+          mirrored = turn.axis;
+        }
+      }
+    }
     // While setting up stock from a shape, that shape shows as picked.
     const size = stockDraft?.size;
     const loops = findLoops(doc, true);
@@ -154,18 +187,22 @@ export function App() {
     // The shapes a hand-made toolpath cuts show as picked while it is picked in the list.
     const tp = stockDraft ? undefined : doc.toolpaths.find((t) => t.shapes && (t.key === pickedRow || t.id === tpShapePick));
     const shapeIds = size?.kind === 'shape' ? idsOf([size.key]) : tp ? idsOf(tp.shapes!) : [];
-    return { stock: box, zero: box ? [box.zero.x, box.zero.y] : null, paths, shapeIds };
-  }, [doc, stockDraft, draftBox, plan, pickedRow, tpShapePick]);
+    return { stock: box, zero: zero ? [zero.x, zero.y] : null, mirrored, pins, paths, shapeIds };
+  }, [doc, stockDraft, draftBox, plan, pickedRow, tpShapePick, camSide]);
   const cam3d = useMemo((): Cam3D | null => {
     if (!camOverlay) return null;
     const box = stockDraft ? (typeof draftBox === 'string' ? null : draftBox) : plan && typeof plan.stock !== 'string' ? plan.stock : null;
-    return { stock: box, paths: sim ? [] : camOverlay.paths, sim };
-  }, [camOverlay, stockDraft, draftBox, plan, sim]);
+    // 3D has room for both faces' toolpaths.
+    const turn = plan?.two?.turn;
+    const all = stockDraft || !plan ? [] : [...plan.rows, ...plan.proposals].filter((r) => !r.toolpath || r.toolpath.enabled);
+    return { stock: box, paths: sim ? [] : turn ? all.map((r) => ({ moves: r.side === 'bottom' ? turnMoves(r.moves, turn) : r.moves, on: r.spec.key === pickedRow })) : camOverlay.paths, sim };
+  }, [camOverlay, stockDraft, draftBox, plan, sim, pickedRow]);
 
   // While a face is being picked, shade depths so the faces can be told apart.
   const shownDepth: DepthMode = facePick && depthMode === 'off' ? 'grey' : depthMode;
-  const depthLevels = useMemo(() => (shownDepth === 'off' ? [] : topView(shownModel)), [shownDepth, shownModel]);
-  const depthPaint = useMemo(() => (shownDepth === 'off' ? [] : depthLayers(shownModel)), [shownDepth, shownModel]);
+  const depthModel = useMemo(() => (shownDepth === 'off' ? null : depthSide === 'bottom' ? flipModel(shownModel) : shownModel), [shownDepth, depthSide, shownModel]);
+  const depthLevels = useMemo(() => (depthModel ? topView(depthModel) : []), [depthModel]);
+  const depthPaint = useMemo(() => (depthModel ? depthLayers(depthModel) : []), [depthModel]);
   const editingStep = build?.stepId ? doc.steps.find((s) => s.id === build.stepId) : undefined;
   const buildProfiles = useMemo(() => {
     if (editingStep && editSelection.current === rawSelection) return editingStep.profiles;
@@ -193,7 +230,7 @@ export function App() {
     const s = doc.steps[i];
     if (!s) return;
     if (i >= buildIndex) return showError(`${s.name} comes after this step`);
-    pickFace({ kind: 'value', stepId: s.id, value: s.kind === 'extrude' ? 'top' : 'bottom' });
+    pickFace({ kind: 'value', stepId: s.id, value: s.kind === 'extrude' && depthSide === 'bottom' ? 'bottom' : stepFace(s) });
   };
 
   const openBuild = (kind: StepKind) => {
@@ -329,9 +366,9 @@ export function App() {
           const shapes = tp.shapes!.includes(hit.key) ? tp.shapes!.filter((k) => k !== hit.key) : [...tp.shapes!, hit.key];
           // Depths come from the Cut or Extrude that made the shapes, until the user types their own.
           const keys = ['startDepth', 'startDepthExpr', 'cutDepth', 'cutDepthExpr'] as const;
-          const before = plan ? depthsForShapes(doc, plan, tp.shapes!) ?? {} : {};
+          const before = plan ? depthsForShapes(doc, plan, tp.shapes!, tp.side) ?? {} : {};
           const auto = keys.every((k) => tp[k] === undefined || tp[k] === before[k]);
-          const after = auto && plan ? depthsForShapes(doc, plan, shapes) : null;
+          const after = auto && plan ? depthsForShapes(doc, plan, shapes, tp.side) : null;
           const depths = auto ? Object.fromEntries(keys.map((k) => [k, after?.[k]])) : {};
           const err = store.dispatch({ type: 'updateToolpath', id: tp.id, patch: { shapes, ...depths } });
           if (err) showError(err);
@@ -397,13 +434,10 @@ export function App() {
     if (sim) return setSim(null);
     const { doc, plan } = planNow();
     if (!plan || typeof plan.stock === 'string') return;
-    const job = postJob(doc, plan, jobName());
-    if (typeof job === 'string') return showError(job);
     const st = plan.stock;
     const cell = Math.max(0.2, Math.max(st.maxX - st.minX, st.maxY - st.minY) / 700);
-    const grid = createGrid(st, st.bottom, st.top, cell);
-    const res = simulate(grid, simPrograms(job), st.zero);
-    if (typeof res === 'string') return showError(res);
+    const grid = runSimulation(doc, plan, jobName(), cell);
+    if (typeof grid === 'string') return showError(grid);
     setSim(grid);
     show('3d');
   };
@@ -423,10 +457,9 @@ export function App() {
   const startSaveGcode = () => {
     const { doc, plan } = planNow();
     if (!plan) return;
-    const job = postJob(doc, plan, jobName());
-    if (typeof job === 'string') return showError(job);
-    const bits = new Set(job.operations.map((o) => o.tool.number));
-    if (bits.size > 1) setGcodeMenu(true);
+    const jobs = postJobs(doc, plan, jobName());
+    if (typeof jobs === 'string') return showError(jobs);
+    if (jobs.some(({ job }) => new Set(job.operations.map((o) => o.tool.number)).size > 1)) setGcodeMenu(true);
     else void saveGcode('perBit');
   };
 
@@ -643,7 +676,7 @@ export function App() {
               }}
               onBuild={openBuild}
               picking={build !== null}
-              onPickPoint={facePick ? (p) => pickFace(faceAt(doc, p, buildIndex)) : undefined}
+              onPickPoint={facePick ? (p) => pickFace(faceAt(doc, p, buildIndex, depthSide)) : undefined}
               depth={shownDepth === 'off' ? null : { mode: shownDepth, levels: depthLevels, layers: depthPaint }}
               camOverlay={camOverlay}
               camPick={camPick}
@@ -681,6 +714,7 @@ export function App() {
               onPicking={setFacePick}
               picked={pickedFace}
               profiles={buildProfiles}
+              onSide={setBuildSide}
               onPreview={setBuildPreview}
               previewError={previewError}
               onClose={() => setBuild(null)}
@@ -693,7 +727,7 @@ export function App() {
             />
           )}
           {view === '2d' && (
-            <DepthControl mode={shownDepth} onMode={setDepthMode} levels={depthLevels} units={doc.units} />
+            <DepthControl mode={shownDepth} onMode={setDepthMode} levels={depthLevels} units={doc.units} under={depthSide === 'bottom'} />
           )}
           {view === '2d' && !offsetOpen && !build && tool === 'select' && selectedCurves.size > 0 && (
             <SelectionBar doc={doc} selection={selectedCurves} count={selection.size} dispatch={store.dispatch} onError={showError} />
@@ -726,6 +760,15 @@ export function App() {
                   }}
                 >
                   Top
+                </button>
+                <button
+                  className="btn small"
+                  onClick={() => {
+                    setProjection('orthographic');
+                    view3d.current?.setView(doc.stock?.twoSided?.turn === 'frontBack' ? 'bottomFlipped' : 'bottom');
+                  }}
+                >
+                  Bottom
                 </button>
                 <button
                   className="btn small"
@@ -778,6 +821,8 @@ export function App() {
               />
             )
           }
+          side={camSide}
+          onSide={setCamSide}
           shapePick={tpShapePick}
           onShapePick={(id) => {
             if (id && view !== '2d') show('2d');

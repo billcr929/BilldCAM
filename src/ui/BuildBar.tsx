@@ -4,7 +4,8 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Command } from '../core/commands';
-import type { BilldDocument, BuildStep, Go, Level, Profile, StartFrom, StepKind } from '../core/model';
+import type { BilldDocument, BuildStep, Go, Level, Profile, Side, StartFrom, StepKind } from '../core/model';
+import { stepFace } from '../core/solid';
 import { DEFAULT_WALL_ANGLE } from '../core/stepCommands';
 import { formatLength, parseLength, parseNumber, type Units } from '../core/units';
 
@@ -27,6 +28,8 @@ interface Props {
   onPicking(slot: FaceSlot | null): void;
   /** The last face clicked: applied to the box that was waiting. `n` counts clicks. */
   picked: { slot: FaceSlot; level: Level; n: number } | null;
+  /** The face a cut is made from, so the 2D view can show that one. */
+  onSide(side: Side): void;
   onPreview(cmd: Command | null): void;
   /** Why the previewed step can't be built, if it can't. */
   previewError?: string | null;
@@ -50,8 +53,7 @@ type StartMode = 'sketch' | 'top' | 'height' | 'face';
 const defaultStart = (kind: StepKind): StartMode => (kind === 'extrude' ? 'sketch' : 'top');
 
 export function valueLabel(step: BuildStep, value: 'top' | 'bottom'): string {
-  if (value === 'top') return `${step.name} top`;
-  return `${step.name} ${step.kind === 'extrude' ? 'bottom' : 'floor'}`;
+  return `${step.name} ${step.kind !== 'extrude' && value === stepFace(step) ? 'floor' : value}`;
 }
 
 function levelLabel(doc: BilldDocument, l: Level): string {
@@ -61,12 +63,15 @@ function levelLabel(doc: BilldDocument, l: Level): string {
 }
 
 export function BuildBar(props: Props) {
-  const { doc, target, profiles, picking, onPicking, picked, onPreview, previewError, onApply, onClose } = props;
+  const { doc, target, profiles, picking, onPicking, picked, onSide, onPreview, previewError, onApply, onClose } = props;
   const editing = target.stepId ? doc.steps.find((s) => s.id === target.stepId) : undefined;
   const len = (mm: number) => formatLength(mm, doc.units, false);
   const startOf = (s: StartFrom | undefined): StartMode => (!s ? defaultStart(target.kind) : s.kind === 'value' ? 'face' : s.kind);
 
   const [kind, setKind] = useState<StepKind>(editing?.kind ?? target.kind);
+  const [from, setFrom] = useState<Side>(editing?.side ?? 'top');
+  const side: Side = kind === 'extrude' ? 'top' : from;
+  useEffect(() => onSide(side), [side, onSide]);
   const [start, setStart] = useState<StartMode>(startOf(editing?.start));
   const [startZ, setStartZ] = useState(editing?.start.kind === 'height' ? len(editing.start.z) : '0');
   const [startFace, setStartFace] = useState<Level | null>(editing?.start.kind === 'value' ? editing.start : null);
@@ -150,9 +155,9 @@ export function BuildBar(props: Props) {
       if (a === null || a < 0 || a >= 89) return 'Wall angle must be from 0° to less than 89°';
       wallAngle = a;
     }
-    const spec = { kind, profiles, start: s, go, ...(wallAngle !== undefined ? { wallAngle } : {}) };
+    const spec = { kind, profiles, start: s, go, ...(wallAngle !== undefined ? { wallAngle } : {}), side: side === 'bottom' ? ('bottom' as const) : undefined };
     return editing ? { type: 'updateStep', id: editing.id, ...spec } : { type: 'addStep', ...spec };
-  }, [profiles, start, startZ, startFace, goKind, dist, toMode, toZ, toFace, kind, angle, editing, doc.units]);
+  }, [profiles, start, startZ, startFace, goKind, dist, toMode, toZ, toFace, kind, side, angle, editing, doc.units]);
 
   useEffect(() => {
     onPreview(typeof result === 'string' ? null : result);
@@ -196,12 +201,21 @@ export function BuildBar(props: Props) {
           </button>
         ))}
       </div>
+      {kind !== 'extrude' && (
+        <div className="seg-group" role="group" aria-label="Cut from">
+          {(['top', 'bottom'] as const).map((s) => (
+            <button key={s} className={'seg' + (from === s ? ' on' : '')} aria-pressed={from === s} onClick={() => setFrom(s)}>
+              {s === 'top' ? 'From top' : 'From bottom'}
+            </button>
+          ))}
+        </div>
+      )}
       <span className="opts-sep" />
       <span className="opt-label">Start</span>
       <div className="seg-group" role="group" aria-label="Start from">
         {(['sketch', 'top', 'height', 'face'] as const).map((m) => (
           <button key={m} className={'seg' + (start === m ? ' on' : '')} aria-pressed={start === m} onClick={() => pickStart(m)}>
-            {m === 'sketch' ? 'Sketch' : m === 'top' ? 'Top' : m === 'height' ? 'Height' : 'Face'}
+            {m === 'sketch' ? 'Sketch' : m === 'top' ? (side === 'bottom' ? 'Bottom' : 'Top') : m === 'height' ? 'Height' : 'Face'}
           </button>
         ))}
       </div>
@@ -209,7 +223,7 @@ export function BuildBar(props: Props) {
       {start === 'face' && faceButton('start', startFace)}
       <span className="opts-sep" />
       <label>
-        {up ? 'Up' : 'Down'}
+        {up || side === 'bottom' ? 'Up' : 'Down'}
         <select
           className="fld"
           aria-label="Go"

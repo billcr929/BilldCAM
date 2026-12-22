@@ -1,12 +1,14 @@
 // From the plan to G-code files: the accepted, turned-on toolpaths in cutting order.
 
-import type { BilldDocument } from '../core/model';
-import type { CamPlan } from './plan';
+import type { BilldDocument, Side } from '../core/model';
+import { boxOf, type CamPlan } from './plan';
 import { gcodeFiles, type GcodeFile, type PostJob } from './post';
 import type { SimProgram } from './sim';
+import type { StockBox } from './stock';
+import { otherSide } from './turn';
 
-/** The job as the G-code writer sees it, or why it can't be written yet. */
-export function postJob(doc: BilldDocument, plan: CamPlan, programName: string): PostJob | string {
+/** One face's part of the job as the G-code writer sees it, or why the job can't be written yet. */
+export function postJob(doc: BilldDocument, plan: CamPlan, programName: string, side: Side = 'top'): PostJob | string {
   if (typeof plan.stock === 'string') return plan.stock;
   const live = plan.rows.filter((r) => r.toolpath?.enabled);
   if (live.length === 0) return 'No toolpaths to save';
@@ -20,18 +22,35 @@ export function postJob(doc: BilldDocument, plan: CamPlan, programName: string):
     if (other && other.id !== t.id) return `${other.name} and ${t.name} have the same tool number (T${t.number})`;
     byNumber.set(t.number, { id: t.id, name: t.name });
   }
+  const rows = live.filter((r) => r.side === side);
+  const box = boxOf(plan, side) as StockBox;
   return {
     programName,
     units: doc.units,
-    zero: plan.stock.zero,
-    safe: plan.stock.safe,
-    operations: live.map((r) => ({ name: r.spec.name, tool: r.tool!, cut: r.cut!, moves: r.moves })),
+    zero: box.zero,
+    safe: box.safe,
+    operations: rows.map((r) => ({ name: r.spec.name, tool: r.tool!, cut: r.cut!, moves: r.moves })),
   };
 }
 
+/**
+ * The job for each face that has something to cut, in the order they are cut.
+ * The faces never share a file, because the board is turned over between them.
+ */
+export function postJobs(doc: BilldDocument, plan: CamPlan, programName: string): { side: Side; job: PostJob }[] | string {
+  const sides: Side[] = plan.two ? [plan.two.first, otherSide(plan.two.first)] : ['top'];
+  const out: { side: Side; job: PostJob }[] = [];
+  for (const [i, side] of sides.entries()) {
+    const job = postJob(doc, plan, plan.two ? `${programName} side ${i + 1} ${side}` : programName, side);
+    if (typeof job === 'string') return job;
+    if (job.operations.length) out.push({ side, job });
+  }
+  return out;
+}
+
 export function exportGcode(doc: BilldDocument, plan: CamPlan, programName: string, mode: 'perBit' | 'single'): GcodeFile[] | string {
-  const job = postJob(doc, plan, programName);
-  return typeof job === 'string' ? job : gcodeFiles(job, mode);
+  const jobs = postJobs(doc, plan, programName);
+  return typeof jobs === 'string' ? jobs : jobs.flatMap(({ job }) => gcodeFiles(job, mode));
 }
 
 /** One program per bit, with the bit's radius, for the simulator. */

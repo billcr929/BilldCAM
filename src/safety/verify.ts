@@ -24,7 +24,7 @@ const XY_TOL = 0.04;
 const Z_TOL = 0.02;
 
 /** What the user asked of a toolpath. Finish passes may be set to bite deeper than the pass depth. */
-function asked(row: PlannedRow): Asked {
+export function asked(row: PlannedRow): Asked {
   const floor = row.spec.bottomFinish;
   const { type, diameter, number, angle } = row.tool!;
   return {

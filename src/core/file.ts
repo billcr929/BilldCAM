@@ -159,7 +159,7 @@ function parseSteps(raw: unknown): BuildStep[] {
     else if (isObject(g) && g.kind === 'upTo') go = { kind: 'upTo', level: level(g.level) };
     else if (isObject(g) && g.kind === 'through') go = { kind: 'through' };
     else throw bad();
-    const step: BuildStep = { id: s.id, name: s.name, autoName: s.autoName !== false, kind: s.kind, profiles, start, go, enabled: s.enabled !== false };
+    const step: BuildStep = { id: s.id, name: s.name, autoName: s.autoName !== false, kind: s.kind, profiles, start, go, enabled: s.enabled !== false, ...(s.side === 'bottom' && s.kind !== 'extrude' ? { side: 'bottom' as const } : {}) };
     if (s.kind !== 'carve') return step;
     const a = num(s.wallAngle) && s.wallAngle >= 0 && s.wallAngle < 89 ? s.wallAngle : 30;
     return { ...step, wallAngle: a };
@@ -207,7 +207,7 @@ function parseStock(raw: unknown, doc: BilldDocument): Stock | null {
     }
     return out as unknown as ToolCut;
   });
-  const stock: Stock = {
+  const one: Stock = {
     size,
     thickness,
     modelAt: raw.modelAt === 'bottom' ? 'bottom' : 'top',
@@ -216,6 +216,15 @@ function parseStock(raw: unknown, doc: BilldDocument): Stock | null {
     safeZ: num(raw.safeZ) ? raw.safeZ : 5.08,
     material: { id: m.id, name: m.name, pocketTool: m.pocketTool, profileTool: m.profileTool, tools, cuts, tabWidth: m.tabWidth, tabHeight: m.tabHeight },
   };
+  const two = raw.twoSided;
+  let twoSided: Stock['twoSided'];
+  if (two !== undefined) {
+    if (!isObject(two) || (two.turn !== 'leftRight' && two.turn !== 'frontBack') || (two.first !== 'top' && two.first !== 'bottom')) throw bad();
+    const p = two.pins;
+    if (p !== undefined && (!isObject(p) || !num(p.diameter) || !num(p.near) || !num(p.far) || !num(p.into))) throw bad();
+    twoSided = { turn: two.turn, first: two.first, ...(p ? { pins: { diameter: p.diameter as number, near: p.near as number, far: p.far as number, into: p.into as number } } : {}) };
+  }
+  const stock: Stock = twoSided ? { ...one, twoSided } : one;
   const err = checkStock(doc, stock);
   if (err) throw bad(`Stock setup is damaged: ${err}`);
   return stock;
@@ -243,7 +252,7 @@ function parseToolpaths(raw: unknown, stock: Stock | null): Toolpath[] {
     };
     const p = (v: number) => v > 0;
     if (!num(t.tabs) || !Number.isInteger(t.tabs) || t.tabs < 0 || t.tabs > 32) throw bad();
-    const extra: Partial<Toolpath> = {};
+    const extra: Partial<Toolpath> = t.side === 'bottom' ? { side: 'bottom' } : {};
     if (t.shapes !== undefined) {
       if (!Array.isArray(t.shapes) || !t.shapes.every((k) => typeof k === 'string')) throw bad();
       Object.assign(extra, { shapes: t.shapes });
