@@ -28,7 +28,8 @@ export function profileLoops(region: Paths64, side: 'outside' | 'inside', p: Cut
       // Material sits inside the loop for an outside cut or around an island, outside it otherwise.
       const materialInside = side === 'outside' || i > 0;
       const ccw = areaPaths([path]) > 0;
-      const wantCcw = materialInside ? p.climb : !p.climb;
+      // Climb keeps the material on the right; counter-clockwise has the inside on the left.
+      const wantCcw = materialInside ? !p.climb : p.climb;
       const pts = toPts(path);
       loops.push(ccw === wantCcw ? pts : pts.reverse());
     });
@@ -76,7 +77,8 @@ export function profile(
     };
     const depths = passDepths(top, bottom, p.stepdown);
     depths.forEach((z, k) => {
-      if (k === 0) out.travelTo(closed[0]![0], closed[0]![1], top + APPROACH);
+      // Come down only to just above wood known to be gone, then plunge.
+      if (k === 0) out.travelTo(closed[0]![0], closed[0]![1], Math.max(top, p.clear ?? top) + APPROACH);
       out.plunge(z);
       const inTabs = spans.length > 0 && z < tabTop - 1e-9;
       if (!inTabs) {
