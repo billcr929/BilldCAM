@@ -20,11 +20,15 @@
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "clipper2-ts": "^3.0.1",
     "delaunator": "^5.1.0",
+    "harfbuzzjs": "^1.6.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@expo-google-fonts/great-vibes": "^0.4.1",
+    "@expo-google-fonts/pacifico": "^0.4.1",
+    "@expo-google-fonts/roboto-slab": "^0.4.2",
     "@playwright/test": "^1.63.0",
     "@tauri-apps/cli": "^2.13.1",
     "@types/node": "^22.20.8",

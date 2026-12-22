@@ -31,6 +31,17 @@ Clipper2 polygon clipping (npm package clipper2-ts, used unchanged as a dependen
   Copyright Angus Johnson 2010-2025
   Licensed under the Boost Software License 1.0.
 
+HarfBuzz text shaping (npm package harfbuzzjs, used unchanged as a dependency)
+  https://github.com/harfbuzz/harfbuzzjs, a WebAssembly build of
+  https://github.com/harfbuzz/harfbuzz
+  Copyright (c) 2019-2026 The harfbuzzjs project authors, and the HarfBuzz authors
+  harfbuzzjs is licensed under the MIT License, HarfBuzz under the "Old MIT" license.
+
+fontdb installed-font list (Rust crate fontdb, used unchanged as a dependency)
+  https://github.com/RazrFalcon/fontdb
+  Copyright (c) 2020 Yevhenii Reizner
+  Licensed under the MIT License.
+
 Delaunator triangulation (npm package delaunator, used unchanged as a dependency)
   https://github.com/mapbox/delaunator
   Copyright (c) 2026, Mapbox

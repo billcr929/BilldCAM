@@ -2,7 +2,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } f
 import { applyCommand, type Command } from '../core/commands';
 import { profilesFromSelection, selectionFromProfiles } from '../core/picks';
 import { buildModel, depthLayers, faceAt, topView } from '../core/solid';
-import type { Level, StepKind } from '../core/model';
+import type { Level, StepKind, TextSpec } from '../core/model';
 import type { DepthMode } from '../views/depthColors';
 import { BuildBar, type BuildTarget, type FaceSlot } from './BuildBar';
 import { DepthControl } from './DepthControl';
@@ -21,6 +21,9 @@ import { distToCurve, resolveCurve } from '../core/sketchQuery';
 import { formatLength } from '../core/units';
 import type { Vec } from '../core/geometry';
 import { SelectionBar } from './SelectionBar';
+import { TextPanel } from './TextPanel';
+import { editText, newText, rememberText, type SetText, type TextDraft } from './textDraft';
+import { loopsInText, textOf } from '../core/textCommands';
 import { CloseBar } from './CloseBar';
 import { NodeBar } from './NodeBar';
 import { chainsOf, curvesAtPoints, openShapeCount } from '../core/nodes';
@@ -71,6 +74,8 @@ export function App() {
   /** Width and height of the selection change together. */
   const [lockSize, setLockSize] = useState(false);
   const [ghost, setGhost] = useState<AddCurves | null>(null);
+  /** The text being typed, in the text panel. */
+  const [textDraft, setTextDraft] = useState<TextDraft | null>(null);
   const [offsetDistance, setOffsetDistance] = useState('');
   const [offsetSide, setOffsetSide] = useState<Side>('out');
   const [build, setBuild] = useState<BuildTarget | null>(null);
@@ -123,6 +128,33 @@ export function App() {
     }
     return ids;
   }, [selection, regions]);
+
+  const pickedTexts = useMemo(() => doc.texts.filter((t) => t.curves.some((id) => selectedCurves.has(id))), [doc.texts, selectedCurves]);
+  /** What the selection bar counts: text is one thing, however many letters. */
+  const pickedCount = useMemo(() => {
+    const inText = new Set(pickedTexts.flatMap((t) => t.curves));
+    return pickedTexts.length + [...selection].filter((id) => !inText.has(id)).length;
+  }, [pickedTexts, selection]);
+  // While text is being changed, the drawing leaves out the old letters: the new ones show in their place.
+  const viewDoc = useMemo(() => {
+    const old = textDraft?.id ? doc.texts.find((t) => t.id === textDraft.id) : undefined;
+    if (!old) return doc;
+    const layer = doc.sketch.curves[old.curves[0]!]!.layerId;
+    const r = applyCommand({ ...doc, activeLayerId: layer }, { type: 'deleteCurves', ids: old.curves });
+    return r.ok ? r.doc : doc;
+  }, [doc, textDraft?.id]);
+  // Undone or deleted while open.
+  useEffect(() => {
+    if (textDraft?.id && !doc.texts.some((t) => t.id === textDraft.id)) setTextDraft(null);
+  }, [doc.texts, textDraft?.id]);
+  // Say so when a change to the letters means the wording can't be edited any more.
+  const lastTexts = useRef(doc.texts);
+  useEffect(() => {
+    const now = new Set(doc.texts.map((t) => t.id));
+    const lost = lastTexts.current.some((t) => !now.has(t.id) && t.curves.some((id) => doc.sketch.curves[id]));
+    lastTexts.current = doc.texts;
+    if (lost) setToast('Text is now plain shapes');
+  }, [doc]);
 
   const openCount = useMemo(() => openShapeCount(doc, selectedCurves), [doc, selectedCurves]);
   const pickableIds = useMemo(() => pickable.map((c) => c.id), [pickable]);
@@ -185,8 +217,8 @@ export function App() {
   const editingStep = build?.stepId ? doc.steps.find((s) => s.id === build.stepId) : undefined;
   const buildProfiles = useMemo(() => {
     if (editingStep && editSelection.current === rawSelection) return editingStep.profiles;
-    return profilesFromSelection(selection, loops, regions);
-  }, [editingStep, rawSelection, selection, loops, regions]);
+    return profilesFromSelection(selection, loops, regions, doc.texts);
+  }, [editingStep, rawSelection, selection, loops, regions, doc.texts]);
   // A step deleted (or undone away) while open closes the bar.
   useEffect(() => {
     if (build?.stepId && !editingStep) setBuild(null);
@@ -218,6 +250,20 @@ export function App() {
     setCloseOpen(false);
     setNodesOn(false);
     setBuild(null);
+    setTextDraft(null);
+  };
+  // From the latest draft: a click in the drawing also finishes the box being typed in.
+  const changeText = useCallback((patch: Partial<TextSpec>) => setTextDraft((d) => d && { ...d, spec: { ...d.spec, ...patch } }), []);
+  const openText = (id?: string) => {
+    const text = id === undefined ? undefined : doc.texts.find((t) => t.id === id);
+    const layerId = text ? doc.sketch.curves[text.curves[0]!]!.layerId : doc.activeLayerId;
+    const layer = doc.layers.find((l) => l.id === layerId);
+    if (layer && (layer.locked || !layer.visible)) return showError(`${layer.name} is ${layer.locked ? 'locked' : 'hidden'}`);
+    closeBars();
+    setTool('select');
+    setSelection(new Set());
+    if (view !== '2d') show('2d');
+    setTextDraft(text ? editText(text) : newText(doc.units));
   };
   const openNodes = () => {
     closeBars();
@@ -276,6 +322,7 @@ export function App() {
       return openBuild(id === 'ext' ? 'extrude' : id);
     }
     if (id === 'nodes') return nodesOn ? setNodesOn(false) : openNodes();
+    if (id === 'text') return textDraft ? setTextDraft(null) : openText();
     const offsetWasOpen = offsetOpen;
     closeBars();
     if (id === 'off') {
@@ -309,6 +356,12 @@ export function App() {
     if (!isFinite(best) || best <= 0) return;
     setOffsetDistance(formatLength(best, doc.units, false));
     setOffsetSide(inside ? 'in' : 'out');
+  };
+  const previewText = useCallback((cmd: SetText | null) => setGhost(cmd && { type: 'addCurves', points: cmd.points, curves: cmd.curves }), []);
+  /** The text panel sits where the CAM panel goes, so asking for CAM closes it. */
+  const toggleCam = () => {
+    setCamOpen((o) => textDraft !== null || !o);
+    setTextDraft(null);
   };
   const toolDone = useCallback(() => setTool('select'), []);
 
@@ -397,6 +450,13 @@ export function App() {
     setStockPick(null);
   };
   const camPick = useMemo((): CamPick | null => {
+    if (textDraft) {
+      return {
+        kind: 'point',
+        snaps: plan && typeof plan.stock !== 'string' ? boxSnaps(plan.stock) : [],
+        onPoint: (t) => changeText({ at: { x: t.p[0], y: t.p[1] } }),
+      };
+    }
     const tp = tpShapePick && !stockDraft ? doc.toolpaths.find((t) => t.id === tpShapePick && t.shapes) : undefined;
     if (tp) {
       return {
@@ -407,7 +467,10 @@ export function App() {
           const hit = loopAt(loops, p, tol);
           if (!hit) return;
           // A V-carve takes a shape with everything inside it: artwork comes as one piece.
-          const keysHit = tp.op === 'vcarve' ? loopsWithin(loops, hit).map((l) => l.key) : [hit.key];
+          // So does text, whatever cuts it.
+          const text = textOf(doc, hit.curveIds[0]!);
+          const own = text ? loopsInText(loops, text) : [];
+          const keysHit = (own.length > 0 ? (tp.op === 'profileOutside' ? loopsOf(own, new Set(text!.curves), true) : own) : tp.op === 'vcarve' ? loopsWithin(loops, hit) : [hit]).map((l) => l.key);
           const rest = tp.shapes!.filter((k) => !keysHit.includes(k));
           const shapes = tp.shapes!.includes(hit.key) ? rest : [...rest, ...keysHit];
           // Depths come from the Cut or Extrude that made the shapes, until the user types their own.
@@ -464,7 +527,7 @@ export function App() {
         setStockPick(null);
       },
     };
-  }, [stockDraft, stockPick, draftBox, doc, showError, tpShapePick, store, plan]);
+  }, [stockDraft, stockPick, draftBox, doc, showError, tpShapePick, store, plan, textDraft !== null, changeText]);
 
   /** A shape's name for the stock panel: what it is and its size. */
   const shapeName = (key: string): string | null => {
@@ -583,6 +646,8 @@ export function App() {
       } else if (!mod && e.key === 'Home') {
         e.preventDefault();
         home();
+      } else if (!mod && e.key === 'Escape' && textDraft) {
+        setTextDraft(null);
       } else if (!mod && e.key === 'Escape' && stockPick) {
         setStockPick(null);
       } else if (!mod && e.key === 'Escape' && nodesOn) {
@@ -602,7 +667,10 @@ export function App() {
         else deleteSelection();
       } else if (!mod && !e.altKey && e.key.length === 1) {
         const t = TOOLS.find((x) => x.key?.toLowerCase() === key && ENABLED_TOOLS.has(x.id));
-        if (t) pickTool(t.id);
+        if (!t) return;
+        // Text opens a box ready to type in; the key itself isn't part of the text.
+        e.preventDefault();
+        pickTool(t.id);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -698,7 +766,7 @@ export function App() {
         units={doc.units}
         onUnits={(units) => store.dispatch({ type: 'setUnits', units })}
       />
-      <Toolbar tool={nodesOn ? 'nodes' : offsetOpen ? 'off' : build && !build.stepId ? (build.kind === 'extrude' ? 'ext' : build.kind) : tool} onTool={pickTool} view={view} camOpen={camOpen} onView={show} onToggleCam={() => setCamOpen((o) => !o)} />
+      <Toolbar tool={textDraft ? 'text' : nodesOn ? 'nodes' : offsetOpen ? 'off' : build && !build.stepId ? (build.kind === 'extrude' ? 'ext' : build.kind) : tool} onTool={pickTool} view={view} camOpen={camOpen && !textDraft} onView={show} onToggleCam={toggleCam} />
       <div className="main">
         <LeftPanel
           doc={doc}
@@ -713,7 +781,7 @@ export function App() {
         <main className="canvas-area">
           <div className="view" style={{ display: view === '2d' ? 'block' : 'none' }}>
             <SketchView2D
-              doc={doc}
+              doc={viewDoc}
               ref={view2d}
               tool={tool}
               options={options}
@@ -721,6 +789,7 @@ export function App() {
               selection={selection}
               regions={regions}
               ghost={ghost}
+              ghostSolid={textDraft !== null}
               snapToGrid={snapToGrid}
               onSelect={setSelection}
               dispatch={store.dispatch}
@@ -736,6 +805,7 @@ export function App() {
               onBuild={openBuild}
               onNodes={openNodes}
               onCloseShapes={openCloseShapes}
+              onEditText={openText}
               markOpen={closeOpen && selectedCurves.size === 0 ? pickableIds : null}
               nodeMode={nodesOn ? { selected: nodes, onSelect: setNodes, run: editNodes } : null}
               picking={build !== null}
@@ -802,8 +872,8 @@ export function App() {
           {view === '2d' && (
             <DepthControl mode={shownDepth} onMode={setDepthMode} levels={depthLevels} units={doc.units} />
           )}
-          {view === '2d' && !offsetOpen && !closeOpen && !nodesOn && !build && tool === 'select' && selectedCurves.size > 0 && (
-            <SelectionBar doc={doc} selection={selectedCurves} count={selection.size} lock={lockSize} onLock={setLockSize} open={openCount} onCloseShapes={openCloseShapes} dispatch={store.dispatch} onError={showError} />
+          {view === '2d' && !offsetOpen && !closeOpen && !nodesOn && !build && !textDraft && tool === 'select' && selectedCurves.size > 0 && (
+            <SelectionBar doc={doc} selection={selectedCurves} count={pickedCount} lock={lockSize} onLock={setLockSize} open={openCount} onCloseShapes={openCloseShapes} hasText={pickedTexts.length > 0} onEditText={pickedTexts.length === 1 && pickedCount === 1 ? () => openText(pickedTexts[0]!.id) : undefined} dispatch={store.dispatch} onError={showError} />
           )}
           {toast && (
             <div className="toast" role="status">
@@ -853,7 +923,27 @@ export function App() {
             </button>
           </div>
         </main>
+        {textDraft && (
+          <TextPanel
+            key={textDraft.id ?? 'new'}
+            units={doc.units}
+            draft={textDraft}
+            onChange={changeText}
+            onPreview={previewText}
+            onCancel={() => setTextDraft(null)}
+            onOK={(cmd) => {
+              const err = store.dispatch(cmd);
+              if (err) return showError(err);
+              rememberText(cmd.spec);
+              setTextDraft(null);
+              // Leave it picked, ready for a toolpath.
+              const now = store.getDocument();
+              setSelection(new Set((now.texts.find((t) => t.id === cmd.id) ?? now.texts[now.texts.length - 1])!.curves));
+            }}
+          />
+        )}
         <CamPanel
+          hidden={textDraft !== null}
           doc={doc}
           plan={plan}
           open={camOpen}

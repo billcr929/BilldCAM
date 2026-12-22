@@ -71,6 +71,8 @@ interface Props {
   regions: readonly Region[];
   /** New curves to show dashed before they are added (offset preview). */
   ghost?: AddCurves | null;
+  /** Draw them solid: text is too fine to read in dashes. */
+  ghostSolid?: boolean;
   snapToGrid: boolean;
   onSelect(ids: ReadonlySet<string>): void;
   /** Send a command to the model. Returns an error message if it was refused. */
@@ -86,6 +88,7 @@ interface Props {
   onBuild?(kind: 'extrude' | 'cut' | 'carve'): void;
   onNodes?(): void;
   onCloseShapes?(): void;
+  onEditText?(id: string): void;
   /** Mark the open ends of these curves instead of the picked ones. */
   markOpen?: readonly string[] | null;
   /** Set while shapes are edited node by node: clicks and drags work on nodes instead. */
@@ -220,7 +223,11 @@ export function SketchView2D(props: Props) {
     return [...ids];
   };
   const pickedIds = useMemo(selectedCurveIds, [selection, regions]);
-  const detailed = pickedIds.length <= DETAIL_MAX;
+  /** The text each curve belongs to. Text is picked, moved and sized as one thing. */
+  const textAt = useMemo(() => new Map(doc.texts.flatMap((t) => t.curves.map((id) => [id, t] as const))), [doc.texts]);
+  const whole = (id: string): readonly string[] => textAt.get(id)?.curves ?? [id];
+  const textPicked = pickedIds.some((id) => textAt.has(id));
+  const detailed = pickedIds.length <= DETAIL_MAX && !textPicked;
   const grabs = useMemo(() => (detailed ? grabPoints(doc, selection) : []), [doc, selection, detailed]);
   const gaps = useMemo(() => openEnds(shown, props.markOpen ?? pickedIds), [shown, pickedIds, props.markOpen]);
 
@@ -242,6 +249,10 @@ export function SketchView2D(props: Props) {
       return { h, s: [x + h.hx * HANDLE_GAP, y - h.hy * HANDLE_GAP] as Vec };
     });
   };
+  const fresh = useMemo(() => {
+    const r = ghost ? applyCommand(doc, ghost) : null;
+    return r?.ok ? visibleCurves(r.doc).filter((c) => !doc.sketch.curves[c.id]) : [];
+  }, [doc, ghost]);
   const showHandles = tool === 'select' && !offsetMode && !props.picking && !props.nodeMode && selection.size > 0;
 
   // A new tool starts fresh.
@@ -384,10 +395,10 @@ export function SketchView2D(props: Props) {
     const lit = new Set([...selection, ...selectedCurveIds(), ...(camOverlay?.shapeIds ?? [])]);
     const hoverIds = new Set<string>();
     // Picking a stock shape: the shape under the cursor shows as hovered.
-    if (camPick?.kind === 'shape' && hover) for (const id of loopAt(findLoops(doc, true), hover.world, (PICK_PX * 1.5) / cam.scale)?.curveIds ?? []) hoverIds.add(id);
+    if (camPick?.kind === 'shape' && hover) for (const id of loopAt(findLoops(doc, true), hover.world, (PICK_PX * 1.5) / cam.scale)?.curveIds.flatMap(whole) ?? []) hoverIds.add(id);
     if (tool === 'select' && !dragCmd) {
-      if (hover?.curveId) hoverIds.add(hover.curveId);
-      else if (hover?.areaKey) for (const id of regions.find((r) => r.key === hover.areaKey)?.outer.curveIds ?? []) hoverIds.add(id);
+      const over = hover?.curveId ? [hover.curveId] : hover?.areaKey ? (regions.find((r) => r.key === hover.areaKey)?.outer.curveIds ?? []) : [];
+      for (const id of over) for (const w of whole(id)) hoverIds.add(w);
     }
     drawSketch(ctx, cam, size, shown, lit, hoverIds, detailed && !props.nodeMode);
     if (camOverlay) drawCamOverlay(ctx, cam, size, camOverlay);
@@ -417,13 +428,7 @@ export function SketchView2D(props: Props) {
     if (tool === 'select' && hover?.snapped && hover.snapped.kind !== 'grid') {
       drawSnap(ctx, worldToScreen(cam, size, hover.snapped.p[0], hover.snapped.p[1]), hover.snapped.kind);
     }
-    if (ghost) {
-      const r = applyCommand(doc, ghost);
-      if (r.ok) {
-        const fresh = visibleCurves(r.doc).filter((c) => !doc.sketch.curves[c.id]);
-        drawGhost(ctx, cam, size, fresh);
-      }
-    }
+    if (fresh.length > 0) drawGhost(ctx, cam, size, fresh, props.ghostSolid === true);
     if (box) drawBox(ctx, cam, size, box.from, box.to);
     if (box && camPick?.kind === 'rect' && hover) {
       drawLabel(ctx, hover.screen, `${formatLength(Math.abs(box.to[0] - box.from[0]), doc.units)} × ${formatLength(Math.abs(box.to[1] - box.from[1]), doc.units)}`);
@@ -568,7 +573,7 @@ export function SketchView2D(props: Props) {
       const ids = selectedCurveIds();
       const even = ids.some((id) => {
         const k = doc.sketch.curves[id]?.kind;
-        return k === 'circle' || k === 'arc';
+        return k === 'circle' || k === 'arc' || textAt.has(id);
       });
       // The handle sits a little outside the box: drag the box edge, not the handle, onto snaps.
       const grab = sub(world, handleAt(b, handle.h));
@@ -580,7 +585,7 @@ export function SketchView2D(props: Props) {
       press.current = { kind: 'radius', screen, world, id: hit.id, center: hit.center, r: hit.r, moved: false };
       onSelect(new Set([hit.id]));
     } else if (hit && !e.shiftKey && !e.altKey) {
-      const ids = selection.has(hit.id) ? selectedCurveIds() : [hit.id];
+      const ids = selection.has(hit.id) ? selectedCurveIds() : [...whole(hit.id)];
       press.current = { kind: 'move', screen, world, grab: snapAt(world).p, ids, moved: false };
     } else {
       press.current = { kind: 'box', screen, world };
@@ -721,17 +726,20 @@ export function SketchView2D(props: Props) {
     }
     let ids: string[];
     if (box) {
-      ids = curvesInBox(pickable, box.from, box.to, box.to[0] >= box.from[0], 0.5 / cam.scale);
+      const inside = box.to[0] >= box.from[0];
+      const caught = new Set(curvesInBox(pickable, box.from, box.to, inside, 0.5 / cam.scale));
+      ids = [...new Set([...caught].flatMap((id) => (!inside || whole(id).every((w) => caught.has(w)) ? whole(id) : [])))];
       setBox(null);
     } else {
       const hit = curveAt(pickable, world, PICK_PX / cam.scale);
       const area = hit ? null : regionAt(pickableRegions, world);
-      ids = hit ? [hit.id] : area ? [AREA + area.key] : [];
+      const text = textAt.get(hit?.id ?? area?.outer.curveIds[0] ?? '');
+      ids = text ? [...text.curves] : hit ? [hit.id] : area ? [AREA + area.key] : [];
     }
     if (e.shiftKey) {
       const next = new Set(selection);
-      // Shift-click toggles one curve; a Shift box adds.
-      if (ids.length === 1 && !box && next.has(ids[0]!)) next.delete(ids[0]!);
+      // Shift-click toggles one curve, area or text; a Shift box adds.
+      if (!box && ids.every((id) => next.has(id))) for (const id of ids) next.delete(id);
       else for (const id of ids) next.add(id);
       onSelect(next);
     } else onSelect(new Set(ids));
@@ -747,17 +755,31 @@ export function SketchView2D(props: Props) {
     const world = screenToWorld(cam, size, e.clientX - r.left, e.clientY - r.top);
     if (props.nodeMode) return nodes.doubleClick(world);
     const hit = curveAt(pickable, world, PICK_PX / cam.scale);
+    const text = textAt.get(hit?.id ?? regionAt(pickableRegions, world)?.outer.curveIds[0] ?? '');
+    if (text && !e.shiftKey && !props.picking && !camPick && !offsetMode) return props.onEditText?.(text.id);
     if (!hit) return;
     selectWith(chainOf(hit.id), e.shiftKey);
   };
 
   const pickableIds = () => new Set(pickable.map((c) => c.id));
-  const chainOf = (curveId: string) => connectedChain(doc, curveId).filter((id) => pickableIds().has(id));
-  const insideOf = (curveId: string) => shapeAndInside(doc, findLoops(doc), curveId).filter((id) => pickableIds().has(id));
+  const chainOf = (curveId: string) => connectedChain(doc, curveId).flatMap(whole).filter((id) => pickableIds().has(id));
+  const insideOf = (curveId: string) => shapeAndInside(doc, findLoops(doc), curveId).flatMap(whole).filter((id) => pickableIds().has(id));
   const selectWith = (ids: string[], add: boolean) => onSelect(add ? new Set([...selection, ...ids]) : new Set(ids));
 
   const menuItems: { label: string; key?: string; run(): void }[] = [];
-  if (menu?.curveId) {
+  const menuText = menu?.curveId ? textAt.get(menu.curveId) : undefined;
+  if (menuText) {
+    menuItems.push(
+      { label: 'Edit text', key: 'Double-click', run: () => props.onEditText?.(menuText.id) },
+      {
+        label: 'Convert to shapes',
+        run: () => {
+          const err = dispatch({ type: 'textToShapes', ids: [menuText.id] });
+          if (err) onError(err);
+        },
+      },
+    );
+  } else if (menu?.curveId) {
     const id = menu.curveId;
     menuItems.push(
       { label: 'Select chain', key: 'Double-click', run: () => selectWith(chainOf(id), false) },
@@ -767,7 +789,7 @@ export function SketchView2D(props: Props) {
   if (menu) {
     // Menu actions work on what is picked, or on the shape under the cursor if nothing is.
     const target = () => {
-      if (menu.curveId && !selection.has(menu.curveId) && ![...selection].some((s) => s.startsWith(AREA))) onSelect(new Set([menu.curveId]));
+      if (menu.curveId && !selection.has(menu.curveId) && ![...selection].some((s) => s.startsWith(AREA))) onSelect(new Set(whole(menu.curveId)));
     };
     const chain = menu.curveId ? chainOf(menu.curveId) : [];
     const ends = openEnds(doc, chain).length;
@@ -791,7 +813,7 @@ export function SketchView2D(props: Props) {
         label: 'Delete',
         key: 'Del',
         run: () => {
-          const ids = selection.size > 0 ? selectedCurveIds() : menu.curveId ? [menu.curveId] : [];
+          const ids = selection.size > 0 ? selectedCurveIds() : menu.curveId ? [...whole(menu.curveId)] : [];
           if (ids.length === 0) return;
           const err = dispatch({ type: 'deleteCurves', ids });
           if (err) onError(err);
@@ -1129,9 +1151,9 @@ function drawHandles(ctx: CanvasRenderingContext2D, spots: readonly Vec[]) {
   ctx.restore();
 }
 
-function drawGhost(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, curves: readonly ResolvedCurve[]) {
+function drawGhost(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, curves: readonly ResolvedCurve[], solid: boolean) {
   ctx.save();
-  ctx.setLineDash([6, 4]);
+  ctx.setLineDash(solid ? [] : [6, 4]);
   ctx.strokeStyle = theme.accent;
   ctx.lineWidth = 1.5;
   ctx.beginPath();

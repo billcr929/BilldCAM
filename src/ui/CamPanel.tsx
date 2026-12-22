@@ -25,6 +25,8 @@ interface Props {
   doc: BilldDocument;
   plan: CamPlan | null;
   open: boolean;
+  /** Another panel is in its place; keep what is open in this one. */
+  hidden: boolean;
   onToggle(): void;
   /** The stock setup, shown in place of the list while it is open. */
   stockSetup: ReactNode | null;
@@ -76,6 +78,7 @@ export function CamPanel(props: Props) {
   /** Smart suggestions show only when asked for. */
   const [suggesting, setSuggesting] = useState(false);
 
+  if (props.hidden) return null;
   if (!open) {
     return (
       <aside className="rail rail-right" aria-label="CAM panel (collapsed)">

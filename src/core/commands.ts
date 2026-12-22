@@ -8,6 +8,7 @@ import { addCurves, deleteCurves, withoutLayerCurves, type AddCurves, type Delet
 import { applyNodeCommand, tidyImport, type NodeCommand } from './nodeCommands';
 import { applyStepCommand, type StepCommand } from './stepCommands';
 import { applyCamCommand, type CamCommand } from './camCommands';
+import { applyTextCommand, keepTexts, type TextCommand } from './textCommands';
 import type { Units } from './units';
 
 export type Command =
@@ -27,6 +28,7 @@ export type Command =
   | StepCommand
   | NodeCommand
   | CamCommand
+  | TextCommand
   /** Add geometry read from a file on a new layer, as one undo step. */
   | { type: 'importSketch'; layerName: string; points: AddCurves['points']; curves: AddCurves['curves'] };
 
@@ -62,6 +64,11 @@ function uniqueLayerName(doc: BilldDocument): string {
 }
 
 export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
+  const r = run(doc, cmd);
+  return r.ok ? { ok: true, doc: keepTexts(doc, r.doc, cmd) } : r;
+}
+
+function run(doc: BilldDocument, cmd: Command): CommandResult {
   switch (cmd.type) {
     case 'setUnits':
       if (cmd.units !== 'in' && cmd.units !== 'mm') return fail(doc, 'Units must be in or mm');
@@ -153,6 +160,12 @@ export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
     case 'shapeNodes':
     case 'convertCurves': {
       const r = applyNodeCommand(doc, cmd);
+      return r.ok ? r : fail(doc, r.error);
+    }
+
+    case 'setText':
+    case 'textToShapes': {
+      const r = applyTextCommand(doc, cmd);
       return r.ok ? r : fail(doc, r.error);
     }
 

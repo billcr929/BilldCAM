@@ -175,7 +175,7 @@ function insidePoint(loop: Loop): Vec {
 }
 
 /** Does `outer` enclose `inner`? Loops don't cross, so one point decides. */
-function encloses(outer: Loop, inner: Loop): boolean {
+export function encloses(outer: Loop, inner: Loop): boolean {
   return outer !== inner && outer.area > inner.area && pointInPolygon(insidePoint(inner), outer.polygon);
 }
 

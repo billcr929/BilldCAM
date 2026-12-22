@@ -275,6 +275,36 @@ export interface Toolpath {
   readonly leaveBottom?: number;
 }
 
+/** What some text says and how it looks: everything the text panel sets. */
+export interface TextSpec {
+  readonly text: string;
+  readonly font: { readonly family: string; readonly style: string };
+  /** Height of the capital letters, mm. */
+  readonly height: number;
+  /** How lines of different lengths line up. */
+  readonly align: 'left' | 'center' | 'right';
+  /** Extra space between letters, mm. */
+  readonly letterSpacing: number;
+  /** Distance between lines, as a multiple of the font's own. */
+  readonly lineSpacing: number;
+  /** Where the anchor point of the text's box sits, mm, and which point that is (0 to 1 across and up). */
+  readonly at: { readonly x: number; readonly y: number };
+  readonly anchor: { readonly fx: number; readonly fy: number };
+  /** Degrees counter-clockwise about `at`. */
+  readonly angle: number;
+}
+
+/**
+ * Text that can still be edited. Its letters are ordinary sketch curves, so
+ * everything that works on shapes works on text; this remembers the wording
+ * they came from. Changing the letters one by one turns it into plain shapes.
+ */
+export interface TextItem extends TextSpec {
+  readonly id: string;
+  /** Its curves, letter by letter. */
+  readonly curves: readonly string[];
+}
+
 export interface BilldDocument {
   /** File format version, bumped when the .billd layout changes. */
   readonly version: 1;
@@ -283,6 +313,7 @@ export interface BilldDocument {
   readonly layers: readonly Layer[];
   readonly activeLayerId: string;
   readonly sketch: Sketch;
+  readonly texts: readonly TextItem[];
   /** The feature list, in build order. */
   readonly steps: readonly BuildStep[];
   /** Set up by the user from the CAM panel; there is never a default. */
@@ -312,6 +343,7 @@ export function createDocument(units: Units = 'in'): BilldDocument {
     layers: [{ id: 'L1', name: 'Layer 1', color: LAYER_COLORS[0], visible: true, locked: false }],
     activeLayerId: 'L1',
     sketch: { points: {}, curves: {} },
+    texts: [],
     steps: [],
     stock: null,
     toolpaths: [],
