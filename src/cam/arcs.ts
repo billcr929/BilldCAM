@@ -8,6 +8,8 @@ import type { Move } from './moves';
 
 export interface Arc {
   readonly r: number;
+  /** Distance from the middle of the chord to the centre; 0 at half a turn. */
+  readonly h: number;
   readonly cw: boolean;
   /** How far round it goes, radians; never more than half a turn. */
   readonly sweep: number;
@@ -31,16 +33,20 @@ const MIN_R = 0.1;
 const MAX_R = 2000;
 const MIN_CHORD = 0.05;
 
-/** Centre of an arc from its ends, radius and direction (up to half a turn), or null when the ends are too close. */
-export function arcCentre(ax: number, ay: number, bx: number, by: number, arc: { readonly r: number; readonly cw: boolean }): { x: number; y: number } | null {
+/**
+ * Centre of an arc from its ends, or null when the ends are too close. It sits
+ * square to the middle of the chord, so both ends are equally far from it.
+ * `h` comes from the fit, never from the radius: near half a turn, rounding the
+ * ends by 0.001 mm would move a centre worked out from the radius by 0.1 mm.
+ */
+export function arcCentre(ax: number, ay: number, bx: number, by: number, arc: { readonly h: number; readonly cw: boolean }): { x: number; y: number } | null {
   const dx = bx - ax;
   const dy = by - ay;
   const c = Math.hypot(dx, dy);
   if (c < MIN_CHORD / 2) return null;
-  const h = Math.sqrt(Math.max(0, arc.r * arc.r - (c * c) / 4));
   // Up to half a turn, the centre is on the left going counter-clockwise.
   const side = arc.cw ? -1 : 1;
-  return { x: (ax + bx) / 2 - (side * h * dy) / c, y: (ay + by) / 2 + (side * h * dx) / c };
+  return { x: (ax + bx) / 2 - (side * arc.h * dy) / c, y: (ay + by) / 2 + (side * arc.h * dx) / c };
 }
 
 /** The arc through moves a (its start) to b (its end) of the list, or null if they don't lie on one. */
@@ -89,7 +95,7 @@ function arcThrough(p: readonly Move[], a: number, b: number): Arc | null {
   // Past half a turn the centre changes sides; the caller starts another arc instead.
   if (sweep > Math.PI + 1e-9 || h * sign < -1e-9) return null;
   for (let i = a + 1; i < b; i++) if (Math.abs(s.z + ((e.z - s.z) * turns[i - a - 1]!) / sweep - p[i]!.z) > POINT_TOL) return null;
-  return { r, cw: sign < 0, sweep };
+  return { r, h: Math.abs(h), cw: sign < 0, sweep };
 }
 
 /** Replace runs of short moves that follow a circle with arcs. Everything else is kept as it is. */

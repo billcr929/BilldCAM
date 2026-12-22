@@ -125,6 +125,29 @@ function program(moves: readonly Move[], units: 'in' | 'mm', zero = { x: 0, y: 0
   return writeProgram(job);
 }
 
+/** A circle as the generators make one: short lines, points rounded to 0.001 mm. */
+function circlePath(r: number, cx: number, cy: number, a0: number): Move[] {
+  const n = Math.ceil(Math.PI / Math.acos(1 - 0.005 / r));
+  const mm = (v: number) => Math.round(v * 1000) / 1000;
+  return Array.from({ length: n + 1 }, (_, i): Move => {
+    const a = a0 + (2 * Math.PI * (i % n)) / n;
+    return { kind: 'cut', x: mm(cx + r * Math.cos(a)), y: mm(cy + r * Math.sin(a)), z: 5 };
+  });
+}
+
+/** Distance from a point to the nearest piece of a path, seen from above. */
+function distanceTo(moves: readonly Move[], x: number, y: number): number {
+  let best = Infinity;
+  for (let i = 1; i < moves.length; i++) {
+    const a = moves[i - 1]!;
+    const dx = moves[i]!.x - a.x;
+    const dy = moves[i]!.y - a.y;
+    const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / Math.max(1e-12, dx * dx + dy * dy)));
+    best = Math.min(best, Math.hypot(x - a.x - t * dx, y - a.y - t * dy));
+  }
+  return best;
+}
+
 describe('arcs', () => {
   it('turns a circle of short lines into two half turns on the true circle', () => {
     const pts = Array.from({ length: 121 }, (_, i): Move => ({ kind: 'cut', x: 50 * Math.cos((i * Math.PI) / 60), y: 50 * Math.sin((i * Math.PI) / 60), z: 0 }));
@@ -154,8 +177,10 @@ describe('arcs', () => {
   });
 
   it('puts the centre on the correct side for both directions', () => {
-    expect(arcCentre(1, 0, 0, 1, { r: 1, cw: false })!.x).toBeCloseTo(0, 9);
-    expect(arcCentre(1, 0, 0, 1, { r: 1, cw: true })!.x).toBeCloseTo(1, 9);
+    // A quarter turn: the centre is half the chord from its middle.
+    const h = Math.SQRT1_2;
+    expect(arcCentre(1, 0, 0, 1, { h, cw: false })!.x).toBeCloseTo(0, 9);
+    expect(arcCentre(1, 0, 0, 1, { h, cw: true })!.x).toBeCloseTo(1, 9);
   });
 
   for (const units of ['in', 'mm'] as const)
@@ -176,6 +201,35 @@ describe('arcs', () => {
         }
       expect(arcs).toBeGreaterThan(100);
       expect(most).toBeLessThan(units === 'in' ? 0.0002 : 0.002);
+    });
+
+  for (const units of ['in', 'mm'] as const)
+    it(`every arc written in ${units} stays on the path it replaces, all the way along`, () => {
+      const paths = jobs.map(([, cut]) => run((o) => cut(params({}), o)));
+      // Circles of many sizes and places: half turns are where a rounded centre can go wrong.
+      for (let i = 0; i < 60; i++) {
+        const c = circlePath(4 + i * 1.537, i * 0.713, -i * 0.391, i * 0.1);
+        paths.push(c, [...c].reverse());
+      }
+      let worst = 0;
+      let arcs = 0;
+      const k = units === 'in' ? 25.4 : 1;
+      for (const moves of paths) {
+        for (const m of parseGcodeMotion(program(moves, units)).moves) {
+          if (m.kind !== 'arc') continue;
+          arcs++;
+          const a0 = Math.atan2(m.from.y - m.center.y, m.from.x - m.center.x);
+          let sweep = Math.atan2(m.to.y - m.center.y, m.to.x - m.center.x) - a0;
+          if (m.clockwise) while (sweep >= 0) sweep -= 2 * Math.PI;
+          else while (sweep <= 0) sweep += 2 * Math.PI;
+          for (const t of [0.25, 0.5, 0.75]) {
+            const a = a0 + sweep * t;
+            worst = Math.max(worst, distanceTo(moves, (m.center.x + m.radius * Math.cos(a)) * k, (m.center.y + m.radius * Math.sin(a)) * k));
+          }
+        }
+      }
+      expect(arcs).toBeGreaterThan(300);
+      expect(worst).toBeLessThan(0.02);
     });
 
   it('cuts the same as the short lines did, checked by reading the G-code back', () => {
