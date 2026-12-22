@@ -50,8 +50,12 @@ export function modelHeight(model: BuiltModel): number | null {
 export function resolveStock(doc: BilldDocument, model: BuiltModel): StockBox | string {
   const stock = doc.stock;
   if (!stock) return 'Set up stock first';
-  const rect = stockRect(doc, stock);
-  if (typeof rect === 'string') return rect;
+  const first = stockRect(doc, stock);
+  if (typeof first === 'string') return first;
+  // On a nested job the stock, and the zero on it, stand at the active sheet.
+  const dx = doc.sheets ? doc.sheets.active * doc.sheets.pitch : 0;
+  if (doc.sheets && doc.sheets.count > 1 && first.maxX - first.minX > doc.sheets.pitch + TOL) return 'The sheets overlap. Nest the parts again.';
+  const rect = { ...first, minX: first.minX + dx, maxX: first.maxX + dx };
   const h = modelHeight(model);
   let t: number;
   if (stock.thickness.kind === 'model') {
@@ -75,10 +79,10 @@ export function resolveStock(doc: BilldDocument, model: BuiltModel): StockBox | 
   } else if (xy.kind === 'point') {
     const p = doc.sketch.points[xy.pointId];
     if (!p) return 'The X/Y zero point is gone; pick it again';
-    x = p.x;
+    x = p.x + dx;
     y = p.y;
   } else {
-    x = xy.x;
+    x = xy.x + dx;
     y = xy.y;
   }
   return { ...rect, bottom, top, zero: { x, y, z: stock.zZero === 'top' ? top : bottom }, safe: top + stock.safeZ };

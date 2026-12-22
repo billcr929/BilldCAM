@@ -194,3 +194,11 @@ select.fld { padding: 0 4px; }
 .drag-handle:hover { color: #3B4450; }
 .tp-row.drop-before { box-shadow: inset 0 2px 0 #177274; }
 .tp-row.drop-after { box-shadow: inset 0 -2px 0 #177274; }
+
+/* Nesting */
+.nest-list { list-style: none; margin: 0; padding: 0 14px 8px; }
+.nest-row { display: flex; align-items: center; gap: 10px; padding: 5px 0; border-bottom: 1px solid #EEF0F2; }
+.nest-thumb { flex: none; }
+.nest-thumb path { fill: #E3F1F1; stroke: #177274; stroke-width: 1.2; stroke-linejoin: round; }
+.nest-sum { display: flex; justify-content: space-between; margin: 8px 14px; font-size: 12px; }
+.sheet-pick { display: flex; align-items: center; gap: 4px; margin: 6px 10px 0; }

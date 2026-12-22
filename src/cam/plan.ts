@@ -10,11 +10,12 @@ import { FillRule, union, xor, type Paths64 } from 'clipper2-ts';
 import { findLoops } from '../core/regions';
 import { evalLength, type NameLookup } from '../core/expr';
 import type { BuiltModel } from '../core/solid';
-import { SCALE, areaMm2, meet, minus, offset, sweptByLoops, unite } from './clip';
+import { SCALE, areaMm2, centre, meet, minus, offset, pieces, sweptByLoops, unite } from './clip';
 import { MoveList, moveLengths, type Move } from './moves';
 import { pocket } from './pocket';
 import { profile, profileLoops, type TabPlan } from './profile';
 import { OPS_FOR, camModel, recognize, uncutSteps, type CamFeature } from './recognize';
+import { modelOnSheet, piecesOn } from './sheets';
 import { resolveStock, type StockBox } from './stock';
 
 /** Settings a toolpath actually cuts with: its own, or the material's for the bit. */
@@ -42,6 +43,8 @@ export interface PlannedRow {
   readonly through: boolean;
   /** How deep it cuts, mm; null when that can't be worked out. */
   readonly depth: number | null;
+  /** Nested jobs: it has nothing to cut on the active sheet, only on others. */
+  readonly elsewhere?: boolean;
 }
 
 export interface CamPlan {
@@ -60,23 +63,30 @@ export interface CamPlan {
 /** Rapid speed used for time estimates, mm/min (about 200 in/min). */
 const RAPID = 5000;
 
-function perimeter(f: CamFeature): number {
-  const path = f.region[0] ?? [];
-  let L = 0;
-  for (let i = 0; i < path.length; i++) {
-    const a = path[i]!;
-    const b = path[(i + 1) % path.length]!;
-    L += Math.hypot(b.x - a.x, b.y - a.y);
-  }
-  return L / SCALE;
+function perimeters(f: CamFeature): number[] {
+  return f.region.map((path) => {
+    let L = 0;
+    for (let i = 0; i < path.length; i++) {
+      const a = path[i]!;
+      const b = path[(i + 1) % path.length]!;
+      L += Math.hypot(b.x - a.x, b.y - a.y);
+    }
+    return L / SCALE;
+  });
 }
 
-/** Tabs a new through-cut starts with: about one every 80 mm, 2 to 8; none on small holes. */
-export function defaultTabs(f: CamFeature): number {
+/**
+ * Tabs a new through-cut starts with: about one every 80 mm, 2 to 8; none on
+ * small holes. Several parts share one number: as many as the biggest wants
+ * and the smallest has room for.
+ */
+export function defaultTabs(f: CamFeature, m: Material): number {
   if (!f.through) return 0;
-  const L = perimeter(f);
-  if (f.kind === 'hole' && L < 100) return 0;
-  return Math.min(8, Math.max(2, Math.round(L / 80)));
+  const all = f.kind === 'outline' ? perimeters(f) : perimeters(f).slice(0, 1);
+  const want = (L: number) => (f.kind === 'hole' && L < 100 ? 0 : Math.min(8, Math.max(2, Math.round(L / 80))));
+  if (all.length < 2) return want(all[0] ?? 0);
+  const span = m.tabWidth + (m.tools.find((t) => t.id === m.profileTool)?.diameter ?? 0);
+  return Math.min(want(Math.max(...all)), Math.max(2, Math.floor(Math.min(...all) / (2 * span))));
 }
 
 export function proposalFor(f: CamFeature, m: Material): ToolpathSpec {
@@ -87,7 +97,7 @@ export function proposalFor(f: CamFeature, m: Material): ToolpathSpec {
     op,
     toolId: op === 'pocket' ? m.pocketTool : m.profileTool,
     direction: 'climb',
-    tabs: op === 'pocket' ? 0 : defaultTabs(f),
+    tabs: op === 'pocket' ? 0 : defaultTabs(f, m),
     enabled: true,
   };
 }
@@ -159,7 +169,7 @@ function targetOf(doc: BilldDocument, feature: CamFeature | null, spec: Toolpath
     if (spec.shapes.length === 0) return 'Pick the shapes to cut';
     const r = shapesRegion(doc, spec.shapes);
     if (!r) return 'A picked shape is gone from the sketch';
-    region = r;
+    region = doc.sheets && doc.sheets.count > 1 ? piecesOn(doc.sheets, stock, r).flat() : r;
     top = stock.top;
     bottom = null;
   } else {
@@ -200,6 +210,22 @@ function cutsIntoModel(model: BuiltModel, swept: Paths64, top: number, bottom: n
   return areaMm2(meet(swept, offset(keep, -0.05))) > 0.05;
 }
 
+/** Cuts each separate area, going to the nearest one left each time. */
+function inTurn(areas: readonly Paths64[], list: MoveList, cut: (area: Paths64) => string | null): string | null {
+  const left = areas.map((area) => ({ area, at: centre(area) }));
+  while (left.length) {
+    const from = Number.isNaN(list.x) ? left[0]!.at : [list.x, list.y];
+    let next = 0;
+    left.forEach((_, i) => {
+      const d = (k: number) => Math.hypot(left[k]!.at[0] - from[0]!, left[k]!.at[1] - from[1]!);
+      if (d(i) < d(next)) next = i;
+    });
+    const error = cut(left.splice(next, 1)[0]!.area);
+    if (error) return error;
+  }
+  return null;
+}
+
 /** Areas earlier toolpaths cleared, and how deep. */
 type Cleared = { area: Paths64; floor: number }[];
 
@@ -226,7 +252,7 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
   const list = new MoveList(stock.safe);
   const tabs = through && spec.op !== 'pocket' && spec.tabs > 0 ? { count: spec.tabs, width: m.tabWidth, height: m.tabHeight } : null;
   const side = spec.op === 'profileOutside' ? 'outside' : 'inside';
-  const tabPlan: TabPlan = { centres: [], starts: [], span: 0 };
+  const areas = pieces(region);
   // Never cut into what the model keeps: a neighbouring part closer than the
   // bit, or a part standing inside a hole.
   let swept: Paths64;
@@ -235,8 +261,11 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
     const toPaths = (ls: readonly (readonly (readonly [number, number])[])[]) => ls.map((l) => l.map(([x, y]) => ({ x: Math.round(x * SCALE), y: Math.round(y * SCALE) })));
     swept = [];
     for (const r of new Set([radius, radius + sideLeave])) {
-      const loops = profileLoops(region, side, { ...p, r });
-      if (typeof loops !== 'string') swept = unite(swept, sweptByLoops(toPaths(loops), radius));
+      const loops = areas.flatMap((a) => {
+        const own = profileLoops(a, side, { ...p, r });
+        return typeof own === 'string' ? [] : own;
+      });
+      if (loops.length) swept = unite(swept, sweptByLoops(toPaths(loops), radius));
     }
   }
   // What the bit really reaches: a pocket's sharp inside corners keep their wood.
@@ -250,24 +279,32 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
     for (const c of cleared) if (c.floor <= top + 1e-6) gone = unite(gone, c.area);
     if (areaMm2(minus(reached, offset(gone, 0.05))) > 0.05) from = stock.top;
   }
-  let error: string | null;
-  // Roughing leaves the finish allowances on the walls and floor.
-  if (spec.op === 'pocket') {
-    const rough = sideLeave > 0 ? offset(region, -sideLeave) : region;
-    // Roughing also runs when only the wood above the start is left to step down through.
-    const roughs = floorLeave < top - bottom - 1e-9 || from > top + 1e-9;
-    error = roughs ? pocket(rough, from, bottom + floorLeave, p, list) : null;
-    // Floor passes share the allowance; with none left they run again at the floor.
-    const levels = Array.from({ length: bf?.passes ?? 0 }, (_, i) => bottom + (floorLeave * (bf!.passes - 1 - i)) / bf!.passes);
-    if (!error && bf) error = pocket(rough, bottom + floorLeave, bottom, { ...p, stepover: bf.stepover! * tool.diameter, clear: roughs ? bottom + floorLeave : stock.top }, list, levels);
-  } else error = profile(region, from, bottom, side, { ...p, r: radius + sideLeave }, tabs, list, tabPlan);
-  // Then the walls, one step at a time, ending exactly on the line.
-  for (let k = 1; !error && sf && k <= sf.passes; k++) {
-    const left = sideLeave - k * sf.step!;
-    const fp = { ...p, r: radius + Math.max(0, left), climb: sf.reverse ? !climb : climb, stepdown: sf.depth ?? p.stepdown };
-    error = profile(region, from, bottom, side, fp, tabs, list, tabPlan);
-  }
+  // Separate areas are finished one at a time, nearest next, instead of hopping between them on every pass.
+  const cutPiece = (region: Paths64): string | null => {
+    const tabPlan: TabPlan = { centres: [], starts: [], span: 0 };
+    let error: string | null;
+    // Roughing leaves the finish allowances on the walls and floor.
+    if (spec.op === 'pocket') {
+      const rough = sideLeave > 0 ? offset(region, -sideLeave) : region;
+      // Roughing also runs when only the wood above the start is left to step down through.
+      const roughs = floorLeave < top - bottom - 1e-9 || from > top + 1e-9;
+      error = roughs ? pocket(rough, from, bottom + floorLeave, p, list) : null;
+      // Floor passes share the allowance; with none left they run again at the floor.
+      const levels = Array.from({ length: bf?.passes ?? 0 }, (_, i) => bottom + (floorLeave * (bf!.passes - 1 - i)) / bf!.passes);
+      if (!error && bf) error = pocket(rough, bottom + floorLeave, bottom, { ...p, stepover: bf.stepover! * tool.diameter, clear: roughs ? bottom + floorLeave : stock.top }, list, levels);
+    } else error = profile(region, from, bottom, side, { ...p, r: radius + sideLeave }, tabs, list, tabPlan);
+    // Then the walls, one step at a time, ending exactly on the line.
+    for (let k = 1; !error && sf && k <= sf.passes; k++) {
+      const left = sideLeave - k * sf.step!;
+      const fp = { ...p, r: radius + Math.max(0, left), climb: sf.reverse ? !climb : climb, stepdown: sf.depth ?? p.stepdown };
+      error = profile(region, from, bottom, side, fp, tabs, list, tabPlan);
+    }
+    return error;
+  };
+  const error = areas.length > 1 ? inTurn(areas, list, cutPiece) : cutPiece(region);
   if (error) return { ...empty, tool, cut, error };
+  // Parts closer together than the bit would be cut around as one, and never come apart.
+  if (spec.op === 'profileOutside' && areas.length > 1 && pieces(offset(region, radius + sideLeave)).length < areas.length) return { ...empty, tool, cut, error: 'The bit doesn’t fit between the parts' };
   if (cutsIntoModel(model, swept, top, bottom)) return { ...empty, tool, cut, error: 'The bit would cut into the part next to it' };
   cleared.push({ area: reached, floor: bottom });
   const len = moveLengths(list.moves);
@@ -276,29 +313,43 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
 }
 
 export function planCam(doc: BilldDocument): CamPlan {
-  const model = camModel(doc);
-  const stock = resolveStock(doc, model);
+  const whole = camModel(doc);
+  const stock = resolveStock(doc, whole);
   const uncut = uncutSteps(doc);
-  if (typeof stock === 'string' || !doc.stock) return { stock, features: [], rows: [], proposals: [], uncut, values: camValues(doc, model, null) };
+  if (typeof stock === 'string' || !doc.stock) return { stock, features: [], rows: [], proposals: [], uncut, values: camValues(doc, whole, null) };
   const m = doc.stock.material;
+  const nested = !!doc.sheets && doc.sheets.count > 1;
+  const model = modelOnSheet(doc, whole, stock);
   const features = recognize(doc, model, stock);
-  const values = camValues(doc, model, stock);
+  const values = camValues(doc, whole, stock);
   const byKey = new Map(features.map((f) => [f.key, f]));
+  // What the other sheets hold, so a toolpath with nothing to cut here isn't taken for a lost one.
+  const everywhere = nested ? recognize(doc, whole, stock) : features;
+  const others = new Map(everywhere.filter((f) => !byKey.has(f.key)).map((f) => [f.key, f]));
+  const idle = (t: Toolpath | null, spec: ToolpathSpec, f: CamFeature | null): PlannedRow => ({ feature: f, toolpath: t, spec, tool: null, cut: null, moves: [], error: null, seconds: 0, through: f?.through ?? false, depth: f ? f.top - f.bottom : null, elsewhere: true });
   // Picked-shape toolpaths have no feature.
   const cleared: Cleared = [];
   const rows = doc.toolpaths.map((t) => {
     const f = t.shapes ? null : byKey.get(t.key) ?? null;
     if (!t.enabled) return { feature: f, toolpath: t, spec: t, tool: null, cut: null, moves: [], error: null, seconds: 0, through: false, depth: null };
+    if (nested) {
+      if (!t.shapes && others.has(t.key)) return idle(t, t, others.get(t.key)!);
+      const picked = t.shapes?.length ? shapesRegion(doc, t.shapes) : null;
+      if (picked && piecesOn(doc.sheets!, stock, picked).length === 0) return idle(t, t, null);
+    }
     return planRow(doc, model, f, t, t, m, stock, values, cleared);
   });
   const taken = new Set(doc.toolpaths.map((t) => t.key));
   const clearedBySuggestions: Cleared = [...cleared];
+  // Suggestions cover every sheet, so one OK sets up them all.
   const proposals = cuttingOrder(
-    features.filter((f) => !taken.has(f.key)).map((f, i) => ({ ...proposalFor(f, m), id: String(i) })),
+    [...features, ...others.values()].filter((f) => !taken.has(f.key)).map((f, i) => ({ ...proposalFor(f, m), id: String(i) })),
   ).map((spec) => {
     const { id: _id, ...rest } = spec;
     void _id;
-    return planRow(doc, model, byKey.get(rest.key)!, null, rest, m, stock, values, clearedBySuggestions);
+    const f = byKey.get(rest.key);
+    if (!f) return idle(null, rest, others.get(rest.key)!);
+    return planRow(doc, model, f, null, rest, m, stock, values, clearedBySuggestions);
   });
   return { stock, features, rows, proposals, uncut, values };
 }
