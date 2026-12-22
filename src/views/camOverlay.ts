@@ -15,6 +15,8 @@ export interface CamOverlay {
   readonly paths: readonly { readonly moves: readonly Move[]; readonly on: boolean }[];
   /** Curves of the shape the stock is sized from, drawn as picked. */
   readonly shapeIds?: readonly string[];
+  /** Outlines of picked areas that crossing lines bound, drawn as picked. */
+  readonly outlines?: readonly (readonly Vec[])[];
 }
 
 /** Picking for the CAM panel: a point (snapping to the sketch and extra spots), or a rectangle dragged out. */

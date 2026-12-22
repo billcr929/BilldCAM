@@ -11,7 +11,9 @@ import { scaleAbout, stretchAbout, translate } from '../core/editCommands';
 import { arcThrough, dist, sub, type Box, type Vec } from '../core/geometry';
 import { curveEnds, curvePointIds, type BilldDocument } from '../core/model';
 import type { AddCurves } from '../core/sketchCommands';
-import { connectedChain, findLoops, loopAt, regionAt, shapeAndInside, type Region } from '../core/regions';
+import { isSplit, shapePicker } from '../core/areas';
+import { trimPreview } from '../core/trim';
+import { connectedChain, findLoops, regionAt, shapeAndInside, type Region } from '../core/regions';
 import {
   curveAt,
   boundsOf,
@@ -37,6 +39,7 @@ import {
   preview,
   readout,
   TOOL_FIELDS,
+  isDrawTool,
   type FieldValues,
   type Pick,
   type PreviewShape,
@@ -205,8 +208,8 @@ export function SketchView2D(props: Props) {
     const ids = new Set<string>();
     const byKey = new Map(regions.map((r) => [r.key, r]));
     for (const id of selection) {
-      if (id.startsWith(AREA)) for (const c of byKey.get(id.slice(AREA.length))?.outer.curveIds ?? []) ids.add(c);
-      else ids.add(id);
+      if (!id.startsWith(AREA)) ids.add(id);
+      else if (!isSplit(id)) for (const c of byKey.get(id.slice(AREA.length))?.outer.curveIds ?? []) ids.add(c);
     }
     return [...ids];
   };
@@ -226,6 +229,16 @@ export function SketchView2D(props: Props) {
       return { h, s: [x + h.hx * HANDLE_GAP, y - h.hy * HANDLE_GAP] as Vec };
     });
   };
+  /** Trim: the curve under the cursor and the piece of it a click would remove. */
+  const trimTarget = useMemo(() => {
+    if (tool !== 'trim' || !hover || !cam) return null;
+    const c = curveAt(pickable, hover.world, PICK_PX / cam.scale);
+    const piece = c && trimPreview(doc, c.id, hover.world, 0.05 / cam.scale);
+    return c && piece ? { id: c.id, piece } : null;
+  }, [tool, hover, cam, pickable, doc]);
+  // Shapes a CAM pick can land on.
+  const pickingShape = camPick?.kind === 'shape';
+  const shapeAt = useMemo(() => (pickingShape ? shapePicker(doc) : null), [pickingShape, doc]);
   const showHandles = tool === 'select' && !offsetMode && !props.picking && selection.size > 0;
 
   // A new tool starts fresh.
@@ -273,7 +286,7 @@ export function SketchView2D(props: Props) {
     [home],
   );
 
-  const toolFields: readonly ToolField[] = tool === 'select' ? [] : TOOL_FIELDS[tool];
+  const toolFields: readonly ToolField[] = isDrawTool(tool) ? TOOL_FIELDS[tool] : [];
 
   const cancelShape = () => {
     setPicks([]);
@@ -342,7 +355,7 @@ export function SketchView2D(props: Props) {
 
   /** Where a click at `s` lands, with typed sizes applied. */
   const cursorPick = (s: SnapTarget): Pick | null => {
-    if (tool === 'select') return null;
+    if (!isDrawTool(tool)) return null;
     const typed = typedValues();
     if (picks.length === 1 && Object.keys(typed).length > 0) return pickFromValues(tool, picks[0]!.p, s.p, typed);
     return { p: s.p, pointId: s.pointId };
@@ -361,21 +374,30 @@ export function SketchView2D(props: Props) {
     drawScene(ctx, cam, size, shown);
     if (depth && depth.mode !== 'off') drawDepth(ctx, cam, size, depth.mode, depth.levels, depth.layers);
     if (!dragCmd) {
-      const hoverArea = tool === 'select' && !hover?.curveId ? hover?.areaKey ?? null : null;
-      drawAreas(ctx, cam, size, regions, selection, hoverArea);
+      const hoverKey = tool === 'select' && !hover?.curveId ? hover?.areaKey ?? null : null;
+      drawAreas(ctx, cam, size, regions, selection, hoverKey);
     }
     // Picked areas show their outline as picked too; the area under the cursor shows its outline as hovered.
     const lit = new Set([...selection, ...selectedCurveIds(), ...(camOverlay?.shapeIds ?? [])]);
     const hoverIds = new Set<string>();
+    // Areas that crossing lines bound are outlined themselves, not by their whole lines.
+    const outlines: { polygon: readonly Vec[]; picked: boolean }[] = (camOverlay?.outlines ?? []).map((polygon) => ({ polygon, picked: true }));
+    const hoverArea = (r: { key: string; polygon: readonly Vec[]; curveIds: readonly string[] } | undefined) => {
+      if (r && isSplit(r.key)) outlines.push({ polygon: r.polygon, picked: false });
+      else for (const id of r?.curveIds ?? []) hoverIds.add(id);
+    };
     // Picking a stock shape: the shape under the cursor shows as hovered.
-    if (camPick?.kind === 'shape' && hover) for (const id of loopAt(findLoops(doc, true), hover.world, (PICK_PX * 1.5) / cam.scale)?.curveIds ?? []) hoverIds.add(id);
+    if (shapeAt && hover) hoverArea(shapeAt(hover.world, (PICK_PX * 1.5) / cam.scale));
     if (tool === 'select' && !dragCmd) {
       if (hover?.curveId) hoverIds.add(hover.curveId);
-      else if (hover?.areaKey) for (const id of regions.find((r) => r.key === hover.areaKey)?.outer.curveIds ?? []) hoverIds.add(id);
+      else if (hover?.areaKey) hoverArea(regions.find((r) => r.key === hover.areaKey)?.outer);
     }
+    if (!dragCmd) for (const r of regions) if (isSplit(r.key) && selection.has(AREA + r.key)) outlines.push({ polygon: r.outer.polygon, picked: true });
     drawSketch(ctx, cam, size, shown, lit, hoverIds);
+    for (const o of outlines) drawOutline(ctx, cam, size, o.polygon, o.picked);
+    if (trimTarget) drawTrim(ctx, cam, size, trimTarget.piece);
     if (camOverlay) drawCamOverlay(ctx, cam, size, camOverlay);
-    if (tool !== 'select' && hover) {
+    if (isDrawTool(tool) && hover) {
       const cursor = cursorPick(hover.snapped ?? { kind: 'grid', p: hover.world })?.p ?? hover.snapped?.p ?? hover.world;
       if (picks.length > 0) {
         drawPreview(ctx, cam, size, preview(tool, picks, cursor, options));
@@ -425,7 +447,7 @@ export function SketchView2D(props: Props) {
 
   /** A click while drawing. `from` is the clicks so far (the state, unless a typed size placed the first one too). */
   const click = (pick: Pick, from: readonly Pick[] = picks) => {
-    if (tool === 'select') return;
+    if (!isDrawTool(tool)) return;
     const next = [...from, pick];
     if (next.length === 1) chainStart.current = pick.p;
     if (tool === 'curve') {
@@ -472,7 +494,7 @@ export function SketchView2D(props: Props) {
    * clicked yet, the shape starts at the origin and goes right and up.
    */
   const commitTyped = () => {
-    if (tool === 'select' || picks.length > 1) return;
+    if (!isDrawTool(tool) || picks.length > 1) return;
     const first: Pick = picks[0] ?? { p: [0, 0], pointId: pointAt(doc.sketch, [0, 0]) };
     const p0 = first.p;
     const cursor = picks.length === 0 ? p0 : (hover?.snapped?.p ?? hover?.world ?? [p0[0] + 1, p0[1]]);
@@ -524,6 +546,12 @@ export function SketchView2D(props: Props) {
     }
     if (props.onPickPoint) {
       props.onPickPoint(world);
+      return;
+    }
+    if (tool === 'trim') {
+      const hit = curveAt(pickable, world, PICK_PX / cam.scale);
+      const err = hit && dispatch({ type: 'trimCurve', id: hit.id, x: world[0], y: world[1] });
+      if (err) onError(err);
       return;
     }
     if (tool !== 'select') {
@@ -631,7 +659,7 @@ export function SketchView2D(props: Props) {
     setHover({
       world,
       screen,
-      snapped: tool === 'select' ? null : snapAt(world),
+      snapped: isDrawTool(tool) ? snapAt(world) : null,
       curveId,
       areaKey: tool === 'select' && !pr && !curveId ? regionAt(pickableRegions, world)?.key ?? null : null,
     });
@@ -767,8 +795,10 @@ export function SketchView2D(props: Props) {
           : hover?.curveId || hover?.areaKey
             ? 'pointer'
             : 'default'
-      : 'crosshair';
-  const hints = tool !== 'select' && picks.length === 1 && hover ? currentValues(tool, picks[0]!.p, hover.snapped?.p ?? hover.world) : {};
+      : tool === 'trim' && trimTarget
+        ? 'pointer'
+        : 'crosshair';
+  const hints = isDrawTool(tool) && picks.length === 1 && hover ? currentValues(tool, picks[0]!.p, hover.snapped?.p ?? hover.world) : {};
   const hint = (f: ToolField): string => {
     const v = hints[f.key];
     if (v === undefined) return '';
@@ -810,7 +840,7 @@ export function SketchView2D(props: Props) {
           ))}
         </div>
       )}
-      {tool !== 'select' && (toolFields.length > 0 || tool === 'poly') && (
+      {isDrawTool(tool) && (toolFields.length > 0 || tool === 'poly') && (
         <div className="tool-opts" role="group" aria-label="Sizes">
           {tool === 'poly' && (
             <label>
@@ -961,6 +991,25 @@ function drawAreas(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, reg
     ctx.fillStyle = picked ? 'rgba(23,114,116,0.22)' : 'rgba(23,114,116,0.08)';
     ctx.fill('evenodd');
   }
+}
+
+/** Outline of an area that crossing lines bound: picked, or under the cursor. */
+function drawOutline(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, polygon: readonly Vec[], picked: boolean) {
+  ctx.beginPath();
+  tracePath(ctx, cam, size, polygon);
+  ctx.closePath();
+  ctx.strokeStyle = picked ? theme.accent : theme.accentLine;
+  ctx.lineWidth = picked ? 2.5 : 3;
+  ctx.stroke();
+}
+
+/** The piece a trim click would remove. */
+function drawTrim(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, piece: readonly Vec[]) {
+  ctx.beginPath();
+  tracePath(ctx, cam, size, piece);
+  ctx.strokeStyle = theme.remove;
+  ctx.lineWidth = 3.5;
+  ctx.stroke();
 }
 
 function tracePath(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, pts: readonly Vec[]) {

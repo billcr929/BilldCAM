@@ -6,7 +6,8 @@ import type { Level, StepKind } from '../core/model';
 import type { DepthMode } from '../views/depthColors';
 import { BuildBar, type BuildTarget, type FaceSlot } from './BuildBar';
 import { DepthControl } from './DepthControl';
-import { findLoops, findRegions, loopAt, pointInPolygon } from '../core/regions';
+import { findAreas, isSplit, loopTable, shapePicker } from '../core/areas';
+import { findLoops, pointInPolygon, type Region } from '../core/regions';
 import { pickableCurves } from '../core/sketchQuery';
 import { AREA } from '../views/SketchView2D';
 import { DEFAULT_OPTIONS, isDrawTool, type ToolId, type ToolOptions } from '../views/tools';
@@ -19,7 +20,7 @@ import { IMPORT_ACCEPT, importCommand } from './importFile';
 import { OffsetBar, type Side } from './OffsetBar';
 import { distToCurve, resolveCurve } from '../core/sketchQuery';
 import { formatLength } from '../core/units';
-import type { Vec } from '../core/geometry';
+import { distToSegment, type Vec } from '../core/geometry';
 import { SelectionBar } from './SelectionBar';
 import type { AddCurves } from '../core/sketchCommands';
 import { MenuBar, type Menu } from './MenuBar';
@@ -100,7 +101,19 @@ export function App() {
   // Selection is view state. Drop anything that was deleted, hidden or locked.
   const pickable = useMemo(() => pickableCurves(doc), [doc]);
   const loops = useMemo(() => findLoops(doc), [doc]);
-  const regions = useMemo(() => findRegions(loops), [loops]);
+  const areas = useMemo(() => findAreas(doc), [doc]);
+  const editingStep = build?.stepId ? doc.steps.find((s) => s.id === build.stepId) : undefined;
+  // A step being edited may stand on an area that lines drawn since have split; keep showing that area as it was picked.
+  const regions = useMemo(() => {
+    const known = new Set(areas.map((r) => r.key));
+    const table = loopTable(doc);
+    const extra: Region[] = [];
+    for (const p of editingStep?.profiles ?? []) {
+      const outer = p.kind === 'area' && !known.has(p.key) ? table.get(p.key) : undefined;
+      if (outer && p.kind === 'area') extra.push({ key: p.key, outer, holes: p.holes.flatMap((h) => table.get(h) ?? []) });
+    }
+    return extra.length > 0 ? [...areas, ...extra] : areas;
+  }, [doc, areas, editingStep]);
   const selection = useMemo(() => {
     const ok = new Set(pickable.map((c) => c.id));
     for (const r of regions) if (r.outer.curveIds.every((id) => ok.has(id))) ok.add(AREA + r.key);
@@ -108,15 +121,18 @@ export function App() {
     return kept.length === rawSelection.size ? rawSelection : new Set(kept);
   }, [rawSelection, pickable, regions]);
   // Curves the selection stands for: picked curves plus the outlines of picked areas.
+  // An area that crossing lines bound stands for none: the lines run on past it.
   const selectedCurves = useMemo(() => {
     const ids = new Set<string>();
     const byKey = new Map(regions.map((r) => [r.key, r]));
     for (const id of selection) {
-      if (id.startsWith(AREA)) for (const c of byKey.get(id.slice(AREA.length))?.outer.curveIds ?? []) ids.add(c);
-      else ids.add(id);
+      if (!id.startsWith(AREA)) ids.add(id);
+      else if (!isSplit(id)) for (const c of byKey.get(id.slice(AREA.length))?.outer.curveIds ?? []) ids.add(c);
     }
     return ids;
   }, [selection, regions]);
+  const splitPicks = useMemo(() => regions.filter((r) => isSplit(r.key) && selection.has(AREA + r.key)), [regions, selection]);
+  const splitKeys = useMemo(() => splitPicks.map((r) => r.key), [splitPicks]);
 
   // The model, and the model with the step being built, shown in both views until OK.
   const model = useMemo(() => buildModel(doc), [doc]);
@@ -149,12 +165,16 @@ export function App() {
     const paths = stockDraft || !plan ? [] : [...plan.rows, ...plan.proposals].filter((r) => !r.toolpath || r.toolpath.enabled).map((r) => ({ moves: r.moves, on: r.spec.key === pickedRow }));
     // While setting up stock from a shape, that shape shows as picked.
     const size = stockDraft?.size;
-    const loops = findLoops(doc, true);
-    const idsOf = (keys: readonly string[]) => keys.flatMap((k) => loops.find((l) => l.key === k)?.curveIds ?? []);
+    const table = loopTable(doc);
+    const idsOf = (keys: readonly string[]) => keys.flatMap((k) => (isSplit(k) ? [] : table.get(k)?.curveIds ?? []));
     // The shapes a hand-made toolpath cuts show as picked while it is picked in the list.
     const tp = stockDraft ? undefined : doc.toolpaths.find((t) => t.shapes && (t.key === pickedRow || t.id === tpShapePick));
-    const shapeIds = size?.kind === 'shape' ? idsOf([size.key]) : tp ? idsOf(tp.shapes!) : [];
-    return { stock: box, zero: box ? [box.zero.x, box.zero.y] : null, paths, shapeIds };
+    const shapes = size?.kind === 'shape' ? [size.key] : tp?.shapes ?? [];
+    const outlines = shapes.filter(isSplit).flatMap((k) => {
+      const l = table.get(k);
+      return l ? [l.polygon] : [];
+    });
+    return { stock: box, zero: box ? [box.zero.x, box.zero.y] : null, paths, shapeIds: idsOf(shapes), outlines };
   }, [doc, stockDraft, draftBox, plan, pickedRow, tpShapePick]);
   const cam3d = useMemo((): Cam3D | null => {
     if (!camOverlay) return null;
@@ -166,7 +186,6 @@ export function App() {
   const shownDepth: DepthMode = facePick && depthMode === 'off' ? 'grey' : depthMode;
   const depthLevels = useMemo(() => (shownDepth === 'off' ? [] : topView(shownModel)), [shownDepth, shownModel]);
   const depthPaint = useMemo(() => (shownDepth === 'off' ? [] : depthLayers(shownModel)), [shownDepth, shownModel]);
-  const editingStep = build?.stepId ? doc.steps.find((s) => s.id === build.stepId) : undefined;
   const buildProfiles = useMemo(() => {
     if (editingStep && editSelection.current === rawSelection) return editingStep.profiles;
     return profilesFromSelection(selection, loops, regions);
@@ -232,9 +251,12 @@ export function App() {
       setOffsetOpen(true);
       return;
     }
-    if (id !== 'select' && !isDrawTool(id)) return;
+    if (id !== 'select' && id !== 'trim' && !isDrawTool(id)) return;
     setOffsetOpen(false);
-    if (id !== 'select') {
+    if (id === 'trim') {
+      setSelection(new Set());
+      if (view !== '2d') show('2d');
+    } else if (id !== 'select') {
       const layer = doc.layers.find((l) => l.id === doc.activeLayerId);
       if (layer && (layer.locked || !layer.visible)) {
         showError(`${layer.name} is ${layer.locked ? 'locked' : 'hidden'}`);
@@ -255,6 +277,10 @@ export function App() {
       if (c) best = Math.min(best, distToCurve(resolveCurve(doc.sketch, c), p));
     }
     for (const l of loops) if (l.curveIds.every((id) => selectedCurves.has(id)) && pointInPolygon(p, l.polygon)) inside = true;
+    for (const { outer } of splitPicks) {
+      outer.polygon.forEach((a, i) => (best = Math.min(best, distToSegment(p, a, outer.polygon[(i + 1) % outer.polygon.length]!))));
+      if (pointInPolygon(p, outer.polygon)) inside = true;
+    }
     if (!isFinite(best) || best <= 0) return;
     setOffsetDistance(formatLength(best, doc.units, false));
     setOffsetSide(inside ? 'in' : 'out');
@@ -324,7 +350,7 @@ export function App() {
         kind: 'shape',
         onShape: (p, tol) => {
           // Each click adds a shape, or takes it off again.
-          const hit = loopAt(findLoops(doc, true), p, tol);
+          const hit = shapePicker(doc)(p, tol);
           if (!hit) return;
           const shapes = tp.shapes!.includes(hit.key) ? tp.shapes!.filter((k) => k !== hit.key) : [...tp.shapes!, hit.key];
           // Depths come from the Cut or Extrude that made the shapes, until the user types their own.
@@ -353,7 +379,7 @@ export function App() {
         kind: 'shape',
         onShape: (p, tol) => {
           // A shape whose outline was clicked, else the smallest one around the click.
-          const hit = loopAt(findLoops(doc, true), p, tol);
+          const hit = shapePicker(doc)(p, tol);
           if (!hit) return showError('Click a closed shape');
           const margin = stockDraft.size.kind === 'shape' ? stockDraft.size.margin : 0.5 * MM_PER_INCH;
           setStockDraft({ ...stockDraft, size: { kind: 'shape', key: hit.key, margin } });
@@ -662,6 +688,7 @@ export function App() {
               onDistance={setOffsetDistance}
               onSide={setOffsetSide}
               curveIds={selectedCurves}
+              areaKeys={splitKeys}
               loops={loops}
               onPreview={setGhost}
               onClose={() => setOffsetOpen(false)}

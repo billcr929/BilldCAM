@@ -26,13 +26,13 @@ export const TOOLS: Tool[] = [
   { id: 'con', label: 'Constrain', icon: 'con' },
   { id: 'off', key: 'O', label: 'Offset', icon: 'off' },
   { id: 'fil', label: 'Fillet', icon: 'fil' },
-  { id: 'trim', label: 'Trim', icon: 'trim' },
+  { id: 'trim', key: 'X', label: 'Trim', icon: 'trim' },
   { id: 'ext', label: 'Extrude', icon: 'ext', group: true },
   { id: 'cut', label: 'Cut', icon: 'cut' },
   { id: 'carve', label: 'Carve', icon: 'carve' },
 ];
 
-export const ENABLED_TOOLS = new Set(['select', 'line', 'arc', 'circle', 'rect', 'poly', 'curve', 'off', 'ext', 'cut', 'carve']);
+export const ENABLED_TOOLS = new Set(['select', 'line', 'arc', 'circle', 'rect', 'poly', 'curve', 'off', 'trim', 'ext', 'cut', 'carve']);
 
 interface Props {
   tool: string;
