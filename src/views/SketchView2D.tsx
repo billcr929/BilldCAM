@@ -269,7 +269,8 @@ export function SketchView2D(props: Props) {
   useEffect(() => {
     if (cam || size.width === 0 || size.height === 0) return;
     const b = pendingFit.current;
-    setCam(b ? fitBox(size, ...b) : homeCamera(size, doc.units));
+    // Keep a box that was fitted between this render and now.
+    setCam((c) => c ?? (b ? fitBox(size, ...b) : homeCamera(size, doc.units)));
   }, [cam, size, doc.units]);
 
   // Home: fit the drawing, or the empty 12" x 12" area when nothing is drawn.
