@@ -1,13 +1,14 @@
 // Exact moves for the current selection: move by X/Y, rotate, scale, flip.
 // Turns, scales and flips go about the centre of the selection's box.
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { Command } from '../core/commands';
 import { mirrorAbout, rotateAbout, scaleAbout, translate, type Affine } from '../core/editCommands';
 import type { Vec } from '../core/geometry';
 import type { BilldDocument } from '../core/model';
 import { boundsOf, resolveCurve } from '../core/sketchQuery';
 import { resizeCommand, selectionSize, type SizeField } from '../core/shapeSize';
+import { useBoxText, useLengthText } from './fields';
 import { formatLength, parseLength, parseNumber, type Units } from '../core/units';
 
 interface Props {
@@ -20,8 +21,8 @@ interface Props {
 }
 
 export function SelectionBar({ doc, selection, count, dispatch, onError }: Props) {
-  const [dx, setDx] = useState('');
-  const [dy, setDy] = useState('');
+  const dx = useLengthText(doc.units, '');
+  const dy = useLengthText(doc.units, '');
   const [angle, setAngle] = useState('');
   const [scale, setScale] = useState('');
 
@@ -38,13 +39,13 @@ export function SelectionBar({ doc, selection, count, dispatch, onError }: Props
   };
 
   const move = () => {
-    const x = dx.trim() ? parseLength(dx, doc.units) : 0;
-    const y = dy.trim() ? parseLength(dy, doc.units) : 0;
+    const x = dx.text.trim() ? dx.mm : 0;
+    const y = dy.text.trim() ? dy.mm : 0;
     if (x === null || y === null) return onError('Not a length');
     if (x === 0 && y === 0) return;
     if (send(translate(x, y))) {
-      setDx('');
-      setDy('');
+      dx.setText('');
+      dy.setText('');
     }
   };
   const rotate = () => {
@@ -97,11 +98,11 @@ export function SelectionBar({ doc, selection, count, dispatch, onError }: Props
       {sizeFields.length > 0 && <span className="opts-sep" />}
       <label>
         Move X
-        <input className="fld num" aria-label="Move X" value={dx} onChange={(e) => setDx(e.target.value)} onKeyDown={enter(move)} />
+        <input className="fld num" aria-label="Move X" value={dx.text} onChange={(e) => dx.setText(e.target.value)} onKeyDown={enter(move)} />
       </label>
       <label>
         Y
-        <input className="fld num" aria-label="Move Y" value={dy} onChange={(e) => setDy(e.target.value)} onKeyDown={enter(move)} />
+        <input className="fld num" aria-label="Move Y" value={dy.text} onChange={(e) => dy.setText(e.target.value)} onKeyDown={enter(move)} />
       </label>
       <span className="opts-sep" />
       <label>
@@ -126,11 +127,11 @@ export function SelectionBar({ doc, selection, count, dispatch, onError }: Props
 /** A box that shows the current size and sets a new one on Enter or when you leave it. */
 function SizeBox({ label, mm, units, onSet }: { label: string; mm: number; units: Units; onSet(text: string): void }) {
   const shown = formatLength(mm, units, false);
-  const [text, setText] = useState(shown);
-  useEffect(() => setText(shown), [shown]);
+  const [text, setText] = useBoxText(shown);
   const commit = () => {
+    // Back to the size in use; if this one is taken, it comes back as the new size.
+    setText(shown);
     if (text.trim() && text.trim() !== shown) onSet(text);
-    else setText(shown);
   };
   return (
     <label>
