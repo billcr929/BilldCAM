@@ -137,8 +137,9 @@ export function CamPanel(props: Props) {
 
   const row = (r: PlannedRow, proposal: boolean, index = 0) => {
     const key = r.spec.key;
-    const tp = r.toolpath;
-    const op = proposal ? ops[key] ?? r.spec.op : r.spec.op;
+    // The plan follows the document a moment behind; the boxes show what is in the document now.
+    const tp = r.toolpath && (doc.toolpaths.find((t) => t.id === r.toolpath!.id) ?? r.toolpath);
+    const op = proposal ? ops[key] ?? r.spec.op : tp!.op;
     const choices = r.spec.shapes ? ALL_OPS : r.feature ? OPS_FOR[r.feature.kind] : [r.spec.op];
     const isOpen = !proposal && expanded === tp?.id;
     return (
