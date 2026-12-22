@@ -10,6 +10,7 @@ import { applyStepCommand, type StepCommand } from './stepCommands';
 import { applyCamCommand, type CamCommand } from './camCommands';
 import { applyNest, setActiveSheet, type ApplyNest, type SetActiveSheet } from './nestCommand';
 import { activeBoard, applyBoardCommand, shareMaterial, type BoardCommand } from './boardCommands';
+import { applyInlayCommand, matchBits, type InlayCommand } from './inlayCommands';
 import type { Units } from './units';
 
 export type Command =
@@ -32,6 +33,7 @@ export type Command =
   | ApplyNest
   | SetActiveSheet
   | BoardCommand
+  | InlayCommand
   /** Several commands as one undo step; all of them or none. */
   | { type: 'batch'; commands: readonly Command[] }
   /** Add geometry read from a file on a new layer, as one undo step. */
@@ -173,7 +175,7 @@ export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
     case 'deleteToolpath': {
       const r = applyCamCommand(doc, cmd);
       if (!r.ok) return fail(doc, r.error);
-      const out = shareMaterial(r.doc, doc.stock?.material);
+      const out = shareMaterial(cmd.type === 'updateToolpath' && cmd.patch.toolId ? matchBits(r.doc, cmd.id) : r.doc, doc.stock?.material);
       const board = activeBoard(out);
       if (cmd.type !== 'setStock' || cmd.boardName === undefined || !board) return { ok: true, doc: out };
       return applyCommand(out, { type: 'renameBoard', id: board.id, name: cmd.boardName });
@@ -196,6 +198,13 @@ export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
     case 'removeBoard':
     case 'moveBoard': {
       const r = applyBoardCommand(doc, cmd);
+      return r.ok ? r : fail(doc, r.error);
+    }
+
+    case 'addInlay':
+    case 'updateInlay':
+    case 'deleteInlay': {
+      const r = applyInlayCommand(doc, cmd);
       return r.ok ? r : fail(doc, r.error);
     }
 

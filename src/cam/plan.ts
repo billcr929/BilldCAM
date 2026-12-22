@@ -16,6 +16,7 @@ import { profile, profileLoops, type TabPlan } from './profile';
 import { OPS_FOR, camModel, recognize, uncutSteps, type CamFeature } from './recognize';
 import { boardSpans, boardUnder, modelOnBoard } from './boards';
 import { modelOnSheet, piecesOn, shapesRegion } from './sheets';
+import { inlayTarget, plugOnce, moved, type InlayHalf } from './inlayPlan';
 import { resolveStock, type StockBox } from './stock';
 import { vcarve, wallSlope, type VCarveJob, type VCarveResult } from './vcarve';
 
@@ -104,7 +105,7 @@ export function proposalFor(f: CamFeature, m: Material): ToolpathSpec {
 }
 
 /** A V-carve only steps over on a flat floor. */
-export const needsStepover = (t: Pick<ToolpathSpec, 'op' | 'cutDepth' | 'cutDepthExpr'>): boolean => t.op === 'pocket' || (t.op === 'vcarve' && (t.cutDepth !== undefined || t.cutDepthExpr !== undefined));
+export const needsStepover = (t: Pick<ToolpathSpec, 'op' | 'cutDepth' | 'cutDepthExpr' | 'inlay'>): boolean => t.op === 'pocket' || (t.op === 'vcarve' && (t.inlay !== undefined || t.cutDepth !== undefined || t.cutDepthExpr !== undefined));
 
 export function resolveCut(spec: ToolpathSpec, m: Material): { tool: Tool; cut: ResolvedCut } | string {
   const tool = m.tools.find((t) => t.id === spec.toolId);
@@ -139,6 +140,8 @@ interface Target {
   /** Null for a V-carve with no flat depth: as deep as the shape needs. */
   readonly bottom: number | null;
   readonly through: boolean;
+  /** Set when it cuts one half of an inlay. */
+  readonly inlay?: InlayHalf;
 }
 
 /**
@@ -179,6 +182,15 @@ function targetOf(doc: BilldDocument, feature: CamFeature | null, spec: Toolpath
   let region: Paths64;
   let top: number;
   let bottom: number | null;
+  if (spec.inlay) {
+    const half = inlayTarget(doc, spec, stock);
+    if (typeof half === 'string') return half;
+    if (half.part === 'pocket') {
+      if (!onOpenBoard(doc, half.region)) return 'A picked shape isn’t on this stock';
+      if (doc.sheets && doc.sheets.count > 1) return { ...half, region: piecesOn(doc.sheets, stock, half.region).flat(), inlay: half };
+    }
+    return { ...half, inlay: half };
+  }
   if (spec.shapes) {
     if (spec.shapes.length === 0) return 'Pick the shapes to cut';
     const r = shapesRegion(doc, spec.shapes);
@@ -313,6 +325,28 @@ function planVCarve(target: Target, spec: ToolpathSpec, tool: Tool, cut: Resolve
   return { error: null, moves: r.carve, depth: top - r.bottom, seconds: moveSeconds(r.carve, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID }) };
 }
 
+/** The plug of a V-carved inlay, moved from the art to its own stock. */
+function planPlug(half: InlayHalf, spec: ToolpathSpec, tool: Tool, cut: ResolvedCut, stock: StockBox): Pick<PlannedRow, 'error'> & Partial<PlannedRow> {
+  const angle = tool.angle!;
+  if (half.angle !== null && Math.abs(half.angle - angle) > 1e-6) return { error: `Both halves need the same V-bit angle; the pocket uses ${half.angle}°` };
+  const { inlay } = half;
+  if (stock.top - stock.bottom <= inlay.pocketDepth - inlay.glueGap + inlay.sawGap + 1e-6) return { error: 'The plug’s stock is too thin' };
+  const r = plugOnce({
+    region: half.art,
+    top: stock.top,
+    pocketDepth: inlay.pocketDepth,
+    glueGap: inlay.glueGap,
+    sawGap: inlay.sawGap,
+    margin: half.margin,
+    cut: { bit: { angle, diameter: tool.diameter }, stepdown: cut.stepdown, stepover: cut.stepover * tool.diameter, climb: spec.direction === 'climb' },
+    clearing: null,
+    safe: stock.safe,
+  });
+  if (typeof r === 'string') return { error: r };
+  const moves = moved(r.carve, half.shift);
+  return { error: null, moves, depth: stock.top - r.bottom, seconds: moveSeconds(moves, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID }) };
+}
+
 function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | null, toolpath: Toolpath | null, spec: ToolpathSpec, m: Material, stock: StockBox, values: NameLookup, cleared: Cleared, beside: Paths64 = []): PlannedRow {
   const target = targetOf(doc, feature, spec, stock, values);
   const known = typeof target === 'string' ? { through: false, depth: null } : { through: target.through, depth: target.bottom === null ? null : target.top - target.bottom };
@@ -322,6 +356,7 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
   if (typeof r === 'string') return { ...empty, tool: null, cut: null, error: r };
   const { tool, cut } = r;
   if (feature && !spec.shapes && !OPS_FOR[feature.kind].includes(spec.op)) return { ...empty, tool, cut, error: 'That operation doesn’t fit this feature' };
+  if (spec.op === 'vcarve' && target.inlay?.part === 'plug') return { ...empty, tool, cut, ...planPlug(target.inlay, spec, tool, cut, stock) };
   if (spec.op === 'vcarve') return { ...empty, tool, cut, ...planVCarve(target, spec, tool, cut, stock, cleared) };
   const { region: line, top, bottom: depthBottom, through } = target;
   if (depthBottom === null) return { ...empty, tool, cut, error: 'Enter the cut depth' };
@@ -397,11 +432,26 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
     }
     return error;
   };
+  // An insert's own holes are cut first, while everything still holds.
+  for (const hole of target.inlay?.holes ?? []) {
+    let failed: string | null = '';
+    for (let n = tabs?.count ?? 0; failed !== null && n >= 0; n--) {
+      const tried = new MoveList(stock.safe);
+      failed = profile([hole], from, bottom, 'inside', p, n && tabs ? { ...tabs, count: n } : null, tried);
+      if (failed === null) for (const m of tried.moves) list.moves.push(m);
+    }
+    if (failed) return { ...empty, tool, cut, error: failed };
+  }
   const error = areas.length > 1 ? inTurn(areas, list, cutPiece) : cutPiece(region);
   if (error) return { ...empty, tool, cut, error };
   // Parts closer together than the bit would be cut around as one, and never come apart.
   if (spec.op === 'profileOutside' && areas.length > 1 && pieces(offset(region, radius + sideLeave)).length < areas.length) return { ...empty, tool, cut, error: 'The bit doesn’t fit between the parts' };
-  if (cutsIntoModel(model, sweptAsDrawn, top, Math.max(bottom, depthBottom)) || areaMm2(meet(sweptAsDrawn, offset(beside, -0.05))) > 0.05) return { ...empty, tool, cut, error: 'The bit would cut into the part next to it' };
+  if (target.inlay?.holes.length) {
+    const loops = target.inlay.holes.map((h) => offset([h], -radius)).flat();
+    if (areaMm2(meet(sweptByLoops(loops, radius), offset(region, -0.05))) > 0.05) return { ...empty, tool, cut, error: 'The bit doesn’t fit between the parts' };
+  }
+  // An inlay is meant to go into the part it is on.
+  if (!target.inlay && cutsIntoModel(model, sweptAsDrawn, top, Math.max(bottom, depthBottom)) || areaMm2(meet(sweptAsDrawn, offset(beside, -0.05))) > 0.05) return { ...empty, tool, cut, error: 'The bit would cut into the part next to it' };
   cleared.push({ area: reached, floor: bottom });
   const seconds = moveSeconds(list.moves, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID });
   return { feature, toolpath, spec, tool, cut, moves: list.moves, error: null, seconds, ...known };
@@ -429,7 +479,8 @@ export function planCam(doc: BilldDocument): CamPlan {
     if (!t.enabled) return { feature: f, toolpath: t, spec: t, tool: null, cut: null, moves: [], error: null, seconds: 0, through: false, depth: null };
     if (nested) {
       if (!t.shapes && others.has(t.key)) return idle(t, t, others.get(t.key)!);
-      const picked = t.shapes?.length ? shapesRegion(doc, t.shapes) : null;
+      const keys = t.shapes ?? doc.inlays?.find((n) => n.id === t.inlay)?.shapes;
+      const picked = keys?.length ? shapesRegion(doc, keys) : null;
       if (picked && onOpenBoard(doc, picked) && piecesOn(doc.sheets!, stock, picked).length === 0) return idle(t, t, null);
     }
     return planRow(doc, model, f, t, t, m, stock, values, cleared, neighbours(doc, t));

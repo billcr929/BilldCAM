@@ -95,11 +95,23 @@ export function vInlay(job: VInlayJob): VInlay | string {
   const pocket = vcarve({ region, top, flatDepth: pocketDepth, cut, clearing, safe });
   if (typeof pocket === 'string') return `Pocket: ${pocket}`;
 
+  const plug = vPlug(job);
+  return typeof plug === 'string' ? `Plug: ${plug}` : { pocket, plug };
+}
+
+/** How much board is cleared around the art of a plug: its sloped walls, then `margin`, or what the bits need if that is more. */
+export function plugReach(p: { readonly angle: number; readonly sawGap: number; readonly margin: number; readonly millRadius: number | null; readonly stepover: number }): number {
+  return p.sawGap * wallSlope(p.angle) + Math.max(p.margin, p.millRadius === null ? p.stepover : p.millRadius * 2.2);
+}
+
+/** The plug's half alone, at the art's own place. */
+export function vPlug(job: VInlayJob): VInlay['plug'] | string {
+  const { region, top, pocketDepth, glueGap, sawGap, cut, clearing, safe } = job;
   const depthIn = pocketDepth - glueGap;
   const rMax = sawGap * wallSlope(cut.bit.angle);
   const shape = mirror(region);
   const foot = offset(shape, rMax);
-  const board = grow(bounds(foot), Math.max(job.margin, clearing ? clearing.r * 2.2 : cut.stepover));
+  const board = grow(bounds(shape), plugReach({ angle: cut.bit.angle, sawGap, margin: job.margin, millRadius: clearing?.r ?? null, stepover: cut.stepover }));
   const open = rectPaths(board.minX, board.minY, board.maxX, board.maxY);
   // Centre lines are taken from a wider area, so the board's own edge plays no part near the plug.
   const wide = grow(board, 2 * rMax + 1);
@@ -115,10 +127,10 @@ export function vInlay(job: VInlayJob): VInlay | string {
     parts,
     rMax,
   );
-  if (typeof plug === 'string') return `Plug: ${plug}`;
+  if (typeof plug === 'string') return plug;
   // An end mill leaves the cleared area's corners round; the V-bit alone stops one line short of its edge.
   const cutout = clearing ? offset(offset(open, -clearing.r - 0.02), clearing.r) : offset(open, -cut.stepover);
-  return { pocket, plug: { ...plug, region: shape, board, cutout, depthIn } };
+  return { ...plug, region: shape, board, cutout, depthIn };
 }
 
 /** Which piece is the one that surrounds everything. */

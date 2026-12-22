@@ -14,7 +14,9 @@ import { boundsOf, resolveCurve } from '../core/sketchQuery';
 import { MIN_AREA, areaMm2, centre, meet, offset, pieces, rectPaths, unite } from './clip';
 import { camModel, recognize, type CamFeature } from './recognize';
 import { modelOnSheet, piecesOn, shapesRegion } from './sheets';
-import { boardSpan, resolveStock, type StockBox } from './stock';
+import { BOARD_GAP, boardSpan, resolveStock, type StockBox } from './stock';
+
+export { BOARD_GAP };
 
 type MoveBoard = Extract<BoardCommand, { type: 'moveBoard' }>;
 
@@ -23,9 +25,13 @@ export interface BoardSpan {
   readonly box: Box;
 }
 
-/** Where every board lies. One whose size can't be worked out is left out. */
+/**
+ * Where every board lies. One whose size can't be worked out is left out, and
+ * so are inlay plugs: nothing drawn or built is theirs, and they move aside
+ * for the others by themselves.
+ */
 export function boardSpans(doc: BilldDocument): BoardSpan[] {
-  return (doc.boards ?? []).flatMap((b) => {
+  return (doc.boards ?? []).filter((b) => !b.inlay).flatMap((b) => {
     const box = boardSpan(doc, b);
     return typeof box === 'string' ? [] : [{ id: b.id, box }];
   });
@@ -55,6 +61,7 @@ function footprintOf(model: BuiltModel): Paths64 {
 export function modelOnBoard(doc: BilldDocument, model: BuiltModel): BuiltModel {
   const open = activeBoard(doc);
   if (!open || model.slabs.length === 0) return model;
+  if (open.inlay) return { ...model, slabs: [], zMin: null, zMax: null };
   const spans = boardSpans(doc);
   const mine = pieces(footprintOf(model)).filter((p) => boardUnder(spans, p) === open.id);
   // A hair wider, so rounding can't shave the parts.
@@ -181,8 +188,6 @@ function followed(doc: BilldDocument, moved: BilldDocument, cmd: MoveBoard): Mov
   }
 }
 
-/** Room left between boards, mm. */
-export const BOARD_GAP = 50.8;
 
 /**
  * The moves that push the boards in the way to the right, with everything on
@@ -222,7 +227,9 @@ export function makeRoom(doc: BilldDocument, box: Box, skip: ReadonlySet<string>
 /** Where the next board starts: beside the others, level with the open one. */
 export function nextBoardSpot(doc: BilldDocument): { x: number; y: number } {
   const boxes = doc.boards ? boardSpans(doc).map((s) => s.box) : [];
-  const open = doc.stock ? boardSpan(doc, activeBoard(doc) ?? { id: '', name: '', setup: null }) : null;
+  // Beside a plug the open one's height doesn't matter: the first stock's does.
+  const at = activeBoard(doc)?.inlay ? doc.boards!.find((b) => !b.inlay)! : activeBoard(doc);
+  const open = doc.stock ? boardSpan(doc, at ?? { id: '', name: '', setup: null }) : null;
   if (open && typeof open !== 'string') boxes.push(open);
   if (!boxes.length) return { x: 0, y: 0 };
   return { x: Math.max(...boxes.map((b) => b.maxX)) + BOARD_GAP, y: open && typeof open !== 'string' ? open.minY : boxes[0]!.minY };
@@ -232,6 +239,7 @@ export function nextBoardSpot(doc: BilldDocument): { x: number; y: number } {
 export function splitCommand(doc: BilldDocument): BoardCommand | string {
   const { sheets } = doc;
   if (!sheets || sheets.count < 2) return 'There is only one sheet';
+  if (doc.toolpaths.some((t) => t.inlay)) return 'Sheets with an inlay can’t be split';
   const whole = modelOnBoard(doc, camModel(doc));
   const boxes: StockBox[] = [];
   const parts: Extract<BoardCommand, { type: 'splitSheets' }>['sheets'][number][] = [];

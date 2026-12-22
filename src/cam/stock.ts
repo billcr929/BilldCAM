@@ -3,6 +3,7 @@
 // sketch); G-code moves them to the machine's zero only when it is written.
 
 import { setupOf } from '../core/boardCommands';
+import { plugRect } from './plugStock';
 import type { BilldDocument, Board, Stock } from '../core/model';
 import type { BuiltModel } from '../core/solid';
 import type { Box } from '../core/geometry';
@@ -40,6 +41,7 @@ export function stockRect(doc: BilldDocument, stock: Stock): { minX: number; min
   const s = stock.size;
   if (s.kind === 'box' && ![s.minX, s.minY, s.maxX, s.maxY].every(Number.isFinite)) return 'Enter the stock size';
   if (s.kind === 'box') return { minX: s.minX, minY: s.minY, maxX: s.maxX, maxY: s.maxY };
+  if (s.kind === 'inlay') return plugRect(doc, stock);
   const loop = findLoops(doc, true).find((l) => l.key === s.key);
   if (!loop) return 'The shape the stock was sized from is gone';
   let minX = Infinity;
@@ -54,6 +56,9 @@ export function stockRect(doc: BilldDocument, stock: Stock): { minX: number; min
   }
   return { minX: minX - s.margin, minY: minY - s.margin, maxX: maxX + s.margin, maxY: maxY + s.margin };
 }
+
+/** Room left between boards, mm. */
+export const BOARD_GAP = 50.8;
 
 /** Where a board lies, with all the sheets nested on it, or why that can't be found. */
 export function boardSpan(doc: BilldDocument, board: Board): Box | string {

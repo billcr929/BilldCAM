@@ -156,6 +156,7 @@ export function applyNest(doc: BilldDocument, cmd: ApplyNest): Result {
   }
 
   let stock = doc.stock;
+  if (stock?.size.kind === 'inlay') return { ok: false, error: 'Parts can’t be nested on a plug' };
   if (stock) {
     const z = stock.size;
     // Stock sized from a shape that isn't a part (the sheet, drawn) keeps following it, if that is still the size.
