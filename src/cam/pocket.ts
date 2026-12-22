@@ -99,16 +99,40 @@ export function pocketRings(region: Paths64, p: CutParams): { loops: Pt[][]; all
     for (const piece of pieces(ring)) simplifyLoops(piece).forEach((path, i) => loops.push({ pts: orient(path, i > 0, p.climb), rank: k }));
     if (k > 10000) return 'Too many rings';
   }
-  // Corners the rings miss (where an offset pinches off) get a ring of their own.
+  // Wood the rings miss (corners where an offset pinches off, or strips
+  // between rings when the stepover is over half the bit) is cleared with
+  // rings of its own, until nothing the tool can reach is left standing.
   const reach = offset(allowed, p.r);
-  const swept = sweptByLoops(
-    loops.map((l) => l.pts.map(([x, y]) => ({ x: Math.round(x * SCALE), y: Math.round(y * SCALE) }))),
-    p.r,
-  );
-  const left = pieces(minus(reach, swept)).filter((piece) => areaMm2(piece) > 0.01);
-  for (const piece of left) {
-    const touch = meet(offset(piece, p.r - 0.02), allowed);
-    for (const tp of pieces(touch)) simplifyLoops(tp).forEach((path, i) => loops.push({ pts: orient(path, i > 0, p.climb), rank: 0.5 }));
+  const toPaths = (ls: readonly Loop[]) => ls.map((l) => l.pts.map(([x, y]) => ({ x: Math.round(x * SCALE), y: Math.round(y * SCALE) })));
+  for (let round = 0; ; round++) {
+    const left = pieces(minus(reach, sweptByLoops(toPaths(loops), p.r))).filter((piece) => areaMm2(piece) > 0.01);
+    if (left.length === 0) break;
+    if (round >= 8) return 'The stepover is too large to clear this pocket';
+    for (const piece of left) {
+      // Where the tool centre can stand and still touch this bit of wood.
+      const centres = meet(offset(piece, p.r - 0.02), allowed);
+      const add = (ring: Paths64) => {
+        for (const tp of pieces(ring)) simplifyLoops(tp).forEach((path, i) => loops.push({ pts: orient(path, i > 0, p.climb), rank: 0.5 - round * 0.01 }));
+      };
+      let k = 0;
+      for (; k <= 1000; k++) {
+        const ring = k === 0 ? centres : offset(centres, -k * p.stepover);
+        if (areaMm2(ring) < 1e-6) break;
+        add(ring);
+      }
+      // Finish down the middle: a ring just before the area closes up runs
+      // along the centre of a strip too narrow for another full step.
+      if (k > 0) {
+        let lo = (k - 1) * p.stepover;
+        let hi = k * p.stepover;
+        for (let it = 0; it < 10; it++) {
+          const mid = (lo + hi) / 2;
+          if (areaMm2(offset(centres, -mid)) < 1e-6) hi = mid;
+          else lo = mid;
+        }
+        if (lo - (k - 1) * p.stepover > 0.05) add(offset(centres, -lo));
+      }
+    }
   }
   loops.sort((a, b) => b.rank - a.rank);
   // Within one rank, go to the nearest ring next.
