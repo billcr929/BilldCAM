@@ -40,15 +40,15 @@ describe('settings a file has that this version does not', () => {
     raw.patterns = [{ id: 'A9' }];
     raw.fillets = [{ id: 'F10' }];
     raw.stock.twoSided = { turn: 'leftRight', first: 'top' };
-    raw.stock.material.tools[0].notes = 'dull';
+    for (const t of raw.stock.material.tools) t.notes = 'dull';
     raw.sketch.guides = { G1: {} };
     expect(check(raw)).toEqual([
       'Sketch: guides',
-      `${raw.stock.material.tools[0].name}: notes`,
       'Stock setup: two sided',
       'Pocket1: leave sides, leave bottom',
       `${raw.toolpaths[1].name}: cut from the other side`,
       'Job: patterns, fillets',
+      'Bits: notes',
     ]);
   });
 

@@ -16,7 +16,9 @@ const isEmpty = (v: unknown) => v === null || v === '' || (typeof v === 'object'
 const REPAIRED = new Set(['nextId', 'activeLayerId']);
 
 /** Names for settings of other versions whose own name doesn't say enough. */
-const NAMES: Record<string, string> = { exprs: 'equations', side: 'cut from the other side', texts: 'editable text' };
+const NAMES: Record<string, string> = { exprs: 'equations', side: 'cut from the other side', texts: 'editable text', start: 'starting values' };
+
+const BITS = 'Bits';
 
 /** leaveSides → "leave sides" */
 const words = (key: string) => NAMES[key] ?? key.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
@@ -32,8 +34,8 @@ export function unreadSettings(text: string, doc: BilldDocument): string[] {
       file.forEach((v, i) => (i < kept.length ? walk(v, kept[i], place, key) : add(place, key)));
     } else if (isObject(file)) {
       if (!isObject(kept)) return add(place, key);
-      // Layers, steps, toolpaths and bits are told apart by name.
-      const here = typeof file.name === 'string' && file.name ? file.name : place;
+      // Layers, steps and toolpaths are told apart by name; a job can carry a long bit list, so bits share one line.
+      const here = key === 'tools' ? BITS : typeof file.name === 'string' && file.name ? file.name : place;
       for (const [k, v] of Object.entries(file)) {
         if (k in kept) walk(v, kept[k], here, k);
         else if (!isEmpty(v)) add(here, k);
@@ -59,7 +61,9 @@ export function unreadSettings(text: string, doc: BilldDocument): string[] {
       if (!isEmpty(v)) add('Job', k);
     } else walk(v, kept[k], k === 'stock' ? 'Stock setup' : 'Job', k);
   }
-  return [...places].map(([place, keys]) => `${place}: ${[...keys].join(', ')}`);
+  // Bits last: what they lose matters least to the parts.
+  const order = [...places].sort(([a], [b]) => Number(a === BITS) - Number(b === BITS));
+  return order.map(([place, keys]) => `${place}: ${[...keys].join(', ')}`);
 }
 
 /** Where to suggest saving a job opened as a copy: next to the original, under a different name. */
