@@ -15,6 +15,19 @@ export interface CamOverlay {
   readonly paths: readonly { readonly moves: readonly Move[]; readonly on: boolean }[];
   /** Curves of the shape the stock is sized from, drawn as picked. */
   readonly shapeIds?: readonly string[];
+  /** Nested jobs: the sheets that aren't on the machine now, with their numbers. */
+  readonly sheets?: readonly SheetBox[];
+  /** A layout being tried, drawn over a faded sketch. */
+  readonly nest?: { readonly sheets: readonly SheetBox[]; readonly lines: readonly (readonly Vec[])[] };
+}
+
+export interface SheetBox {
+  readonly minX: number;
+  readonly minY: number;
+  readonly maxX: number;
+  readonly maxY: number;
+  /** Shown at the sheet's back left corner. */
+  readonly name: string;
 }
 
 /** Picking for the CAM panel: a point (snapping to the sketch and extra spots), or a rectangle dragged out. */
@@ -38,8 +51,44 @@ export function boxSnaps(b: { minX: number; minY: number; maxX: number; maxY: nu
   return out;
 }
 
+function drawSheet(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, s: SheetBox, on: boolean) {
+  const [x0, y1] = worldToScreen(cam, size, s.minX, s.minY);
+  const [x1, y0] = worldToScreen(cam, size, s.maxX, s.maxY);
+  ctx.save();
+  ctx.globalAlpha = on ? 1 : 0.55;
+  ctx.strokeStyle = STOCK_COLOR;
+  ctx.lineWidth = on ? 1.5 : 1;
+  ctx.setLineDash([8, 4]);
+  if (on) {
+    ctx.fillStyle = 'rgba(176,122,59,0.06)';
+    ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+  }
+  ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+  ctx.fillStyle = STOCK_COLOR;
+  ctx.font = `600 11px ${theme.font}`;
+  ctx.fillText(s.name, x0, y0 - 6);
+  ctx.restore();
+}
+
 export function drawCamOverlay(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, o: CamOverlay) {
   ctx.save();
+  if (o.nest) {
+    // Fade the sketch, so the layout reads as the thing on screen.
+    ctx.fillStyle = 'rgba(251,251,252,0.82)';
+    ctx.fillRect(0, 0, size.width, size.height);
+    for (const s of o.nest.sheets) drawSheet(ctx, cam, size, s, true);
+    ctx.strokeStyle = PATH_COLOR;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (const line of o.nest.lines)
+      line.forEach((p, i) => {
+        const [x, y] = worldToScreen(cam, size, p[0], p[1]);
+        if (i) ctx.lineTo(x, y);
+        else ctx.moveTo(x, y);
+      });
+    ctx.stroke();
+  }
+  for (const s of o.sheets ?? []) drawSheet(ctx, cam, size, s, false);
   if (o.stock) {
     const [ax, ay] = worldToScreen(cam, size, o.stock.minX, o.stock.minY);
     const [bx, by] = worldToScreen(cam, size, o.stock.maxX, o.stock.maxY);

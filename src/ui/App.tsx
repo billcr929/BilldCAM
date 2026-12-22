@@ -42,11 +42,16 @@ import { loadLibrary, saveLibrary } from './library';
 import { BitLibraryScreen } from './BitLibraryScreen';
 import { BoxNamesContext, type BoxNames } from './fields';
 import { variableLookup } from '../core/variables';
-import { exportGcode, postJob, simPrograms } from '../cam/export';
+import { exportGcode, exportSheets, postJob, simPrograms } from '../cam/export';
+import { rekeyHoles } from '../cam/sheets';
+import { findParts, nestCommand, nestInput, partLines, pitchFor, placementMove } from '../nest/parts';
+import { apply } from '../core/editCommands';
+import { NestPanel, TURN_ANGLES, draftBox as nestBox, type NestDraft } from './NestPanel';
+import { useNest } from './useNest';
 import { createGrid, simulate, type SimGrid } from '../cam/sim';
 import { MM_PER_INCH } from '../core/units';
 import { StockPanel, withSize, type StockPick } from './StockPanel';
-import { boxSnaps, type CamOverlay, type CamPick } from '../views/camOverlay';
+import { boxSnaps, type CamOverlay, type CamPick, type SheetBox } from '../views/camOverlay';
 import type { Cam3D } from '../views/ModelView3D';
 import { askSavePath, baseName, openFile, saveFiles, saveTo } from './platform';
 import { createDocument } from '../core/model';
@@ -127,6 +132,9 @@ export function App() {
   /** The bit library screen, and the toolpath it is picking a bit for. */
   const [bitsOpen, setBitsOpen] = useState<{ toolpath: string | null } | null>(null);
   const [sim, setSim] = useState<SimGrid | null>(null);
+  /** Nest settings while the panel is open. The last ones used come back next time. */
+  const [nestDraft, setNestDraft] = useState<NestDraft | null>(null);
+  const lastNest = useRef<Pick<NestDraft, 'gap' | 'edge' | 'turns'> | null>(null);
   const [gcodeMenu, setGcodeMenu] = useState(false);
   /** Where the job was last saved or opened from. */
   const [jobPath, setJobPath] = useState<string | null>(null);
@@ -196,15 +204,54 @@ export function App() {
     return { doc: now, plan: now === camDoc ? plan : now.stock ? planCam(now) : null };
   };
   const draftModel = useMemo(() => (stockDraft ? camModel(doc) : null), [stockDraft, doc]);
-  const draftBox = useMemo(() => (stockDraft && draftModel ? resolveStock({ ...doc, stock: stockDraft }, draftModel) : null), [stockDraft, draftModel, doc]);
+  const draftBox = useMemo(() => (stockDraft && draftModel ? resolveStock({ ...doc, stock: stockDraft, sheets: undefined }, draftModel) : null), [stockDraft, draftModel, doc]);
   // The simulation shows one moment of the job; any change to the job ends it.
   useEffect(() => setSim(null), [doc]);
+  const nesting = nestDraft !== null;
+  const nestParts = useMemo(() => (nesting ? findParts(doc, selectedCurves) : null), [nesting, doc, selectedCurves]);
+  const nestAsk = useMemo(() => {
+    if (!nestDraft || !nestParts) return null;
+    const box = nestBox(nestDraft);
+    if (!box) return 'Enter the sheet size';
+    if (nestParts.parts.length === 0) return 'No parts';
+    return nestInput(doc, nestParts, nestParts.parts.map((p) => nestDraft.qty[p.key] ?? 1), { box, gap: nestDraft.gap, edge: nestDraft.edge, angles: TURN_ANGLES[nestDraft.turns] });
+  }, [nestDraft, nestParts, doc]);
+  const nestState = useNest(nestAsk);
+  const nestLines = useMemo(() => nestParts?.parts.map((p) => partLines(doc, p)) ?? [], [nestParts, doc]);
+  const nestOverlay = useMemo((): CamOverlay['nest'] | null => {
+    if (!nestDraft || !nestParts) return null;
+    const box = nestBox(nestDraft);
+    if (!box) return { sheets: [], lines: [] };
+    const pitch = pitchFor(doc, box);
+    const n = Math.max(1, nestState.result?.sheets ?? 1);
+    const sheets = Array.from({ length: n }, (_, k): SheetBox => ({ ...box, minX: box.minX + k * pitch, maxX: box.maxX + k * pitch, name: `Sheet ${k + 1}` }));
+    // Parts staying put show where they are; with no layout yet, only the sheet does.
+    const still = nestState.result ? [...nestParts.rest, ...nestParts.parts.filter((p) => nestDraft.qty[p.key] === 0)].flatMap((p) => partLines(doc, p)) : [];
+    const placed = (nestState.result?.placed ?? []).flatMap((p) => {
+      const m = placementMove(p, box, pitch);
+      return nestLines[p.part]!.map((line) => line.map((q) => apply(m, q)));
+    });
+    return { sheets, lines: [...still, ...placed] };
+  }, [nestDraft, nestParts, nestState.result, nestLines, doc]);
+  // Bring the sheets into view when nesting opens and whenever their number or size changes.
+  const nestView = nestOverlay?.sheets.length ? [nestOverlay.sheets[0]!.minX, nestOverlay.sheets[0]!.minY, nestOverlay.sheets[nestOverlay.sheets.length - 1]!.maxX, nestOverlay.sheets[0]!.maxY].join() : '';
+  useEffect(() => {
+    if (!nestView) return;
+    const [a, b, c, d] = nestView.split(',').map(Number) as [number, number, number, number];
+    view2d.current?.fit(a, b, c, d);
+  }, [nestView]);
   const camOverlay = useMemo((): CamOverlay | null => {
+    if (nestOverlay) return { stock: null, zero: null, paths: [], nest: nestOverlay };
     const box = stockDraft ? (typeof draftBox === 'string' ? null : draftBox) : plan && typeof plan.stock !== 'string' ? plan.stock : null;
     // A board with no thickness yet still shows from above.
     const flat = stockDraft && !box ? stockRect(doc, stockDraft) : null;
     const outline = box ?? (typeof flat === 'string' ? null : flat);
-    if (!outline && !plan) return null;
+    const nest = doc.sheets;
+    const first = nest && nest.count > 1 && !stockDraft ? (doc.stock ? stockRect(doc, doc.stock) : nest.box) : null;
+    const sheets: SheetBox[] = [];
+    if (nest && first && typeof first !== 'string')
+      for (let k = 0; k < nest.count; k++) if (k !== nest.active || !box) sheets.push({ ...first, minX: first.minX + k * nest.pitch, maxX: first.maxX + k * nest.pitch, name: `Sheet ${k + 1}` });
+    if (!outline && !plan) return sheets.length ? { stock: null, zero: null, paths: [], sheets } : null;
     const paths = stockDraft || !plan ? [] : [...plan.rows, ...plan.proposals].filter((r) => !r.toolpath || r.toolpath.enabled).map((r) => ({ moves: r.moves, on: r.spec.key === pickedRow }));
     // While setting up stock from a shape, that shape shows as picked.
     const size = stockDraft?.size;
@@ -213,8 +260,8 @@ export function App() {
     // The shapes a hand-made toolpath cuts show as picked while it is picked in the list.
     const tp = stockDraft ? undefined : doc.toolpaths.find((t) => t.shapes && (t.key === pickedRow || t.id === tpShapePick));
     const shapeIds = size?.kind === 'shape' ? idsOf([size.key]) : tp ? idsOf(keysWithCopies(doc, tp.shapes!)) : [];
-    return { stock: outline, zero: box ? [box.zero.x, box.zero.y] : null, paths, shapeIds };
-  }, [doc, stockDraft, draftBox, plan, pickedRow, tpShapePick]);
+    return { stock: outline, zero: box ? [box.zero.x, box.zero.y] : null, paths, shapeIds, sheets };
+  }, [nestOverlay, doc, stockDraft, draftBox, plan, pickedRow, tpShapePick]);
   const cam3d = useMemo((): Cam3D | null => {
     if (!camOverlay) return null;
     const box = stockDraft ? (typeof draftBox === 'string' ? null : draftBox) : plan && typeof plan.stock !== 'string' ? plan.stock : null;
@@ -277,6 +324,7 @@ export function App() {
     setNodesOn(false);
     setBuild(null);
     setPattern(null);
+    setNestDraft(null);
   };
   const openNodes = () => {
     closeBars();
@@ -335,10 +383,12 @@ export function App() {
 
   const pickTool = (id: string) => {
     if (id === 'ext' || id === 'cut' || id === 'carve') {
+      setNestDraft(null);
       if (build && !build.stepId && build.kind === (id === 'ext' ? 'extrude' : id)) return setBuild(null);
       return openBuild(id === 'ext' ? 'extrude' : id);
     }
     if (id === 'pat') return pattern && !pattern.id ? setPattern(null) : openPattern(null);
+    if (id === 'nest') return nesting ? setNestDraft(null) : openNest();
     if (id === 'nodes') return nodesOn ? setNodesOn(false) : openNodes();
     const offsetWasOpen = offsetOpen;
     closeBars();
@@ -412,6 +462,41 @@ export function App() {
     if (w.billdcam) w.billdcam.fitView = (minX: number, minY: number, maxX: number, maxY: number) => view2d.current?.fit(minX, minY, maxX, maxY);
   }, []);
 
+  const openNest = () => {
+    closeBars();
+    closeStockSetup();
+    setTpShapePick(null);
+    setTool('select');
+    setSim(null);
+    setCamOpen(true);
+    if (view !== '2d') show('2d');
+    // The sheet: the stock, else the last nest's, else a rectangle drawn around the parts.
+    const rect = doc.stock ? stockRect(doc, doc.stock) : doc.sheets?.box ?? findParts(doc, new Set()).sheet;
+    const box = typeof rect === 'string' ? null : rect;
+    const bit = doc.stock?.material.tools.find((t) => t.id === doc.stock!.material.profileTool)?.diameter ?? 0.25 * MM_PER_INCH;
+    setNestDraft({
+      width: box ? box.maxX - box.minX : null,
+      length: box ? box.maxY - box.minY : null,
+      x: box?.minX ?? 0,
+      y: box?.minY ?? 0,
+      gap: bit + 0.125 * MM_PER_INCH,
+      edge: 0.5 * MM_PER_INCH,
+      turns: '90',
+      ...lastNest.current,
+      qty: {},
+    });
+  };
+  const applyLayout = () => {
+    const box = nestDraft && nestBox(nestDraft);
+    if (!nestDraft || !box || !nestParts || !nestState.result) return;
+    const { plan } = planNow();
+    const err = store.dispatch(nestCommand(doc, nestParts, nestState.result, box, plan ? rekeyHoles(plan, doc.toolpaths) : undefined));
+    if (err) return showError(err);
+    lastNest.current = { gap: nestDraft.gap, edge: nestDraft.edge, turns: nestDraft.turns };
+    setNestDraft(null);
+    setSelection(new Set());
+    if (store.getDocument().toolpaths.length < doc.toolpaths.length) setToast('Holes from one cut now share a toolpath');
+  };
   // Stock setup: start from the job's stock, or from the biggest outline plus 1/2" (shown, not saved until OK).
   // Sizes that can't be read from the drawing or the model are left empty.
   const openStockSetup = () => {
@@ -424,7 +509,7 @@ export function App() {
     const empty = emptyStock(library);
     setStockDraft({
       ...empty,
-      size: outline ? { kind: 'shape', key: outline.key, margin: 0.5 * MM_PER_INCH } : empty.size,
+      size: doc.sheets ? { kind: 'box', ...doc.sheets.box } : outline ? { kind: 'shape', key: outline.key, margin: 0.5 * MM_PER_INCH } : empty.size,
       thickness: modelHeight(camModel(doc)) !== null ? { kind: 'model' } : empty.thickness,
     });
     if (view !== '2d') show('2d');
@@ -603,7 +688,7 @@ export function App() {
     setGcodeMenu(false);
     const { doc, plan } = planNow();
     if (!plan) return;
-    const files = exportGcode(doc, plan, jobName(), mode);
+    const files = doc.sheets && doc.sheets.count > 1 ? exportSheets(doc, jobName(), mode) : exportGcode(doc, plan, jobName(), mode);
     if (typeof files === 'string') return showError(files);
     try {
       const where = await saveFiles(files, { name: 'Mach3 G-code', extensions: ['tap', 'nc', 'txt'] }, 'Folder for the G-code files');
@@ -615,9 +700,13 @@ export function App() {
   const startSaveGcode = () => {
     const { doc, plan } = planNow();
     if (!plan) return;
-    const job = postJob(doc, plan, jobName());
-    if (typeof job === 'string') return showError(job);
-    const bits = new Set(job.operations.map((o) => o.tool.number));
+    let bits: Set<unknown>;
+    if (doc.sheets && doc.sheets.count > 1) bits = new Set(doc.toolpaths.filter((t) => t.enabled).map((t) => t.toolId));
+    else {
+      const job = postJob(doc, plan, jobName());
+      if (typeof job === 'string') return showError(job);
+      bits = new Set(job.operations.map((o) => o.tool.number));
+    }
     if (bits.size > 1) setGcodeMenu(true);
     else void saveGcode('perBit');
   };
@@ -702,6 +791,8 @@ export function App() {
         else setNodesOn(false);
       } else if (!mod && e.key === 'Escape' && closeOpen) {
         setCloseOpen(false);
+      } else if (!mod && e.key === 'Escape' && nesting) {
+        setNestDraft(null);
       } else if (!mod && e.key === 'Escape' && offsetOpen) {
         setOffsetOpen(false);
       } else if (!mod && e.key === 'Escape' && centerPick) {
@@ -766,7 +857,7 @@ export function App() {
     },
     {
       label: 'Sketch',
-      items: [...TOOLS.filter((t) => t.id !== 'select' && t.id !== 'ext' && t.id !== 'cut' && t.id !== 'carve').map((t) => ({
+      items: [...TOOLS.filter((t) => t.id !== 'select' && t.id !== 'ext' && t.id !== 'cut' && t.id !== 'carve' && t.id !== 'nest').map((t) => ({
         label: t.label,
         shortcut: t.key,
         checked: t.id === 'nodes' ? nodesOn : tool === t.id,
@@ -787,6 +878,7 @@ export function App() {
       items: [
         { label: 'Stock setup…', onSelect: openStockSetup },
         { label: 'Bit library…', onSelect: () => setBitsOpen({ toolpath: null }) },
+        { label: 'Nest…', checked: nesting, onSelect: () => (nesting ? setNestDraft(null) : openNest()) },
         { separator: true, label: '' },
         ...ALL_OPS.map((op) => ({ label: `${OP_NAMES[op]}…`, onSelect: () => newToolpath(op) })),
         { separator: true, label: '' },
@@ -819,7 +911,7 @@ export function App() {
         units={doc.units}
         onUnits={(units) => store.dispatch({ type: 'setUnits', units })}
       />
-      <Toolbar tool={nodesOn ? 'nodes' : offsetOpen ? 'off' : pattern && !pattern.id ? 'pat' : build && !build.stepId ? (build.kind === 'extrude' ? 'ext' : build.kind) : tool} onTool={pickTool} view={view} camOpen={camOpen} onView={show} onToggleCam={() => setCamOpen((o) => !o)} />
+      <Toolbar tool={nesting ? 'nest' : nodesOn ? 'nodes' : offsetOpen ? 'off' : pattern && !pattern.id ? 'pat' : build && !build.stepId ? (build.kind === 'extrude' ? 'ext' : build.kind) : tool} onTool={pickTool} view={view} camOpen={camOpen} onView={show} onToggleCam={() => setCamOpen((o) => !o)} />
       <div className="main">
         <LeftPanel
           doc={doc}
@@ -867,7 +959,7 @@ export function App() {
               onCloseShapes={openCloseShapes}
               markOpen={closeOpen && selectedCurves.size === 0 ? pickableIds : null}
               nodeMode={nodesOn ? { selected: nodes, onSelect: setNodes, run: editNodes } : null}
-              picking={build !== null || pattern !== null}
+              picking={build !== null || pattern !== null || nesting}
               onPickPoint={facePick ? (p) => pickFace(faceAt(doc, p, buildIndex)) : undefined}
               depth={shownDepth === 'off' ? null : { mode: shownDepth, levels: depthLevels, layers: depthPaint }}
               camOverlay={camOverlay}
@@ -954,7 +1046,7 @@ export function App() {
           {view === '2d' && (
             <DepthControl mode={shownDepth} onMode={setDepthMode} levels={depthLevels} units={doc.units} />
           )}
-          {view === '2d' && !offsetOpen && !closeOpen && !nodesOn && !build && !pattern && tool === 'select' && selectedCurves.size > 0 && (
+          {view === '2d' && !offsetOpen && !closeOpen && !nodesOn && !build && !pattern && !nesting && tool === 'select' && selectedCurves.size > 0 && (
             <SelectionBar doc={doc} selection={selectedCurves} count={selection.size} lock={lockSize} onLock={setLockSize} open={openCount} onCloseShapes={openCloseShapes} dispatch={store.dispatch} onError={showError} />
           )}
           {toast && (
@@ -1025,6 +1117,11 @@ export function App() {
           onSave={startSaveGcode}
           bitCount={library.tools.length}
           onOpenBits={(toolpath) => setBitsOpen({ toolpath })}
+          nestSetup={
+            nestDraft && nestParts && (
+              <NestPanel doc={doc} parts={nestParts.parts} draft={nestDraft} state={nestState} onDraft={setNestDraft} onOK={applyLayout} onCancel={() => setNestDraft(null)} />
+            )
+          }
           shapePick={tpShapePick}
           onShapePick={(id) => {
             if (id && view !== '2d') show('2d');

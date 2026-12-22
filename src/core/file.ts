@@ -14,6 +14,7 @@ import {
   type Pattern,
   type PatternLayout,
   type Profile,
+  type Sheets,
   type Sketch,
   type SketchCurve,
   type SketchPoint,
@@ -29,6 +30,7 @@ import { checkStock, validRampAngle } from './camCommands';
 import { depthUnitsWritten, settleValues } from './formulas';
 import { checkLayout, repeatPatterns, slimPicks } from './patterns';
 import { applyVariableCommand } from './variables';
+import { checkSheets } from './nestCommand';
 
 export const FILE_EXTENSION = 'billd';
 const FORMAT = 'billdcam';
@@ -92,8 +94,9 @@ export function parseDocument(text: string): BilldDocument {
   const patterns = parsePatterns(raw.patterns);
   const patHighest = Math.max(0, ...patterns.map((p) => Number(p.id.slice(1))));
   const varHighest = Math.max(0, ...variables.map((v) => Number(/^[A-Z](\d+)$/.exec(v.id)?.[1] ?? 0)));
+  const sheets = parseSheets(raw.sheets);
   // Equations are worked out again, so a file edited by hand opens with the numbers its equations give.
-  const settled = settleValues(depthUnitsWritten({ ...base, stock, toolpaths, variables, patterns, nextId: Math.max(nextId, tpHighest + 1, varHighest + 1, patHighest + 1) }));
+  const settled = settleValues(depthUnitsWritten({ ...base, stock, ...(sheets ? { sheets } : {}), toolpaths, variables, patterns, nextId: Math.max(nextId, tpHighest + 1, varHighest + 1, patHighest + 1) }));
   if (typeof settled === 'string') throw new BilldFileError(settled);
   const doc = repeatPatterns(settled);
   if (typeof doc === 'string') throw new BilldFileError(doc);
@@ -293,6 +296,18 @@ function parseStock(raw: unknown, doc: BilldDocument): Stock | null {
   const err = checkStock(doc, stock);
   if (err) throw bad(`Stock setup is damaged: ${err}`);
   return stock;
+}
+
+/** Sheets from nesting. Jobs that were never nested have none. */
+function parseSheets(raw: unknown): Sheets | null {
+  if (raw === undefined || raw === null) return null;
+  const bad = () => new BilldFileError('Sheets are damaged');
+  if (!isObject(raw) || !isObject(raw.box) || !num(raw.count) || !num(raw.pitch) || !num(raw.active)) throw bad();
+  const b = raw.box;
+  if (!num(b.minX) || !num(b.minY) || !num(b.maxX) || !num(b.maxY)) throw bad();
+  const s: Sheets = { count: raw.count, pitch: raw.pitch, active: raw.active, box: { minX: b.minX, minY: b.minY, maxX: b.maxX, maxY: b.maxY } };
+  if (checkSheets(s)) throw bad();
+  return s;
 }
 
 const OPS = new Set(['pocket', 'vcarve', 'profileOutside', 'profileInside']);

@@ -122,9 +122,9 @@ test('the table drives a pattern, its pockets and their toolpath', async ({ page
   await expect(page.getByTestId('param-width')).toContainText('gap');
   await page.evaluate(() => (window as unknown as { billdcam: { fitView(...b: number[]): void } }).billdcam.fitView(-6 * 25.4, -6 * 25.4, 6 * 25.4, 6 * 25.4));
 
-  await page.getByRole('button', { name: 'Rectangle', exact: true }).click();
+  await page.getByRole('toolbar', { name: 'Tools' }).getByRole('button', { name: 'Rectangle', exact: true }).click();
   await clickAt(page, -5, -3);
-  await page.getByLabel('Width', { exact: true }).fill('10');
+  await page.getByRole('group', { name: 'Sizes' }).getByLabel('Width', { exact: true }).fill('10');
   await page.getByLabel('Height', { exact: true }).fill('4');
   await page.getByLabel('Height', { exact: true }).press('Enter');
   await page.keyboard.press('Escape');

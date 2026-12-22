@@ -12,6 +12,7 @@ import { applyVariableCommand, variableNamed, type VariableCommand } from './var
 import { renameEverywhere, settleValues, unitsWritten, whoUses } from './formulas';
 import { NAME, plainName } from './expr';
 import { applyPatternCommand, editAroundPatterns, nodesAroundPatterns, repeatPatterns, slimPicks, type PatternCommand } from './patterns';
+import { applyNest, setActiveSheet, type ApplyNest, type SetActiveSheet } from './nestCommand';
 import type { Units } from './units';
 
 export type Command =
@@ -33,6 +34,8 @@ export type Command =
   | CamCommand
   | VariableCommand
   | PatternCommand
+  | ApplyNest
+  | SetActiveSheet
   /** Add geometry read from a file on a new layer, as one undo step. */
   | { type: 'importSketch'; layerName: string; points: AddCurves['points']; curves: AddCurves['curves'] };
 
@@ -45,7 +48,7 @@ export type CommandResult =
  * undo steps, the same as hiding a layer in VCarve or Fusion.
  */
 export function isUndoable(cmd: Command): boolean {
-  return cmd.type !== 'setLayerVisible' && cmd.type !== 'setActiveLayer';
+  return cmd.type !== 'setLayerVisible' && cmd.type !== 'setActiveLayer' && cmd.type !== 'setActiveSheet';
 }
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -226,6 +229,12 @@ function run(doc: BilldDocument, cmd: Command): CommandResult {
     case 'renamePattern':
     case 'deletePattern': {
       const r = applyPatternCommand(doc, cmd);
+      return r.ok ? r : fail(doc, r.error);
+    }
+
+    case 'applyNest':
+    case 'setActiveSheet': {
+      const r = cmd.type === 'applyNest' ? applyNest(doc, cmd) : setActiveSheet(doc, cmd);
       return r.ok ? r : fail(doc, r.error);
     }
 

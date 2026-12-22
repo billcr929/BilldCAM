@@ -81,7 +81,7 @@ test('pans and zooms the 2D view without errors', async ({ page }) => {
 });
 
 test('the toolbar fits a narrow window', async ({ page }) => {
-  for (const width of [1440, 1241, 1180, 1161, 1100, 900]) {
+  for (const width of [1440, 1421, 1400, 1241, 1180, 1161, 1100, 900]) {
     await page.setViewportSize({ width, height: 700 });
     const tools = page.getByRole('toolbar', { name: 'Tools' });
     await expect(tools.getByRole('button', { name: 'Pattern' })).toBeVisible();

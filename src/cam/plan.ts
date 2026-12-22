@@ -18,6 +18,7 @@ import { MoveList, moveSeconds, type Move } from './moves';
 import { pocket } from './pocket';
 import { profile, profileLoops, type TabPlan } from './profile';
 import { OPS_FOR, camModel, featureFor, recognize, uncutSteps, type CamFeature } from './recognize';
+import { modelOnSheet, piecesOn } from './sheets';
 import { resolveStock, type StockBox } from './stock';
 import { vcarve, wallSlope, type VCarveJob, type VCarveResult } from './vcarve';
 
@@ -47,6 +48,8 @@ export interface PlannedRow {
   readonly through: boolean;
   /** How deep it cuts, mm; null when that can't be worked out. */
   readonly depth: number | null;
+  /** Nested jobs: it has nothing to cut on the active sheet, only on others. */
+  readonly elsewhere?: boolean;
 }
 
 export interface CamPlan {
@@ -65,23 +68,30 @@ export interface CamPlan {
 /** Rapid speed used for time estimates, mm/min (about 200 in/min). */
 const RAPID = 5000;
 
-function perimeter(f: CamFeature): number {
-  const path = f.region[0] ?? [];
-  let L = 0;
-  for (let i = 0; i < path.length; i++) {
-    const a = path[i]!;
-    const b = path[(i + 1) % path.length]!;
-    L += Math.hypot(b.x - a.x, b.y - a.y);
-  }
-  return L / SCALE;
+function perimeters(f: CamFeature): number[] {
+  return f.region.map((path) => {
+    let L = 0;
+    for (let i = 0; i < path.length; i++) {
+      const a = path[i]!;
+      const b = path[(i + 1) % path.length]!;
+      L += Math.hypot(b.x - a.x, b.y - a.y);
+    }
+    return L / SCALE;
+  });
 }
 
-/** Tabs a new through-cut starts with: about one every 80 mm, 2 to 8; none on small holes. */
-export function defaultTabs(f: CamFeature): number {
+/**
+ * Tabs a new through-cut starts with: about one every 80 mm, 2 to 8; none on
+ * small holes. Several parts share one number: as many as the biggest wants
+ * and the smallest has room for.
+ */
+export function defaultTabs(f: CamFeature, m: Material): number {
   if (!f.through) return 0;
-  const L = perimeter(f);
-  if (f.kind === 'hole' && L < 100) return 0;
-  return Math.min(8, Math.max(2, Math.round(L / 80)));
+  const all = f.kind === 'outline' ? perimeters(f) : perimeters(f).slice(0, 1);
+  const want = (L: number) => (f.kind === 'hole' && L < 100 ? 0 : Math.min(8, Math.max(2, Math.round(L / 80))));
+  if (all.length < 2) return want(all[0] ?? 0);
+  const span = m.tabWidth + (m.tools.find((t) => t.id === m.profileTool)?.diameter ?? 0);
+  return Math.min(want(Math.max(...all)), Math.max(2, Math.floor(Math.min(...all) / (2 * span))));
 }
 
 export function proposalFor(f: CamFeature, m: Material): ToolpathSpec {
@@ -92,7 +102,7 @@ export function proposalFor(f: CamFeature, m: Material): ToolpathSpec {
     op,
     toolId: bitFor(op, m),
     direction: 'climb',
-    tabs: op === 'pocket' ? 0 : defaultTabs(f),
+    tabs: op === 'pocket' ? 0 : defaultTabs(f, m),
     enabled: true,
   };
 }
@@ -170,7 +180,7 @@ function targetOf(doc: BilldDocument, feature: CamFeature | null, spec: Toolpath
     if (spec.shapes.length === 0) return 'Pick the shapes to cut';
     const r = shapesRegion(doc, spec.shapes);
     if (!r) return 'A picked shape is gone from the sketch';
-    region = r;
+    region = doc.sheets && doc.sheets.count > 1 ? piecesOn(doc.sheets, stock, r).flat() : r;
     top = stock.top;
     bottom = null;
   } else {
@@ -412,14 +422,20 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
 }
 
 export function planCam(doc: BilldDocument): CamPlan {
-  const model = camModel(doc);
-  const stock = resolveStock(doc, model);
+  const whole = camModel(doc);
+  const stock = resolveStock(doc, whole);
   const uncut = uncutSteps(doc);
-  if (typeof stock === 'string' || !doc.stock) return { stock, features: [], rows: [], proposals: [], uncut, values: camValues(doc, model, null) };
+  if (typeof stock === 'string' || !doc.stock) return { stock, features: [], rows: [], proposals: [], uncut, values: camValues(doc, whole, null) };
   const m = doc.stock.material;
+  const nested = !!doc.sheets && doc.sheets.count > 1;
+  const model = modelOnSheet(doc, whole, stock);
   const features = recognize(doc, model, stock);
-  const values = camValues(doc, model, stock);
+  const values = camValues(doc, whole, stock);
   const byKey = new Map(features.map((f) => [f.key, f]));
+  // What the other sheets hold, so a toolpath with nothing to cut here isn't taken for a lost one.
+  const everywhere = nested ? recognize(doc, whole, stock) : features;
+  const others = new Map(everywhere.filter((f) => !byKey.has(f.key)).map((f) => [f.key, f]));
+  const idle = (t: Toolpath | null, spec: ToolpathSpec, f: CamFeature | null): PlannedRow => ({ feature: f, toolpath: t, spec, tool: null, cut: null, moves: [], error: null, seconds: 0, through: f?.through ?? false, depth: f ? f.top - f.bottom : null, elsewhere: true });
   // Picked-shape toolpaths have no feature.
   const taken = new Set(doc.toolpaths.map((t) => t.key));
   const cleared: Cleared = [];
@@ -427,24 +443,33 @@ export function planCam(doc: BilldDocument): CamPlan {
     let f = t.shapes ? null : byKey.get(t.key) ?? null;
     if (!f && !t.shapes) {
       // The first toolpath for one of a pattern's holes takes them all; the rest have nothing left to cut.
-      const whole = featureFor(byKey, t.key);
-      if (whole && !taken.has(whole.key)) {
-        f = whole;
-        taken.add(whole.key);
+      const group = featureFor(byKey, t.key);
+      if (group && !taken.has(group.key)) {
+        f = group;
+        taken.add(group.key);
       }
     }
     const spec = resolveToolpath(doc, t, values);
     if (typeof spec === 'string') return { feature: f, toolpath: t, spec: t, tool: null, cut: null, moves: [], error: t.enabled ? spec : null, seconds: 0, through: false, depth: null };
     if (!t.enabled) return { feature: f, toolpath: t, spec, tool: null, cut: null, moves: [], error: null, seconds: 0, through: false, depth: null };
+    if (nested) {
+      const away = f || t.shapes ? undefined : featureFor(others, t.key);
+      if (away && (away.key === t.key || !taken.has(away.key))) return idle(t, spec, away);
+      const picked = t.shapes?.length ? shapesRegion(doc, t.shapes) : null;
+      if (picked && piecesOn(doc.sheets!, stock, picked).length === 0) return idle(t, spec, null);
+    }
     return planRow(doc, model, f, t, spec, m, stock, values, cleared, neighbours(doc, t));
   });
   const clearedBySuggestions: Cleared = [...cleared];
+  // Suggestions cover every sheet, so one OK sets up them all.
   const proposals = cuttingOrder(
-    features.filter((f) => !taken.has(f.key)).map((f, i) => ({ ...proposalFor(f, m), id: String(i) })),
+    [...features, ...others.values()].filter((f) => !taken.has(f.key)).map((f, i) => ({ ...proposalFor(f, m), id: String(i) })),
   ).map((spec) => {
     const { id: _id, ...rest } = spec;
     void _id;
-    return planRow(doc, model, byKey.get(rest.key)!, null, rest, m, stock, values, clearedBySuggestions);
+    const f = byKey.get(rest.key);
+    if (!f) return idle(null, rest, others.get(rest.key)!);
+    return planRow(doc, model, f, null, rest, m, stock, values, clearedBySuggestions);
   });
   return { stock, features, rows, proposals, uncut, values };
 }

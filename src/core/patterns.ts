@@ -485,6 +485,47 @@ function moveLayout(p: Pattern, m: Affine, movedPoints: ReadonlySet<string>): Pa
 }
 
 /**
+ * Patterns when parts are nested. Copies sit where their pattern puts them, so
+ * a pattern whose shapes end up in different places becomes ordinary shapes
+ * first. One that stays inside a single part moves with it and stays editable.
+ */
+export function loosenPatterns(doc: BilldDocument, moves: readonly { readonly ids: readonly string[]; readonly copy: boolean }[]): BilldDocument | string {
+  let next = doc;
+  for (;;) {
+    const torn = next.patterns.find((p) => {
+      const all = [...sourceIds(next, p), ...copyIds(next, p)];
+      const at = moves.filter((mv) => mv.ids.some((id) => all.includes(id)));
+      return at.length > 0 && !(at.length === 1 && !at[0]!.copy && all.every((id) => at[0]!.ids.includes(id)));
+    });
+    if (!torn) return next;
+    const r = applyPatternCommand(next, { type: 'deletePattern', id: torn.id, keep: true });
+    if (!r.ok) return r.error;
+    next = r.doc;
+  }
+}
+
+/** The patterns whose shapes are among `ids`, moved along with them. `points` are the sketch's points after the move. */
+export function carryPatterns(doc: BilldDocument, patterns: readonly Pattern[], ids: readonly string[], m: Affine, points: Sketch['points']): readonly Pattern[] | string {
+  const own = new Set(ids);
+  const out: Pattern[] = [];
+  for (const p of patterns) {
+    if (!p.sources.some((id) => own.has(id)) && !copyIds(doc, p).some((id) => own.has(id))) {
+      out.push(p);
+      continue;
+    }
+    const centre = p.layout.kind === 'circle' ? p.layout.pointId : undefined;
+    const was = centre === undefined ? undefined : doc.sketch.points[centre];
+    const now = centre === undefined ? undefined : points[centre];
+    const to = was && apply(m, [was.x, was.y]);
+    const along = to && now && Math.hypot(now.x - to[0], now.y - to[1]) < JOIN;
+    const next = moveLayout(p, m, new Set(along ? [centre!] : []));
+    if (typeof next === 'string') return next;
+    out.push(next);
+  }
+  return out;
+}
+
+/**
  * Edits that touch copies. Copies follow their original, so they are left out
  * of the edit; a pattern picked whole moves as a whole, and a copy picked
  * without its original is refused. Deleting a copy leaves its place empty.

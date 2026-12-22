@@ -35,6 +35,8 @@ interface Props {
   bitCount: number;
   /** Open the bit library, to pick a toolpath's bit when given one. */
   onOpenBits(toolpath: string | null): void;
+  /** Nesting, shown in place of the list while it is open. */
+  nestSetup: ReactNode | null;
   onSetUpStock(): void;
   /** Make a toolpath from the selected shapes, or start picking them. */
   onNewToolpath(op: OpKind): void;
@@ -198,6 +200,7 @@ export function CamPanel(props: Props) {
             </div>
             <div className="tp-sub">
               {r.tool?.name ?? material?.tools.find((t) => t.id === r.spec.toolId)?.name ?? '—'} · {depthText(r, doc)}
+              {r.elsewhere && ' · Not on this sheet'}
               {!r.error && r.seconds > 0 && ` · ${formatTime(r.seconds)}`}
             </div>
             {r.error && <div className="tp-error">{r.error}</div>}
@@ -257,12 +260,12 @@ export function CamPanel(props: Props) {
   return (
     <aside className="panel panel-right" aria-label="CAM panel">
       <div className="cam-head">
-        <span className="cam-title">{props.stockSetup ? 'Stock setup' : 'CAM'}</span>
+        <span className="cam-title">{props.stockSetup ? 'Stock setup' : props.nestSetup ? 'Nest' : 'CAM'}</span>
         <button className="ib" onClick={onToggle} aria-label="Collapse CAM panel" title="Collapse">
           <Icon name="right" width={2} />
         </button>
       </div>
-      {props.stockSetup ?? (
+      {props.stockSetup ?? props.nestSetup ?? (
         <>
           <div className="sec-head">
             <span className="lbl">Stock</span>
@@ -288,6 +291,19 @@ export function CamPanel(props: Props) {
               {stock ? 'Edit' : 'Set up'}
             </button>
           </div>
+          {doc.sheets && doc.sheets.count > 1 && (
+            <div className="sheet-pick" role="group" aria-label="Sheet">
+              <button className="ib" aria-label="Previous sheet" title="Previous sheet" disabled={doc.sheets.active === 0} onClick={() => send({ type: 'setActiveSheet', index: doc.sheets!.active - 1 })}>
+                <Icon name="left" width={2} />
+              </button>
+              <span className="strong">
+                Sheet {doc.sheets.active + 1} of {doc.sheets.count}
+              </span>
+              <button className="ib" aria-label="Next sheet" title="Next sheet" disabled={doc.sheets.active === doc.sheets.count - 1} onClick={() => send({ type: 'setActiveSheet', index: doc.sheets!.active + 1 })}>
+                <Icon name="right" width={2} />
+              </button>
+            </div>
+          )}
           <div className="sec-head">
             <span className="lbl">Bits</span>
           </div>

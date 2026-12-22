@@ -69,6 +69,18 @@ A normal test run does a couple of dozen jobs. For a long one: `SAFETY_JOBS=2000
 
 What it can't see: slivers thinner than its grid (0.25 mm or more), including tall splinters one grid cell wide that a bit clips on its way past, clamps, bit and holder length, and anything about the machine itself.
 
+## Nesting
+
+`src/nest` fits parts onto sheets. It has three layers:
+
+- `parts.ts` reads the sketch: every closed shape that isn't inside another is a part, with everything drawn on it. It also turns a finished layout into one `applyNest` command.
+- `engine.ts` is pure geometry. It works on true outlines (cut into convex pieces by `convex.ts`), places parts one by one as close to the corner as they fit, then tries other orders and turns. `checkLayout` checks a layout from scratch with the original outlines; no layout reaches the job without passing it.
+- `worker.ts` runs the search off the page's thread. The app shows the best layout so far.
+
+`applyNest` (`src/core/nestCommand.ts`) moves the drawn parts and adds copies as ordinary curves. Copies join the steps and picked-shape toolpaths of the part they came from, so the model and toolpaths follow.
+
+`doc.sheets` holds how many sheets there are and which one is active. The parts of all sheets are in the one model, side by side; `src/cam/sheets.ts` picks out the active sheet's parts, and stock, zero, toolpaths and simulation are worked out for that sheet. `exportSheets` writes them all. On a nested job, holes made by the same step are one feature, wherever the parts ended up.
+
 ## Units
 
 The model stores every length in millimetres. Units (`in` / `mm`, default inches) only change how numbers are shown and typed (`src/core/units.ts`).
@@ -80,6 +92,7 @@ The model stores every length in millimetres. Units (`in` / `mm`, default inches
 | `src/core` | Model, commands, store, file format, units | No React, no DOM, no three.js. Fully unit-tested. |
 | `src/cam` | Smart CAM, toolpaths, G-code, simulator | No React, no DOM, no three.js. Fully unit-tested, with golden G-code. |
 | `src/safety` | Second, separate check of the G-code, with made-up jobs | Test-only. `interpreter.ts` and `checker.ts` import nothing from `src/cam`. |
+| `src/nest` | Nesting: finding parts, the search, its worker | No React, no DOM (the worker only posts messages). Fully unit-tested. |
 | `src/views` | 2D and 3D views and their camera maths | Read the model, send commands. |
 | `src/ui` | Panels, menus, toolbar, theme | Read the model, send commands. |
 | `src/cam/purecut` | G-code parser copied from PureCutCNC (see NOTICE) | Checked by `tsconfig.import.json` with the original code's settings. |

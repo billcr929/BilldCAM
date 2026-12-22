@@ -38,6 +38,8 @@ export interface CamFeature {
   readonly through: boolean;
   /** Steps it was matched to, for names. */
   readonly stepIds: readonly string[];
+  /** Holes: the key of the feature they are part of once the job is nested. */
+  readonly groupKey?: string;
 }
 
 /** The operations that make sense for each kind of feature; the first is what smart CAM proposes. */
@@ -95,7 +97,7 @@ export function recognize(doc: BilldDocument, model: BuiltModel, stock: StockBox
       if (h === null || Math.abs(h - z) > 1e-4) return false;
       const a = areaOf(s);
       if (!a) return false;
-      // Only outlines whose box reaches the region can matter: a pattern may have hundreds that don't.
+      // Only outlines whose box reaches the region can matter: a pattern or a nested job may have hundreds that don't.
       const r2 = touch ? offset(region, 0.01) : region;
       const box = getBoundsPaths(r2);
       const close = a.filter((_, i) => {
@@ -226,13 +228,16 @@ export function recognize(doc: BilldDocument, model: BuiltModel, stock: StockBox
       // A part standing inside the hole is not part of the hole.
       const hole: Paths64 = minus([[...h].reverse()], footprint);
       const cut = stepsAt(zMin, 'bottom', ['cut'], hole, false);
-      const group = cut.length && cut.every((s) => repeated.has(s.id)) ? `${holesOf(cut.map((s) => s.id))}*` : cut.length ? null : familyOf(h);
+      // On a nested job one toolpath cuts the same step's holes in every part, wherever they ended up.
+      const groupKey = cut.length ? `${holesOf(cut.map((s) => s.id))}*` : ext.length ? `hole:around:${ext.map((s) => s.id).join('+')}:*` : undefined;
+      const group = doc.sheets && groupKey ? groupKey : cut.length && cut.every((s) => repeated.has(s.id)) ? groupKey! : cut.length ? null : familyOf(h);
       const same = group ? holes.findIndex((x) => x.key === group) : -1;
       if (same >= 0) {
         holes[same] = { ...holes[same]!, region: [...holes[same]!.region, ...hole] };
         continue;
       }
       holes.push({
+        ...(groupKey ? { groupKey } : {}),
         key: group ? group : cut.length ? `${holesOf(cut.map((s) => s.id))}${placeKey(hole)}` : `hole:${placeKey(hole)}`,
         name: cut.length ? names(cut) : 'Hole',
         kind: 'hole',
