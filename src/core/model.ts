@@ -93,6 +93,25 @@ export type Go =
   | { readonly kind: 'upTo'; readonly level: Level }
   | { readonly kind: 'through' };
 
+/**
+ * Equations typed into number boxes, by box. The number each one works out to
+ * is kept in the box's own field, so everything that builds or cuts reads plain
+ * numbers; core/formulas.ts brings those numbers up to date.
+ */
+export type Exprs = Readonly<Record<string, string>>;
+
+/** A value the user named, for use in any number box. */
+export interface Variable {
+  readonly id: string;
+  /** No spaces, and unlike any other name whatever the capitals. */
+  readonly name: string;
+  readonly kind: 'length' | 'number';
+  /** mm for a length. */
+  readonly value: number;
+  /** Set when it is worked out from other variables. */
+  readonly expr?: string;
+}
+
 /** One entry in the feature list: "start from X, go Y" on some picked areas. */
 export interface BuildStep {
   readonly id: string;
@@ -109,6 +128,8 @@ export interface BuildStep {
    * where the area is wide enough to reach it.
    */
   readonly wallAngle?: number;
+  /** Equations behind `d` (distance), `startZ`, `toZ` and `wallAngle`; see core/formulas.ts. */
+  readonly exprs?: Exprs;
   readonly enabled: boolean;
 }
 
@@ -201,6 +222,8 @@ export interface Stock {
   /** mm above the stock top that rapid moves travel at. */
   readonly safeZ: number;
   readonly material: Material;
+  /** Equations behind `margin`, `width`, `length`, `x`, `y`, `thickness` and `safeZ`. */
+  readonly exprs?: Exprs;
 }
 
 /** What a toolpath does. */
@@ -273,6 +296,8 @@ export interface Toolpath {
   readonly plungeStraight?: boolean;
   /** Steepest ramp, degrees. Unset: each pass ramps down over a whole lap. */
   readonly rampAngle?: number;
+  /** Equations behind the other number boxes (keys in core/formulas.ts). Worked out when it is planned, as they can use the model's values. */
+  readonly exprs?: Exprs;
 }
 
 export interface BilldDocument {
@@ -283,6 +308,7 @@ export interface BilldDocument {
   readonly layers: readonly Layer[];
   readonly activeLayerId: string;
   readonly sketch: Sketch;
+  readonly variables: readonly Variable[];
   /** The feature list, in build order. */
   readonly steps: readonly BuildStep[];
   /** Set up by the user from the CAM panel; there is never a default. */
@@ -312,6 +338,7 @@ export function createDocument(units: Units = 'in'): BilldDocument {
     layers: [{ id: 'L1', name: 'Layer 1', color: LAYER_COLORS[0], visible: true, locked: false }],
     activeLayerId: 'L1',
     sketch: { points: {}, curves: {} },
+    variables: [],
     steps: [],
     stock: null,
     toolpaths: [],

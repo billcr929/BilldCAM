@@ -8,7 +8,9 @@ import type { Vec } from '../core/geometry';
 import type { BilldDocument } from '../core/model';
 import { boundsOf, resolveCurve } from '../core/sketchQuery';
 import { resizeCommand, selectionSize, type SizeField } from '../core/shapeSize';
-import { formatLength, parseLength, parseNumber, type Units } from '../core/units';
+import { formatLength, type Units } from '../core/units';
+import { readBox, type BoxKind } from '../core/expr';
+import { variableLookup } from '../core/variables';
 
 interface Props {
   doc: BilldDocument;
@@ -43,10 +45,16 @@ export function SelectionBar({ doc, selection, count, lock, onLock, open, onClos
     return err === null;
   };
 
+  /** What is typed in a box; variables and equations work, and the drawing gets the number. */
+  const read = (text: string, kind: BoxKind = 'length'): number | string => {
+    const v = readBox(text, kind, doc.units, variableLookup(doc.variables));
+    return typeof v === 'string' ? v : v.value;
+  };
   const move = () => {
-    const x = dx.trim() ? parseLength(dx, doc.units) : 0;
-    const y = dy.trim() ? parseLength(dy, doc.units) : 0;
-    if (x === null || y === null) return onError('Not a length');
+    const x = dx.trim() ? read(dx) : 0;
+    const y = dy.trim() ? read(dy) : 0;
+    if (typeof x === 'string') return onError(`Move X: ${x}`);
+    if (typeof y === 'string') return onError(`Move Y: ${y}`);
     if (x === 0 && y === 0) return;
     if (send(translate(x, y))) {
       setDx('');
@@ -54,20 +62,21 @@ export function SelectionBar({ doc, selection, count, lock, onLock, open, onClos
     }
   };
   const rotate = () => {
-    const a = parseNumber(angle);
-    if (a === null) return onError('Not an angle');
+    const a = read(angle.replace('°', ''), 'number');
+    if (typeof a === 'string') return onError(`Rotate: ${a}`);
     if (send(rotateAbout(center, a))) setAngle('');
   };
   const resize = () => {
-    const k = parseNumber(scale.replace('%', ''));
-    if (k === null || k <= 0) return onError('Scale must be more than 0%');
+    const k = read(scale.replace('%', ''), 'number');
+    if (typeof k === 'string') return onError(`Scale: ${k}`);
+    if (k <= 0) return onError('Scale must be more than 0%');
     if (send(scaleAbout(center, k / 100))) setScale('');
   };
 
   const size = selectionSize(doc, ids);
   const setSize = (field: SizeField, text: string) => {
-    const mm = parseLength(text, doc.units);
-    if (mm === null) return onError('Not a length');
+    const mm = read(text);
+    if (typeof mm === 'string') return onError(mm);
     const cmd = resizeCommand(doc, ids, field, mm, lock);
     if (typeof cmd === 'string') return onError(cmd);
     const err = dispatch(cmd);
@@ -150,7 +159,8 @@ export function SizeBox({ label, mm, units, onSet }: { label: string; mm: number
   useEffect(() => setText(shown), [shown]);
   const commit = () => {
     if (text.trim() && text.trim() !== shown) onSet(text);
-    else setText(shown);
+    // The box shows the size again; if it changed, the new one follows.
+    setText(shown);
   };
   return (
     <label>

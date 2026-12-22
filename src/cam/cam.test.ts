@@ -429,7 +429,7 @@ describe('toolpaths made by hand', () => {
     const b = planCam(make({ cutDepth: 0.2 * IN })).rows[0]!;
     expect(a.moves).toEqual(b.moves);
     expect(planCam(make({ cutDepthExpr: 'Pocket1.depth / 2' })).rows[0]!.moves.filter((m) => m.kind === 'cut').every((m) => m.z >= 0.4 * IN - 1e-9)).toBe(true);
-    expect(planCam(make({ cutDepthExpr: 'Pocket9.depth' })).rows[0]!.error).toBe('Cut depth: No value called pocket9.depth');
+    expect(planCam(make({ cutDepthExpr: 'Pocket9.depth' })).rows[0]!.error).toBe('Cut depth: No value called Pocket9.depth');
   });
 
   it('bottom finish passes share the floor allowance', () => {

@@ -8,7 +8,9 @@ import type { ToolpathSpec } from '../core/camCommands';
 import { bitFor, cuttingOrder } from '../core/camCommands';
 import { FillRule, union, xor, type Paths64 } from 'clipper2-ts';
 import { findLoops } from '../core/regions';
-import { evalLength, type NameLookup } from '../core/expr';
+import { evalLength, plainName, type Named, type NameLookup } from '../core/expr';
+import { resolveToolpath } from '../core/formulas';
+import { variableLookup } from '../core/variables';
 import type { BuiltModel } from '../core/solid';
 import { MIN_AREA, SCALE, areaMm2, meet, minus, offset, sweptByLoops, unite } from './clip';
 import { MoveList, moveSeconds, type Move } from './moves';
@@ -32,6 +34,7 @@ export interface PlannedRow {
   readonly feature: CamFeature | null;
   /** Null for a proposal not yet accepted. */
   readonly toolpath: Toolpath | null;
+  /** Its settings, with equations worked out. */
   readonly spec: ToolpathSpec;
   readonly tool: Tool | null;
   readonly cut: ResolvedCut | null;
@@ -132,16 +135,17 @@ interface Target {
 }
 
 /**
- * Named values equations can use: each step's depth, top and bottom
+ * Named values equations can use: the user's variables, each step's depth, top and bottom
  * (Pocket1.depth, Pocket1.top; plain Pocket1 is its depth) and the stock's
  * thickness, top and bottom. Heights are above the sketch, mm.
  */
 export function camValues(doc: BilldDocument, model: BuiltModel, stock: StockBox | null): NameLookup {
-  const map = new Map<string, number>();
+  const map = new Map<string, Named>();
+  const variable = variableLookup(doc.variables);
   doc.steps.forEach((s, i) => {
     const r = model.steps[i];
     if (!r || r.top === null || r.bottom === null) return;
-    const n = s.name.replace(/\s+/g, '').toLowerCase();
+    const n = plainName(s.name);
     const depth = Math.abs(r.top - r.bottom);
     map.set(n, depth);
     map.set(`${n}.depth`, depth);
@@ -153,7 +157,7 @@ export function camValues(doc: BilldDocument, model: BuiltModel, stock: StockBox
     map.set('stock.top', stock.top);
     map.set('stock.bottom', stock.bottom);
   }
-  return (name) => map.get(name);
+  return (name) => variable(name) ?? map.get(name);
 }
 
 /** The area and heights a toolpath cuts, from its feature or picked shapes, with its own depths. */
@@ -376,8 +380,10 @@ export function planCam(doc: BilldDocument): CamPlan {
   const cleared: Cleared = [];
   const rows = doc.toolpaths.map((t) => {
     const f = t.shapes ? null : byKey.get(t.key) ?? null;
-    if (!t.enabled) return { feature: f, toolpath: t, spec: t, tool: null, cut: null, moves: [], error: null, seconds: 0, through: false, depth: null };
-    return planRow(doc, model, f, t, t, m, stock, values, cleared, neighbours(doc, t));
+    const spec = resolveToolpath(doc, t, values);
+    if (typeof spec === 'string') return { feature: f, toolpath: t, spec: t, tool: null, cut: null, moves: [], error: t.enabled ? spec : null, seconds: 0, through: false, depth: null };
+    if (!t.enabled) return { feature: f, toolpath: t, spec, tool: null, cut: null, moves: [], error: null, seconds: 0, through: false, depth: null };
+    return planRow(doc, model, f, t, spec, m, stock, values, cleared, neighbours(doc, t));
   });
   const taken = new Set(doc.toolpaths.map((t) => t.key));
   const clearedBySuggestions: Cleared = [...cleared];

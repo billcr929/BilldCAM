@@ -3,12 +3,12 @@
 // material on the right.
 // Edits stay in a draft until OK. Opened from a toolpath, it also picks its bit.
 
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { Material, Tool, ToolType } from '../core/model';
 import { formatLength, type Units } from '../core/units';
 import { addBit, copyBit, cutOf, isLastEndMill, jobOnlyBits, keepBit, needsNumbers, removeBit, setCut, setStart, updateBit, type BitLibrary, type BitPatch } from '../cam/bitLibrary';
 import { TOOL_TYPES, toolGroups } from '../cam/materials';
-import { CutFields, LengthField, NumField, TextField } from './fields';
+import { BoxNamesContext, CutFields, LengthField, NumField, TextField, above, between, whole } from './fields';
 
 interface Props {
   units: Units;
@@ -25,14 +25,14 @@ interface Props {
 /** The material choice that shows the bit's starting values. */
 const START = 'start';
 
-const whole = (min: number, max: number) => (t: string) => {
-  const n = Number(t);
-  return /^\d+$/.test(t.trim()) && n >= min && n <= max ? n : null;
-};
-
 export function BitLibraryScreen(props: Props) {
   const { units: u, library, job, pickFor } = props;
   const [draft, setDraft] = useState(library);
+  /** What is wrong with the last number typed. Shown here: this screen covers the app's own messages. */
+  const [wrong, setWrong] = useState<string | null>(null);
+  useEffect(() => setWrong(null), [draft]);
+  const outer = useContext(BoxNamesContext);
+  const names = useMemo(() => ({ ...outer, onError: setWrong }), [outer]);
   const [materialId, setMaterialId] = useState(() => (library.materials.some((m) => m.id === job?.id) ? job!.id : START));
   const [search, setSearch] = useState('');
   const [picked, setPicked] = useState<string | null>(() => pickFor?.toolId ?? toolGroups(library.tools)[0]?.tools[0]?.id ?? null);
@@ -88,6 +88,7 @@ export function BitLibraryScreen(props: Props) {
   };
 
   return (
+    <BoxNamesContext.Provider value={names}>
     <dialog
       ref={dialog}
       className="lib"
@@ -195,6 +196,11 @@ export function BitLibraryScreen(props: Props) {
       </div>
       <div className="cam-foot">
         <span className="grow muted">{draft.tools.length === 1 ? '1 bit' : `${draft.tools.length} bits`}</span>
+        {wrong && (
+          <span className="lib-warn" role="alert">
+            {wrong}
+          </span>
+        )}
         <button className="btn" onClick={props.onCancel}>
           Cancel
         </button>
@@ -208,6 +214,7 @@ export function BitLibraryScreen(props: Props) {
         )}
       </div>
     </dialog>
+    </BoxNamesContext.Provider>
   );
 }
 
@@ -233,23 +240,23 @@ function BitForm(props: { units: Units; bit: Tool; lib: BitLibrary; nameBox: Ref
       </div>
       <div className="form-row">
         <span className="form-label">Diameter</span>
-        <LengthField label="Diameter" mm={t.diameter} units={u} onValue={(v) => v > 0 && onChange({ diameter: v })} />
+        <LengthField label="Diameter" mm={t.diameter} units={u} accept={above} onValue={(v) => onChange({ diameter: v })} />
         <span className="muted">{u}</span>
       </div>
       {t.type === 'vbit' && (
         <div className="form-row">
           <span className="form-label">Angle</span>
-          <NumField label="Angle" value={String(t.angle)} read={(x) => (Number(x) > 0 && Number(x) < 180 ? Number(x) : null)} onValue={(v) => onChange({ angle: v })} />
+          <NumField label="Angle" value={String(t.angle)} kind="number" accept={between(0, 180)} onValue={(v) => onChange({ angle: v })} />
           <span className="muted">°</span>
         </div>
       )}
       <div className="form-row">
         <span className="form-label">Flutes</span>
-        <NumField label="Flutes" value={String(t.flutes)} read={whole(1, 8)} onValue={(v) => onChange({ flutes: v })} />
+        <NumField label="Flutes" value={String(t.flutes)} kind="number" accept={whole(1, 8)} onValue={(v) => onChange({ flutes: v })} />
       </div>
       <div className="form-row">
         <span className="form-label">Tool no.</span>
-        <NumField label="Tool number" value={String(t.number)} read={whole(1, 999)} onValue={(v) => onChange({ number: v })} />
+        <NumField label="Tool number" value={String(t.number)} kind="number" accept={whole(1, 999)} onValue={(v) => onChange({ number: v })} />
         {shared.length > 0 && <span className="lib-shared">Also {shared.map((x) => x.name).join(', ')}</span>}
       </div>
       <div className="form-row">

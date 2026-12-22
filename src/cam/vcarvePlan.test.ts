@@ -1,7 +1,7 @@
 // V-carve toolpaths as the panel makes them: from picked shapes to a plan.
 
 import { describe, expect, it } from 'vitest';
-import type { ToolpathPatch } from '../core/camCommands';
+import type { ToolpathSpec } from '../core/camCommands';
 import { bitFor } from '../core/camCommands';
 import { parseDocument, serializeDocument } from '../core/file';
 import { createDocument, type BilldDocument, type OpKind, type Stock } from '../core/model';
@@ -18,7 +18,7 @@ function art(stock: Partial<Stock> = {}): { doc: BilldDocument; frame: string[];
   return { doc, frame: [outer, inner], inner, square };
 }
 
-function add(doc: BilldDocument, op: OpKind, shapes: string[], over: ToolpathPatch = {}): BilldDocument {
+function add(doc: BilldDocument, op: OpKind, shapes: string[], over: Partial<ToolpathSpec> = {}): BilldDocument {
   const toolId = bitFor(op, doc.stock!.material);
   return run(doc, { type: 'addToolpath', toolpath: { name: op, op, toolId, direction: 'climb', tabs: 0, enabled: true, shapes, ...over } });
 }

@@ -4,7 +4,7 @@
 import { stockRect, stockUnfinished } from '../cam/stock';
 import type { BilldDocument, Stock, XYZero } from '../core/model';
 import { formatLength, type Units } from '../core/units';
-import { LengthField, Seg } from './fields';
+import { LengthField, Seg, above, notBelow } from './fields';
 import { switchMaterial, type BitLibrary } from '../cam/bitLibrary';
 
 export type StockPick = 'rect' | 'shape' | 'zero';
@@ -45,11 +45,27 @@ export function zeroName(z: XYZero, units: Units): string {
   return `${formatLength(z.x, units)}, ${formatLength(z.y, units)}`;
 }
 
+/** The stock with one box's equation set, or taken away. */
+function withExpr(stock: Stock, box?: string, expr?: string): Stock {
+  if (!box) return stock;
+  const { [box]: _old, ...others } = stock.exprs ?? {};
+  return { ...stock, exprs: expr ? { ...others, [box]: expr } : others };
+}
+
+/** A new size for the stock, drawn or picked, so the old size's equations no longer count. */
+export function withSize(stock: Stock, size: Stock['size']): Stock {
+  const { width: _w, length: _l, x: _x, y: _y, ...others } = stock.exprs ?? {};
+  return { ...stock, size, exprs: others };
+}
+
 export function StockPanel(props: Props) {
   const { doc, draft, box, modelHeight, picking, onPicking, onDraft } = props;
   const u = doc.units;
   const materials = props.library.materials;
-  const set = (patch: Partial<Stock>) => onDraft({ ...draft, ...patch });
+  /** Changes the draft, and what the named box follows: an equation, or nothing for a plain number. */
+  const set = (patch: Partial<Stock>, box?: string, expr?: string) => onDraft(withExpr({ ...draft, ...patch }, box, expr));
+  const linked = (box: string) => ({ linked: true, expr: draft.exprs?.[box] });
+  const linkedSize = (box: string) => (draft.size.kind === 'box' ? linked(box) : {});
   // The size from above doesn't need the thickness: with Model and nothing built yet it still shows.
   const r2 = stockRect(doc, draft);
   // A rectangle's own numbers, some maybe not entered yet; else the box around the shape.
@@ -62,14 +78,14 @@ export function StockPanel(props: Props) {
       {text}
     </button>
   );
-  const setBox = (k: 'w' | 'l' | 'x' | 'y', v: number) => {
+  const setBox = (k: 'width' | 'length' | 'x' | 'y', v: number, expr?: string) => {
     if (!rect) return;
     const b = { minX: rect.minX, minY: rect.minY, maxX: rect.maxX, maxY: rect.maxY };
-    if (k === 'w') b.maxX = b.minX + v;
-    if (k === 'l') b.maxY = b.minY + v;
+    if (k === 'width') b.maxX = b.minX + v;
+    if (k === 'length') b.maxY = b.minY + v;
     if (k === 'x') [b.minX, b.maxX] = [v, v + (rect.maxX - rect.minX)];
     if (k === 'y') [b.minY, b.maxY] = [v, v + (rect.maxY - rect.minY)];
-    set({ size: { kind: 'box', ...b } });
+    set({ size: { kind: 'box', ...b } }, k, expr);
   };
   return (
     <div className="stock-panel" role="group" aria-label="Stock setup">
@@ -88,7 +104,7 @@ export function StockPanel(props: Props) {
             onChange={(m) => {
               if (m === 'box') {
                 onPicking(null);
-                if (rect) set({ size: { kind: 'box', minX: rect.minX, minY: rect.minY, maxX: rect.maxX, maxY: rect.maxY } });
+                if (rect && draft.size.kind !== 'box') onDraft(withSize(draft, { kind: 'box', minX: rect.minX, minY: rect.minY, maxX: rect.maxX, maxY: rect.maxY }));
               }
               if (m === 'shape') onPicking('shape');
             }}
@@ -104,21 +120,21 @@ export function StockPanel(props: Props) {
         {draft.size.kind === 'shape' && (
           <div className="form-row">
             <span className="form-label">Margin</span>
-            <LengthField label="Margin" mm={draft.size.margin} units={u} onValue={(v) => draft.size.kind === 'shape' && v >= 0 && set({ size: { ...draft.size, margin: v } })} />
+            <LengthField label="Margin" mm={draft.size.margin} units={u} {...linked('margin')} accept={notBelow} onValue={(v, e) => draft.size.kind === 'shape' && set({ size: { ...draft.size, margin: v } }, 'margin', e)} />
           </div>
         )}
         <div className="form-row">
           <span className="form-label">Width</span>
-          <LengthField label="Width" mm={rect ? rect.maxX - rect.minX : 0} units={u} disabled={!rect || sizeMode !== 'box'} onValue={(v) => v > 0 && setBox('w', v)} />
+          <LengthField label="Width" mm={rect ? rect.maxX - rect.minX : 0} units={u} disabled={!rect || sizeMode !== 'box'} {...linkedSize('width')} accept={above} onValue={(v, e) => setBox('width', v, e)} />
           <span className="form-label">Length</span>
-          <LengthField label="Length" mm={rect ? rect.maxY - rect.minY : 0} units={u} disabled={!rect || sizeMode !== 'box'} onValue={(v) => v > 0 && setBox('l', v)} />
+          <LengthField label="Length" mm={rect ? rect.maxY - rect.minY : 0} units={u} disabled={!rect || sizeMode !== 'box'} {...linkedSize('length')} accept={above} onValue={(v, e) => setBox('length', v, e)} />
         </div>
         {sizeMode === 'box' && (
           <div className="form-row">
             <span className="form-label">Left X</span>
-            <LengthField label="Left X" mm={rect?.minX ?? 0} units={u} disabled={!rect} onValue={(v) => setBox('x', v)} />
+            <LengthField label="Left X" mm={rect?.minX ?? 0} units={u} disabled={!rect} {...linkedSize('x')} onValue={(v, e) => setBox('x', v, e)} />
             <span className="form-label">Front Y</span>
-            <LengthField label="Front Y" mm={rect?.minY ?? 0} units={u} disabled={!rect} onValue={(v) => setBox('y', v)} />
+            <LengthField label="Front Y" mm={rect?.minY ?? 0} units={u} disabled={!rect} {...linkedSize('y')} onValue={(v, e) => setBox('y', v, e)} />
           </div>
         )}
       </div>
@@ -137,11 +153,11 @@ export function StockPanel(props: Props) {
                 ['model', 'Model'],
                 ['custom', 'Custom'],
               ]}
-              onChange={(k) => set({ thickness: k === 'model' ? { kind: 'model' } : { kind: 'custom', t: thick ?? modelHeight ?? NaN } })}
+              onChange={(k) => set({ thickness: k === 'model' ? { kind: 'model' } : { kind: 'custom', t: thick ?? modelHeight ?? NaN } }, 'thickness')}
             />
           )}
           {draft.thickness.kind === 'custom' ? (
-            <LengthField label="Thickness" mm={draft.thickness.t} units={u} onValue={(v) => v > 0 && set({ thickness: { kind: 'custom', t: v } })} />
+            <LengthField label="Thickness" mm={draft.thickness.t} units={u} {...linked('thickness')} accept={above} onValue={(v, e) => set({ thickness: { kind: 'custom', t: v } }, 'thickness', e)} />
           ) : (
             <span className="muted">{modelHeight === null ? '—' : formatLength(modelHeight, u)}</span>
           )}
@@ -221,7 +237,7 @@ export function StockPanel(props: Props) {
       <div className="form">
         <div className="form-row">
           <span className="form-label">Safe Z</span>
-          <LengthField label="Safe Z" mm={draft.safeZ} units={u} onValue={(v) => v > 0 && set({ safeZ: v })} />
+          <LengthField label="Safe Z" mm={draft.safeZ} units={u} {...linked('safeZ')} accept={above} onValue={(v, e) => set({ safeZ: v }, 'safeZ', e)} />
         </div>
       </div>
       {typeof box === 'string' && !stockUnfinished(draft) && <div className="form-error">{box}</div>}

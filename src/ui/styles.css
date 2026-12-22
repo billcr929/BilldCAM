@@ -184,6 +184,7 @@ select.fld { padding: 0 4px; }
 .form-row.check, label.check { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #3B4450; cursor: pointer; }
 .form-row.sub { padding-left: 20px; }
 .fld::placeholder { color: #A4ABB4; }
+.fld.num.expr { width: 128px; }
 .fld.expr { color: #177274; font-family: ui-monospace, monospace; font-size: 12px; }
 .adv { display: flex; flex-direction: column; gap: 6px; padding-left: 20px; border-left: 2px solid #E3F1F1; }
 
@@ -222,6 +223,13 @@ select.fld { padding: 0 4px; }
 .lib-pic text { font-size: 11px; fill: #3B4450; }
 .lib-numbers { display: flex; align-items: center; justify-content: space-between; margin: 14px 14px 10px; padding-top: 14px; border-top: 1px solid #EEF0F2; }
 .lib-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 14px 0; }
+.var-row .layer-name { font-weight: 500; }
+.var-row .fld { height: 24px; font-size: 12px; font-family: inherit; }
+.var-row .fld.num, .var-row .fld.num.expr { width: 84px; flex: none; }
+.var-row select.fld { width: 56px; flex: none; padding: 0 2px; }
+.var-row .hover-only { display: none; }
+.var-row:hover .hover-only, .var-row:focus-within .hover-only { display: flex; visibility: visible; }
+.var-worth { padding: 0 6px 3px; font-size: 11px; text-align: right; color: #5B6470; }
 .drag-handle { cursor: grab; color: #A4ABB4; font-size: 14px; padding: 0 2px; user-select: none; }
 .drag-handle:hover { color: #3B4450; }
 .tp-row.drop-before { box-shadow: inset 0 2px 0 #177274; }

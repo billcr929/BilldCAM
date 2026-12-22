@@ -1,48 +1,110 @@
-// Number boxes for the CAM panels: they show the value in the job's units and
-// only send a change when what was typed reads as a number (on Enter or leaving
-// the box). Anything else goes back to the last good value.
+// Number boxes for the panels. They show the value in the job's units and only
+// send a change when what was typed can be read (on Enter or leaving the box).
+// Every box takes an equation with the user's variables: wall * 2. A box that
+// is `linked` keeps the equation and follows it; the others keep the number.
 
-import { useEffect, useState } from 'react';
-import { formatLength, parseLength, parseNumber, type Units } from '../core/units';
+import { createContext, useContext, useEffect, useState } from 'react';
+import { readBox, type BoxKind, type NameLookup } from '../core/expr';
+import type { Exprs } from '../core/model';
+import { formatLength, fromMm, type Units } from '../core/units';
 
-interface FieldProps {
+/** What boxes need to read an equation, given once around the panels. */
+export interface BoxNames {
+  readonly units: Units;
+  readonly lookup: NameLookup;
+  onError(message: string): void;
+}
+export const BoxNamesContext = createContext<BoxNames>({ units: 'in', lookup: () => undefined, onError: () => {} });
+
+/** Turns a value that was read into the one to keep, or says why it doesn't fit. */
+export type Accept = (v: number) => number | string;
+
+export const above: Accept = (v) => (v > 0 ? v : 'Must be more than zero');
+export const notBelow: Accept = (v) => (v >= 0 ? v : 'Can’t be less than zero');
+export const whole =
+  (min: number, max: number): Accept =>
+  (v) =>
+    Number.isInteger(v) && v >= min && v <= max ? v : `Must be a whole number, ${min} to ${max}`;
+export const between =
+  (min: number, max: number): Accept =>
+  (v) =>
+    v > min && v < max ? v : `Must be between ${min} and ${max}`;
+const percent: Accept = (v) => (v >= 5 && v <= 90 ? v / 100 : 'Must be 5% to 90%');
+
+interface BoxProps {
   label: string;
-  /** Shown when the box has nothing typed in it. */
+  /** The number, as shown when there is no equation. */
   value: string;
-  read(text: string): number | null;
-  onValue(v: number): void;
-  wide?: boolean;
+  kind: BoxKind;
+  /** Keeps equations. `expr` is the one it has now. */
+  linked?: boolean;
+  expr?: string;
+  accept?: Accept;
   disabled?: boolean;
+  wide?: boolean;
 }
 
-export function NumField({ label, value, read, onValue, wide, disabled }: FieldProps) {
-  const [text, setText] = useState(value);
-  useEffect(() => setText(value), [value]);
+/** `optional` boxes may be left empty, which sends undefined. */
+function Box(props: BoxProps & { optional?: boolean; placeholder?: string; grow?: boolean; onValue(v: number | undefined, expr?: string): void }) {
+  const { label, value, kind, linked, optional } = props;
+  const names = useContext(BoxNamesContext);
+  const expr = linked ? props.expr : undefined;
+  const shown = expr ?? value;
+  const [text, setText] = useState(shown);
+  useEffect(() => setText(shown), [shown]);
+  const refuse = (why: string) => {
+    setText(shown);
+    names.onError(`${label}: ${why}`);
+  };
   const commit = () => {
-    const v = read(text);
-    if (v === null || !Number.isFinite(v)) setText(value);
-    else if (text !== value) onValue(v);
+    const t = text.trim();
+    if (t === shown) return;
+    if (!t) return optional ? props.onValue(undefined) : setText(shown);
+    // Units of the box itself may be typed too: 40%, 30°.
+    const read = readBox(kind === 'number' ? t.replace(/[%°]$/, '') : t, kind, names.units, names.lookup);
+    if (typeof read === 'string') return refuse(read);
+    const v = props.accept ? props.accept(read.value) : read.value;
+    if (typeof v === 'string') return refuse(v);
+    // A box that doesn't follow the equation shows the number it gave.
+    if (read.expr && !linked) setText(shown);
+    props.onValue(v, linked ? read.expr : undefined);
   };
   return (
     <input
-      className={'fld num' + (wide ? ' wide' : '')}
+      className={'fld ' + (props.grow ? 'grow' : 'num') + (props.wide ? ' wide' : '') + (expr ? ' expr' : '')}
       aria-label={label}
       value={text}
-      disabled={disabled}
+      placeholder={props.placeholder}
+      disabled={props.disabled}
+      title={expr ? `${expr} = ${value}` : undefined}
       onChange={(e) => setText(e.target.value)}
       onFocus={(e) => e.target.select()}
       onBlur={commit}
       onKeyDown={(e) => {
         if (e.key === 'Enter') commit();
-        if (e.key === 'Escape') setText(value);
+        if (e.key === 'Escape') setText(shown);
       }}
     />
   );
 }
 
+export function NumField(props: BoxProps & { onValue(v: number, expr?: string): void }) {
+  return <Box {...props} onValue={(v, expr) => v !== undefined && props.onValue(v, expr)} />;
+}
+
 /** A length box; empty while the length is NaN (not entered yet). */
-export function LengthField(props: { label: string; mm: number; units: Units; onValue(mm: number): void; disabled?: boolean }) {
-  return <NumField label={props.label} value={Number.isFinite(props.mm) ? formatLength(props.mm, props.units, false) : ''} read={(t) => parseLength(t, props.units)} onValue={props.onValue} disabled={props.disabled} />;
+export function LengthField(props: {
+  label: string;
+  mm: number;
+  units: Units;
+  onValue(mm: number, expr?: string): void;
+  linked?: boolean;
+  expr?: string;
+  accept?: Accept;
+  disabled?: boolean;
+}) {
+  const { mm, units, ...rest } = props;
+  return <NumField {...rest} kind="length" value={Number.isFinite(mm) ? formatLength(mm, units, false) : ''} />;
 }
 
 export function Seg<T extends string>(props: { label: string; value: T; options: readonly (readonly [T, string])[]; onChange(v: T): void }) {
@@ -61,40 +123,8 @@ export function Seg<T extends string>(props: { label: string; value: T; options:
  * A box that may be left empty. Empty means "not set" (onValue(undefined)),
  * and `placeholder` shows what is used instead.
  */
-export function OptField(props: {
-  label: string;
-  value: string;
-  placeholder?: string;
-  read(text: string): number | null;
-  onValue(v: number | undefined): void;
-  disabled?: boolean;
-  wide?: boolean;
-}) {
-  const [text, setText] = useState(props.value);
-  useEffect(() => setText(props.value), [props.value]);
-  const commit = () => {
-    if (text === props.value) return;
-    if (!text.trim()) return props.onValue(undefined);
-    const v = props.read(text);
-    if (v === null || !Number.isFinite(v)) setText(props.value);
-    else props.onValue(v);
-  };
-  return (
-    <input
-      className={'fld num' + (props.wide ? ' wide' : '')}
-      aria-label={props.label}
-      value={text}
-      placeholder={props.placeholder}
-      disabled={props.disabled}
-      onChange={(e) => setText(e.target.value)}
-      onFocus={(e) => e.target.select()}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') commit();
-        if (e.key === 'Escape') setText(props.value);
-      }}
-    />
-  );
+export function OptField(props: BoxProps & { placeholder?: string; grow?: boolean; onValue(v: number | undefined, expr?: string): void }) {
+  return <Box {...props} optional />;
 }
 
 /** A plain text box that sends on Enter or leaving it. */
@@ -117,31 +147,27 @@ export function TextField(props: { label: string; value: string; onValue(v: stri
   );
 }
 
-const pos = (x: number | null) => (x !== null && x > 0 ? x : null);
-const percent = (t: string) => {
-  const n = parseNumber(t.replace('%', ''));
-  return n !== null && n >= 5 && n <= 90 ? n / 100 : null;
-};
-
 /** Length box that may be empty; `zero` allows 0. */
-export function OptLength(props: { label: string; mm: number | undefined; units: Units; placeholder?: number; zero?: boolean; onValue(mm: number | undefined): void }) {
-  const u = props.units;
-  return (
-    <OptField
-      label={props.label}
-      value={props.mm === undefined ? '' : formatLength(props.mm, u, false)}
-      placeholder={props.placeholder === undefined ? undefined : formatLength(props.placeholder, u, false)}
-      read={(t) => {
-        const v = parseLength(t, u);
-        return v !== null && (v > 0 || (props.zero && v === 0)) ? v : null;
-      }}
-      onValue={props.onValue}
-    />
-  );
+export function OptLength(props: {
+  label: string;
+  mm: number | undefined;
+  units: Units;
+  /** What is used while the box is empty, shown in grey. */
+  placeholder?: number | string;
+  zero?: boolean;
+  grow?: boolean;
+  linked?: boolean;
+  expr?: string;
+  onValue(mm: number | undefined, expr?: string): void;
+}) {
+  const { mm, units, zero, placeholder, ...rest } = props;
+  const grey = typeof placeholder === 'number' ? formatLength(placeholder, units, false) : placeholder;
+  return <OptField {...rest} placeholder={grey} kind="length" value={mm === undefined ? '' : formatLength(mm, units, false)} accept={zero ? notBelow : above} />;
 }
 
-export function OptPercent(props: { label: string; value: number | undefined; onValue(v: number | undefined): void }) {
-  return <OptField label={props.label} value={props.value === undefined ? '' : String(Math.round(props.value * 100))} read={percent} onValue={props.onValue} />;
+export function OptPercent(props: { label: string; value: number | undefined; placeholder?: number; linked?: boolean; expr?: string; onValue(v: number | undefined, expr?: string): void }) {
+  const shown = (x: number | undefined) => (x === undefined ? '' : String(Math.round(x * 100)));
+  return <OptField {...props} placeholder={shown(props.placeholder)} kind="number" value={shown(props.value)} accept={percent} />;
 }
 
 type CutKey = 'rpm' | 'feed' | 'plunge' | 'stepdown' | 'stepover';
@@ -160,59 +186,47 @@ export function CutFields(props: {
   changed?(k: CutKey): boolean;
   flutes: number;
   pocket: boolean;
-  onChange(k: CutKey, v: number | undefined): void;
+  onChange(k: CutKey, v: number | undefined, expr?: string): void;
+  /** Keeps equations: the ones there are now, by box. Without it, boxes keep the number an equation gives. */
+  exprs?: Exprs;
   /** Leave out the chip load row (the toolpath editor shows it under Advanced). */
   noChip?: boolean;
 }) {
   const { units: u, value: v } = props;
-  const d = props.fallback ?? {};
-  const depth = (x: number | undefined) => (x === undefined ? '' : formatLength(x, u, false));
-  const whole = (x: number | undefined) => (x === undefined ? '' : String(Math.round(x)));
-  const k = u === 'in' ? 25.4 : 1;
   const per = u === 'in' ? 'in/min' : 'mm/min';
   const cls = (key: CutKey) => 'form-label' + (props.changed?.(key) ? ' changed' : '');
-  const rate = (x: number | undefined) => (x === undefined ? '' : u === 'in' ? (x / k).toFixed(1) : x.toFixed(0));
-  const readRate = (t: string) => (pos(parseNumber(t)) === null ? null : parseNumber(t)! * k);
+  const rate = (x: number | undefined) => (x === undefined ? '' : u === 'in' ? fromMm(x, u).toFixed(1) : x.toFixed(0));
+  const box = (k: CutKey) => ({ linked: !!props.exprs, expr: props.exprs?.[k], onValue: (x: number | undefined, expr?: string) => props.onChange(k, x, expr) });
+  const d = props.fallback ?? {};
+  const turns = (x: number | undefined) => (x === undefined ? '' : String(Math.round(x)));
   const rpm = v.rpm ?? d.rpm;
   const feed = v.feed ?? d.feed;
   return (
     <>
       <div className="form-row">
         <span className={cls('rpm')}>Spindle</span>
-        <OptField label="Spindle speed" value={whole(v.rpm)} placeholder={whole(d.rpm)} read={(t) => pos(parseNumber(t))} onValue={(x) => props.onChange('rpm', x)} />
+        <OptField label="Spindle speed" value={turns(v.rpm)} placeholder={turns(d.rpm)} kind="number" accept={above} {...box('rpm')} />
         <span className="muted">rpm</span>
       </div>
       <div className="form-row">
         <span className={cls('feed')}>Feed</span>
-        <OptField label="Feed rate" value={rate(v.feed)} placeholder={rate(d.feed)} read={readRate} onValue={(x) => props.onChange('feed', x)} />
+        <OptField label="Feed rate" value={rate(v.feed)} placeholder={rate(d.feed)} kind="rate" accept={above} {...box('feed')} />
         <span className="muted">{per}</span>
       </div>
       <div className="form-row">
         <span className={cls('plunge')}>Plunge</span>
-        <OptField label="Plunge rate" value={rate(v.plunge)} placeholder={rate(d.plunge)} read={readRate} onValue={(x) => props.onChange('plunge', x)} />
+        <OptField label="Plunge rate" value={rate(v.plunge)} placeholder={rate(d.plunge)} kind="rate" accept={above} {...box('plunge')} />
         <span className="muted">{per}</span>
       </div>
       <div className="form-row">
         <span className={cls('stepdown')}>Pass depth</span>
-        <OptField
-          label="Pass depth"
-          value={depth(v.stepdown)}
-          placeholder={depth(d.stepdown)}
-          read={(t) => pos(parseLength(t, u))}
-          onValue={(x) => props.onChange('stepdown', x)}
-        />
+        <OptLength label="Pass depth" mm={v.stepdown} placeholder={d.stepdown} units={u} {...box('stepdown')} />
         <span className="muted">{u === 'in' ? 'in' : 'mm'}</span>
       </div>
       {props.pocket && (
         <div className="form-row">
             <span className={cls('stepover')}>Stepover</span>
-            <OptField
-              label="Stepover"
-              value={v.stepover === undefined ? '' : whole(v.stepover * 100)}
-              placeholder={d.stepover === undefined ? '' : whole(d.stepover * 100)}
-              read={percent}
-              onValue={(x) => props.onChange('stepover', x)}
-            />
+            <OptPercent label="Stepover" value={v.stepover} placeholder={d.stepover} {...box('stepover')} />
             <span className="muted">% of diameter</span>
         </div>
       )}
@@ -233,10 +247,8 @@ export function ChipLoad(props: { units: Units; rpm: number | undefined; feed: n
         label={props.label ?? 'Chip load'}
         value={text}
         disabled={!rpm}
-        read={(t) => {
-          const c = pos(parseNumber(t));
-          return c === null || !rpm ? null : c * (u === 'in' ? 25.4 : 1) * rpm * props.flutes;
-        }}
+        kind="length"
+        accept={(c) => (c > 0 && rpm ? c * rpm * props.flutes : 'Must be more than zero')}
         onValue={(x) => x !== undefined && props.onFeed(x)}
       />
       <span className="muted">{u === 'in' ? 'in' : 'mm'}/tooth</span>
