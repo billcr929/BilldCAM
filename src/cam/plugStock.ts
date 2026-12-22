@@ -7,7 +7,7 @@ import type { Box } from '../core/geometry';
 import { setupOf } from '../core/boardCommands';
 import { plugBoard, workBoard } from '../core/inlayCommands';
 import { findLoops } from '../core/regions';
-import { plugReach } from './inlay';
+import { floorStep, plugReach } from './inlay';
 import { BOARD_GAP, boardSpan } from './stock';
 
 /** Board cleared around a V-carved plug, past its walls, mm. */
@@ -62,8 +62,9 @@ export function clearing(doc: BilldDocument, inlay: Inlay): { room: number; mill
   const v = rows.find((r) => r.toolpath.op === 'vcarve');
   const mill = rows.find((r) => r.toolpath.clears && r.toolpath.enabled)?.tool;
   const millRadius = mill ? mill.diameter / 2 : null;
-  const stepover = (v?.stepover ?? 0.4) * (v?.tool?.diameter ?? 0);
-  return { room: plugReach({ angle: v?.tool?.angle ?? 60, sawGap: inlay.sawGap, margin: CLEARED, millRadius, stepover }), millRadius, stepover };
+  const angle = v?.tool?.angle ?? 60;
+  const stepover = floorStep(angle, (v?.stepover ?? 0.4) * (v?.tool?.diameter ?? 0), inlay.sawGap);
+  return { room: plugReach({ angle, sawGap: inlay.sawGap, margin: CLEARED, millRadius, stepover }), millRadius, stepover };
 }
 
 /** The size of one plug's stock. */

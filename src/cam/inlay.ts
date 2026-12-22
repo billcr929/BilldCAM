@@ -105,6 +105,13 @@ export function plugReach(p: { readonly angle: number; readonly sawGap: number; 
 }
 
 /**
+ * The V-bit's stepover on a floor the other half comes down on. Its sharp tip
+ * leaves ridges, and they must stay well below the gap left there (`room`, mm)
+ * or they hold the halves apart. mm, never more than `stepover`.
+ */
+export const floorStep = (angle: number, stepover: number, room: number): number => Math.min(stepover, 2 * Math.max(room / 2, 0.1) * wallSlope(angle));
+
+/**
  * The part of a plug's board to cut free: all that is cleared. An end mill
  * leaves its corners round; the V-bit alone stops one line short of its edge.
  */

@@ -1,0 +1,22 @@
+import { appendFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { cutHalf, fit, makeInlay } from './inlays';
+
+/** For a long run: SAFETY_JOBS=200 SAFETY_SEED=5000 npx vitest run src/safety/inlays */
+const JOBS = Number(process.env.SAFETY_JOBS ?? 6);
+const SEED = Number(process.env.SAFETY_SEED ?? 1);
+
+describe('made-up inlays', () => {
+  it.each(Array.from({ length: JOBS }, (_, i) => SEED + i))('job %i: both halves are safe to cut and fit', (seed) => {
+    const { doc, inlay, notes } = makeInlay(seed);
+    const pocket = cutHalf(doc, 'pocket', 0.2);
+    const plug = cutHalf(doc, 'plug', 0.2);
+    expect([...pocket.findings, ...plug.findings], notes).toEqual([]);
+    const f = fit(doc, pocket.grid, plug.grid);
+    if (process.env.SAFETY_JOBS) appendFileSync('/tmp/inlays.log', `${seed} ${inlay.kind} ${inlay.glueGap.toFixed(2)} ${inlay.sawGap.toFixed(2)} ${JSON.stringify(f)}\n`);
+    // A grid cell on a 60° wall is off by up to this much.
+    expect(f.clash, notes).toBeLessThan(0.1);
+    expect(f.seam, notes).toBeLessThan(inlay.kind === 'v' ? 0.08 : inlay.clearance + 0.1);
+    if (inlay.kind === 'v') expect(f.saw, notes).toBeGreaterThan(inlay.sawGap / 4);
+  }, 120_000);
+});

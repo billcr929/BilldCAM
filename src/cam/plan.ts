@@ -12,10 +12,11 @@ import type { BuiltModel } from '../core/solid';
 import { MIN_AREA, SCALE, areaMm2, centre, meet, minus, offset, pieces, sweptByLoops, unite } from './clip';
 import { MoveList, moveSeconds, type Move } from './moves';
 import { pocket, type CutParams } from './pocket';
-import { profile, profileLoops, type TabPlan } from './profile';
+import { profile, profileLoops, type TabPlan, type Tabs } from './profile';
 import { OPS_FOR, camModel, recognize, uncutSteps, type CamFeature } from './recognize';
 import { boardSpans, boardUnder, modelOnBoard } from './boards';
 import { modelOnSheet, piecesOn, shapesRegion } from './sheets';
+import { floorStep } from './inlay';
 import { inlayTarget, plugOnce, moved, type InlayHalf } from './inlayPlan';
 import { resolveStock, type StockBox } from './stock';
 import { vcarve, wallSlope, type VCarveJob, type VCarveResult } from './vcarve';
@@ -319,12 +320,13 @@ function carveTarget(target: Target, spec: ToolpathSpec, tool: Tool, cut: Resolv
     if (!clearedTo(offset(region, (stock.top - top) * wallSlope(angle)), top, cleared)) return 'The V-bit would hit the wall above the start depth';
     materialTop = top;
   }
+  const step = cut.stepover * tool.diameter;
   const r = carveOnce({
     region,
     top,
     materialTop,
     flatDepth: bottom === null ? null : top - bottom,
-    cut: { bit: { angle, diameter: tool.diameter }, stepdown: cut.stepdown, stepover: cut.stepover * tool.diameter, climb: spec.direction === 'climb' },
+    cut: { bit: { angle, diameter: tool.diameter }, stepdown: cut.stepdown, stepover: target.inlay ? floorStep(angle, step, target.inlay.inlay.glueGap) : step, climb: spec.direction === 'climb' },
     clearing,
     safe: stock.safe,
   });
@@ -364,7 +366,7 @@ function plugTarget(half: InlayHalf, spec: ToolpathSpec, tool: Tool, cut: Resolv
     glueGap: inlay.glueGap,
     sawGap: inlay.sawGap,
     margin: half.margin,
-    cut: { bit: { angle, diameter: tool.diameter }, stepdown: cut.stepdown, stepover: cut.stepover * tool.diameter, climb: spec.direction === 'climb' },
+    cut: { bit: { angle, diameter: tool.diameter }, stepdown: cut.stepdown, stepover: floorStep(angle, cut.stepover * tool.diameter, inlay.sawGap), climb: spec.direction === 'climb' },
     clearing,
     safe: stock.safe,
   });
@@ -465,7 +467,7 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
   let from = top;
   if (top < stock.top - 1e-6 && !clearedTo(reached, top, cleared)) from = stock.top;
   // Separate areas are finished one at a time, nearest next, instead of hopping between them on every pass.
-  const cutPiece = (region: Paths64): string | null => {
+  const cutWith = (region: Paths64, tabs: Tabs | null, list: MoveList): string | null => {
     const tabPlan: TabPlan = { centres: [], starts: [], span: 0 };
     let error: string | null;
     // Roughing leaves the finish allowances on the walls and floor.
@@ -486,14 +488,23 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
     }
     return error;
   };
+  // An inlay's size follows its art, so it gets as many of its tabs as fit, but never fewer than `least`.
+  const asManyTabs = (least: number, cutIt: (tabs: Tabs | null, list: MoveList) => string | null): string | null => {
+    let failed: string | null = null;
+    for (let n = tabs?.count ?? 0; n >= (tabs ? least : 0); n--) {
+      const tried = new MoveList(stock.safe);
+      failed = cutIt(n && tabs ? { ...tabs, count: n } : null, tried);
+      if (failed === null) {
+        list.append(tried);
+        return null;
+      }
+    }
+    return failed;
+  };
+  const cutPiece = (region: Paths64) => (target.inlay ? asManyTabs(1, (t, l) => cutWith(region, t, l)) : cutWith(region, tabs, list));
   // An insert's own holes are cut first, while everything still holds.
   for (const hole of target.inlay?.holes ?? []) {
-    let failed: string | null = '';
-    for (let n = tabs?.count ?? 0; failed !== null && n >= 0; n--) {
-      const tried = new MoveList(stock.safe);
-      failed = profile([hole], from, bottom, 'inside', p, n && tabs ? { ...tabs, count: n } : null, tried);
-      if (failed === null) for (const m of tried.moves) list.moves.push(m);
-    }
+    const failed = asManyTabs(0, (t, l) => profile([hole], from, bottom, 'inside', p, t, l));
     if (failed) return { ...empty, tool, cut, error: failed };
   }
   const error = areas.length > 1 ? inTurn(areas, list, cutPiece) : cutPiece(region);
