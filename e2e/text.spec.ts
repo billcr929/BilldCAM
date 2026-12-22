@@ -37,6 +37,8 @@ async function at(page: Page, xIn: number, yIn: number): Promise<[number, number
 
 async function write(page: Page, text: string, font = SLAB) {
   await page.keyboard.press('t');
+  await expect(panel(page).getByRole('textbox', { name: 'Text', exact: true })).toBeFocused();
+  await expect(panel(page).getByRole('textbox', { name: 'Text', exact: true })).toHaveValue('');
   await page.getByTestId('font-file').setInputFiles(font);
   await expect(panel(page).getByRole('button', { name: 'Font', exact: true })).not.toHaveText('No font');
   await panel(page).getByRole('textbox', { name: 'Text', exact: true }).fill(text);

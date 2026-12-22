@@ -667,7 +667,10 @@ export function App() {
         else deleteSelection();
       } else if (!mod && !e.altKey && e.key.length === 1) {
         const t = TOOLS.find((x) => x.key?.toLowerCase() === key && ENABLED_TOOLS.has(x.id));
-        if (t) pickTool(t.id);
+        if (!t) return;
+        // Text opens a box ready to type in; the key itself isn't part of the text.
+        e.preventDefault();
+        pickTool(t.id);
       }
     };
     window.addEventListener('keydown', onKey);
