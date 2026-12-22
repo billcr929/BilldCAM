@@ -7,7 +7,7 @@ import type { AddCurves, CurveInput, PointInput } from '../core/sketchCommands';
 import { formatLength, type Units } from '../core/units';
 
 export type DrawTool = 'line' | 'arc' | 'circle' | 'rect' | 'poly' | 'curve';
-export type ToolId = 'select' | DrawTool;
+export type ToolId = 'select' | 'trim' | DrawTool;
 
 export const DRAW_TOOLS: readonly DrawTool[] = ['line', 'arc', 'circle', 'rect', 'poly', 'curve'];
 

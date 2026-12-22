@@ -16,7 +16,7 @@
 //   - stays what it was when more lines are drawn across it or a leftover is trimmed,
 //   - is gone, and its step turns red, once lines that bound it no longer meet.
 
-import { dist, inBox, type Vec } from './geometry';
+import { dist, distToSegment, inBox, type Vec } from './geometry';
 import { closePairs, contacts, curvePart, curvePoint, curveSpan, JOIN, pointsBox, selfCrossing, type Contact } from './intersect';
 import type { BilldDocument } from './model';
 import { findLoops, insidePoint, pointInPolygon, signedArea, type Loop, type Region } from './regions';
@@ -134,16 +134,9 @@ function sameTrack(a: ResolvedCurve, b: ResolvedCurve): boolean {
   const mid = (c: ResolvedCurve) => curvePoint(c, 0.5);
   const on = (c: ResolvedCurve, p: Vec) => {
     const pts = curvePolyline(c, JOIN / 2);
-    return pts.some((q, i) => i > 0 && segmentDist(p, pts[i - 1]!, q) <= NODE);
+    return pts.some((q, i) => i > 0 && distToSegment(p, pts[i - 1]!, q) <= NODE);
   };
   return on(a, mid(b)) && on(b, mid(a));
-}
-
-function segmentDist(p: Vec, a: Vec, b: Vec): number {
-  const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
-  const l2 = dx * dx + dy * dy;
-  const t = l2 === 0 ? 0 : Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2));
-  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
 }
 
 function edgesOf(pieces: readonly Piece[]): Edge[] {
@@ -194,6 +187,8 @@ function leaving(c: ResolvedCurve, fromStart: boolean, d: number): number {
 interface Face {
   /** Edge indexes in order round the outline. */
   readonly edges: readonly number[];
+  /** For each edge, whether the outline runs along it backwards. */
+  readonly back: readonly boolean[];
   readonly polygon: readonly Vec[];
   readonly area: number;
 }
@@ -251,7 +246,7 @@ function faces(edges: readonly Edge[]): Face[] {
       polygon.push(...(h % 2 ? [...pts].reverse() : pts).slice(0, -1));
     }
     const area = signedArea(polygon);
-    if (area >= MIN_AREA) found.push({ edges: w.map((h) => h >> 1), polygon, area });
+    if (area >= MIN_AREA) found.push({ edges: w.map((h) => h >> 1), back: w.map((h) => h % 2 === 1), polygon, area });
   }
   return found;
 }
@@ -334,8 +329,14 @@ export function findAreas(doc: BilldDocument, all = false): Region[] {
 
 type CutsBetween = (c: ResolvedCurve, other: ResolvedCurve) => readonly Cut[];
 
+interface Outline {
+  readonly loop: Loop;
+  /** The pieces in order, counter-clockwise round the area. `back` pieces run against that. */
+  readonly parts: readonly { readonly curve: ResolvedCurve; readonly back: boolean }[];
+}
+
 /** The outline a key names, worked out from just the curves in the key, or undefined when it is no longer there. */
-function outlineOf(doc: BilldDocument, key: string, cutsBetween: CutsBetween): Loop | undefined {
+function outlineOf(doc: BilldDocument, key: string, cutsBetween: CutsBetween): Outline | undefined {
   const get = (id: string) => {
     const c = doc.sketch.curves[id];
     return c && resolveCurve(doc.sketch, c);
@@ -371,7 +372,33 @@ function outlineOf(doc: BilldDocument, key: string, cutsBetween: CutsBetween): L
   const edges = edgesOf(pieces);
   if (edges.length !== names.length) return undefined;
   const whole = faces(edges).find((f) => f.edges.length === edges.length);
-  return whole && loopOf(names, whole.polygon, whole.area);
+  return (
+    whole && {
+      loop: loopOf(names, whole.polygon, whole.area),
+      parts: whole.edges.map((e, i) => ({ curve: edges[e]!.pieces[0]!.curve, back: whole.back[i]! })),
+    }
+  );
+}
+
+/** Is this area bounded by pieces of curves, rather than by whole ones? */
+export const isSplit = (key: string): boolean => key.includes('[');
+
+/** The pieces round an area, in order, or undefined when it is no longer there. */
+export function areaParts(doc: BilldDocument, key: string): Outline['parts'] | undefined {
+  return outlineOf(doc, key, (c, other) => (other.id === c.id ? selfCuts(c) : labelled(c, other, contacts(c, other), true)))?.parts;
+}
+
+/**
+ * Finds the shape at a click: a shape as drawn when the click is within `tol` of
+ * its outline, else the smallest area around the point, split where lines cross.
+ */
+export function shapePicker(doc: BilldDocument): (p: Vec, tol: number) => Loop | undefined {
+  const drawn = findLoops(doc, true);
+  const split = splitLoops(doc, true);
+  const smallest = (ls: Loop[]) => ls.sort((a, b) => a.area - b.area)[0];
+  return (p, tol) =>
+    smallest(drawn.filter((l) => l.polygon.some((a, i) => distToSegment(p, a, l.polygon[(i + 1) % l.polygon.length]!) <= tol))) ??
+    smallest(split.filter((l) => pointInPolygon(p, l.polygon)));
 }
 
 /** Finds outlines by key, for building. */
@@ -392,7 +419,7 @@ export function loopTable(doc: BilldDocument): LoopTable {
   };
   return {
     get(key) {
-      if (!known.has(key)) known.set(key, outlineOf(doc, key, cutsBetween));
+      if (!known.has(key)) known.set(key, outlineOf(doc, key, cutsBetween)?.loop);
       return known.get(key);
     },
   };

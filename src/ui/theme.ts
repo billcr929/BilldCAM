@@ -18,6 +18,8 @@ export const theme = {
   field: '#C9CED5',
   gridMinor: '#ECEEF1',
   gridMajor: '#DDE1E6',
+  /** What a click is about to remove. */
+  remove: '#D2362B',
   axisX: '#D2362B',
   axisY: '#2E8B3A',
   axisZ: '#2F5FD0',
