@@ -30,8 +30,9 @@ Stock and accepted toolpaths are part of the model (`doc.stock`, `doc.toolpaths`
 - `recognize.ts` reads the finished 3D model (not the steps that built it) and finds what has to be cut: stock above the model (surface), pockets, through holes and outlines. So a recess cut down into a block and one left by extruding a ring around it give the same toolpaths. Steps are only used to name what it found.
 - `plan.ts` turns those features into toolpaths: accepted ones keep their settings (anything not set follows the stock's material), features with no toolpath yet come back as proposals for the user to OK.
 - `pocket.ts` and `profile.ts` make the moves. Every move stays inside the area the tool may be in, so walls can't be gouged.
+- `medial.ts` finds the centre lines of an area and how far each point on them is from the edge. `vcarve.ts` runs a V-bit along them, with an optional flat floor cleared by an end mill first. `inlay.ts` makes both halves of an inlay from one shape: the plug is the V-carve of everything around the mirrored shape, so the two always match. These three are not connected to `plan.ts` or the panels yet.
 - `post.ts` writes G-code from a post-processor definition (`post/mach3.json`, PureCutCNC's format).
-- `sim.ts` reads the written G-code back (with PureCutCNC's parser) and cuts a height grid with it. The tests compare that grid with the model, and `golden/` holds the exact G-code for known jobs: a change that alters a toolpath fails there. Update them on purpose with `UPDATE_GOLDEN=1 npx vitest run src/cam/post.test.ts`.
+- `sim.ts` reads the written G-code back (with PureCutCNC's parser) and cuts a height grid with it, using a flat end mill or a V-bit. The tests compare that grid with the model, and `golden/` holds the exact G-code for known jobs: a change that alters a toolpath fails there. Update them on purpose with `UPDATE_GOLDEN=1 npx vitest run src/cam`. The inlay tests also turn the simulated plug over, press it into the simulated pocket and measure the gap everywhere.
 
 ## Units
 

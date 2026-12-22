@@ -1,7 +1,7 @@
 // The cut simulator. It reads the G-code text that was written (not the moves
 // that went into it), so it checks the writer too, using PureCutCNC's G-code
-// parser. The stock is a grid of heights; a flat end mill moving along each
-// line lowers every cell it passes over to the lowest height its tip reaches
+// parser. The stock is a grid of heights; a flat end mill or V-bit moving along
+// each line lowers every cell it passes over to the lowest height it reaches
 // there. The result can be drawn in 3D and compared with the model in tests.
 
 import { MM_PER_INCH } from '../core/units';
@@ -67,10 +67,50 @@ export function cutLine(g: SimGrid, a: readonly [number, number, number], b: rea
   }
 }
 
+/** Lower the grid where a V-bit moves in a straight line from a to b (its tip). `angle` is the included angle, degrees. */
+export function cutLineV(g: SimGrid, a: readonly [number, number, number], b: readonly [number, number, number], r: number, angle: number) {
+  // Height the cone gains per mm out from the tip.
+  const k = 1 / Math.tan((angle * Math.PI) / 360);
+  const low = Math.min(a[2], b[2]);
+  if (low >= g.top) return;
+  // Past this far out the cone is above the stock and can't touch it.
+  const reach = Math.min(r, (g.top - low) / k);
+  const i0 = Math.max(0, Math.ceil((Math.min(a[0], b[0]) - reach - g.x0) / g.cell));
+  const i1 = Math.min(g.nx - 1, Math.floor((Math.max(a[0], b[0]) + reach - g.x0) / g.cell));
+  const j0 = Math.max(0, Math.ceil((Math.min(a[1], b[1]) - reach - g.y0) / g.cell));
+  const j1 = Math.min(g.ny - 1, Math.floor((Math.max(a[1], b[1]) + reach - g.y0) / g.cell));
+  const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const ux = L > 1e-9 ? (b[0] - a[0]) / L : 1;
+  const uy = L > 1e-9 ? (b[1] - a[1]) / L : 0;
+  const m = L > 1e-9 ? (b[2] - a[2]) / L : 0;
+  const z0 = L > 1e-9 ? a[2] : low;
+  for (let j = j0; j <= j1; j++) {
+    const py = g.y0 + j * g.cell - a[1];
+    for (let i = i0; i <= i1; i++) {
+      const px = g.x0 + i * g.cell - a[0];
+      const along = px * ux + py * uy;
+      const side = Math.abs(px * uy - py * ux);
+      if (side > reach) continue;
+      // Where along the move the cone is lowest over this cell.
+      const half = Math.sqrt(reach * reach - side * side);
+      const from = Math.max(0, along - half);
+      const to = Math.min(L, along + half);
+      if (from > to) continue;
+      const best = Math.abs(m) < k ? along - (m * side) / Math.sqrt(k * k - m * m) : m > 0 ? from : to;
+      const t = Math.max(from, Math.min(to, best));
+      const z = z0 + m * t + k * Math.hypot(t - along, side);
+      const c = j * g.nx + i;
+      if (z < g.h[c]!) g.h[c] = z;
+    }
+  }
+}
+
 export interface SimProgram {
   readonly gcode: string;
-  /** Radius of the flat end mill this program runs with, mm. */
+  /** Radius of the bit this program runs with, mm. */
   readonly toolRadius: number;
+  /** The included angle in degrees when the bit is a V-bit; a flat end mill otherwise. */
+  readonly vAngle?: number;
 }
 
 /**
@@ -81,6 +121,8 @@ export interface SimProgram {
 export function simulate(g: SimGrid, programs: readonly SimProgram[], zero: { x: number; y: number; z: number }): { moves: number } | string {
   let count = 0;
   for (const prog of programs) {
+    const cut = (a: readonly [number, number, number], b: readonly [number, number, number]) =>
+      prog.vAngle === undefined ? cutLine(g, a, b, prog.toolRadius) : cutLineV(g, a, b, prog.toolRadius, prog.vAngle);
     const inch = /\bG20\b/.test(prog.gcode);
     const k = inch ? MM_PER_INCH : 1;
     const parsed = parseGcodeMotion(prog.gcode);
@@ -106,10 +148,10 @@ export function simulate(g: SimGrid, programs: readonly SimProgram[], zero: { x:
           const t = i / n;
           const ang = a0 + (a1 - a0) * t;
           const q = [c[0] + R * Math.cos(ang), c[1] + R * Math.sin(ang), a[2] + (b[2] - a[2]) * t] as const;
-          cutLine(g, prev, q, prog.toolRadius);
+          cut(prev, q);
           prev = q;
         }
-      } else cutLine(g, p(m.from), p(m.to), prog.toolRadius);
+      } else cut(p(m.from), p(m.to));
       count++;
     });
   }

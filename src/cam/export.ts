@@ -26,10 +26,13 @@ export function exportGcode(doc: BilldDocument, plan: CamPlan, programName: stri
   return typeof job === 'string' ? job : gcodeFiles(job, mode);
 }
 
-/** One program per bit, with the bit's radius, for the simulator. */
+/** One program per bit, with the bit's shape, for the simulator. */
 export function simPrograms(job: PostJob): SimProgram[] {
   const files = gcodeFiles(job, 'perBit');
   const runs: number[] = [];
   for (const op of job.operations) if (runs[runs.length - 1] !== op.tool.number) runs.push(op.tool.number);
-  return files.map((f, i) => ({ gcode: f.text, toolRadius: job.operations.find((o) => o.tool.number === runs[i])!.tool.diameter / 2 }));
+  return files.map((f, i) => {
+    const { tool } = job.operations.find((o) => o.tool.number === runs[i])!;
+    return { gcode: f.text, toolRadius: tool.diameter / 2, ...(tool.type === 'vbit' && tool.angle ? { vAngle: tool.angle } : {}) };
+  });
 }
