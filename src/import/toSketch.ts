@@ -3,7 +3,7 @@
 
 import { importDxfString, inspectDxfString } from './dxf'
 import { transformProfile } from './normalize'
-import type { Point, SketchProfile } from './profile'
+import type { Point, Segment, SketchProfile } from './profile'
 import { importSvgString, inspectSvgString } from './svg'
 import type { ImportedShape } from './types'
 
@@ -39,65 +39,105 @@ export function importDrawing(text: string, fileName: string): ImportResult {
   const warnings = [...inspection.warnings, ...parsed.warnings]
   let shapes: ImportedShape[] = parsed.shapes
 
-  // SVG measures Y downward; flip it so the drawing is the right way up, sitting on Y = 0.
+  // SVG measures Y downward; flip it so the drawing is the right way up, with its corner on X0 Y0.
   if (format === 'svg' && shapes.length > 0) {
+    let minX = Infinity
     let maxY = -Infinity
-    for (const s of shapes) for (const p of profilePoints(s.profile)) maxY = Math.max(maxY, p.y)
-    shapes = shapes.map((s) => ({ ...s, profile: transformProfile(s.profile, { a: 1, b: 0, c: 0, d: -1, e: 0, f: maxY }) }))
-    let minY = Infinity
-    for (const s of shapes) for (const p of profilePoints(s.profile)) minY = Math.min(minY, p.y)
-    shapes = shapes.map((s) => ({ ...s, profile: transformProfile(s.profile, { a: 1, b: 0, c: 0, d: 1, e: 0, f: -minY }) }))
+    for (const s of shapes) {
+      for (const p of extremePoints(s.profile)) {
+        minX = Math.min(minX, p.x)
+        maxY = Math.max(maxY, p.y)
+      }
+    }
+    shapes = shapes.map((s) => ({ ...s, profile: transformProfile(s.profile, { a: 1, b: 0, c: 0, d: -1, e: -minX, f: maxY }) }))
   }
 
   const points: ImportPoint[] = []
   const curves: ImportCurve[] = []
   for (const s of shapes) addProfile(s.profile, points, curves)
   if (!inspection.unitsReliable && format === 'svg') {
-    warnings.push('The file does not say its units; sizes may need scaling.')
+    warnings.unshift('No units in the file: check the size.')
   }
   return { points, curves, warnings: [...new Set(warnings)], shapeCount: shapes.length }
 }
 
-function profilePoints(p: SketchProfile): Point[] {
+/** Points that include the profile's leftmost, rightmost, lowest and highest. */
+function extremePoints(p: SketchProfile): Point[] {
   const out = [p.start]
+  let from = p.start
   for (const s of p.segments) {
-    out.push(s.to)
-    if (s.type === 'bezier') out.push(s.control1, s.control2)
     if (s.type === 'circle') {
-      const r = Math.hypot(p.start.x - s.center.x, p.start.y - s.center.y)
-      out.push({ x: s.center.x, y: s.center.y - r }, { x: s.center.x, y: s.center.y + r })
+      const r = Math.hypot(from.x - s.center.x, from.y - s.center.y)
+      out.push({ x: s.center.x - r, y: s.center.y - r }, { x: s.center.x + r, y: s.center.y + r })
+      continue
     }
+    if (s.type === 'bezier') {
+      const at = (a: number, b: number, c: number, d: number, t: number) =>
+        (1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t * t * c + t ** 3 * d
+      for (const k of ['x', 'y'] as const) {
+        for (const t of turningPoints(from[k], s.control1[k], s.control2[k], s.to[k])) {
+          out.push({ x: at(from.x, s.control1.x, s.control2.x, s.to.x, t), y: at(from.y, s.control1.y, s.control2.y, s.to.y, t) })
+        }
+      }
+    }
+    out.push(s.to)
+    from = s.to
   }
   return out
 }
 
-const near = (a: Point, b: Point) => Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6
+/** Where a cubic's value stops rising or falling, strictly between its ends. */
+function turningPoints(p0: number, p1: number, p2: number, p3: number): number[] {
+  const a = p3 - 3 * p2 + 3 * p1 - p0
+  const b = 2 * (p2 - 2 * p1 + p0)
+  const c = p1 - p0
+  const roots: number[] = []
+  if (Math.abs(a) < 1e-12) {
+    if (Math.abs(b) > 1e-12) roots.push(-c / b)
+  } else {
+    const d = b * b - 4 * a * c
+    if (d >= 0) roots.push((-b + Math.sqrt(d)) / (2 * a), (-b - Math.sqrt(d)) / (2 * a))
+  }
+  return roots.filter((t) => t > 0 && t < 1)
+}
+
+/** Pieces shorter than this (mm) are rounding crumbs in the file, not artwork. */
+const CRUMB = 1e-3
+
+const near = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y) < CRUMB
 
 function addProfile(profile: SketchProfile, points: ImportPoint[], curves: ImportCurve[]) {
   const add = (p: Point) => {
     points.push({ x: p.x, y: p.y })
     return points.length - 1
   }
+  // Drop crumbs first: a line back to the point it starts from, or a curve that never leaves it.
+  const segments: Segment[] = []
+  let at = profile.start
+  for (const seg of profile.segments) {
+    if (seg.type !== 'circle') {
+      const still = near(at, seg.to) && (seg.type === 'line' || (seg.type === 'bezier' && near(at, seg.control1) && near(at, seg.control2)))
+      if (still) continue
+      at = seg.to
+    }
+    segments.push(seg)
+  }
   const first = add(profile.start)
   let here = first
   let herePt = profile.start
-  profile.segments.forEach((seg, i) => {
+  segments.forEach((seg, i) => {
     if (seg.type === 'circle') {
       const r = Math.hypot(herePt.x - seg.center.x, herePt.y - seg.center.y)
-      if (r > 1e-6) curves.push({ kind: 'circle', center: add(seg.center), r })
+      if (r > CRUMB) curves.push({ kind: 'circle', center: add(seg.center), r })
       return
     }
-    const last = i === profile.segments.length - 1
-    const closes = (profile.closed && last) || near(seg.to, profile.start)
-    const end = closes && here !== first ? first : add(seg.to)
+    // The last piece of a closed shape ends exactly on the first point.
+    const closes = i === segments.length - 1 && (profile.closed || near(seg.to, profile.start))
+    const end = closes ? first : add(seg.to)
     const endPt = closes ? profile.start : seg.to
-    if (near(herePt, endPt) && seg.type !== 'bezier') {
-      here = end
-      herePt = endPt
-      return
-    }
-    if (seg.type === 'line') curves.push({ kind: 'line', a: here, b: end })
-    else if (seg.type === 'bezier') curves.push({ kind: 'bezier', a: here, c1: add(seg.control1), c2: add(seg.control2), b: end })
+    if (seg.type === 'line') {
+      if (here !== end) curves.push({ kind: 'line', a: here, b: end })
+    } else if (seg.type === 'bezier') curves.push({ kind: 'bezier', a: here, c1: add(seg.control1), c2: add(seg.control2), b: end })
     else addArc(herePt, endPt, seg.center, seg.clockwise, here, end, points, curves)
     here = end
     herePt = endPt

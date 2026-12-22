@@ -32,7 +32,7 @@ import type { BilldDocument, BuildStep, Level, Profile } from './model';
 import { findLoops, type Loop } from './regions';
 
 /** Clipper units per mm: one micrometre. */
-const SCALE = 1000;
+export const SCALE = 1000;
 /** Areas smaller than this (mm²) count as nothing. */
 const MIN_AREA = 1e-4;
 /** Heights closer than this (mm) are the same height. */
@@ -347,6 +347,16 @@ export function topView(model: BuiltModel): { readonly z: number; readonly shape
  */
 export function depthLayers(model: BuiltModel): { readonly z: number; readonly shapes: readonly Shape[] }[] {
   return model.slabs.filter((s) => s.paths.length).map((s) => ({ z: s.z1, shapes: shapes(ClipType.Union, s.paths, []) }));
+}
+
+/** The step's flat area in Clipper units (µm), or null when it can't be found. */
+export function stepPaths(doc: BilldDocument, profiles: readonly Profile[], loops = new Map(findLoops(doc, true).map((l) => [l.key, l]))): Paths64 | null {
+  try {
+    return footprint(profiles, loops);
+  } catch (e) {
+    if (e instanceof StepError) return null;
+    throw e;
+  }
 }
 
 /** The step's flat area in mm, for drawing it picked or in a preview. */

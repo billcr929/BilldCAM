@@ -5,7 +5,9 @@
 import { LAYER_COLORS, type BilldDocument, type Layer, findLayer } from './model';
 import { movePoints, transformCurves, type MovePoints, type TransformCurves } from './editCommands';
 import { addCurves, deleteCurves, withoutLayerCurves, type AddCurves, type DeleteCurves } from './sketchCommands';
+import { applyNodeCommand, tidyImport, type NodeCommand } from './nodeCommands';
 import { applyStepCommand, type StepCommand } from './stepCommands';
+import { applyCamCommand, type CamCommand } from './camCommands';
 import type { Units } from './units';
 
 export type Command =
@@ -23,6 +25,8 @@ export type Command =
   | TransformCurves
   | MovePoints
   | StepCommand
+  | NodeCommand
+  | CamCommand
   /** Add geometry read from a file on a new layer, as one undo step. */
   | { type: 'importSketch'; layerName: string; points: AddCurves['points']; curves: AddCurves['curves'] };
 
@@ -126,8 +130,8 @@ export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
     case 'importSketch': {
       const withLayer = applyCommand(doc, { type: 'addLayer', name: cmd.layerName });
       if (!withLayer.ok) return withLayer;
-      const r = addCurves(withLayer.doc, { type: 'addCurves', points: cmd.points, curves: cmd.curves });
-      return r.ok ? r : fail(doc, r.error);
+      const r = addCurves(withLayer.doc, { type: 'addCurves', points: cmd.points, curves: cmd.curves }, true);
+      return r.ok ? { ok: true, doc: tidyImport(r.doc, r.doc.activeLayerId) } : fail(doc, r.error);
     }
 
     case 'addStep':
@@ -137,6 +141,30 @@ export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
     case 'moveStep':
     case 'deleteStep': {
       const r = applyStepCommand(doc, cmd);
+      return r.ok ? r : fail(doc, r.error);
+    }
+
+    case 'closeGaps':
+    case 'closeChain':
+    case 'joinEnds':
+    case 'insertNodes':
+    case 'deleteNodes':
+    case 'breakNodes':
+    case 'shapeNodes':
+    case 'convertCurves': {
+      const r = applyNodeCommand(doc, cmd);
+      return r.ok ? r : fail(doc, r.error);
+    }
+
+    case 'setStock':
+    case 'clearStock':
+    case 'acceptToolpaths':
+    case 'addToolpath':
+    case 'updateToolpath':
+    case 'saveToBit':
+    case 'moveToolpath':
+    case 'deleteToolpath': {
+      const r = applyCamCommand(doc, cmd);
       return r.ok ? r : fail(doc, r.error);
     }
 
