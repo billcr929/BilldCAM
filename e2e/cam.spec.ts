@@ -122,13 +122,12 @@ test('G-code always has the last edit, even when saved straight after it', async
   await buildCoaster(page);
   await cam(page).getByRole('button', { name: 'Set up' }).click();
   await page.getByRole('group', { name: 'Stock setup' }).getByRole('button', { name: 'OK' }).click();
-  await cam(page).getByRole('button', { name: 'Edit bits' }).click();
-  const bits = page.getByRole('group', { name: 'Bits setup' });
-  const bit = '1/4" Flat End Mill';
-  await bits.getByRole('button', { name: bit }).click();
-  for (const [box, v] of [['spindle speed', '18000'], ['feed rate', '60'], ['plunge rate', '20'], ['pass depth', '0.125'], ['stepover', '40']]) {
-    await bits.getByLabel(`${bit} ${box}`).fill(v);
-    await bits.getByLabel(`${bit} ${box}`).press('Enter');
+  await cam(page).getByRole('button', { name: 'Bit library' }).click();
+  const bits = page.getByRole('dialog', { name: 'Bit library' });
+  await bits.getByRole('button', { name: '1/4" Flat End Mill' }).click();
+  for (const [box, v] of [['Spindle speed', '18000'], ['Feed rate', '60'], ['Plunge rate', '20'], ['Pass depth', '0.125'], ['Stepover', '40']] as const) {
+    await bits.getByLabel(box, { exact: true }).fill(v);
+    await bits.getByLabel(box, { exact: true }).press('Enter');
   }
   await bits.getByRole('button', { name: 'OK' }).click();
   await cam(page).getByRole('button', { name: 'Suggest' }).click();

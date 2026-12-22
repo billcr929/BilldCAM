@@ -3,6 +3,7 @@
 // materials carry no numbers of their own. The user's numbers always win.
 
 import type { CutNumbers, Material, Tool, ToolType } from '../core/model';
+import { BIT_TYPES } from '../core/bits';
 import { MM_PER_INCH } from '../core/units';
 
 const inch = (v: number) => v * MM_PER_INCH;
@@ -55,15 +56,9 @@ export function findMaterial(id: string): Material | undefined {
   return MATERIALS.find((m) => m.id === id);
 }
 
-export const TOOL_TYPES: readonly (readonly [ToolType, string])[] = [
-  ['flat', 'End mill'],
-  ['ball', 'Ball nose'],
-  ['vbit', 'V-bit'],
-];
-
 /** The bit list as shown everywhere: grouped by type, smallest first, then by name. */
 export function toolGroups(tools: readonly Tool[]): { type: ToolType; label: string; tools: Tool[] }[] {
-  return TOOL_TYPES.map(([type, label]) => ({
+  return BIT_TYPES.map(({ type, label }) => ({
     type,
     label,
     tools: tools.filter((t) => t.type === type).sort((a, b) => a.diameter - b.diameter || a.name.localeCompare(b.name)),

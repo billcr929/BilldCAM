@@ -4,6 +4,7 @@
 // document every time, so it never drifts from the model.
 
 import type { BilldDocument, BuildStep, Material, Tool, ToolCut, Toolpath } from '../core/model';
+import { needsEndMill } from '../core/bits';
 import type { ToolpathSpec } from '../core/camCommands';
 import { cuttingOrder } from '../core/camCommands';
 import { FillRule, union, xor, type Paths64 } from 'clipper2-ts';
@@ -95,7 +96,8 @@ export function proposalFor(f: CamFeature, m: Material): ToolpathSpec {
 export function resolveCut(spec: ToolpathSpec, m: Material): { tool: Tool; cut: ResolvedCut } | string {
   const tool = m.tools.find((t) => t.id === spec.toolId);
   if (!tool) return 'Its bit is not in the material’s list';
-  if (tool.type !== 'flat') return `${tool.name} can’t cut this yet`;
+  const wrongBit = needsEndMill(tool);
+  if (wrongBit) return wrongBit;
   const base: ToolCut | undefined = m.cuts.find((c) => c.toolId === tool.id);
   const pick = (k: keyof ResolvedCut): number | undefined => spec[k] ?? base?.[k] ?? tool.start?.[k];
   const rpm = pick('rpm');

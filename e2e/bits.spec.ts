@@ -120,3 +120,80 @@ test('picks a new library bit for a toolpath; deleting it keeps the job’s copy
   await expect(lib(page).getByLabel('Feed rate')).toHaveValue('150.0');
   await expect(lib(page).getByRole('group', { name: 'This job only' })).toHaveCount(0);
 });
+
+test('new bit types: their own sizes, wrong sizes stopped, and refused for a pocket', async ({ page }) => {
+  await cam(page).getByRole('button', { name: 'Set up' }).click();
+  await page.getByRole('group', { name: 'Stock setup' }).getByLabel('Thickness', { exact: true }).getByRole('button', { name: 'Custom' }).click();
+  await page.getByRole('textbox', { name: 'Thickness' }).fill('0.75');
+  await page.getByRole('textbox', { name: 'Thickness' }).press('Enter');
+  await page.getByRole('group', { name: 'Stock setup' }).getByRole('button', { name: 'OK' }).click();
+  await cam(page).getByLabel('New toolpath').selectOption('pocket');
+  await cam(page).getByRole('button', { name: 'Pick bit from library' }).click();
+  await lib(page).getByLabel('New bit').selectOption('taperball');
+  await type(page, 'Bit name', 'Relief 1/16');
+  await type(page, 'Tip diameter', '1/16');
+  await type(page, 'Taper', '5.4');
+  await expect(lib(page).getByRole('img')).toBeVisible();
+  // A tip wider than the bit can't be kept.
+  await type(page, 'Tip diameter', '1/2');
+  await expect(lib(page).getByRole('status')).toHaveText('Relief 1/16: Tip diameter must be less than the diameter');
+  await expect(lib(page).getByRole('button', { name: 'OK' })).toBeDisabled();
+  await type(page, 'Tip diameter', '1/16');
+
+  await lib(page).getByLabel('New bit').selectOption('roundover');
+  await type(page, 'Radius', '1/4');
+  await type(page, 'Tip diameter', '1/4');
+  await expect(lib(page).locator('.lib-row.on .lib-dia')).toContainText('0.750');
+
+  await lib(page).getByLabel('New bit').selectOption('custom');
+  await type(page, 'Bit name', 'Ogee');
+  await lib(page).getByRole('button', { name: 'Add point' }).click();
+  await type(page, 'Diameter 3', '3/4');
+  await expect(lib(page).locator('.lib-row.on .lib-dia')).toContainText('0.750');
+  await lib(page).getByRole('button', { name: 'Remove point 2' }).click();
+  await expect(lib(page).getByRole('group', { name: 'Shape' }).getByRole('textbox')).toHaveCount(4);
+
+  await lib(page).getByRole('button', { name: 'Use this bit' }).click();
+  await expect(cam(page).getByLabel('Bit', { exact: true }).locator('option:checked')).toContainText('Ogee');
+  await expect(cam(page).getByRole('button', { name: 'Save G-code' })).toBeDisabled();
+});
+
+test('exports the library and imports it back, and imports from Fusion', async ({ page }) => {
+  await openLibrary(page);
+  await lib(page).getByLabel('New bit').selectOption('drill');
+  await type(page, 'Bit name', 'Pilot drill');
+  const saved = page.waitForEvent('download');
+  await lib(page).getByRole('button', { name: 'Export…' }).click();
+  const file = await saved;
+  expect(file.suggestedFilename()).toBe('bits.billdbits');
+  const path = await file.path();
+  await lib(page).getByRole('button', { name: 'Cancel' }).click();
+
+  const pick = async (f: Parameters<import('@playwright/test').FileChooser['setFiles']>[0]) => {
+    const chooser = page.waitForEvent('filechooser');
+    await lib(page).getByRole('button', { name: 'Import…' }).click();
+    await (await chooser).setFiles(f);
+  };
+  await openLibrary(page);
+  await pick(path);
+  // The eight shipped bits are here already; only the drill is new.
+  await expect(lib(page).getByText('Already in library')).toHaveCount(8);
+  await lib(page).getByRole('button', { name: 'Import 1 bit' }).click();
+  await expect(lib(page).getByRole('button', { name: 'Pilot drill' })).toBeVisible();
+
+  const tool = (type: string, geometry: object) => ({ type, unit: 'inches', description: `Shop ${type}`, guid: type, geometry: { NOF: 2, ...geometry }, 'post-process': { number: 30 } });
+  const data = [tool('flat end mill', { DC: 0.375 }), tool('dovetail mill', { DC: 0.5 }), tool('ball end mill', { DC: 0.5 })];
+  await pick({ name: 'shop.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ version: 24, data })) });
+  await expect(lib(page).getByRole('group', { name: 'Not imported' })).toContainText('No such bit type here: dovetail mill');
+  await lib(page).getByRole('checkbox', { name: 'Shop ball end mill' }).uncheck();
+  await lib(page).getByRole('button', { name: 'Import 1 bit' }).click();
+  await expect(lib(page).locator('.lib-name')).toHaveCount(10);
+
+  await pick({ name: 'notes.json', mimeType: 'application/json', buffer: Buffer.from('[]') });
+  await expect(lib(page).getByRole('status')).toHaveText('notes.json: Not a bit library file');
+  await lib(page).getByRole('button', { name: 'OK' }).click();
+  await page.reload();
+  await openLibrary(page);
+  await expect(lib(page).getByRole('button', { name: 'Shop flat end mill' })).toBeVisible();
+  await expect(lib(page).locator('.lib-name')).toHaveCount(10);
+});

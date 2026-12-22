@@ -1,5 +1,6 @@
 // From the plan to G-code files: the accepted, turned-on toolpaths in cutting order.
 
+import { needsEndMill } from '../core/bits';
 import type { BilldDocument } from '../core/model';
 import type { CamPlan } from './plan';
 import { gcodeFiles, type GcodeFile, type PostJob } from './post';
@@ -16,6 +17,9 @@ export function postJob(doc: BilldDocument, plan: CamPlan, programName: string):
   const byNumber = new Map<number, { id: string; name: string }>();
   for (const r of live) {
     const t = r.tool!;
+    // The plan refuses these already; G-code is never written for one, whatever happens there.
+    const wrongBit = needsEndMill(t);
+    if (wrongBit) return `${r.spec.name}: ${wrongBit}`;
     const other = byNumber.get(t.number);
     if (other && other.id !== t.id) return `${other.name} and ${t.name} have the same tool number (T${t.number})`;
     byNumber.set(t.number, { id: t.id, name: t.name });
