@@ -5,6 +5,7 @@ import type { BilldDocument, Stock, XYZero } from '../core/model';
 import { formatLength, type Units } from '../core/units';
 import { LengthField, Seg } from './fields';
 import { switchMaterial, type BitLibrary } from '../cam/bitLibrary';
+import { stockRect } from '../cam/stock';
 
 export type StockPick = 'rect' | 'shape' | 'zero';
 
@@ -49,8 +50,10 @@ export function StockPanel(props: Props) {
   const u = doc.units;
   const materials = props.library.materials;
   const set = (patch: Partial<Stock>) => onDraft({ ...draft, ...patch });
-  const rect = typeof box === 'string' ? null : box;
-  const thick = rect ? rect.top - rect.bottom : null;
+  // The size stands on its own: it can be set before the thickness is known.
+  const sized = stockRect(doc, draft);
+  const rect = typeof sized === 'string' ? null : sized;
+  const thick = typeof box === 'string' ? null : box.top - box.bottom;
   // Picking a shape shows From shape straight away, before the click.
   const sizeMode = picking === 'shape' ? 'shape' : picking === 'rect' ? 'box' : draft.size.kind;
   const pickBtn = (p: StockPick, text: string) => (

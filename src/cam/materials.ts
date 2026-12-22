@@ -49,7 +49,7 @@ function material(id: string, name: string): Material {
   };
 }
 
-export const MATERIALS: readonly Material[] = [material('hard-maple', 'Hard maple'), material('pine', 'Pine'), material('mdf', 'MDF'), material('birch-ply', 'Birch plywood')];
+export const MATERIALS: readonly Material[] = [material('hard-maple', 'Hard maple'), material('pine', 'Pine'), material('cedar', 'Cedar'), material('mdf', 'MDF'), material('birch-ply', 'Birch plywood')];
 
 export function findMaterial(id: string): Material | undefined {
   return MATERIALS.find((m) => m.id === id);
