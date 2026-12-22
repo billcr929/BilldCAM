@@ -17,8 +17,18 @@ export interface CutParams {
   readonly stepover: number;
   /** Deepest single pass, mm. */
   readonly stepdown: number;
-  /** Climb: the material is on the tool's left as it moves (spindle turning clockwise). */
+  /**
+   * Climb: with the spindle turning clockwise (M3), the material is on the
+   * tool's right as it moves: clockwise around a part, counter-clockwise
+   * around the inside of a pocket.
+   */
   readonly climb: boolean;
+  /**
+   * Height down to which the area is known to be clear before this cut (the
+   * stock top for a first cut). Rapids never come lower than this or the
+   * last finished pass.
+   */
+  readonly clear?: number;
 }
 
 interface Loop {
@@ -29,10 +39,11 @@ interface Loop {
 
 const toPts = (p: Path64): Pt[] => p.map((q) => [q.x / SCALE, q.y / SCALE] as const);
 
-/** Outer walls have material outside; island walls have it inside. Material goes on the left for climb. */
+/** Outer walls have material outside; island walls have it inside. Material goes on the right for climb. */
 function orient(path: Path64, isHole: boolean, climb: boolean): Pt[] {
   const ccw = areaPaths([path]) > 0;
-  const wantCcw = isHole ? climb : !climb;
+  // Counter-clockwise puts the loop's inside on the left.
+  const wantCcw = isHole ? !climb : climb;
   const pts = toPts(path);
   return ccw === wantCcw ? pts : pts.reverse();
 }
@@ -139,6 +150,9 @@ export function pocket(region: Paths64, top: number, bottom: number, p: CutParam
   if (typeof rings === 'string') return rings;
   const { loops, allowed } = rings;
   const linkArea = offset(allowed, 0.005);
+  // Rapids come down to just above wood known to be gone: before the first
+  // pass that is `clear` (never below the start), then the last finished pass.
+  let approach = Math.max(top, p.clear ?? top) + APPROACH;
   for (const z of levels ?? passDepths(top, bottom, p.stepdown)) {
     loops.forEach((pts, i) => {
       const start = pts[0]!;
@@ -148,17 +162,18 @@ export function pocket(region: Paths64, top: number, bottom: number, p: CutParam
         out.cut(start[0], start[1]);
         out.plunge(z);
       } else if (i === 0) {
-        out.travelTo(start[0], start[1], top + APPROACH);
+        out.travelTo(start[0], start[1], approach);
         out.plunge(z);
       } else if (canLink) {
         out.cut(start[0], start[1], z);
       } else {
-        out.travelTo(start[0], start[1], top + APPROACH);
+        out.travelTo(start[0], start[1], approach);
         out.plunge(z);
       }
       for (let k = 1; k < pts.length; k++) out.cut(pts[k]![0], pts[k]![1], z);
       out.cut(start[0], start[1], z);
     });
+    approach = Math.min(approach, z + APPROACH);
   }
   out.retract();
   return null;

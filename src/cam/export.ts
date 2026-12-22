@@ -12,6 +12,14 @@ export function postJob(doc: BilldDocument, plan: CamPlan, programName: string):
   if (live.length === 0) return 'No toolpaths to save';
   const bad = live.find((r) => r.error);
   if (bad) return `${bad.spec.name}: ${bad.error}`;
+  // The tool number is how the machine knows the bit: two bits in one job can't share one.
+  const byNumber = new Map<number, { id: string; name: string }>();
+  for (const r of live) {
+    const t = r.tool!;
+    const other = byNumber.get(t.number);
+    if (other && other.id !== t.id) return `${other.name} and ${t.name} have the same tool number (T${t.number})`;
+    byNumber.set(t.number, { id: t.id, name: t.name });
+  }
   return {
     programName,
     units: doc.units,
@@ -29,10 +37,10 @@ export function exportGcode(doc: BilldDocument, plan: CamPlan, programName: stri
 /** One program per bit, with the bit's shape, for the simulator. */
 export function simPrograms(job: PostJob): SimProgram[] {
   const files = gcodeFiles(job, 'perBit');
-  const runs: number[] = [];
-  for (const op of job.operations) if (runs[runs.length - 1] !== op.tool.number) runs.push(op.tool.number);
+  const runs: string[] = [];
+  for (const op of job.operations) if (runs[runs.length - 1] !== op.tool.id) runs.push(op.tool.id);
   return files.map((f, i) => {
-    const { tool } = job.operations.find((o) => o.tool.number === runs[i])!;
+    const { tool } = job.operations.find((o) => o.tool.id === runs[i])!;
     return { gcode: f.text, toolRadius: tool.diameter / 2, ...(tool.type === 'vbit' && tool.angle ? { vAngle: tool.angle } : {}) };
   });
 }

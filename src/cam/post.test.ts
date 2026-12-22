@@ -75,11 +75,30 @@ describe('Mach3 program', () => {
   });
 
   it('splits by bit in cutting order, or writes one file with tool changes', () => {
-    const two: PostJob = { ...job, operations: [job.operations[0]!, { ...job.operations[1]!, tool: { ...job.operations[1]!.tool, number: 2, name: '1/8" Flat End Mill' } }] };
+    const two: PostJob = { ...job, operations: [job.operations[0]!, { ...job.operations[1]!, tool: { ...job.operations[1]!.tool, id: 'em125', number: 2, name: '1/8" Flat End Mill' } }] };
     expect(gcodeFiles(two, 'perBit').map((f) => f.name)).toEqual(['coaster-1-1-4in-flat-end-mill.tap', 'coaster-2-1-8in-flat-end-mill.tap']);
     const single = gcodeFiles(two, 'single');
     expect(single.map((f) => f.name)).toEqual(['coaster.tap']);
-    expect(single[0]!.text).toMatch(/N\d+ G0 Z0\.2000\nN\d+ M5\nN\d+ M6 T2\nN\d+ G43 H2\nN\d+ M3 S18000\n/);
+    // Lift, change, start the spindle, then lift to safe Z again before any move across.
+    expect(single[0]!.text).toMatch(/N\d+ G0 Z0\.2000\nN\d+ M5\nN\d+ M6 T2\nN\d+ G43 H2\nN\d+ M3 S18000\nN\d+ G0 Z0\.2000\nN\d+ X/);
+    // The first move after the change states its feed again.
+    const after = single[0]!.text.split('M6 T2')[1]!;
+    expect(after).toMatch(/F\d/);
+  });
+
+  it('starts the spindle at the new speed when the same bit runs at another speed', () => {
+    const ops = job.operations;
+    const text = writeProgram({ ...job, operations: [ops[0]!, { ...ops[1]!, cut: { ...ops[1]!.cut, rpm: 12000 } }] });
+    expect(text).toMatch(/M3 S18000[\s\S]*M3 S12000/);
+    expect(text).not.toContain('M6');
+  });
+
+  it('refuses two different bits with the same tool number in one job', () => {
+    let doc = accepted(run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN) }));
+    const m = doc.stock!.material;
+    doc = run(doc, { type: 'setStock', stock: { ...doc.stock!, material: { ...m, tools: m.tools.map((t) => ({ ...t, number: 1 })) } } });
+    doc = run(doc, { type: 'updateToolpath', id: doc.toolpaths[1]!.id, patch: { toolId: 'em125' } });
+    expect(postJob(doc, planCam(doc), 'x')).toBe('1/4" Flat End Mill and 1/8" Flat End Mill have the same tool number (T1)');
   });
 
   it('keeps brackets out of comments', () => {

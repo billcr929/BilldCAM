@@ -5,7 +5,7 @@ import { Outline } from './medial';
 import { simPrograms } from './export';
 import type { Move } from './moves';
 import type { CutParams } from './pocket';
-import { createGrid, cutLineV, heightAt, simulate, type SimGrid } from './sim';
+import { createGrid, cutLine, cutLineV, heightAt, simulate, type SimGrid } from './sim';
 import { SAFE, TOP, flatMill, program, vbit } from './testCuts';
 import { SHAPES, box, scribble, star } from './testShapes';
 import { vcarve, wallSlope, type VCarveJob, type VCut } from './vcarve';
@@ -41,16 +41,33 @@ function compare(grid: SimGrid, job: VCarveJob): { gouged: number; left: number 
   return { gouged, left };
 }
 
-/** Rapid moves never go through material: across only at safe height, down only to above the top. */
-function checkMoves(moves: readonly Move[]) {
+/** Rapid moves never touch wood: across only at safe height, down only to above what is still standing under the bit. */
+function checkRapids(moves: readonly Move[], region: Paths64, bit: { r: number; angle?: number }) {
+  const xs = region.flat().map((p) => p.x / SCALE);
+  const ys = region.flat().map((p) => p.y / SCALE);
+  const cell = 0.25;
+  const g = createGrid({ minX: Math.min(...xs) - 1, minY: Math.min(...ys) - 1, maxX: Math.max(...xs) + 1, maxY: Math.max(...ys) + 1 }, -100, TOP, cell);
   let prev: Move | null = null;
+  let hits = 0;
   for (const m of moves) {
     if (m.kind === 'rapid') {
-      expect(m.z).toBeGreaterThan(TOP);
       if (prev && (Math.abs(prev.x - m.x) > 1e-9 || Math.abs(prev.y - m.y) > 1e-9)) expect(Math.min(prev.z, m.z)).toBe(SAFE);
+      if (m.z <= TOP) {
+        for (let j = 0; j < g.ny; j++)
+          for (let i = 0; i < g.nx; i++) {
+            const d = Math.hypot(g.x0 + i * cell - m.x, g.y0 + j * cell - m.y);
+            const under = m.z + (bit.angle ? d / wallSlope(bit.angle) : 0);
+            if (d < bit.r - 0.01 && g.h[j * g.nx + i]! > under) hits++;
+          }
+      }
+    } else if (prev) {
+      const [a, b] = [[prev.x, prev.y, prev.z] as const, [m.x, m.y, m.z] as const];
+      if (bit.angle) cutLineV(g, a, b, bit.r, bit.angle);
+      else cutLine(g, a, b, bit.r);
     }
     prev = m;
   }
+  expect(hits).toBe(0);
 }
 
 describe('V-carve to full depth', () => {
@@ -59,7 +76,7 @@ describe('V-carve to full depth', () => {
     const { gouged, left } = compare(grid, job);
     expect(gouged).toBeLessThan(0.01);
     expect(left).toBeLessThan(0.025);
-    checkMoves(res.carve);
+    checkRapids(res.carve, region, { r: 15, angle: 60 });
   });
 
   it.each([30, 90, 120])('with a %i° bit', (angle) => {
@@ -84,7 +101,7 @@ describe('V-carve with a flat floor', () => {
     const { gouged, left } = compare(grid, job);
     expect(gouged).toBeLessThan(0.015);
     expect(left).toBeLessThan(ridge + 0.02);
-    checkMoves(res.carve);
+    checkRapids(res.carve, region, { r: 15, angle: 60 });
   });
 
   it.each(SHAPES)('%s, cleared by an end mill first', (_, region) => {
@@ -92,7 +109,7 @@ describe('V-carve with a flat floor', () => {
     const { gouged, left } = compare(grid, job);
     expect(gouged).toBeLessThan(0.015);
     expect(left).toBeLessThan(ridge + 0.02);
-    checkMoves(res.clear);
+    checkRapids(res.clear, region, { r: MILL.r });
   });
 
   it('the end mill saves the V-bit most of the floor', () => {
