@@ -145,7 +145,9 @@ export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
     case 'setStock':
     case 'clearStock':
     case 'acceptToolpaths':
+    case 'addToolpath':
     case 'updateToolpath':
+    case 'saveToBit':
     case 'deleteToolpath': {
       const r = applyCamCommand(doc, cmd);
       return r.ok ? r : fail(doc, r.error);

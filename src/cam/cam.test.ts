@@ -330,3 +330,73 @@ describe('pockets with corners and islands', () => {
 describe('clip helpers', () => {
   it('works in micrometres', () => expect(SCALE).toBe(1000));
 });
+
+describe('toolpaths made by hand', () => {
+  const base = run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN) });
+  const [inner, outer] = [...findLoops(base, true)].sort((a, b) => a.area - b.area);
+  const make = (over: Record<string, unknown>) =>
+    run(base, {
+      type: 'addToolpath',
+      toolpath: { name: 'Mine', op: 'pocket', toolId: 'em250', direction: 'climb', tabs: 0, enabled: true, shapes: [inner!.key], ...over },
+    });
+
+  it('says what is missing: shapes, cut depth, room in the stock', () => {
+    expect(planCam(make({ shapes: [] })).rows[0]!.error).toBe('Pick the shapes to cut');
+    expect(planCam(make({})).rows[0]!.error).toBe('Enter the cut depth');
+    expect(planCam(make({ cutDepth: 0.6 * IN })).rows[0]!.error).toBe('It cuts deeper than the stock');
+    expect(planCam(make({ shapes: ['nope'], cutDepth: 0.1 })).rows[0]!.error).toBe('A picked shape is gone from the sketch');
+  });
+
+  it('pockets a picked shape to the depth typed in, and a hand-made outside profile goes through with tabs', () => {
+    let doc = make({ cutDepth: 0.2 * IN });
+    doc = run(doc, {
+      type: 'addToolpath',
+      toolpath: { name: 'Cut out', op: 'profileOutside', toolId: 'em250', direction: 'climb', tabs: 4, enabled: true, shapes: [outer!.key], cutDepth: 0.5 * IN },
+    });
+    expect(doc.toolpaths.map((t) => [t.name, t.key === t.id])).toEqual([
+      ['Mine', true],
+      ['Cut out', true],
+    ]);
+    const plan = planCam(doc);
+    expect(plan.rows.map((r) => [r.error, r.through])).toEqual([
+      [null, false],
+      [null, true],
+    ]);
+    // Same cut as the smart pocket for the same shape.
+    const smart = planCam(accepted(base)).rows[0]!;
+    expect(plan.rows[0]!.moves.length).toBe(smart.moves.length);
+    const { grid } = simulateJob(doc);
+    expect(heightAt(grid, 0, 0)).toBeCloseTo(0.3 * IN, 5);
+    expect(heightAt(grid, 1.8 * IN, 0)).toBeCloseTo(0.5 * IN, 5);
+  });
+
+  it('start depth and cut depth change a smart toolpath too', () => {
+    const doc = accepted(base);
+    const id = doc.toolpaths[0]!.id;
+    const d2 = run(doc, { type: 'updateToolpath', id, patch: { startDepth: 0.05 * IN, cutDepth: 0.1 * IN } });
+    const z = planCam(d2).rows[0]!.moves.filter((m) => m.kind !== 'rapid').map((m) => m.z);
+    expect(Math.min(...z)).toBeCloseTo(0.35 * IN, 6);
+  });
+
+  it('roughs leaving allowances, then finishes the floor and walls to size', () => {
+    const plain = planCam(make({ cutDepth: 0.2 * IN })).rows[0]!;
+    const fin = make({ cutDepth: 0.2 * IN, bottomFinish: { leave: 0.01 * IN }, sideFinish: { passes: 2, step: 0.005 * IN, reverse: true } });
+    expect(planCam(make({ cutDepth: 0.2 * IN, bottomFinish: { leave: 0 } })).rows[0]!.error).toBe('Enter the bottom finish stepover');
+    expect(planCam(make({ cutDepth: 0.2 * IN, sideFinish: { passes: 1, reverse: false } })).rows[0]!.error).toBe('Enter the side finish step');
+    const d2 = run(fin, { type: 'updateToolpath', id: fin.toolpaths[0]!.id, patch: { bottomFinish: { leave: 0.01 * IN, stepover: 0.2 } } });
+    const row = planCam(d2).rows[0]!;
+    expect(row.error).toBeNull();
+    expect(row.moves.length).toBeGreaterThan(plain.moves.length);
+    const cuts = row.moves.filter((m) => m.kind === 'cut');
+    // The last wall pass runs on the line: bit edge exactly at the 3.25" wall.
+    const last = cuts[cuts.length - 1]!;
+    expect(Math.hypot(last.x, last.y) + 0.125 * IN).toBeCloseTo(1.625 * IN, 1);
+    // Roughing stopped above the floor; the floor pass went to it.
+    const floors = [...new Set(cuts.map((m) => r4(m.z)))].sort((a, b) => a - b);
+    expect(floors[0]).toBeCloseTo(0.3 * IN, 4);
+    expect(floors).toContain(r4(0.31 * IN));
+    const { grid } = simulateJob(d2);
+    expect(heightAt(grid, 0, 0)).toBeCloseTo(0.3 * IN, 5);
+    expect(heightAt(grid, 1.8 * IN, 0)).toBeCloseTo(0.5 * IN, 5);
+  });
+});

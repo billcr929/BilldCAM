@@ -129,13 +129,17 @@ export function pocketRings(region: Paths64, p: CutParams): { loops: Pt[][]; all
   return { loops: ordered, allowed };
 }
 
-/** Clear `region` from `top` down to `bottom`. Returns why it can't, or null. */
-export function pocket(region: Paths64, top: number, bottom: number, p: CutParams, out: MoveList): string | null {
+/**
+ * Clear `region` from `top` down to `bottom`. `levels` replaces the evenly
+ * spaced passes (a floor finish cuts only at the bottom). Returns why it
+ * can't, or null.
+ */
+export function pocket(region: Paths64, top: number, bottom: number, p: CutParams, out: MoveList, levels?: readonly number[]): string | null {
   const rings = pocketRings(region, p);
   if (typeof rings === 'string') return rings;
   const { loops, allowed } = rings;
   const linkArea = offset(allowed, 0.005);
-  for (const z of passDepths(top, bottom, p.stepdown)) {
+  for (const z of levels ?? passDepths(top, bottom, p.stepdown)) {
     loops.forEach((pts, i) => {
       const start = pts[0]!;
       const here: Pt = [out.x, out.y];

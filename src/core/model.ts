@@ -113,10 +113,13 @@ export interface BuildStep {
 }
 
 /** A cutter in the tool library. */
+/** Kinds of bit, in the order the bit list groups them. */
+export type ToolType = 'flat' | 'ball' | 'vbit';
+
 export interface Tool {
   readonly id: string;
   readonly name: string;
-  readonly type: 'flat' | 'vbit';
+  readonly type: ToolType;
   /** mm */
   readonly diameter: number;
   /** V-bits only: the included angle, degrees. */
@@ -195,14 +198,32 @@ export interface Stock {
 /** What a toolpath does. */
 export type OpKind = 'pocket' | 'profileOutside' | 'profileInside';
 
+/** A last pass on the floor of a pocket with a closer stepover. */
+export interface BottomFinish {
+  /** Fraction of the bit diameter; unset until the user enters it. */
+  readonly stepover?: number;
+  /** mm the roughing passes leave on the floor for it. */
+  readonly leave: number;
+}
+
+/** Last passes along the walls, each taking `step` off. */
+export interface SideFinish {
+  readonly passes: number;
+  /** mm each pass takes; unset until the user enters it. */
+  readonly step?: number;
+  /** Run the finish passes the other way (climb ⇄ conventional). */
+  readonly reverse: boolean;
+}
+
 /**
- * An accepted toolpath. It is tied to a feature smart CAM found in the model
- * (by `key`), so its shape and depth follow the model. Settings left unset
- * follow the stock's material.
+ * A toolpath. Either it cuts a feature smart CAM found in the model (by
+ * `key`), so its shape and depth follow the model, or it cuts shapes the user
+ * picked (`shapes`). Cutting numbers left unset follow the bit's numbers for
+ * the stock's material.
  */
 export interface Toolpath {
   readonly id: string;
-  /** The feature it cuts; see cam/recognize.ts. */
+  /** The feature it cuts (see cam/recognize.ts); for picked shapes, the toolpath's own id. */
   readonly key: string;
   readonly name: string;
   readonly op: OpKind;
@@ -216,6 +237,14 @@ export interface Toolpath {
   /** Profiles only; 0 for no tabs. */
   readonly tabs: number;
   readonly enabled: boolean;
+  /** Closed sketch shapes picked by hand (loop keys); absent when it cuts a feature. */
+  readonly shapes?: readonly string[];
+  /** mm below the stock top where cutting starts. Unset: the feature's top, or the stock top. */
+  readonly startDepth?: number;
+  /** mm it cuts down from the start. Unset: down to the feature's floor (picked shapes need it). */
+  readonly cutDepth?: number;
+  readonly bottomFinish?: BottomFinish;
+  readonly sideFinish?: SideFinish;
 }
 
 export interface BilldDocument {

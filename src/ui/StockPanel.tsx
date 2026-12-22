@@ -3,8 +3,10 @@
 
 import type { BilldDocument, Stock, XYZero } from '../core/model';
 import { formatLength, type Units } from '../core/units';
-import { MATERIALS } from '../cam/materials';
-import { CutFields, LengthField, Seg } from './fields';
+import { useMemo } from 'react';
+import { LengthField, Seg } from './fields';
+import { BitList } from './BitList';
+import { loadMaterials } from './library';
 
 export type StockPick = 'rect' | 'shape' | 'zero';
 
@@ -46,6 +48,7 @@ export function zeroName(z: XYZero, units: Units): string {
 export function StockPanel(props: Props) {
   const { doc, draft, box, modelHeight, picking, onPicking, onDraft } = props;
   const u = doc.units;
+  const materials = useMemo(loadMaterials, []);
   const set = (patch: Partial<Stock>) => onDraft({ ...draft, ...patch });
   const rect = typeof box === 'string' ? null : box;
   const thick = rect ? rect.top - rect.bottom : null;
@@ -197,38 +200,26 @@ export function StockPanel(props: Props) {
           <select
             className="fld grow"
             aria-label="Material"
-            value={MATERIALS.some((m) => m.id === draft.material.id) ? draft.material.id : ''}
+            value={draft.material.id}
             onChange={(e) => {
-              const m = MATERIALS.find((x) => x.id === e.target.value);
+              const m = materials.find((x) => x.id === e.target.value);
               if (m) set({ material: m });
             }}
           >
-            {!MATERIALS.some((m) => m.id === draft.material.id) && <option value="">{draft.material.name}</option>}
-            {MATERIALS.map((m) => (
+            {!materials.some((m) => m.id === draft.material.id) && <option value={draft.material.id}>{draft.material.name}</option>}
+            {materials.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.name}
               </option>
             ))}
           </select>
         </div>
-        {draft.material.tools.map((t) => {
-          const cut = draft.material.cuts.find((c) => c.toolId === t.id) ?? { toolId: t.id };
-          return (
-            <div key={t.id} className="bit-block">
-              <div className="strong">{t.name}</div>
-              <CutFields
-                units={u}
-                value={cut}
-                pocket
-                prefix={t.name}
-                onChange={(k, v) => {
-                  const cuts = [...draft.material.cuts.filter((c) => c.toolId !== t.id), { ...cut, [k]: v }];
-                  set({ material: { ...draft.material, cuts } });
-                }}
-              />
-            </div>
-          );
-        })}
+      </div>
+      <div className="sec-head">
+        <span className="lbl">Bits</span>
+      </div>
+      <BitList units={u} material={draft.material} onChange={(material) => set({ material })} />
+      <div className="form">
         <div className="form-row">
           <span className="form-label">Safe Z</span>
           <LengthField label="Safe Z" mm={draft.safeZ} units={u} onValue={(v) => v > 0 && set({ safeZ: v })} />

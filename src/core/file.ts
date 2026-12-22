@@ -194,7 +194,7 @@ function parseStock(raw: unknown, doc: BilldDocument): Stock | null {
   if (!Array.isArray(m.tools) || !Array.isArray(m.cuts) || !num(m.tabWidth) || !num(m.tabHeight)) throw bad();
   const tools = m.tools.map((t): Tool => {
     if (!isObject(t) || typeof t.id !== 'string' || typeof t.name !== 'string' || !num(t.diameter) || !num(t.flutes) || !num(t.number)) throw bad();
-    if (t.type !== 'flat' && t.type !== 'vbit') throw bad();
+    if (t.type !== 'flat' && t.type !== 'ball' && t.type !== 'vbit') throw bad();
     return { id: t.id, name: t.name, type: t.type as Tool['type'], diameter: t.diameter, flutes: t.flutes, number: t.number, ...(num(t.angle) ? { angle: t.angle } : {}) };
   });
   const cuts = m.cuts.map((c) => {
@@ -243,6 +243,22 @@ function parseToolpaths(raw: unknown, stock: Stock | null): Toolpath[] {
     };
     const p = (v: number) => v > 0;
     if (!num(t.tabs) || !Number.isInteger(t.tabs) || t.tabs < 0 || t.tabs > 32) throw bad();
+    const extra: Partial<Toolpath> = {};
+    if (t.shapes !== undefined) {
+      if (!Array.isArray(t.shapes) || !t.shapes.every((k) => typeof k === 'string')) throw bad();
+      Object.assign(extra, { shapes: t.shapes });
+    }
+    Object.assign(extra, opt('startDepth', (v) => v >= 0), opt('cutDepth', p));
+    const bf = t.bottomFinish;
+    if (bf !== undefined) {
+      if (!isObject(bf) || !num(bf.leave) || bf.leave < 0 || (bf.stepover !== undefined && !num(bf.stepover))) throw bad();
+      Object.assign(extra, { bottomFinish: { leave: bf.leave, ...(num(bf.stepover) ? { stepover: bf.stepover } : {}) } });
+    }
+    const sf = t.sideFinish;
+    if (sf !== undefined) {
+      if (!isObject(sf) || !num(sf.passes) || (sf.step !== undefined && !num(sf.step))) throw bad();
+      Object.assign(extra, { sideFinish: { passes: sf.passes, reverse: sf.reverse === true, ...(num(sf.step) ? { step: sf.step } : {}) } });
+    }
     return {
       id: t.id,
       key: t.key,
@@ -257,6 +273,7 @@ function parseToolpaths(raw: unknown, stock: Stock | null): Toolpath[] {
       direction: t.direction === 'conventional' ? 'conventional' : 'climb',
       tabs: t.tabs,
       enabled: t.enabled !== false,
+      ...extra,
     };
   });
 }

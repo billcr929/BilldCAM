@@ -30,7 +30,7 @@ import { FILE_EXTENSION, parseDocument, serializeDocument } from '../core/file';
 import { planCam } from '../cam/plan';
 import { camModel } from '../cam/recognize';
 import { modelHeight, resolveStock } from '../cam/stock';
-import { MATERIALS } from '../cam/materials';
+import { loadMaterials, saveMaterial } from './library';
 import { exportGcode, postJob, simPrograms } from '../cam/export';
 import { createGrid, simulate, type SimGrid } from '../cam/sim';
 import { MM_PER_INCH } from '../core/units';
@@ -77,6 +77,8 @@ export function App() {
   const [stockDraft, setStockDraft] = useState<Stock | null>(null);
   const [stockPick, setStockPick] = useState<StockPick | null>(null);
   const [pickedRow, setPickedRow] = useState<string | null>(null);
+  /** The hand-made toolpath whose shapes are being clicked. */
+  const [tpShapePick, setTpShapePick] = useState<string | null>(null);
   const [sim, setSim] = useState<SimGrid | null>(null);
   const [gcodeMenu, setGcodeMenu] = useState(false);
   /** Where the job was last saved or opened from. */
@@ -133,9 +135,13 @@ export function App() {
     const paths = stockDraft || !plan ? [] : [...plan.rows, ...plan.proposals].filter((r) => !r.toolpath || r.toolpath.enabled).map((r) => ({ moves: r.moves, on: r.spec.key === pickedRow }));
     // While setting up stock from a shape, that shape shows as picked.
     const size = stockDraft?.size;
-    const shapeIds = size?.kind === 'shape' ? findLoops(doc, true).find((l) => l.key === size.key)?.curveIds ?? [] : [];
+    const loops = findLoops(doc, true);
+    const idsOf = (keys: readonly string[]) => keys.flatMap((k) => loops.find((l) => l.key === k)?.curveIds ?? []);
+    // The shapes a hand-made toolpath cuts show as picked while it is picked in the list.
+    const tp = stockDraft ? undefined : doc.toolpaths.find((t) => t.shapes && (t.key === pickedRow || t.id === tpShapePick));
+    const shapeIds = size?.kind === 'shape' ? idsOf([size.key]) : tp ? idsOf(tp.shapes!) : [];
     return { stock: box, zero: box ? [box.zero.x, box.zero.y] : null, paths, shapeIds };
-  }, [doc, stockDraft, draftBox, plan, pickedRow]);
+  }, [doc, stockDraft, draftBox, plan, pickedRow, tpShapePick]);
   const cam3d = useMemo((): Cam3D | null => {
     if (!camOverlay) return null;
     const box = stockDraft ? (typeof draftBox === 'string' ? null : draftBox) : plan && typeof plan.stock !== 'string' ? plan.stock : null;
@@ -288,7 +294,7 @@ export function App() {
       zZero: 'top',
       xyZero: { kind: 'anchor', fx: 0, fy: 0 },
       safeZ: 0.2 * MM_PER_INCH,
-      material: MATERIALS[0]!,
+      material: loadMaterials()[0]!,
     });
     if (view !== '2d') show('2d');
   };
@@ -297,6 +303,20 @@ export function App() {
     setStockPick(null);
   };
   const camPick = useMemo((): CamPick | null => {
+    const tp = tpShapePick && !stockDraft ? doc.toolpaths.find((t) => t.id === tpShapePick && t.shapes) : undefined;
+    if (tp) {
+      return {
+        kind: 'shape',
+        onShape: (p, tol) => {
+          // Each click adds a shape, or takes it off again.
+          const hit = loopAt(findLoops(doc, true), p, tol);
+          if (!hit) return;
+          const shapes = tp.shapes!.includes(hit.key) ? tp.shapes!.filter((k) => k !== hit.key) : [...tp.shapes!, hit.key];
+          const err = store.dispatch({ type: 'updateToolpath', id: tp.id, patch: { shapes } });
+          if (err) showError(err);
+        },
+      };
+    }
     if (!stockDraft || !stockPick) return null;
     if (stockPick === 'rect') {
       return {
@@ -339,7 +359,7 @@ export function App() {
         setStockPick(null);
       },
     };
-  }, [stockDraft, stockPick, draftBox, doc, showError]);
+  }, [stockDraft, stockPick, draftBox, doc, showError, tpShapePick, store]);
 
   /** A shape's name for the stock panel: what it is and its size. */
   const shapeName = (key: string): string | null => {
@@ -714,6 +734,15 @@ export function App() {
           simulating={!!sim}
           onSimulate={simulateJob}
           onSave={startSaveGcode}
+          shapePick={tpShapePick}
+          onShapePick={(id) => {
+            if (id && view !== '2d') show('2d');
+            setTpShapePick(id);
+          }}
+          onSavedToBit={() => {
+            const m = store.getDocument().stock?.material;
+            if (m) saveMaterial(m);
+          }}
           stockSetup={
             stockDraft && (
               <StockPanel
@@ -738,8 +767,10 @@ export function App() {
                 onCancel={closeStockSetup}
                 onOK={() => {
                   const err = store.dispatch({ type: 'setStock', stock: stockDraft });
-                  if (err) showError(err);
-                  else closeStockSetup();
+                  if (err) return showError(err);
+                  // Bits and numbers carry over to the next job.
+                  saveMaterial(stockDraft.material);
+                  closeStockSetup();
                 }}
               />
             )

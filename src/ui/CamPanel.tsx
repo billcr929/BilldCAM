@@ -8,7 +8,8 @@ import type { ToolpathPatch } from '../core/camCommands';
 import { formatLength } from '../core/units';
 import { OPS_FOR } from '../cam/recognize';
 import { formatTime, totalSeconds, type CamPlan, type PlannedRow } from '../cam/plan';
-import { CutFields, NumField, Seg } from './fields';
+import { CutFields, NumField, OptLength, OptPercent, Seg, TextField } from './fields';
+import { toolGroups } from '../cam/materials';
 import { Icon } from './icons';
 import { zeroName } from './StockPanel';
 
@@ -34,13 +35,22 @@ interface Props {
   simulating: boolean;
   onSimulate(): void;
   onSave(): void;
+  /** The hand-made toolpath whose shapes are being clicked in the 2D view. */
+  shapePick: string | null;
+  onShapePick(id: string | null): void;
+  /** A toolpath's numbers were saved to its bit: keep them for later jobs. */
+  onSavedToBit(): void;
 }
 
 function depthText(row: PlannedRow, doc: BilldDocument): string {
+  const s = row.spec;
   const f = row.feature;
-  if (!f) return '—';
-  return f.through ? `Through (${formatLength(f.top - f.bottom, doc.units)})` : formatLength(f.top - f.bottom, doc.units);
+  const depth = s.cutDepth ?? (f ? f.top - f.bottom : undefined);
+  if (depth === undefined) return '—';
+  return row.through ? `Through (${formatLength(depth, doc.units)})` : formatLength(depth, doc.units);
 }
+
+const ALL_OPS: readonly OpKind[] = ['pocket', 'profileInside', 'profileOutside'];
 
 export function CamPanel(props: Props) {
   const { doc, plan, open, onToggle, picked, onPick, dispatch, onError } = props;
@@ -48,6 +58,8 @@ export function CamPanel(props: Props) {
   const [ops, setOps] = useState<Record<string, OpKind>>({});
   const [skip, setSkip] = useState<Record<string, boolean>>({});
   const [expanded, setExpanded] = useState<string | null>(null);
+  /** Smart suggestions show only when asked for. */
+  const [suggesting, setSuggesting] = useState(false);
 
   if (!open) {
     return (
@@ -78,8 +90,27 @@ export function CamPanel(props: Props) {
     if (specs.length && send({ type: 'acceptToolpaths', toolpaths: specs })) {
       setOps({});
       setSkip({});
+      setSuggesting(false);
     }
   };
+  const addToolpath = (op: OpKind) => {
+    if (!material) return;
+    const n = doc.toolpaths.filter((t) => t.op === op).length + 1;
+    const before = new Set(doc.toolpaths.map((t) => t.id));
+    const ok = send({
+      type: 'addToolpath',
+      toolpath: { name: `${OP_NAMES[op]} ${n}`, op, toolId: op === 'pocket' ? material.pocketTool : material.profileTool, direction: 'climb', tabs: 0, enabled: true, shapes: [] },
+    });
+    if (!ok) return;
+    // The command's id is the doc's next id; open it and start picking shapes.
+    const id = `T${doc.nextId}`;
+    if (!before.has(id)) {
+      setExpanded(id);
+      onPick(id);
+      props.onShapePick(id);
+    }
+  };
+  const proposals = suggesting ? plan?.proposals ?? [] : [];
   const live = plan?.rows.filter((r) => r.toolpath?.enabled) ?? [];
   const canSave = live.length > 0 && live.every((r) => !r.error);
 
@@ -87,7 +118,7 @@ export function CamPanel(props: Props) {
     const key = r.spec.key;
     const tp = r.toolpath;
     const op = proposal ? ops[key] ?? r.spec.op : r.spec.op;
-    const choices = r.feature ? OPS_FOR[r.feature.kind] : [r.spec.op];
+    const choices = r.spec.shapes ? ALL_OPS : r.feature ? OPS_FOR[r.feature.kind] : [r.spec.op];
     const isOpen = !proposal && expanded === tp?.id;
     return (
       <li key={key + (tp?.id ?? 'new')} className={'tp-row' + (picked === key ? ' picked' : '') + (r.error ? ' bad' : '') + (tp && !tp.enabled ? ' off' : '')}>
@@ -140,13 +171,26 @@ export function CamPanel(props: Props) {
               onClick={(e) => {
                 e.stopPropagation();
                 setExpanded(isOpen ? null : tp!.id);
+                if (!isOpen) onPick(key);
+                if (isOpen && props.shapePick === tp!.id) props.onShapePick(null);
               }}
             >
               <Icon name={isOpen ? 'left' : 'right'} width={2} />
             </button>
           )}
         </div>
-        {isOpen && tp && <Settings doc={doc} row={r} tp={tp} send={send} />}
+        {isOpen && tp && (
+          <Settings
+            doc={doc}
+            row={r}
+            tp={tp}
+            send={send}
+            picking={props.shapePick === tp.id}
+            onPicking={(on) => props.onShapePick(on ? tp.id : null)}
+            onSavedToBit={props.onSavedToBit}
+            stockTop={box?.top ?? 0}
+          />
+        )}
       </li>
     );
   };
@@ -187,16 +231,42 @@ export function CamPanel(props: Props) {
           </div>
           <div className="sec-head">
             <span className="lbl">Toolpaths</span>
+            <span className="grow" />
+            {stock && (
+              <>
+                <select
+                  className="fld small"
+                  aria-label="New toolpath"
+                  value=""
+                  onChange={(e) => {
+                    if (e.target.value) addToolpath(e.target.value as OpKind);
+                  }}
+                >
+                  <option value="">New…</option>
+                  {ALL_OPS.map((o) => (
+                    <option key={o} value={o}>
+                      {OP_NAMES[o]}
+                    </option>
+                  ))}
+                </select>
+                <button className={'btn small' + (suggesting ? ' on' : '')} aria-pressed={suggesting} onClick={() => setSuggesting(!suggesting)}>
+                  Suggest
+                </button>
+              </>
+            )}
           </div>
           <div className="cam-body">
             {!stock && <div className="empty">Set up stock first</div>}
-            {stock && plan && plan.rows.length === 0 && plan.proposals.length === 0 && <div className="empty">Nothing to cut</div>}
+            {stock && plan && plan.rows.length === 0 && proposals.length === 0 && <div className="empty">{suggesting ? 'Nothing to suggest' : 'No toolpaths'}</div>}
             {plan && plan.rows.length > 0 && <ul className="tp-list">{plan.rows.map((r) => row(r, false))}</ul>}
-            {plan && plan.proposals.length > 0 && (
+            {proposals.length > 0 && (
               <>
-                <ul className="tp-list proposals">{plan.proposals.map((r) => row(r, true))}</ul>
+                <ul className="tp-list proposals">{proposals.map((r) => row(r, true))}</ul>
                 <div className="tp-ok">
-                  <button className="btn pri" onClick={accept} disabled={plan.proposals.every((p) => skip[p.spec.key])}>
+                  <button className="btn" onClick={() => setSuggesting(false)}>
+                    Cancel
+                  </button>
+                  <button className="btn pri" onClick={accept} disabled={proposals.every((p) => skip[p.spec.key])}>
                     OK
                   </button>
                 </div>
@@ -242,25 +312,64 @@ function defined(tp: Toolpath): Partial<Record<(typeof CUT_KEYS)[number], number
   return out;
 }
 
-function Settings({ doc, row, tp, send }: { doc: BilldDocument; row: PlannedRow; tp: Toolpath; send(cmd: Command): boolean }) {
+function Settings(props: {
+  doc: BilldDocument;
+  row: PlannedRow;
+  tp: Toolpath;
+  send(cmd: Command): boolean;
+  picking: boolean;
+  onPicking(on: boolean): void;
+  onSavedToBit(): void;
+  /** Model height of the stock top, mm. */
+  stockTop: number;
+}) {
+  const { doc, row, tp, send } = props;
   const u = doc.units;
   const m = doc.stock!.material;
+  const tool = m.tools.find((t) => t.id === tp.toolId);
   const base = m.cuts.find((c) => c.toolId === tp.toolId) ?? {};
   const patch = (p: ToolpathPatch) => send({ type: 'updateToolpath', id: tp.id, patch: p });
   const isProfile = tp.op !== 'pocket';
+  const f = row.feature;
+  const own = CUT_KEYS.some((k) => tp[k] !== undefined);
+  const bf = tp.bottomFinish;
+  const sf = tp.sideFinish;
   return (
     <div className="tp-settings form">
       <div className="form-row">
+        <span className="form-label">Name</span>
+        <TextField label="Toolpath name" value={tp.name} onValue={(v) => patch({ name: v })} />
+      </div>
+      {tp.shapes && (
+        <div className="form-row">
+          <span className="form-label">Shapes</span>
+          <span className="grow">{tp.shapes.length === 0 ? 'None picked' : tp.shapes.length === 1 ? '1 shape' : `${tp.shapes.length} shapes`}</span>
+          <button className={'btn small face-pick' + (props.picking ? ' on' : '')} aria-pressed={props.picking} onClick={() => props.onPicking(!props.picking)}>
+            Pick shapes
+          </button>
+        </div>
+      )}
+      <div className="form-row">
+        <span className="form-label">Start depth</span>
+        <OptLength label="Start depth" mm={tp.startDepth} units={u} zero placeholder={f ? Math.max(0, props.stockTop - f.top) : 0} onValue={(v) => patch({ startDepth: v })} />
+        <span className="form-label">Cut depth</span>
+        <OptLength label="Cut depth" mm={tp.cutDepth} units={u} placeholder={f ? f.top - f.bottom : undefined} onValue={(v) => patch({ cutDepth: v })} />
+      </div>
+      <div className="form-row">
         <span className="form-label">Bit</span>
         <select className="fld grow" aria-label="Bit" value={tp.toolId} onChange={(e) => patch({ toolId: e.target.value })}>
-          {m.tools.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.name}
-            </option>
+          {toolGroups(m.tools).map((g) => (
+            <optgroup key={g.type} label={g.label}>
+              {g.tools.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name} (⌀ {formatLength(t.diameter, u)})
+                </option>
+              ))}
+            </optgroup>
           ))}
         </select>
       </div>
-      <CutFields units={u} value={{ ...base, ...defined(tp) }} changed={(k) => tp[k] !== undefined} pocket={tp.op === 'pocket'} onChange={(k, v) => patch({ [k]: v })} />
+      <CutFields units={u} value={defined(tp)} fallback={base} flutes={tool?.flutes ?? 2} pocket={tp.op === 'pocket'} onChange={(k, v) => patch({ [k]: v })} />
       <div className="form-row">
         <span className="form-label">Direction</span>
         <Seg
@@ -273,7 +382,7 @@ function Settings({ doc, row, tp, send }: { doc: BilldDocument; row: PlannedRow;
           onChange={(v) => patch({ direction: v })}
         />
       </div>
-      {isProfile && row.feature?.through && (
+      {isProfile && row.through && (
         <div className="form-row">
           <span className="form-label">Tabs</span>
           <NumField label="Tabs" value={String(tp.tabs)} read={(t) => (/^\d+$/.test(t.trim()) ? Number(t) : null)} onValue={(v) => patch({ tabs: v })} />
@@ -282,11 +391,57 @@ function Settings({ doc, row, tp, send }: { doc: BilldDocument; row: PlannedRow;
           </span>
         </div>
       )}
+      {tp.op === 'pocket' && (
+        <>
+          <label className="form-row check">
+            <input type="checkbox" checked={!!bf} onChange={(e) => patch({ bottomFinish: e.target.checked ? { leave: 0 } : undefined })} />
+            <span>Bottom finish</span>
+          </label>
+          {bf && (
+            <div className="form-row sub">
+              <span className="form-label">Stepover</span>
+              <OptPercent label="Bottom finish stepover" value={bf.stepover} onValue={(v) => patch({ bottomFinish: { ...bf, ...(v === undefined ? { stepover: undefined } : { stepover: v }) } })} />
+              <span className="muted">%</span>
+            </div>
+          )}
+          {bf && (
+            <div className="form-row sub">
+              <span className="form-label">Leave</span>
+              <OptLength label="Floor allowance" mm={bf.leave || undefined} units={u} placeholder={0} zero onValue={(v) => patch({ bottomFinish: { ...bf, leave: v ?? 0 } })} />
+            </div>
+          )}
+        </>
+      )}
+      <label className="form-row check">
+        <input type="checkbox" checked={!!sf} onChange={(e) => patch({ sideFinish: e.target.checked ? { passes: 1, reverse: false } : undefined })} />
+        <span>Side finish</span>
+      </label>
+      {sf && (
+        <div className="form-row sub">
+          <span className="form-label">Passes</span>
+          <NumField label="Side finish passes" value={String(sf.passes)} read={(t) => (/^\d+$/.test(t.trim()) && Number(t) >= 1 && Number(t) <= 10 ? Number(t) : null)} onValue={(v) => patch({ sideFinish: { ...sf, passes: v } })} />
+          <span className="form-label">Step</span>
+          <OptLength label="Side finish step" mm={sf.step} units={u} onValue={(v) => patch({ sideFinish: { ...sf, step: v } })} />
+          <label className="check">
+            <input type="checkbox" checked={sf.reverse} onChange={(e) => patch({ sideFinish: { ...sf, reverse: e.target.checked } })} />
+            <span>Reverse</span>
+          </label>
+        </div>
+      )}
       <div className="form-row">
-        {(['rpm', 'feed', 'plunge', 'stepdown', 'stepover'] as const).some((k) => tp[k] !== undefined) && (
-          <button className="btn small" onClick={() => patch({ rpm: undefined, feed: undefined, plunge: undefined, stepdown: undefined, stepover: undefined })}>
-            Use stock values
-          </button>
+        {own && (
+          <>
+            <button
+              className="btn small"
+              title="Make these numbers the bit's numbers for this material"
+              onClick={() => send({ type: 'saveToBit', id: tp.id }) && props.onSavedToBit()}
+            >
+              Save to bit
+            </button>
+            <button className="btn small" onClick={() => patch({ rpm: undefined, feed: undefined, plunge: undefined, stepdown: undefined, stepover: undefined })}>
+              Use bit values
+            </button>
+          </>
         )}
         <span className="grow" />
         <button className="btn small" onClick={() => send({ type: 'deleteToolpath', id: tp.id })}>

@@ -176,4 +176,15 @@ select.fld { padding: 0 4px; }
 .tp-settings { padding: 4px 8px 10px 32px; }
 .btn.on { border-color: #177274; color: #177274; background: #E3F1F1; }
 .modal-foot.gap { gap: 8px; }
-.bit-block { display: flex; flex-direction: column; gap: 6px; padding: 8px 0; border-top: 1px solid #EEF0F2; }
+.sec-head .grow + .fld, .sec-head .btn { margin-left: 6px; }
+.fld.small { height: 24px; font-size: 12px; }
+.btn.link { border: none; background: none; padding: 2px 0; color: #177274; align-self: flex-start; }
+.form-row.check, label.check { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #3B4450; cursor: pointer; }
+.form-row.sub { padding-left: 20px; }
+.fld::placeholder { color: #A4ABB4; }
+.bit-list { padding: 0 14px 8px; display: flex; flex-direction: column; gap: 6px; }
+.bit-group-head { font-size: 11px; font-weight: 600; color: #8A929C; padding: 4px 0 2px; }
+.bit-row { border: 1px solid #E1E4E8; border-radius: 4px; margin-bottom: 4px; background: #fff; }
+.bit-row.open { border-color: #177274; }
+.bit-head { width: 100%; display: flex; gap: 8px; align-items: center; padding: 6px 8px; border: none; background: none; cursor: pointer; font-size: 13px; text-align: left; }
+.bit-edit { padding: 4px 8px 8px; border-top: 1px solid #EEF0F2; }

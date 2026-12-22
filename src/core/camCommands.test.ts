@@ -57,3 +57,35 @@ describe('stock and toolpath commands', () => {
     expect(back.toolpaths).toEqual([]);
   });
 });
+
+describe('save to bit', () => {
+  it('moves a toolpath’s own numbers onto the bit for this material', () => {
+    let doc = run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN) });
+    doc = run(doc, { type: 'acceptToolpaths', toolpaths: planCam(doc).proposals.map((p) => p.spec) });
+    const tp = doc.toolpaths[0]!;
+    doc = run(doc, { type: 'updateToolpath', id: tp.id, patch: { feed: 1000, rpm: 12000 } });
+    const r = applyCommand(doc, { type: 'saveToBit', id: tp.id });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const cut = r.doc.stock!.material.cuts.find((c) => c.toolId === tp.toolId)!;
+    expect([cut.feed, cut.rpm, cut.plunge]).toEqual([1000, 12000, 20 * IN]);
+    expect(r.doc.toolpaths[0]!.feed).toBeUndefined();
+    expect(planCam(r.doc).rows[0]!.cut!.feed).toBe(1000);
+    const again = applyCommand(r.doc, { type: 'saveToBit', id: tp.id });
+    expect(again.ok ? null : again.error).toBe('Nothing to save');
+  });
+
+  it('keeps hand-made toolpaths, their shapes, depths and finishing through save and open', () => {
+    let doc = run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN) });
+    doc = run(doc, {
+      type: 'addToolpath',
+      toolpath: {
+        name: 'Mine', op: 'pocket', toolId: 'em250', direction: 'climb', tabs: 0, enabled: true, shapes: ['a', 'b'],
+        startDepth: 0, cutDepth: 3, bottomFinish: { leave: 0.2, stepover: 0.2 }, sideFinish: { passes: 2, step: 0.1, reverse: true },
+      },
+    });
+    expect(parseDocument(serializeDocument(doc)).toolpaths).toEqual(doc.toolpaths);
+    const bad = applyCommand(doc, { type: 'updateToolpath', id: doc.toolpaths[0]!.id, patch: { sideFinish: { passes: 0, reverse: false } } });
+    expect(bad.ok ? null : bad.error).toBe('Finish passes must be 1 to 10');
+  });
+});

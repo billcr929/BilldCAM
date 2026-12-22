@@ -3,7 +3,7 @@
 // enters their own for each bit in stock setup (saved with the job) or on a
 // toolpath, and G-code can't be saved while any are missing.
 
-import type { Material, Tool } from '../core/model';
+import type { Material, Tool, ToolType } from '../core/model';
 import { MM_PER_INCH } from '../core/units';
 
 const inch = (v: number) => v * MM_PER_INCH;
@@ -30,4 +30,19 @@ export const MATERIALS: readonly Material[] = [material('hard-maple', 'Hard mapl
 
 export function findMaterial(id: string): Material | undefined {
   return MATERIALS.find((m) => m.id === id);
+}
+
+export const TOOL_TYPES: readonly (readonly [ToolType, string])[] = [
+  ['flat', 'End mill'],
+  ['ball', 'Ball nose'],
+  ['vbit', 'V-bit'],
+];
+
+/** The bit list as shown everywhere: grouped by type, smallest first, then by name. */
+export function toolGroups(tools: readonly Tool[]): { type: ToolType; label: string; tools: Tool[] }[] {
+  return TOOL_TYPES.map(([type, label]) => ({
+    type,
+    label,
+    tools: tools.filter((t) => t.type === type).sort((a, b) => a.diameter - b.diameter || a.name.localeCompare(b.name)),
+  })).filter((g) => g.tools.length > 0);
 }

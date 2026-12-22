@@ -6,7 +6,9 @@
 import type { BilldDocument, BuildStep, Material, Tool, ToolCut, Toolpath } from '../core/model';
 import type { ToolpathSpec } from '../core/camCommands';
 import { cuttingOrder } from '../core/camCommands';
-import { SCALE } from './clip';
+import { FillRule, union, type Paths64 } from 'clipper2-ts';
+import { findLoops } from '../core/regions';
+import { SCALE, offset } from './clip';
 import { MoveList, moveLengths, type Move } from './moves';
 import { pocket } from './pocket';
 import { profile } from './profile';
@@ -34,6 +36,8 @@ export interface PlannedRow {
   readonly error: string | null;
   /** Estimated cutting time. */
   readonly seconds: number;
+  /** Goes all the way through the stock, so tabs make sense. */
+  readonly through: boolean;
 }
 
 export interface CamPlan {
@@ -107,25 +111,84 @@ export function resolveCut(spec: ToolpathSpec, m: Material): { tool: Tool; cut: 
   return { tool, cut: { rpm: rpm!, feed: feed!, plunge: plunge!, stepdown: stepdown!, stepover: stepover ?? 0.4 } };
 }
 
-function planRow(feature: CamFeature | null, toolpath: Toolpath | null, spec: ToolpathSpec, m: Material, stock: StockBox): PlannedRow {
-  const empty = { feature, toolpath, spec, moves: [] as Move[], seconds: 0 };
-  if (!feature) return { ...empty, tool: null, cut: null, error: 'What it cut is gone from the model' };
+/** What one toolpath cuts: its area and the heights it runs between. */
+interface Target {
+  readonly region: Paths64;
+  readonly top: number;
+  readonly bottom: number;
+  readonly through: boolean;
+}
+
+/** The area and heights a toolpath cuts, from its feature or picked shapes, with its own depths. */
+function targetOf(doc: BilldDocument, feature: CamFeature | null, spec: ToolpathSpec, stock: StockBox): Target | string {
+  let region: Paths64;
+  let top: number;
+  let bottom: number | null;
+  if (spec.shapes) {
+    if (spec.shapes.length === 0) return 'Pick the shapes to cut';
+    const loops = findLoops(doc, true);
+    const picked = spec.shapes.map((k) => loops.find((l) => l.key === k));
+    if (picked.some((l) => !l)) return 'A picked shape is gone from the sketch';
+    // Shapes inside other picked shapes become islands.
+    region = union(
+      picked.map((l) => l!.polygon.map(([x, y]) => ({ x: Math.round(x * SCALE), y: Math.round(y * SCALE) }))),
+      FillRule.EvenOdd,
+    );
+    top = stock.top;
+    bottom = null;
+  } else {
+    if (!feature) return 'What it cut is gone from the model';
+    region = feature.region;
+    top = feature.top;
+    bottom = feature.bottom;
+  }
+  if (spec.startDepth !== undefined) top = stock.top - spec.startDepth;
+  if (spec.cutDepth !== undefined) bottom = top - spec.cutDepth;
+  else if (spec.shapes) return 'Enter the cut depth';
+  else if (spec.startDepth !== undefined) bottom = Math.min(bottom!, top);
+  if (bottom! < stock.bottom - 1e-6) return 'It cuts deeper than the stock';
+  if (top - bottom! < 1e-6) return 'Nothing to cut between start and cut depth';
+  return { region, top, bottom: bottom!, through: bottom! <= stock.bottom + 1e-6 };
+}
+
+function planRow(doc: BilldDocument, feature: CamFeature | null, toolpath: Toolpath | null, spec: ToolpathSpec, m: Material, stock: StockBox): PlannedRow {
+  const empty = { feature, toolpath, spec, moves: [] as Move[], seconds: 0, through: false };
+  const target = targetOf(doc, feature, spec, stock);
+  if (typeof target === 'string') return { ...empty, tool: null, cut: null, error: target };
   const r = resolveCut(spec, m);
   if (typeof r === 'string') return { ...empty, tool: null, cut: null, error: r };
   const { tool, cut } = r;
-  if (!OPS_FOR[feature.kind].includes(spec.op)) return { ...empty, tool, cut, error: 'That operation doesn’t fit this feature' };
+  if (feature && !spec.shapes && !OPS_FOR[feature.kind].includes(spec.op)) return { ...empty, tool, cut, error: 'That operation doesn’t fit this feature' };
+  const { region, top, bottom, through } = target;
+  const radius = tool.diameter / 2;
+  const climb = spec.direction === 'climb';
+  const p = { r: radius, stepover: cut.stepover * tool.diameter, stepdown: cut.stepdown, climb };
+  const bf = spec.op === 'pocket' ? spec.bottomFinish : undefined;
+  const sf = spec.sideFinish;
+  if (bf && bf.stepover === undefined) return { ...empty, tool, cut, error: 'Enter the bottom finish stepover' };
+  if (sf && sf.step === undefined) return { ...empty, tool, cut, error: 'Enter the side finish step' };
+  const sideLeave = sf ? sf.passes * sf.step! : 0;
+  const floorLeave = bf ? Math.min(bf.leave, top - bottom) : 0;
   const list = new MoveList(stock.safe);
-  const p = { r: tool.diameter / 2, stepover: cut.stepover * tool.diameter, stepdown: cut.stepdown, climb: spec.direction === 'climb' };
+  const tabs = through && spec.op !== 'pocket' && spec.tabs > 0 ? { count: spec.tabs, width: m.tabWidth, height: m.tabHeight } : null;
+  const side = spec.op === 'profileOutside' ? 'outside' : 'inside';
   let error: string | null;
-  if (spec.op === 'pocket') error = pocket(feature.region, feature.top, feature.bottom, p, list);
-  else {
-    const tabs = feature.through && spec.tabs > 0 ? { count: spec.tabs, width: m.tabWidth, height: m.tabHeight } : null;
-    error = profile(feature.region, feature.top, feature.bottom, spec.op === 'profileOutside' ? 'outside' : 'inside', p, tabs, list);
+  // Roughing leaves the finish allowances on the walls and floor.
+  if (spec.op === 'pocket') {
+    const rough = sideLeave > 0 ? offset(region, -sideLeave) : region;
+    error = floorLeave < top - bottom - 1e-9 ? pocket(rough, top, bottom + floorLeave, p, list) : null;
+    if (!error && bf) error = pocket(rough, bottom + floorLeave, bottom, { ...p, stepover: bf.stepover! * tool.diameter }, list, [bottom]);
+  } else error = profile(region, top, bottom, side, { ...p, r: radius + sideLeave }, tabs, list);
+  // Then the walls, one step at a time, ending exactly on the line.
+  for (let k = 1; !error && sf && k <= sf.passes; k++) {
+    const left = sideLeave - k * sf.step!;
+    const fp = { ...p, r: radius + Math.max(0, left), climb: sf.reverse ? !climb : climb };
+    error = profile(region, top, bottom, side, fp, tabs, list);
   }
   if (error) return { ...empty, tool, cut, error };
   const len = moveLengths(list.moves);
   const seconds = 60 * (len.cut / cut.feed + len.plunge / cut.plunge + len.rapid / RAPID);
-  return { feature, toolpath, spec, tool, cut, moves: list.moves, error: null, seconds };
+  return { feature, toolpath, spec, tool, cut, moves: list.moves, error: null, seconds, through };
 }
 
 export function planCam(doc: BilldDocument): CamPlan {
@@ -136,10 +199,11 @@ export function planCam(doc: BilldDocument): CamPlan {
   const m = doc.stock.material;
   const features = recognize(doc, model, stock);
   const byKey = new Map(features.map((f) => [f.key, f]));
+  // Picked-shape toolpaths have no feature.
   const rows = doc.toolpaths.map((t) => {
-    const f = byKey.get(t.key) ?? null;
-    if (!t.enabled) return { feature: f, toolpath: t, spec: t, tool: null, cut: null, moves: [], error: null, seconds: 0 };
-    return planRow(f, t, t, m, stock);
+    const f = t.shapes ? null : byKey.get(t.key) ?? null;
+    if (!t.enabled) return { feature: f, toolpath: t, spec: t, tool: null, cut: null, moves: [], error: null, seconds: 0, through: false };
+    return planRow(doc, f, t, t, m, stock);
   });
   const taken = new Set(doc.toolpaths.map((t) => t.key));
   const proposals = cuttingOrder(
@@ -147,7 +211,7 @@ export function planCam(doc: BilldDocument): CamPlan {
   ).map((spec) => {
     const { id: _id, ...rest } = spec;
     void _id;
-    return planRow(byKey.get(rest.key)!, null, rest, m, stock);
+    return planRow(doc, byKey.get(rest.key)!, null, rest, m, stock);
   });
   return { stock, features, rows, proposals, uncut };
 }

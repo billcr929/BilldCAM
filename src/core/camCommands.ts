@@ -10,10 +10,16 @@ export type CamCommand =
   | { readonly type: 'clearStock' }
   /** Accept smart CAM proposals; they are placed in cutting order. */
   | { readonly type: 'acceptToolpaths'; readonly toolpaths: readonly ToolpathSpec[] }
+  /** A toolpath made by hand: it cuts picked shapes, and its key is its own id. */
+  | { readonly type: 'addToolpath'; readonly toolpath: Omit<ToolpathSpec, 'key'> }
   | { readonly type: 'updateToolpath'; readonly id: string; readonly patch: ToolpathPatch }
+  /** Make a toolpath's own cutting numbers the bit's numbers for this material. */
+  | { readonly type: 'saveToBit'; readonly id: string }
   | { readonly type: 'deleteToolpath'; readonly id: string };
 
 type Result = { ok: true; doc: BilldDocument } | { ok: false; error: string };
+
+const CUT_KEYS = ['rpm', 'feed', 'plunge', 'stepdown', 'stepover'] as const;
 
 const pos = (v: number) => Number.isFinite(v) && v > 0;
 
@@ -69,6 +75,19 @@ function checkToolpath(doc: BilldDocument, t: ToolpathPatch): string | null {
   if (t.toolId !== undefined && !doc.stock?.material.tools.some((x) => x.id === t.toolId)) return 'That bit is not in the material’s list';
   if (t.direction !== undefined && t.direction !== 'climb' && t.direction !== 'conventional') return 'Direction must be climb or conventional';
   if (t.tabs !== undefined && !(Number.isInteger(t.tabs) && t.tabs >= 0 && t.tabs <= 32)) return 'Tabs must be a whole number from 0 to 32';
+  if (t.shapes !== undefined && !(Array.isArray(t.shapes) && t.shapes.every((k) => typeof k === 'string'))) return 'Shapes are damaged';
+  if (t.startDepth !== undefined && !(Number.isFinite(t.startDepth) && t.startDepth >= 0)) return 'Start depth can’t be less than zero';
+  if (t.cutDepth !== undefined && !pos(t.cutDepth)) return 'Cut depth must be more than zero';
+  const bf = t.bottomFinish;
+  if (bf) {
+    if (!(Number.isFinite(bf.leave) && bf.leave >= 0)) return 'Floor allowance can’t be less than zero';
+    if (bf.stepover !== undefined && !(Number.isFinite(bf.stepover) && bf.stepover >= 0.05 && bf.stepover <= 0.9)) return 'Finish stepover must be 5% to 90%';
+  }
+  const sf = t.sideFinish;
+  if (sf) {
+    if (!(Number.isInteger(sf.passes) && sf.passes >= 1 && sf.passes <= 10)) return 'Finish passes must be 1 to 10';
+    if (sf.step !== undefined && !pos(sf.step)) return 'Finish step must be more than zero';
+  }
   return checkCut(t);
 }
 
@@ -102,7 +121,7 @@ export function applyCamCommand(doc: BilldDocument, cmd: CamCommand): Result {
       if (cmd.toolpaths.length === 0) return { ok: false, error: 'Nothing to accept' };
       let next = doc.nextId;
       const added: Toolpath[] = [];
-      const keys = new Set(doc.toolpaths.map((t) => t.key));
+      const keys = new Set(doc.toolpaths.filter((t) => !t.shapes).map((t) => t.key));
       for (const spec of cmd.toolpaths) {
         const err = checkToolpath(doc, spec);
         if (err) return { ok: false, error: err };
@@ -111,6 +130,31 @@ export function applyCamCommand(doc: BilldDocument, cmd: CamCommand): Result {
         added.push({ ...spec, id: `T${next++}` });
       }
       return { ok: true, doc: { ...doc, toolpaths: cuttingOrder([...doc.toolpaths, ...added]), nextId: next } };
+    }
+    case 'addToolpath': {
+      if (!doc.stock) return { ok: false, error: 'Set up stock first' };
+      const err = checkToolpath(doc, cmd.toolpath);
+      if (err) return { ok: false, error: err };
+      if (!cmd.toolpath.name.trim()) return { ok: false, error: 'Name is empty' };
+      const id = `T${doc.nextId}`;
+      const t: Toolpath = { ...cmd.toolpath, name: cmd.toolpath.name.trim(), shapes: cmd.toolpath.shapes ?? [], id, key: id };
+      return { ok: true, doc: { ...doc, toolpaths: cuttingOrder([...doc.toolpaths, t]), nextId: doc.nextId + 1 } };
+    }
+    case 'saveToBit': {
+      const t = doc.toolpaths.find((x) => x.id === cmd.id);
+      if (!t || !doc.stock) return { ok: false, error: 'That toolpath is gone' };
+      const m = doc.stock.material;
+      const own: Record<string, number> = {};
+      for (const k of CUT_KEYS) if (t[k] !== undefined) own[k] = t[k]!;
+      if (Object.keys(own).length === 0) return { ok: false, error: 'Nothing to save' };
+      const old = m.cuts.find((c) => c.toolId === t.toolId);
+      const cuts = [...m.cuts.filter((c) => c.toolId !== t.toolId), { ...old, ...own, toolId: t.toolId }];
+      const cleared = { ...t };
+      for (const k of CUT_KEYS) delete (cleared as Record<string, unknown>)[k];
+      return {
+        ok: true,
+        doc: { ...doc, stock: { ...doc.stock, material: { ...m, cuts } }, toolpaths: doc.toolpaths.map((x) => (x.id === t.id ? cleared : x)) },
+      };
     }
     case 'updateToolpath': {
       const t = doc.toolpaths.find((x) => x.id === cmd.id);

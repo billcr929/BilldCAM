@@ -56,55 +56,185 @@ export function Seg<T extends string>(props: { label: string; value: T; options:
   );
 }
 
+/**
+ * A box that may be left empty. Empty means "not set" (onValue(undefined)),
+ * and `placeholder` shows what is used instead.
+ */
+export function OptField(props: {
+  label: string;
+  value: string;
+  placeholder?: string;
+  read(text: string): number | null;
+  onValue(v: number | undefined): void;
+  disabled?: boolean;
+  wide?: boolean;
+}) {
+  const [text, setText] = useState(props.value);
+  useEffect(() => setText(props.value), [props.value]);
+  const commit = () => {
+    if (text === props.value) return;
+    if (!text.trim()) return props.onValue(undefined);
+    const v = props.read(text);
+    if (v === null || !Number.isFinite(v)) setText(props.value);
+    else props.onValue(v);
+  };
+  return (
+    <input
+      className={'fld num' + (props.wide ? ' wide' : '')}
+      aria-label={props.label}
+      value={text}
+      placeholder={props.placeholder}
+      disabled={props.disabled}
+      onChange={(e) => setText(e.target.value)}
+      onFocus={(e) => e.target.select()}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') commit();
+        if (e.key === 'Escape') setText(props.value);
+      }}
+    />
+  );
+}
+
+/** A plain text box that sends on Enter or leaving it. */
+export function TextField(props: { label: string; value: string; onValue(v: string): void }) {
+  const [text, setText] = useState(props.value);
+  useEffect(() => setText(props.value), [props.value]);
+  const commit = () => (text.trim() && text !== props.value ? props.onValue(text.trim()) : setText(props.value));
+  return (
+    <input
+      className="fld grow"
+      aria-label={props.label}
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') commit();
+        if (e.key === 'Escape') setText(props.value);
+      }}
+    />
+  );
+}
+
+const pos = (x: number | null) => (x !== null && x > 0 ? x : null);
+const percent = (t: string) => {
+  const n = parseNumber(t.replace('%', ''));
+  return n !== null && n >= 5 && n <= 90 ? n / 100 : null;
+};
+
+/** Length box that may be empty; `zero` allows 0. */
+export function OptLength(props: { label: string; mm: number | undefined; units: Units; placeholder?: number; zero?: boolean; onValue(mm: number | undefined): void }) {
+  const u = props.units;
+  return (
+    <OptField
+      label={props.label}
+      value={props.mm === undefined ? '' : formatLength(props.mm, u, false)}
+      placeholder={props.placeholder === undefined ? undefined : formatLength(props.placeholder, u, false)}
+      read={(t) => {
+        const v = parseLength(t, u);
+        return v !== null && (v > 0 || (props.zero && v === 0)) ? v : null;
+      }}
+      onValue={props.onValue}
+    />
+  );
+}
+
+export function OptPercent(props: { label: string; value: number | undefined; onValue(v: number | undefined): void }) {
+  return <OptField label={props.label} value={props.value === undefined ? '' : String(Math.round(props.value * 100))} read={percent} onValue={props.onValue} />;
+}
+
 type CutKey = 'rpm' | 'feed' | 'plunge' | 'stepdown' | 'stepover';
+type Cut = Partial<Record<CutKey, number>>;
 
 /**
- * Spindle, feed, plunge, pass depth and (pockets) stepover. Empty boxes stay
- * empty: BilldCAM never fills in cutting numbers for the user.
+ * Spindle, feed, plunge, pass depth and stepover, then an Advanced part with
+ * chip load. Empty boxes stay empty: BilldCAM never fills in cutting numbers.
+ * Where `fallback` is given (a toolpath), an empty box uses the bit's number,
+ * shown greyed in the box.
  */
 export function CutFields(props: {
   units: Units;
-  value: Partial<Record<CutKey, number>>;
-  changed?(k: CutKey): boolean;
+  value: Cut;
+  fallback?: Cut;
+  flutes: number;
   pocket: boolean;
-  onChange(k: CutKey, v: number): void;
+  onChange(k: CutKey, v: number | undefined): void;
   /** Prefix for the box labels, so several bits can share a panel. */
   prefix?: string;
 }) {
   const { units: u, value: v } = props;
+  const [advanced, setAdvanced] = useState(false);
   const k = u === 'in' ? 25.4 : 1;
   const per = u === 'in' ? 'in/min' : 'mm/min';
   const lab = (t: string) => (props.prefix ? `${props.prefix} ${t.toLowerCase()}` : t);
-  const cls = (key: CutKey) => 'form-label' + (props.changed?.(key) ? ' changed' : '');
-  const pos = (x: number | null) => (x !== null && x > 0 ? x : null);
+  const cls = (key: CutKey) => 'form-label' + (props.fallback && v[key] !== undefined ? ' changed' : '');
+  const fb = props.fallback ?? {};
+  const rate = (x: number | undefined) => (x === undefined ? '' : u === 'in' ? (x / k).toFixed(1) : x.toFixed(0));
+  const readRate = (t: string) => (pos(parseNumber(t)) === null ? null : parseNumber(t)! * k);
+  const rpm = v.rpm ?? fb.rpm;
+  const feed = v.feed ?? fb.feed;
+  const chip = rpm && feed ? feed / (rpm * props.flutes) : undefined;
+  const chipText = (x: number | undefined) => (x === undefined ? '' : u === 'in' ? (x / 25.4).toFixed(4) : x.toFixed(3));
   return (
     <>
       <div className="form-row">
         <span className={cls('rpm')}>Spindle</span>
-        <NumField label={lab('Spindle speed')} value={v.rpm === undefined ? '' : String(Math.round(v.rpm))} read={(t) => pos(parseNumber(t))} onValue={(x) => props.onChange('rpm', x)} />
+        <OptField label={lab('Spindle speed')} value={v.rpm === undefined ? '' : String(Math.round(v.rpm))} placeholder={fb.rpm === undefined ? undefined : String(Math.round(fb.rpm))} read={(t) => pos(parseNumber(t))} onValue={(x) => props.onChange('rpm', x)} />
         <span className="muted">rpm</span>
       </div>
       <div className="form-row">
         <span className={cls('feed')}>Feed</span>
-        <NumField label={lab('Feed rate')} value={v.feed === undefined ? '' : u === 'in' ? (v.feed / k).toFixed(1) : v.feed.toFixed(0)} read={(t) => pos(parseNumber(t)) && parseNumber(t)! * k} onValue={(x) => props.onChange('feed', x)} />
+        <OptField label={lab('Feed rate')} value={rate(v.feed)} placeholder={rate(fb.feed) || undefined} read={readRate} onValue={(x) => props.onChange('feed', x)} />
         <span className="muted">{per}</span>
       </div>
       <div className="form-row">
         <span className={cls('plunge')}>Plunge</span>
-        <NumField label={lab('Plunge rate')} value={v.plunge === undefined ? '' : u === 'in' ? (v.plunge / k).toFixed(1) : v.plunge.toFixed(0)} read={(t) => pos(parseNumber(t)) && parseNumber(t)! * k} onValue={(x) => props.onChange('plunge', x)} />
+        <OptField label={lab('Plunge rate')} value={rate(v.plunge)} placeholder={rate(fb.plunge) || undefined} read={readRate} onValue={(x) => props.onChange('plunge', x)} />
         <span className="muted">{per}</span>
       </div>
       <div className="form-row">
         <span className={cls('stepdown')}>Pass depth</span>
-        <NumField label={lab('Pass depth')} value={v.stepdown === undefined ? '' : formatLength(v.stepdown, u, false)} read={(t) => pos(parseLength(t, u))} onValue={(x) => props.onChange('stepdown', x)} />
-        {props.pocket && (
-          <>
-            <span className={cls('stepover')}>Stepover</span>
-            <NumField label={lab('Stepover')} value={v.stepover === undefined ? '' : String(Math.round(v.stepover * 100))} read={(t) => { const n = parseNumber(t.replace('%', '')); return n !== null && n >= 5 && n <= 90 ? n / 100 : null; }} onValue={(x) => props.onChange('stepover', x)} />
-            <span className="muted">%</span>
-          </>
-        )}
+        <OptField
+          label={lab('Pass depth')}
+          value={v.stepdown === undefined ? '' : formatLength(v.stepdown, u, false)}
+          placeholder={fb.stepdown === undefined ? undefined : formatLength(fb.stepdown, u, false)}
+          read={(t) => pos(parseLength(t, u))}
+          onValue={(x) => props.onChange('stepdown', x)}
+        />
+        <span className="muted">{u === 'in' ? 'in' : 'mm'}</span>
       </div>
+      {props.pocket && (
+        <div className="form-row">
+            <span className={cls('stepover')}>Stepover</span>
+            <OptField
+              label={lab('Stepover')}
+              value={v.stepover === undefined ? '' : String(Math.round(v.stepover * 100))}
+              placeholder={fb.stepover === undefined ? undefined : String(Math.round(fb.stepover * 100))}
+              read={percent}
+              onValue={(x) => props.onChange('stepover', x)}
+            />
+            <span className="muted">% of diameter</span>
+        </div>
+      )}
+      <button className="btn link small" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>
+        {advanced ? '▾' : '▸'} Advanced
+      </button>
+      {advanced && (
+        <div className="form-row">
+          <span className="form-label">Chip load</span>
+          <OptField
+            label={lab('Chip load')}
+            value={chipText(chip)}
+            disabled={!rpm}
+            read={(t) => {
+              const c = pos(parseNumber(t));
+              return c === null || !rpm ? null : c * (u === 'in' ? 25.4 : 1) * rpm * props.flutes;
+            }}
+            onValue={(x) => x !== undefined && props.onChange('feed', x)}
+          />
+          <span className="muted">{u === 'in' ? 'in' : 'mm'}/tooth</span>
+        </div>
+      )}
     </>
   );
 }
