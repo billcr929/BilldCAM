@@ -19,9 +19,12 @@ import {
   type Tool,
   type ToolCut,
   type Toolpath,
+  type Variable,
 } from './model';
 import { dist } from './geometry';
 import { checkStock } from './camCommands';
+import { depthUnitsWritten, settleValues } from './formulas';
+import { applyVariableCommand } from './variables';
 
 export const FILE_EXTENSION = 'billd';
 const FORMAT = 'billdcam';
@@ -77,11 +80,42 @@ export function parseDocument(text: string): BilldDocument {
   const highest = Math.max(0, ...allIds.map((id) => Number(/^[A-Z](\d+)$/.exec(id)?.[1] ?? 0)));
   const nextId = Math.max(typeof raw.nextId === 'number' ? Math.trunc(raw.nextId) : 0, highest + 1);
 
-  const base: BilldDocument = { version: 1, units: raw.units, layers, activeLayerId, sketch, steps, stock: null, toolpaths: [], nextId };
+  const base: BilldDocument = { version: 1, units: raw.units, layers, activeLayerId, sketch, variables: [], steps, stock: null, toolpaths: [], nextId };
   const stock = parseStock(raw.stock, base);
   const toolpaths = parseToolpaths(raw.toolpaths, stock);
   const tpHighest = Math.max(0, ...toolpaths.map((t) => Number(/^[A-Z](\d+)$/.exec(t.id)?.[1] ?? 0)));
-  return { ...base, stock, toolpaths, nextId: Math.max(nextId, tpHighest + 1) };
+  const variables = parseVariables(raw.variables, base);
+  const varHighest = Math.max(0, ...variables.map((v) => Number(/^[A-Z](\d+)$/.exec(v.id)?.[1] ?? 0)));
+  // Equations are worked out again, so a file edited by hand opens with the numbers its equations give.
+  const doc = settleValues(depthUnitsWritten({ ...base, stock, toolpaths, variables, nextId: Math.max(nextId, tpHighest + 1, varHighest + 1) }));
+  if (typeof doc === 'string') throw new BilldFileError(doc);
+  return doc;
+}
+
+/** Equations typed into boxes, by box. */
+function parseExprs(raw: unknown, bad: () => Error): { exprs?: Record<string, string> } {
+  if (raw === undefined) return {};
+  if (!isObject(raw) || !Object.values(raw).every((t) => typeof t === 'string' && t.trim())) throw bad();
+  return { exprs: { ...raw } as Record<string, string> };
+}
+
+/** Named values. Files from before variables have none. */
+function parseVariables(raw: unknown, base: BilldDocument): Variable[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) throw new BilldFileError('Variables are damaged');
+  let doc = base;
+  return raw.map((v, i) => {
+    const bad = () => new BilldFileError(`Variable ${i + 1} is damaged`);
+    if (!isObject(v) || typeof v.id !== 'string' || typeof v.name !== 'string' || !num(v.value)) throw bad();
+    if ((v.kind !== 'length' && v.kind !== 'number') || (v.expr !== undefined && typeof v.expr !== 'string')) throw bad();
+    if (doc.variables.some((x) => x.id === v.id)) throw bad();
+    // The same name rules as in the app.
+    const r = applyVariableCommand(doc, { type: 'addVariable', name: v.name, text: '1', kind: v.kind });
+    if (!r.ok) throw new BilldFileError(`Variable ${i + 1}: ${r.error}`);
+    const out: Variable = { id: v.id, name: v.name, kind: v.kind, value: v.value, ...(v.expr !== undefined ? { expr: v.expr } : {}) };
+    doc = { ...doc, variables: [...doc.variables, out] };
+    return out;
+  });
 }
 
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -159,7 +193,7 @@ function parseSteps(raw: unknown): BuildStep[] {
     else if (isObject(g) && g.kind === 'upTo') go = { kind: 'upTo', level: level(g.level) };
     else if (isObject(g) && g.kind === 'through') go = { kind: 'through' };
     else throw bad();
-    const step: BuildStep = { id: s.id, name: s.name, autoName: s.autoName !== false, kind: s.kind, profiles, start, go, enabled: s.enabled !== false };
+    const step: BuildStep = { id: s.id, name: s.name, autoName: s.autoName !== false, kind: s.kind, profiles, start, go, ...parseExprs(s.exprs, bad), enabled: s.enabled !== false };
     if (s.kind !== 'carve') return step;
     const a = num(s.wallAngle) && s.wallAngle >= 0 && s.wallAngle < 89 ? s.wallAngle : 30;
     return { ...step, wallAngle: a };
@@ -215,6 +249,7 @@ function parseStock(raw: unknown, doc: BilldDocument): Stock | null {
     xyZero,
     safeZ: num(raw.safeZ) ? raw.safeZ : 5.08,
     material: { id: m.id, name: m.name, pocketTool: m.pocketTool, profileTool: m.profileTool, tools, cuts, tabWidth: m.tabWidth, tabHeight: m.tabHeight },
+    ...parseExprs(raw.exprs, bad),
   };
   const err = checkStock(doc, stock);
   if (err) throw bad(`Stock setup is damaged: ${err}`);
@@ -259,6 +294,7 @@ function parseToolpaths(raw: unknown, stock: Stock | null): Toolpath[] {
       if (typeof t[k] !== 'string') throw bad();
       Object.assign(extra, { [k]: t[k] });
     }
+    Object.assign(extra, parseExprs(t.exprs, bad));
     const bf = t.bottomFinish;
     if (bf !== undefined) {
       if (!isObject(bf) || !num(bf.leave) || bf.leave < 0 || (bf.stepover !== undefined && !num(bf.stepover))) throw bad();

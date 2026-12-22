@@ -23,6 +23,16 @@ Everything drawn lives in `doc.sketch` (`src/core/model.ts`): a table of **point
 - `src/core/sketchQuery.ts` answers questions about the sketch (hit testing, box select, snap points, bounds) for both views.
 - `src/views/tools.ts` turns the user's clicks into an `addCurves` command. Selection, the tool in use and snaps are view state, not saved.
 
+## Variables and equations
+
+`doc.variables` holds the user's named values (`wall = 0.375`). Each is a length, or a plain number with no unit.
+
+- `src/core/expr.ts` reads what is typed in a number box (`readBox`). It keeps lengths and plain numbers apart, so `wall * wall` or a length in a spindle speed box is refused.
+- A box that follows its equation keeps the text in `exprs`, next to the plain number it works out to. Code that builds or cuts only reads the number.
+- `src/core/formulas.ts` lists every box that can hold an equation. After each command, `applyCommand` works out variables, steps and stock again; a change that would leave a box with a value it can't take is refused, so the job never holds a bad number. Toolpath equations can also use the model's values (`Pocket1.depth`), so `cam/plan.ts` works those out, and a bad one stops that toolpath.
+- Sketch sizes, moves, offsets and bits take the number once and don't keep the equation. Bits are shared between jobs, and sketch sizes will follow variables through dimensions.
+- Renaming a variable or step rewrites the equations that use it. Changing the job's units first writes the old units into them, so no size changes.
+
 ## CAM
 
 Stock and accepted toolpaths are part of the model (`doc.stock`, `doc.toolpaths`), set by commands in `src/core/camCommands.ts`. Everything else about cutting is worked out from the model each time, in `src/cam`, and never stored:

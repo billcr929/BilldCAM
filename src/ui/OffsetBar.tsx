@@ -5,7 +5,8 @@ import type { BilldDocument } from '../core/model';
 import { offsetSelection, type Corners } from '../core/offset';
 import type { Loop } from '../core/regions';
 import type { AddCurves } from '../core/sketchCommands';
-import { parseLength } from '../core/units';
+import { readBox } from '../core/expr';
+import { variableLookup } from '../core/variables';
 
 export type Side = 'out' | 'in';
 
@@ -27,11 +28,12 @@ export function OffsetBar({ doc, distance, side, onDistance: setDistance, onSide
   const [corners, setCorners] = useState<Corners>('round');
 
   const result = useMemo(() => {
-    const d = parseLength(distance, doc.units);
     if (curveIds.size === 0) return 'No shapes selected';
     if (!distance.trim()) return null;
-    if (d === null || d <= 0) return 'Distance must be more than zero';
-    return offsetSelection(doc, [...curveIds], loops, side === 'out' ? d : -d, corners);
+    const d = readBox(distance, 'length', doc.units, variableLookup(doc.variables));
+    if (typeof d === 'string') return `Distance: ${d}`;
+    if (d.value <= 0) return 'Distance must be more than zero';
+    return offsetSelection(doc, [...curveIds], loops, side === 'out' ? d.value : -d.value, corners);
   }, [distance, side, corners, doc, curveIds, loops]);
 
   useEffect(() => {

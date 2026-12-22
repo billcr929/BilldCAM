@@ -4,6 +4,7 @@ import type { BilldDocument, BuildStep, Layer } from '../core/model';
 import type { StepResult } from '../core/solid';
 import { formatLength, type Units } from '../core/units';
 import { Icon } from './icons';
+import { Variables } from './Variables';
 
 interface Props {
   doc: BilldDocument;
@@ -57,13 +58,7 @@ export function LeftPanel({ doc, results, editingStep, onEditStep, open, onToggl
         ))}
       </ul>
 
-      <div className="sec-head sec-border">
-        <span className="lbl">Variables</span>
-        <button className="ib" disabled aria-label="Add variable">
-          <Icon name="plus" width={2} />
-        </button>
-      </div>
-      <div className="empty">None</div>
+      <Variables doc={doc} dispatch={dispatch} onError={onError} />
 
       <div className="sec-head sec-border">
         <span className="lbl">Features</span>

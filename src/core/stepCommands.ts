@@ -2,7 +2,8 @@
 // delete build steps. Steps are named by BilldCAM (Extrude1, Pocket1,
 // Cutout 1, Carve 1) until the user renames them.
 
-import type { BilldDocument, BuildStep, Go, Level, Profile, StartFrom, StepKind } from './model';
+import type { BilldDocument, BuildStep, Exprs, Go, Level, Profile, StartFrom, StepKind } from './model';
+import { plainName } from './expr';
 
 export interface StepSpec {
   readonly kind: StepKind;
@@ -11,6 +12,8 @@ export interface StepSpec {
   readonly go: Go;
   /** Carves only; see BuildStep.wallAngle. */
   readonly wallAngle?: number;
+  /** Equations behind the numbers above; see BuildStep.exprs. */
+  readonly exprs?: Exprs;
 }
 
 /** Wall angle a new carve starts with: a 60° V-bit. */
@@ -38,7 +41,10 @@ function nextName(steps: readonly BuildStep[], prefix: string): string {
   // Names have no space ("Pocket1") so equations can use them; older files had one.
   const re = new RegExp(`^${prefix} ?(\\d+)$`);
   for (const s of steps) n = Math.max(n, Number(re.exec(s.name)?.[1] ?? 0));
-  return `${prefix}${n + 1}`;
+  const taken = new Set(steps.map((s) => plainName(s.name)));
+  do n++;
+  while (taken.has(plainName(`${prefix}${n}`)));
+  return `${prefix}${n}`;
 }
 
 /** Ids of the steps whose values this step uses. */
@@ -50,7 +56,7 @@ export function stepRefs(s: Pick<BuildStep, 'start' | 'go'>): string[] {
   return out;
 }
 
-function checkSpec(doc: BilldDocument, spec: StepSpec, before: number, self?: string): string | null {
+export function checkSpec(doc: BilldDocument, spec: StepSpec, before: number, self?: string): string | null {
   if (spec.kind !== 'extrude' && spec.kind !== 'cut' && spec.kind !== 'carve') return 'Unknown step kind';
   if (spec.profiles.length === 0) return 'Pick one or more closed shapes or areas first';
   if (spec.go.kind === 'distance' && !(Number.isFinite(spec.go.d) && spec.go.d > 0)) return 'Distance must be more than zero';
@@ -86,9 +92,26 @@ function checkOrder(steps: readonly BuildStep[]): string | null {
   return null;
 }
 
-/** Only carves have a wall angle; a carve without one gets the default. */
-function specOf(kind: StepKind, profiles: readonly Profile[], start: StartFrom, go: Go, wallAngle: number | undefined): StepSpec {
-  return kind === 'carve' ? { kind, profiles, start, go, wallAngle: wallAngle ?? DEFAULT_WALL_ANGLE } : { kind, profiles, start, go };
+/** The boxes a step has: only the ones its start and go use, and a wall angle on carves. */
+function hasBox(key: string, kind: StepKind, start: StartFrom, go: Go): boolean {
+  if (key === 'd') return go.kind === 'distance';
+  if (key === 'startZ') return start.kind === 'height';
+  if (key === 'toZ') return go.kind === 'upTo' && go.level.kind === 'height';
+  return key === 'wallAngle' && kind === 'carve';
+}
+
+/** A tidy spec: only carves have a wall angle (or get the default), and equations only stay for boxes it has. */
+function specOf(s: StepSpec): StepSpec {
+  const { kind, profiles, start, go } = s;
+  const exprs = Object.entries(s.exprs ?? {}).filter(([k]) => hasBox(k, kind, start, go));
+  return {
+    kind,
+    profiles,
+    start,
+    go,
+    ...(kind === 'carve' ? { wallAngle: s.wallAngle ?? DEFAULT_WALL_ANGLE } : {}),
+    ...(exprs.length ? { exprs: Object.fromEntries(exprs) } : {}),
+  };
 }
 
 export function applyStepCommand(doc: BilldDocument, cmd: StepCommand): Result {
@@ -99,7 +122,7 @@ export function applyStepCommand(doc: BilldDocument, cmd: StepCommand): Result {
 
   switch (cmd.type) {
     case 'addStep': {
-      const spec = specOf(cmd.kind, cmd.profiles, cmd.start, cmd.go, cmd.wallAngle);
+      const spec = specOf(cmd);
       const err = checkSpec(doc, spec, doc.steps.length);
       if (err) return { ok: false, error: err };
       const s: BuildStep = {
@@ -112,20 +135,30 @@ export function applyStepCommand(doc: BilldDocument, cmd: StepCommand): Result {
       return { ok: true, doc: { ...doc, steps: [...doc.steps, s], nextId: doc.nextId + 1 } };
     }
     case 'updateStep': {
-      const kind = cmd.kind ?? step.kind;
-      const spec = specOf(kind, cmd.profiles ?? step.profiles, cmd.start ?? step.start, cmd.go ?? step.go, 'wallAngle' in cmd ? cmd.wallAngle : step.wallAngle);
+      // A number sent without an equation replaces the equation that was behind it.
+      const kept = Object.entries(step.exprs ?? {}).filter(([k]) => !(k === 'wallAngle' ? 'wallAngle' in cmd : k === 'startZ' ? cmd.start : cmd.go));
+      const spec = specOf({
+        kind: cmd.kind ?? step.kind,
+        profiles: cmd.profiles ?? step.profiles,
+        start: cmd.start ?? step.start,
+        go: cmd.go ?? step.go,
+        wallAngle: 'wallAngle' in cmd ? cmd.wallAngle : step.wallAngle,
+        exprs: { ...Object.fromEntries(kept), ...cmd.exprs },
+      });
       const err = checkSpec(doc, spec, at, step.id);
       if (err) return { ok: false, error: err };
       let name = step.name;
       const prefix = namePrefix(spec.kind, spec.go);
       if (step.autoName && !new RegExp(`^${prefix} ?\\d+$`).test(name)) name = nextName(doc.steps, prefix);
-      const { wallAngle: _drop, ...rest } = step;
+      const { wallAngle: _angle, exprs: _exprs, ...rest } = step;
       return { ok: true, doc: replace({ ...rest, ...spec, name }) };
     }
     case 'renameStep': {
       const name = cmd.name.trim();
       if (!name) return { ok: false, error: 'Name is empty' };
-      if (doc.steps.some((s) => s.id !== step.id && s.name === name)) return { ok: false, error: `${name} is already used` };
+      // Equations ignore spaces and capitals, so names that differ only there would be the same one.
+      const plain = plainName(name);
+      if (plain === 'stock' || doc.steps.some((s) => s.id !== step.id && plainName(s.name) === plain)) return { ok: false, error: `${name} is already used` };
       return { ok: true, doc: replace({ ...step, name, autoName: false }) };
     }
     case 'setStepEnabled':
