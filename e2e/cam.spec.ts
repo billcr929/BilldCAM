@@ -289,3 +289,20 @@ test('a suggestion opens for editing like any toolpath', async ({ page }) => {
   await cam(page).getByLabel('Cut depth').press('Enter');
   await expect(cam(page).getByText('1/4" Flat End Mill · 0.100"')).toBeVisible();
 });
+
+test('drags a toolpath to change the cutting order', async ({ page }) => {
+  await buildCoaster(page);
+  await cam(page).getByRole('button', { name: 'Set up' }).click();
+  await page.getByRole('group', { name: 'Stock setup' }).getByRole('button', { name: 'OK' }).click();
+  await cam(page).getByRole('button', { name: 'Suggest' }).click();
+  await cam(page).getByRole('button', { name: 'OK' }).click();
+  await expect(page.getByTestId('toolpath-0')).toContainText('Pocket1');
+  const row0 = (await page.getByTestId('toolpath-0').boundingBox())!;
+  const handle = (await cam(page).getByLabel('Drag Extrude1 outline').boundingBox())!;
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(row0.x + row0.width / 2, row0.y + 8, { steps: 8 });
+  await page.mouse.up();
+  await expect(page.getByTestId('toolpath-0')).toContainText('Extrude1 outline');
+  await expect(page.getByTestId('toolpath-1')).toContainText('Pocket1');
+});
