@@ -8,8 +8,8 @@
 // directly inside it, so two circles one inside the other make a ring and a
 // disc, as in the coaster.
 //
-// Curves that cross without sharing a point don't split each other yet; that
-// comes with Trim.
+// These are shapes as drawn: curves that cross without sharing a point don't
+// split each other here. areas.ts splits them.
 
 import { angleOf, dist, sub, type Vec } from './geometry';
 import { curveEnds, type BilldDocument } from './model';
@@ -144,7 +144,7 @@ export function findLoops(doc: BilldDocument, all = false): Loop[] {
 }
 
 /** A point just inside a counter-clockwise loop. */
-function insidePoint(loop: Loop): Vec {
+export function insidePoint(loop: Loop): Vec {
   const poly = loop.polygon;
   // Step left from the middle of the longest edge, by a small fraction of its length.
   let best = 0;

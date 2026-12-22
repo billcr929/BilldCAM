@@ -29,7 +29,7 @@ import {
 } from 'clipper2-ts';
 import type { Vec } from './geometry';
 import type { BilldDocument, BuildStep, Level, Profile } from './model';
-import { findLoops, type Loop } from './regions';
+import { loopTable, type LoopTable } from './areas';
 
 /** Clipper units per mm: one micrometre. */
 const SCALE = 1000;
@@ -75,7 +75,7 @@ const toVec = (p: { x: number; y: number }): Vec => [p.x / SCALE, p.y / SCALE];
 class StepError extends Error {}
 
 /** The flat area a step works on, or a StepError saying why it can't be found. */
-function footprint(profiles: readonly Profile[], loops: ReadonlyMap<string, Loop>): Paths64 {
+function footprint(profiles: readonly Profile[], loops: LoopTable): Paths64 {
   if (profiles.length === 0) throw new StepError('Nothing picked');
   let out: Paths64 = [];
   for (const p of profiles) {
@@ -159,7 +159,7 @@ class Stack {
 }
 
 export function buildModel(doc: BilldDocument): BuiltModel {
-  const loops = new Map(findLoops(doc, true).map((l) => [l.key, l]));
+  const loops = loopTable(doc);
   const stack = new Stack();
   const results: StepResult[] = [];
   const index = new Map(doc.steps.map((s, i) => [s.id, i]));
@@ -352,7 +352,7 @@ export function depthLayers(model: BuiltModel): { readonly z: number; readonly s
 /** The step's flat area in mm, for drawing it picked or in a preview. */
 export function stepFootprint(doc: BilldDocument, profiles: readonly Profile[]): Shape[] | string {
   try {
-    const f = footprint(profiles, new Map(findLoops(doc, true).map((l) => [l.key, l])));
+    const f = footprint(profiles, loopTable(doc));
     return shapes(ClipType.Union, f, []);
   } catch (e) {
     if (e instanceof StepError) return e.message;
@@ -384,7 +384,7 @@ export function faceAt(doc: BilldDocument, p: Vec, before: number = doc.steps.le
   const model = buildModel(earlier);
   const level = topView(model).find((l) => l.shapes.some((s) => shapeContains(s, p)));
   if (!level) return null;
-  const loops = new Map(findLoops(doc, true).map((l) => [l.key, l]));
+  const loops = loopTable(doc);
   const here: Paths64 = [toPath([[p[0] - 0.001, p[1] - 0.001], [p[0] + 0.001, p[1] - 0.001], [p[0] + 0.001, p[1] + 0.001], [p[0] - 0.001, p[1] + 0.001]])];
   for (let j = earlier.steps.length - 1; j >= 0; j--) {
     const s = earlier.steps[j]!;
