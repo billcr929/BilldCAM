@@ -4,12 +4,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Command } from '../core/commands';
 import type { BilldDocument, CutNumbers, OpKind, Toolpath } from '../core/model';
-import type { ToolpathPatch } from '../core/camCommands';
+import { validRampAngle, type ToolpathPatch } from '../core/camCommands';
 import { OPS_FOR } from '../cam/recognize';
 import { formatTime, totalSeconds, type CamPlan, type PlannedRow } from '../cam/plan';
-import { ChipLoad, CutFields, NumField, OptLength, OptPercent, Seg, TextField } from './fields';
+import { ChipLoad, CutFields, NumField, OptField, OptLength, OptPercent, Seg, TextField } from './fields';
 import { evalLength, type NameLookup } from '../core/expr';
-import { formatLength, parseLength, type Units } from '../core/units';
+import { formatLength, parseLength, parseNumber, type Units } from '../core/units';
 import { toolGroups } from '../cam/materials';
 import { Icon } from './icons';
 import { zeroName } from './StockPanel';
@@ -559,6 +559,26 @@ function Settings(props: {
           onChange={(v) => patch({ direction: v })}
         />
       </div>
+      <label className="form-row check">
+        <input type="checkbox" checked={!tp.plungeStraight} onChange={(e) => patch({ plungeStraight: e.target.checked ? undefined : true })} />
+        <span>Ramp in</span>
+      </label>
+      {!tp.plungeStraight && (
+        <div className="form-row sub">
+          <span className="form-label">Angle</span>
+          <OptField
+            label="Ramp angle"
+            value={tp.rampAngle === undefined ? '' : String(tp.rampAngle)}
+            placeholder="Auto"
+            read={(t) => {
+              const v = parseNumber(t.replace('°', ''));
+              return v !== null && validRampAngle(v) ? v : null;
+            }}
+            onValue={(v) => patch({ rampAngle: v })}
+          />
+          <span className="muted">° max</span>
+        </div>
+      )}
       {isProfile && (
         <>
           <label className="form-row check">
