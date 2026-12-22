@@ -4,7 +4,9 @@
 
 import type { BilldDocument, Stock } from '../core/model';
 import type { BuiltModel } from '../core/solid';
+import type { Box } from '../core/geometry';
 import { findLoops } from '../core/regions';
+import { sketchBounds } from '../core/sketchQuery';
 
 export interface StockBox {
   readonly minX: number;
@@ -20,12 +22,22 @@ export interface StockBox {
   readonly safe: number;
 }
 
+/**
+ * Is a stock setup still waiting for a size or thickness? Boxes not filled in
+ * yet are NaN; `setStock` refuses those, so they never reach a job.
+ */
+export function stockUnfinished(stock: Stock): boolean {
+  const s = stock.size;
+  return (s.kind === 'box' && ![s.minX, s.minY, s.maxX, s.maxY].every(Number.isFinite)) || (stock.thickness.kind === 'custom' && !Number.isFinite(stock.thickness.t));
+}
+
 /** Thinner than this (mm) counts as the same thickness. */
 const TOL = 1e-6;
 
 /** The stock's outline from above, or why it can't be found. */
 export function stockRect(doc: BilldDocument, stock: Stock): { minX: number; minY: number; maxX: number; maxY: number } | string {
   const s = stock.size;
+  if (s.kind === 'box' && ![s.minX, s.minY, s.maxX, s.maxY].every(Number.isFinite)) return 'Enter the stock size';
   if (s.kind === 'box') return { minX: s.minX, minY: s.minY, maxX: s.maxX, maxY: s.maxY };
   const loop = findLoops(doc, true).find((l) => l.key === s.key);
   if (!loop) return 'The shape the stock was sized from is gone';
@@ -40,6 +52,15 @@ export function stockRect(doc: BilldDocument, stock: Stock): { minX: number; min
     maxY = Math.max(maxY, y);
   }
   return { minX: minX - s.margin, minY: minY - s.margin, maxX: maxX + s.margin, maxY: maxY + s.margin };
+}
+
+/** The box around the visible drawing and the stock, or null when there is neither. */
+export function jobBounds(doc: BilldDocument): Box | null {
+  const b = sketchBounds(doc);
+  const s = doc.stock ? stockRect(doc, doc.stock) : null;
+  if (!s || typeof s === 'string') return b;
+  if (!b) return s;
+  return { minX: Math.min(b.minX, s.minX), minY: Math.min(b.minY, s.minY), maxX: Math.max(b.maxX, s.maxX), maxY: Math.max(b.maxY, s.maxY) };
 }
 
 /** The model's height, or null when nothing is built. */
@@ -63,6 +84,7 @@ export function resolveStock(doc: BilldDocument, model: BuiltModel): StockBox | 
     t = h;
   } else {
     t = stock.thickness.t;
+    if (!Number.isFinite(t)) return 'Enter the stock thickness';
     if (h !== null && t < h - TOL) return 'The stock is thinner than the model';
   }
   let bottom: number;

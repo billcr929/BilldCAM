@@ -18,7 +18,7 @@ test('opens on a blank 2D canvas with both panels', async ({ page }) => {
   await expect(page.getByRole('complementary', { name: 'Side panel' })).toBeVisible();
   await expect(page.getByRole('complementary', { name: 'CAM panel' })).toBeVisible();
   await expect(page.getByText('Layer 1')).toBeVisible();
-  await expect(page.getByText('Not set')).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Stock setup' })).toBeVisible();
   await expect(page.getByRole('button', { name: '2D' })).toHaveAttribute('aria-pressed', 'true');
 });
 
@@ -26,7 +26,7 @@ test('switches to 3D and back', async ({ page }) => {
   await page.getByRole('button', { name: '3D', exact: true }).click();
   await expect(page.getByTestId('view-3d')).toBeVisible();
   await expect(page.getByTestId('view-2d')).toBeHidden();
-  await page.getByRole('button', { name: 'Top' }).click();
+  await page.getByRole('main').getByRole('button', { name: 'Top' }).click();
   await page.getByRole('button', { name: '2D', exact: true }).click();
   await expect(page.getByTestId('view-2d')).toBeVisible();
 });
