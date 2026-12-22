@@ -56,7 +56,7 @@ export function SketchMarks({ doc, cam, size, tools, selected, active, onError }
   const visible = (c: Constraint) => c.refs.every((id) => id === ORIGIN || id === X_AXIS || id === Y_AXIS || shown.has(id));
   const all = Object.values(doc.constraints).filter(visible);
   const dimensions = all.filter(isDimension);
-  const marks = all.filter((c): c is GeometricConstraint => !isDimension(c)).filter((c) => mode === 'dim' || mode === 'con' || tools.open === c.id || (!mode && c.refs.some((id) => selected.has(id))));
+  const marks = all.filter((c): c is GeometricConstraint => !isDimension(c)).filter((c) => mode === 'dim' || mode === 'con' || tools.open === c.id || (active && !mode && c.refs.some((id) => selected.has(id))));
 
   const at = (e: PointerEvent): Vec => {
     const r = root.current!.getBoundingClientRect();
@@ -119,7 +119,9 @@ export function SketchMarks({ doc, cam, size, tools, selected, active, onError }
       const n = taken.get(id) ?? 0;
       taken.set(id, n + 1);
       const [x, y] = s(p);
-      spots.push({ c, p: [x + 14 + n * 19, y - 14] });
+      // Beside a line on its right; on the left of points and circles, whose sizes usually sit on the right.
+      const side = sketch.curves[id] && sketch.curves[id]!.kind !== 'circle' ? 1 : -1;
+      spots.push({ c, p: [x + side * (14 + n * 19), y - 14] });
     }
   }
   const openMark = spots.find((x) => x.c.id === tools.open);
@@ -349,7 +351,7 @@ function markSpot(doc: BilldDocument, id: string): Vec | null {
   if (!c) return null;
   const r = resolveCurve(doc.sketch, c);
   if (r.kind === 'line') return mul(add(r.a, r.b), 0.5);
-  if (r.kind === 'circle') return [r.center[0], r.center[1] + r.r];
+  if (r.kind === 'circle') return [r.center[0] - r.r * Math.SQRT1_2, r.center[1] + r.r * Math.SQRT1_2];
   const pts = curvePolyline(r, 0.05);
   return pts[Math.floor(pts.length / 2)]!;
 }

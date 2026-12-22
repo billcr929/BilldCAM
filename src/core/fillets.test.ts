@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { applyCommand, type Command } from './commands';
 import { measure } from './constraints';
 import { parseDocument, serializeDocument } from './file';
-import { finishedSketch } from './fillets';
+import { BIT_ROOM, finishedSketch } from './fillets';
 import { cross, dist, distToSegment, dot, sub, type Vec } from './geometry';
 import { createDocument, type BilldDocument } from './model';
 import { offsetSelection, type Corners } from './offset';
@@ -251,8 +251,8 @@ describe('dog bones and T-bones', () => {
   const centers = (doc: BilldDocument) => arcs(doc).map((a) => a.center);
 
   it('a dog bone lets the bit reach every corner of a pocket', () => {
-    const r = 3;
-    const doc = run(box, corner('dogbone', r));
+    const r = 3 + BIT_ROOM;
+    const doc = run(box, corner('dogbone', 3));
     expect(visibleCurves(doc)).toHaveLength(8);
     // Half a circle past the diagonal on each corner: a half disc less the triangle the corner already has.
     expect(outline(doc).area).toBeCloseTo(6000 + 4 * ((Math.PI * r * r) / 2 - r * r), 0);
@@ -265,17 +265,16 @@ describe('dog bones and T-bones', () => {
   });
 
   it('a T-bone cuts into the long side or the short side', () => {
-    const r = 3;
-    const long = run(box, corner('tbone', r));
+    const r = 3 + BIT_ROOM;
+    const long = run(box, corner('tbone', 3));
     expect(outline(long).area).toBeCloseTo(6000 + 4 * ((Math.PI * r * r) / 2), 0);
-    expect(boundsOf(visibleCurves(long))).toMatchObject({ minX: 0, maxX: 100, minY: -3, maxY: 63 });
+    expect(boundsOf(visibleCurves(long))).toMatchObject({ minX: 0, maxX: 100, minY: -r, maxY: 60 + r });
     const short = run(long, { type: 'setFillet', id: long.fillets[0]!.id, into: 'short' });
     const b = boundsOf(visibleCurves(short))!;
-    expect([b.minX, b.maxX, b.minY, b.maxY].map((v) => Number(v.toFixed(9)))).toEqual([-3, 103, 0, 60]);
-    for (let y = 3; y <= 57; y += 1) expect(within(long, [3, y], r)).toBe(true);
-    for (const y of [0, 60]) expect(within(long, [3, y], r)).toBe(true);
+    expect([b.minX, b.maxX, b.minY, b.maxY].map((v) => Number(v.toFixed(9)))).toEqual([-r, 100 + r, 0, 60]);
+    for (let y = 0; y <= 60; y += 1) expect(within(long, [r, y], r)).toBe(true);
     // A square has no longer side: every corner still goes the same way.
-    const square = run(shape([0, 0], [50, 0], [50, 50], [0, 50]), corner('tbone', r));
+    const square = run(shape([0, 0], [50, 0], [50, 50], [0, 50]), corner('tbone', 3));
     expect(boundsOf(visibleCurves(square))).toMatchObject({ minY: 0, maxY: 50 });
   });
 
@@ -287,14 +286,14 @@ describe('dog bones and T-bones', () => {
       for (const kind of ['dogbone', 'tbone'] as const) {
         const doc = run(tri, corner(kind, 3, ['P2']));
         const arc = arcs(doc)[0]!;
-        expect(dist(arc.center, [0, 0])).toBeCloseTo(3, 9);
+        expect(dist(arc.center, [0, 0])).toBeCloseTo(3 + BIT_ROOM, 9);
         expect(findLoops(doc)).toHaveLength(1);
         expect(findLoops(doc)[0]!.key).toBe(findLoops(tri)[0]!.key);
         expect(outline(doc).area).toBeGreaterThan(outline(tri).area);
         // Back out the way it came in, until it is clear of both sides.
-        const d: Vec = kind === 'dogbone' ? [Math.cos(t / 2), Math.sin(t / 2)] : Math.abs(arc.center[1] - 3) < 1e-6 ? [1, 0] : [Math.cos(t), Math.sin(t)];
+        const d: Vec = kind === 'dogbone' ? [Math.cos(t / 2), Math.sin(t / 2)] : Math.abs(arc.center[1] - 3 - BIT_ROOM) < 1e-6 ? [1, 0] : [Math.cos(t), Math.sin(t)];
         const clear = 3 / Math.tan(t / 2) + 3;
-        for (let s = 0; s <= clear; s += 0.2) expect(within(doc, [arc.center[0] + d[0] * s, arc.center[1] + d[1] * s], 3), `${kind} ${deg}° ${s}`).toBe(true);
+        for (let s = 0; s <= clear; s += 0.2) expect(within(doc, [arc.center[0] + d[0] * s, arc.center[1] + d[1] * s], 3 + BIT_ROOM), `${kind} ${deg}° ${s}`).toBe(true);
       }
     }
   });
@@ -321,7 +320,7 @@ describe('dog bones and T-bones', () => {
     const built = run(box, { type: 'addStep', kind: 'extrude', profiles: [{ kind: 'shape', key }], start: { kind: 'sketch' }, go: { kind: 'distance', d: 12 } }, fillet(3));
     const id = built.fillets[0]!.id;
     const doc = run(built, { type: 'setFillet', id, kind: 'tbone', into: 'short' });
-    expect(modelBounds(buildModel(doc))!.min[0]).toBeCloseTo(-3, 2);
+    expect(modelBounds(buildModel(doc))!.min[0]).toBeCloseTo(-3.02, 2);
     expect(parseDocument(serializeDocument(doc))).toEqual(doc);
     expect(outline(run(doc, { type: 'setFillet', id, kind: 'fillet' })).area).toBeCloseTo(6000 - 4 * off(3), 0);
     const raw = JSON.parse(serializeDocument(doc)) as { fillets: { kind: string }[] };

@@ -190,6 +190,13 @@ interface Cut {
   } | null;
 }
 
+/**
+ * mm a relief is wider than the bit on each side, under a thousandth of an
+ * inch. Without it the bit's path is pinched to nothing just short of the
+ * corner, and a toolpath stops about 0.1 mm early.
+ */
+export const BIT_ROOM = 0.02;
+
 function cutFor(f: Fillet, a: Path, b: Path): Cut | string {
   if (Math.abs(cross(a.dir(0), b.dir(0))) < 1e-6) return 'The lines already meet smoothly';
   switch (f.kind) {
@@ -198,9 +205,9 @@ function cutFor(f: Fillet, a: Path, b: Path): Cut | string {
     case 'chamfer':
       return chamfer(a, b, f.size);
     case 'dogbone':
-      return dogbone(a, b, f.size);
+      return dogbone(a, b, f.size + BIT_ROOM);
     case 'tbone':
-      return tbone(a, b, f.size, f.into ?? 'long');
+      return tbone(a, b, f.size + BIT_ROOM, f.into ?? 'long');
   }
 }
 
@@ -225,7 +232,7 @@ function tbone(a: Path, b: Path, r: number, into: 'long' | 'short'): Cut | strin
   const n = mul(left, dot(left, w) < 0 ? -1 : 1);
   const center = add(p.from, mul(n, r));
   const e = leaves(q, center, r, d);
-  if (!e || 2 * r > p.length + NEAR) return TOO_BIG;
+  if (!e || 2 * (r - BIT_ROOM) > p.length + NEAR) return TOO_BIG;
   const start: Exit = { s: 0, p: p.from };
   return along === 'a' ? relief(center, d, start, e) : relief(center, d, e, start);
 }
