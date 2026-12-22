@@ -239,6 +239,8 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
       if (typeof loops !== 'string') swept = unite(swept, sweptByLoops(toPaths(loops), radius));
     }
   }
+  // What the bit really reaches: a pocket's sharp inside corners keep their wood.
+  const reached = spec.op === 'pocket' ? offset(offset(region, -radius), radius) : swept;
   // Wood still standing above the start depth: the bit has to go through it
   // anyway, so it's cut in passes from the stock top, unless earlier toolpaths
   // already cleared this whole area down to the start.
@@ -246,13 +248,14 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
   if (top < stock.top - 1e-6) {
     let gone: Paths64 = [];
     for (const c of cleared) if (c.floor <= top + 1e-6) gone = unite(gone, c.area);
-    if (areaMm2(minus(swept, offset(gone, 0.05))) > 0.05) from = stock.top;
+    if (areaMm2(minus(reached, offset(gone, 0.05))) > 0.05) from = stock.top;
   }
   let error: string | null;
   // Roughing leaves the finish allowances on the walls and floor.
   if (spec.op === 'pocket') {
     const rough = sideLeave > 0 ? offset(region, -sideLeave) : region;
-    const roughs = floorLeave < top - bottom - 1e-9;
+    // Roughing also runs when only the wood above the start is left to step down through.
+    const roughs = floorLeave < top - bottom - 1e-9 || from > top + 1e-9;
     error = roughs ? pocket(rough, from, bottom + floorLeave, p, list) : null;
     // Floor passes share the allowance; with none left they run again at the floor.
     const levels = Array.from({ length: bf?.passes ?? 0 }, (_, i) => bottom + (floorLeave * (bf!.passes - 1 - i)) / bf!.passes);
@@ -266,7 +269,7 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
   }
   if (error) return { ...empty, tool, cut, error };
   if (cutsIntoModel(model, swept, top, bottom)) return { ...empty, tool, cut, error: 'The bit would cut into the part next to it' };
-  cleared.push({ area: swept, floor: bottom });
+  cleared.push({ area: reached, floor: bottom });
   const seconds = moveSeconds(list.moves, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID });
   return { feature, toolpath, spec, tool, cut, moves: list.moves, error: null, seconds, ...known };
 }

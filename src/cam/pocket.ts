@@ -105,7 +105,7 @@ export function pocketRings(region: Paths64, p: CutParams): { loops: Pt[][]; all
   const reach = offset(allowed, p.r);
   const toPaths = (ls: readonly Loop[]) => ls.map((l) => l.pts.map(([x, y]) => ({ x: Math.round(x * SCALE), y: Math.round(y * SCALE) })));
   for (let round = 0; ; round++) {
-    const left = pieces(minus(reach, sweptByLoops(toPaths(loops), p.r))).filter((piece) => areaMm2(piece) > 0.01);
+    const left = pieces(minus(reach, sweptByLoops(toPaths(loops), p.r))).filter((piece) => areaMm2(piece) > 0.01 && areaMm2(offset(piece, -0.01)) > 0);
     if (left.length === 0) break;
     if (round >= 8) return 'The stepover is too large to clear this pocket';
     for (const piece of left) {

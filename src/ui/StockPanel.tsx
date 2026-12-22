@@ -1,6 +1,7 @@
 // Stock setup, in the CAM side panel (VCarve-like, not a dialog). Changes show
 // on the canvas straight away and go into the job on OK.
 
+import { stockRect } from '../cam/stock';
 import type { BilldDocument, Stock, XYZero } from '../core/model';
 import { formatLength, type Units } from '../core/units';
 import { useMemo } from 'react';
@@ -49,8 +50,10 @@ export function StockPanel(props: Props) {
   const u = doc.units;
   const materials = useMemo(loadMaterials, []);
   const set = (patch: Partial<Stock>) => onDraft({ ...draft, ...patch });
-  const rect = typeof box === 'string' ? null : box;
-  const thick = rect ? rect.top - rect.bottom : null;
+  // The size from above doesn't need the thickness: with Model and nothing built yet it still shows.
+  const r2 = stockRect(doc, draft);
+  const rect = typeof r2 === 'string' ? null : r2;
+  const thick = typeof box === 'string' ? null : box.top - box.bottom;
   // Picking a shape shows From shape straight away, before the click.
   const sizeMode = picking === 'shape' ? 'shape' : picking === 'rect' ? 'box' : draft.size.kind;
   const pickBtn = (p: StockPick, text: string) => (

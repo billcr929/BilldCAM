@@ -134,6 +134,37 @@ test('cuts the coaster: stock setup, show and OK, simulate, Mach3 G-code', async
   expect(text.replace(/^N20 O0001 \(.*\)$/m, '')).toBe(golden.replace(/^N20 O0001 \(.*\)$/m, ''));
 });
 
+test('G-code always has the last edit, even when saved straight after it', async ({ page }) => {
+  await buildCoaster(page);
+  await cam(page).getByRole('button', { name: 'Set up' }).click();
+  await page.getByRole('group', { name: 'Stock setup' }).getByRole('button', { name: 'OK' }).click();
+  await cam(page).getByRole('button', { name: 'Edit bits' }).click();
+  const bits = page.getByRole('group', { name: 'Bits setup' });
+  const bit = '1/4" Flat End Mill';
+  await bits.getByRole('button', { name: bit }).click();
+  for (const [box, v] of [['spindle speed', '18000'], ['feed rate', '60'], ['plunge rate', '20'], ['pass depth', '0.125'], ['stepover', '40']]) {
+    await bits.getByLabel(`${bit} ${box}`).fill(v);
+    await bits.getByLabel(`${bit} ${box}`).press('Enter');
+  }
+  await bits.getByRole('button', { name: 'OK' }).click();
+  await cam(page).getByRole('button', { name: 'Suggest' }).click();
+  await cam(page).getByRole('button', { name: 'OK' }).click();
+  await cam(page).getByRole('button', { name: 'Settings for Extrude1 outline' }).click();
+  await expect(cam(page).getByLabel('Feed rate')).toHaveValue('60.0');
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    // Type a feed, press Enter and click Save with no time in between.
+    page.evaluate(() => {
+      const box = document.querySelector<HTMLInputElement>('.tp-settings [aria-label="Feed rate"]')!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(box, '33');
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      [...document.querySelectorAll('button')].find((b) => b.textContent === 'Save G-code')!.click();
+    }),
+  ]);
+  expect(readFileSync((await download.path())!, 'utf8')).toContain('F33.0000');
+});
+
 test('picks X/Y zero by clicking a point, and draws stock as a rectangle', async ({ page }) => {
   await buildCoaster(page);
   await cam(page).getByRole('button', { name: 'Set up' }).click();
