@@ -5,7 +5,7 @@
 import { areaPaths, type Path64, type Paths64 } from 'clipper2-ts';
 import { MIN_AREA, SCALE, areaMm2, offset, pieces, simplifyLoops } from './clip';
 import { APPROACH, passDepths, type MoveList, type Pt } from './moves';
-import type { CutParams } from './pocket';
+import { insideArea, type CutParams } from './pocket';
 
 export interface Tabs {
   readonly count: number;
@@ -77,6 +77,80 @@ function project(closed: readonly Pt[], cum: readonly number[], c: Pt): { s: num
     if (d < best.d) best = { s: cum[i - 1]! + t * Math.sqrt(l2), d };
   }
   return best;
+}
+
+type LoopGeo = { closed: Pt[]; cum: number[]; L: number };
+
+function pointAt(g: LoopGeo, s: number): { p: Pt; dir: Pt } {
+  let i = 1;
+  while (i < g.cum.length - 1 && g.cum[i]! < s) i++;
+  const a = g.closed[i - 1]!;
+  const b = g.closed[i]!;
+  const l = Math.max(1e-12, g.cum[i]! - g.cum[i - 1]!);
+  const t = Math.max(0, Math.min(1, (s - g.cum[i - 1]!) / l));
+  return { p: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], dir: [(b[0] - a[0]) / l, (b[1] - a[1]) / l] };
+}
+
+/**
+ * A tab holds only if the rest of the loop stays clear of its wood. Near an
+ * inside corner the pass along the other side cuts it away, so such tabs
+ * slide along the loop until they hold. Null if one can't be placed.
+ */
+function keepOffCorners(g: LoopGeo, spans: [number, number][], region: Paths64, side: 'outside' | 'inside', r: number): [number, number][] | null {
+  // Which way the material lies: the same side all along a loop.
+  const inPart = (q: Pt) => insideArea(region, q[0], q[1]) === (side === 'outside');
+  let vote = 0;
+  for (let i = 0; i < 16; i++) {
+    const { p: q, dir } = pointAt(g, ((i + 0.5) * g.L) / 16);
+    vote += inPart([q[0] - dir[1] * (r + 0.3), q[1] + dir[0] * (r + 0.3)]) ? 1 : -1;
+  }
+  const ms = vote >= 0 ? 1 : -1;
+  // Inside corners: where the path turns sharply away from the material.
+  const corners: number[] = [];
+  for (let i = 1; i < g.closed.length; i++) {
+    const a = g.closed[i - 1]!;
+    const b = g.closed[i]!;
+    const c = g.closed[i + 1 < g.closed.length ? i + 1 : 1]!;
+    const l1 = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const l2 = Math.hypot(c[0] - b[0], c[1] - b[1]);
+    if (l1 < 1e-9 || l2 < 1e-9) continue;
+    const n1: Pt = [(-(b[1] - a[1]) / l1) * ms, ((b[0] - a[0]) / l1) * ms];
+    const turn = ((c[0] - b[0]) * n1[0] + (c[1] - b[1]) * n1[1]) / l2;
+    if (turn < -0.17) corners.push(g.cum[i]!);
+  }
+  const circ = (x: number, y: number) => Math.min(Math.abs(x - y), g.L - Math.abs(x - y));
+  const holds = (from: number, to: number): boolean => {
+    for (const k of corners) if ((k >= from - r && k <= to + r) || circ(k, from) < r || circ(k, to) < r) return false;
+    const s = (from + to) / 2;
+    const { p: c, dir } = pointAt(g, s);
+    // The tab's wood, just past the wall on the material side.
+    const w: Pt = [c[0] - dir[1] * ms * (r + 0.3), c[1] + dir[0] * ms * (r + 0.3)];
+    for (let t = 0; t < g.L; t += 0.2) {
+      if (t > from - 0.05 && t < to + 0.05) continue;
+      const q = pointAt(g, t).p;
+      if (Math.hypot(q[0] - w[0], q[1] - w[1]) < r - 0.05) return false;
+    }
+    return true;
+  };
+  const out: [number, number][] = [];
+  const room = spans.length > 0 ? (0.8 * g.L) / (2 * spans.length) : 0;
+  for (const [a, b] of spans) {
+    const w = b - a;
+    let placed: [number, number] | null = null;
+    for (let k = 0; k <= room && !placed; k += 0.5) {
+      for (const d of k === 0 ? [0] : [k, -k]) {
+        const from = a + d;
+        if (from < w / 2 || from + w > g.L - w / 2) continue;
+        if (holds(from, from + w)) {
+          placed = [from, from + w];
+          break;
+        }
+      }
+    }
+    if (!placed) return null;
+    out.push(placed);
+  }
+  return out;
 }
 
 /** Arc-length spans [from, to] along a loop of length L where tabs stand. */
@@ -160,7 +234,8 @@ export function profile(
     const span = tabs.width + 2 * p.r;
     for (let li = 0; li < geo.length; li++) {
       const g = geo[li]!;
-      const sp = tabSpans(g.L, tabs, p.r);
+      const sp = keepOffCorners(g, tabSpans(g.L, tabs, p.r), region, side, p.r);
+      if (sp === null) return 'A tab would land at an inside corner and be cut away. Use fewer tabs.';
       if (sp.length < tabs.count) return sp.length === 0 ? 'No tabs fit on this shape. Turn tabs off.' : `Only ${sp.length} of ${tabs.count} tabs fit on this shape`;
       spansFor[li] = sp;
     }

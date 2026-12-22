@@ -14,7 +14,7 @@ import { camModel, recognize } from './recognize';
 import { resolveStock, type StockBox } from './stock';
 import { MATERIALS } from './materials';
 import { createGrid, heightAt, simulate, type SimGrid } from './sim';
-import { IN, centredStock, coasterWayA, coasterWayB, rectCommand, run } from './testJobs';
+import { HARD_MAPLE, IN, centredStock, coasterWayA, coasterWayB, rectCommand, run } from './testJobs';
 import { createDocument } from '../core/model';
 
 const r4 = (v: number) => Math.round(v * 1e4) / 1e4;
@@ -573,6 +573,16 @@ describe('safe to run, round 2', () => {
     for (let x = -36; x <= 36; x += 0.5) for (let y = -9; y <= 9; y += 0.5) expect(heightAt(grid, x, y), `${x},${y}`).toBeLessThan(8 + 0.01);
   }, 30_000);
 
+  it('curved pockets at an ordinary stepover are not refused over hairline slivers', () => {
+    for (const [rx, ry] of [[60, 25], [45, 45], [80, 12]] as const) {
+      for (const so of [0.38, 0.4, 0.45]) {
+        const ring = Array.from({ length: 720 }, (_, i) => ({ x: Math.round(Math.cos((i / 720) * 2 * Math.PI) * rx * 1000), y: Math.round(Math.sin((i / 720) * 2 * Math.PI) * ry * 1000) }));
+        const res = pocketRings([ring], { r: 3.175, stepover: so * 6.35, stepdown: 3, climb: true });
+        expect(typeof res, `${rx}x${ry} at ${so}`).not.toBe('string');
+      }
+    }
+  });
+
   it('side finish passes keep the tabs the roughing left', () => {
     const tri: Command = { type: 'addCurves', points: [{ x: -40, y: -30 }, { x: 30, y: -30 }, { x: -40, y: 35 }], curves: [{ kind: 'line', a: 0, b: 1 }, { kind: 'line', a: 1, b: 2 }, { kind: 'line', a: 2, b: 0 }] };
     const { doc: d0, inner } = part(tri, 0, true);
@@ -638,6 +648,50 @@ describe('safe to run, round 2', () => {
     }
   });
 
+  it('tabs stay off inside corners, where the pass on the other side would cut them away', () => {
+    const L: [number, number][] = [[-40, -40], [40, -40], [40, 0], [0, 0], [0, 40], [-40, 40]];
+    let d0 = run(createDocument('mm'), { type: 'addCurves', points: L.map(([x, y]) => ({ x, y })), curves: L.map((_, i) => ({ kind: 'line' as const, a: i, b: (i + 1) % L.length })) });
+    const [key] = findLoops(d0, true).map((l) => l.key) as [string];
+    d0 = run(
+      d0,
+      { type: 'addStep', kind: 'extrude', profiles: [{ kind: 'shape', key }], start: { kind: 'sketch' }, go: { kind: 'distance', d: 18 } },
+      {
+        type: 'setStock',
+        stock: centredStock(160, {
+          material: {
+            ...HARD_MAPLE,
+            tools: [...HARD_MAPLE.tools, { id: 'em500', name: '1/2" Flat End Mill', type: 'flat', diameter: 12.7, flutes: 2, number: 3 }],
+            cuts: [...HARD_MAPLE.cuts, { toolId: 'em500', rpm: 16000, feed: 1500, plunge: 400, stepdown: 6, stepover: 0.4 }],
+          },
+        }),
+      },
+    );
+    for (let n = 1; n <= 8; n++) {
+      const doc = run(d0, { type: 'addToolpath', toolpath: { name: 'C', op: 'profileOutside', toolId: 'em500', direction: 'climb', tabs: n, enabled: true, shapes: [key], cutDepth: 18 } });
+      const row = planCam(doc).rows[0]!;
+      if (row.error) continue;
+      const { grid, stock } = simulateJob(doc);
+      // Walk just outside the part's wall and count the tabs.
+      let tabs = 0;
+      let inTab = false;
+      let gap = 0;
+      for (let i = 0; i < L.length; i++) {
+        const [ax, ay] = L[i]!, [bx, by] = L[(i + 1) % L.length]!;
+        const len = Math.hypot(bx - ax, by - ay);
+        const nx = (by - ay) / len, ny = -(bx - ax) / len;
+        for (let t = 0; t < len; t += 0.2) {
+          const x = ax + ((bx - ax) * t) / len + nx * 0.6, y = ay + ((by - ay) * t) / len + ny * 0.6;
+          const up = (heightAt(grid, x, y) ?? -Infinity) > stock.bottom + 1;
+          if (up && !inTab) tabs++;
+          gap = up ? 0 : gap + 1;
+          inTab = up || (inTab && gap < 4);
+        }
+      }
+      // The inside corner keeps wood the bit can't reach: that's one more.
+      expect(tabs, `${n} tabs`).toBe(n + 1);
+    }
+  });
+
   it('says so when fewer tabs fit than asked', () => {
     const small = (n: number) => {
       let doc = run(createDocument('mm'), rectCommand(-4, -4, 4, 4));
@@ -652,6 +706,19 @@ describe('safe to run, round 2', () => {
     };
     expect(small(1)).toBeNull();
     expect(small(4)).toMatch(/^Only [12] of 4 tabs fit on this shape$/);
+  });
+
+  it('a pocket counts as cleared only where its bit reached, not in its sharp corners', () => {
+    const tri: Command = { type: 'addCurves', points: [{ x: -40, y: -30 }, { x: 30, y: -30 }, { x: -40, y: 35 }], curves: [{ kind: 'line', a: 0, b: 1 }, { kind: 'line', a: 1, b: 2 }, { kind: 'line', a: 2, b: 0 }] };
+    const { doc: d0, inner } = part(tri, 12);
+    const pk = (name: string, toolId: string, cut: Record<string, number>) => ({ type: 'addToolpath' as const, toolpath: { name, op: 'pocket' as const, toolId, direction: 'climb' as const, tabs: 0, enabled: true, shapes: [inner], ...cut } });
+    const doc = run(d0, pk('Big', 'em250', { cutDepth: 8 }), pk('Small', 'em125', { startDepth: 8, cutDepth: 4 }));
+    const rows = planCam(doc).rows;
+    expect(rows[1]!.error).toBeNull();
+    const zs = [...new Set(rows[1]!.moves.filter((m) => m.kind === 'cut').map((m) => r4(m.z)))].sort((a, b) => b - a);
+    // The small bit steps down from the stock top in its own pass depth.
+    expect(zs[0]).toBeGreaterThanOrEqual(18 - 0.0625 * IN - 1e-4);
+    zs.forEach((z, i) => i > 0 && expect(zs[i - 1]! - z).toBeLessThanOrEqual(0.0625 * IN + 1e-4));
   });
 
   it('uncleared wood above a start depth is cut in passes, never in one bite', () => {
