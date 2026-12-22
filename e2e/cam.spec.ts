@@ -87,19 +87,21 @@ test('cuts the coaster: stock setup, show and OK, simulate, Mach3 G-code', async
   // Smart CAM suggests a pocket and the outline only when asked; OK accepts them.
   await expect(cam(page).getByText('No toolpaths')).toBeVisible();
   await cam(page).getByRole('button', { name: 'Suggest' }).click();
-  await expect(cam(page).getByText('Pocket 1')).toBeVisible();
-  await expect(cam(page).getByText('Extrude 1 outline')).toBeVisible();
-  await expect(cam(page).getByLabel('Operation for Pocket 1')).toHaveValue('pocket');
-  await expect(cam(page).getByLabel('Operation for Extrude 1 outline')).toHaveValue('profileOutside');
+  await expect(cam(page).getByText('Pocket1')).toBeVisible();
+  await expect(cam(page).getByText('Extrude1 outline')).toBeVisible();
+  await expect(cam(page).getByLabel('Operation for Pocket1')).toHaveValue('pocket');
+  await expect(cam(page).getByLabel('Operation for Extrude1 outline')).toHaveValue('profileOutside');
   await cam(page).getByRole('button', { name: 'OK' }).click();
   await expect(cam(page).locator('.tag')).toHaveCount(0);
   await expect(page.getByTestId('cam-total')).not.toHaveText('Total 0:00');
 
   // Settings: four tabs on the outline.
-  await cam(page).getByRole('button', { name: 'Settings for Extrude 1 outline' }).click();
-  await expect(cam(page).getByLabel('Tabs')).toHaveValue('4');
-  await expect(cam(page).getByLabel('Feed rate')).toHaveValue('');
-  await expect(cam(page).getByLabel('Feed rate')).toHaveAttribute('placeholder', '60.0');
+  await cam(page).getByRole('button', { name: 'Settings for Extrude1 outline' }).click();
+  await expect(cam(page).getByLabel('Tabs', { exact: true })).toBeChecked();
+  await expect(cam(page).getByLabel('Number of tabs')).toHaveValue('4');
+  // The bit's numbers show as the toolpath's own until changed.
+  await expect(cam(page).getByLabel('Feed rate')).toHaveValue('60.0');
+  await expect(cam(page).getByLabel('Cut depth')).toHaveValue('0.500');
 
   // Simulate shows the cut in 3D.
   await cam(page).getByRole('button', { name: 'Simulate' }).click();
@@ -164,7 +166,7 @@ test('saves the job with its stock and toolpaths, and opens it again', async ({ 
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Control+o')]);
   await chooser.setFiles(path);
   await expect(page.getByTestId('stock-summary')).toContainText('5.000" × 5.000" × 0.500"');
-  await expect(cam(page).getByText('Extrude 1 outline')).toBeVisible();
+  await expect(cam(page).getByText('Extrude1 outline')).toBeVisible();
   await expect(cam(page).locator('.tag')).toHaveCount(0);
 });
 
@@ -205,9 +207,16 @@ test('makes a toolpath by hand: pick shapes, depths, finishing, save to bit', as
   await expect(cam(page).getByRole('button', { name: 'Pick shapes' })).toHaveAttribute('aria-pressed', 'true');
   await clickAt(page, 0.5, 0.5);
   await expect(cam(page).getByText('1 shape', { exact: true })).toBeVisible();
-  await expect(cam(page).getByText('Enter the cut depth')).toBeVisible();
+  // The depth comes from the Cut that made the shape, as an equation that follows it.
+  await expect(cam(page).getByLabel('Cut depth')).toHaveValue('Pocket1.depth');
+  await expect(cam(page).getByLabel('Start depth')).toHaveValue('0.000');
+  await cam(page).getByLabel('Cut depth').fill('Pocket1.depth - 0.05');
+  await cam(page).getByLabel('Cut depth').press('Enter');
+  await expect(cam(page).getByLabel('Cut depth')).toHaveValue('Pocket1.depth - 0.05');
+  await expect(cam(page).getByText('1/4" Flat End Mill · 0.150"')).toBeVisible();
   await cam(page).getByLabel('Cut depth').fill('0.2');
   await cam(page).getByLabel('Cut depth').press('Enter');
+  await expect(cam(page).getByLabel('Cut depth')).toHaveValue('0.200');
   await expect(cam(page).getByText('Enter spindle speed, feed, plunge, pass depth, stepover for 1/4" Flat End Mill')).toBeVisible();
   for (const [box, v] of [['Spindle speed', '18000'], ['Feed rate', '60'], ['Plunge rate', '20'], ['Pass depth', '0.125'], ['Stepover', '40']]) {
     await cam(page).getByLabel(box, { exact: true }).fill(v);
@@ -216,8 +225,10 @@ test('makes a toolpath by hand: pick shapes, depths, finishing, save to bit', as
   await expect(cam(page).locator('.tp-error')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Save G-code' })).toBeEnabled();
 
-  // Advanced: chip load = 60 / (18000 × 2).
-  await cam(page).getByRole('button', { name: 'Advanced' }).click();
+  // Tabs are their own tick (profiles only).
+  await expect(cam(page).getByLabel('Tabs', { exact: true })).toHaveCount(0);
+  // Advanced: a tick that opens chip load and the finishing passes. Chip load = 60 / (18000 × 2).
+  await cam(page).getByLabel('Advanced').click();
   await expect(cam(page).getByLabel('Chip load')).toHaveValue('0.0017');
 
   // Finishing passes.
@@ -225,19 +236,24 @@ test('makes a toolpath by hand: pick shapes, depths, finishing, save to bit', as
   await expect(cam(page).getByText('Enter the bottom finish stepover')).toBeVisible();
   await cam(page).getByLabel('Bottom finish stepover').fill('15');
   await cam(page).getByLabel('Bottom finish stepover').press('Enter');
+  await cam(page).getByLabel('Bottom finish passes').fill('2');
+  await cam(page).getByLabel('Bottom finish passes').press('Enter');
+  await cam(page).getByLabel('Bottom finish depth').fill('0.01');
+  await cam(page).getByLabel('Bottom finish depth').press('Enter');
   await cam(page).getByLabel('Side finish', { exact: true }).click();
   await cam(page).getByLabel('Side finish passes').fill('2');
   await cam(page).getByLabel('Side finish passes').press('Enter');
-  await cam(page).getByLabel('Side finish step').fill('0.005');
-  await cam(page).getByLabel('Side finish step').press('Enter');
+  await expect(cam(page).getByLabel('Side finish depth')).toHaveValue('0.125');
+  await cam(page).getByLabel('Side finish stepover').fill('0.005');
+  await cam(page).getByLabel('Side finish stepover').press('Enter');
   await cam(page).getByLabel('Reverse').click();
   await expect(cam(page).getByLabel('Reverse')).toBeChecked();
   await expect(cam(page).locator('.tp-error')).toHaveCount(0);
 
   // Save to bit: the numbers become the bit's, and the toolpath follows the bit.
   await cam(page).getByRole('button', { name: 'Save to bit' }).click();
-  await expect(cam(page).getByLabel('Feed rate')).toHaveValue('');
-  await expect(cam(page).getByLabel('Feed rate')).toHaveAttribute('placeholder', '60.0');
+  await expect(cam(page).getByRole('button', { name: 'Save to bit' })).toHaveCount(0);
+  await expect(cam(page).getByLabel('Feed rate')).toHaveValue('60.0');
   const doc = await page.evaluate(() => (window as unknown as { billdcam: { getDocument(): { stock: { material: { cuts: { toolId: string; feed: number }[] } } } } }).billdcam.getDocument());
   expect(doc.stock.material.cuts.find((c) => c.toolId === 'em250')!.feed).toBeCloseTo(60 * 25.4, 6);
 });
@@ -248,9 +264,9 @@ test('a suggestion opens for editing like any toolpath', async ({ page }) => {
   await page.getByRole('group', { name: 'Stock setup' }).getByRole('button', { name: 'OK' }).click();
   await cam(page).getByRole('button', { name: 'Suggest' }).click();
   await expect(cam(page).locator('.tag')).toHaveCount(2);
-  await cam(page).getByRole('button', { name: 'Settings for Pocket 1' }).click();
+  await cam(page).getByRole('button', { name: 'Settings for Pocket1' }).click();
   // Taken into the list and opened; the other suggestion still waits for OK.
-  await expect(cam(page).getByLabel('Toolpath name')).toHaveValue('Pocket 1');
+  await expect(cam(page).getByLabel('Toolpath name')).toHaveValue('Pocket1');
   await expect(cam(page).locator('.tag')).toHaveCount(1);
   await cam(page).getByLabel('Cut depth').fill('0.1');
   await cam(page).getByLabel('Cut depth').press('Enter');

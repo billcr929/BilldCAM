@@ -1,5 +1,5 @@
 // Commands for the feature list: add, change, rename, turn off, reorder and
-// delete build steps. Steps are named by BilldCAM (Extrude 1, Pocket 1,
+// delete build steps. Steps are named by BilldCAM (Extrude1, Pocket1,
 // Cutout 1, Carve 1) until the user renames them.
 
 import type { BilldDocument, BuildStep, Go, Level, Profile, StartFrom, StepKind } from './model';
@@ -35,9 +35,10 @@ export function namePrefix(kind: StepKind, go: Go): string {
 
 function nextName(steps: readonly BuildStep[], prefix: string): string {
   let n = 0;
-  const re = new RegExp(`^${prefix} (\\d+)$`);
+  // Names have no space ("Pocket1") so equations can use them; older files had one.
+  const re = new RegExp(`^${prefix} ?(\\d+)$`);
   for (const s of steps) n = Math.max(n, Number(re.exec(s.name)?.[1] ?? 0));
-  return `${prefix} ${n + 1}`;
+  return `${prefix}${n + 1}`;
 }
 
 /** Ids of the steps whose values this step uses. */
@@ -117,7 +118,7 @@ export function applyStepCommand(doc: BilldDocument, cmd: StepCommand): Result {
       if (err) return { ok: false, error: err };
       let name = step.name;
       const prefix = namePrefix(spec.kind, spec.go);
-      if (step.autoName && !name.startsWith(prefix + ' ')) name = nextName(doc.steps, prefix);
+      if (step.autoName && !new RegExp(`^${prefix} ?\\d+$`).test(name)) name = nextName(doc.steps, prefix);
       const { wallAngle: _drop, ...rest } = step;
       return { ok: true, doc: replace({ ...rest, ...spec, name }) };
     }

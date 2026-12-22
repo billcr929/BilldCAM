@@ -3,7 +3,7 @@
 // It reads the finished model, not the steps that built it, so a recess comes
 // out the same whether it was cut down into a block (Way A) or left by
 // extruding a ring around it (Way B). Steps are only used afterwards to name
-// what was found ("Pocket 1", "Extrude 1 outline").
+// what was found ("Pocket1", "Extrude1 outline").
 //
 // What it finds, from the top down:
 // - surface: stock above the model's top (model sitting at the bottom of a thicker board)

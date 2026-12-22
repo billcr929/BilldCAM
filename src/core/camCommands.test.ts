@@ -28,7 +28,7 @@ describe('stock and toolpath commands', () => {
       [`T${withStock.nextId}`, 'profileOutside'],
     ]);
     const again = applyCommand(doc, { type: 'acceptToolpaths', toolpaths: [specs[0]!] });
-    expect(again.ok ? null : again.error).toBe('Extrude 1 outline already has a toolpath');
+    expect(again.ok ? null : again.error).toBe('Extrude1 outline already has a toolpath');
   });
 
   it('changes settings, and unsetting one follows the material again', () => {
@@ -81,7 +81,7 @@ describe('save to bit', () => {
       type: 'addToolpath',
       toolpath: {
         name: 'Mine', op: 'pocket', toolId: 'em250', direction: 'climb', tabs: 0, enabled: true, shapes: ['a', 'b'],
-        startDepth: 0, cutDepth: 3, bottomFinish: { leave: 0.2, stepover: 0.2 }, sideFinish: { passes: 2, step: 0.1, reverse: true },
+        startDepth: 0, cutDepth: 3, bottomFinish: { passes: 1, leave: 0.2, stepover: 0.2 }, sideFinish: { passes: 2, step: 0.1, reverse: true },
       },
     });
     expect(parseDocument(serializeDocument(doc)).toolpaths).toEqual(doc.toolpaths);

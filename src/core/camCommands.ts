@@ -78,8 +78,10 @@ function checkToolpath(doc: BilldDocument, t: ToolpathPatch): string | null {
   if (t.shapes !== undefined && !(Array.isArray(t.shapes) && t.shapes.every((k) => typeof k === 'string'))) return 'Shapes are damaged';
   if (t.startDepth !== undefined && !(Number.isFinite(t.startDepth) && t.startDepth >= 0)) return 'Start depth can’t be less than zero';
   if (t.cutDepth !== undefined && !pos(t.cutDepth)) return 'Cut depth must be more than zero';
+  for (const e of [t.startDepthExpr, t.cutDepthExpr]) if (e !== undefined && (typeof e !== 'string' || !e.trim())) return 'Equation is empty';
   const bf = t.bottomFinish;
   if (bf) {
+    if (!(Number.isInteger(bf.passes) && bf.passes >= 1 && bf.passes <= 10)) return 'Finish passes must be 1 to 10';
     if (!(Number.isFinite(bf.leave) && bf.leave >= 0)) return 'Floor allowance can’t be less than zero';
     if (bf.stepover !== undefined && !(Number.isFinite(bf.stepover) && bf.stepover >= 0.05 && bf.stepover <= 0.9)) return 'Finish stepover must be 5% to 90%';
   }
@@ -87,6 +89,7 @@ function checkToolpath(doc: BilldDocument, t: ToolpathPatch): string | null {
   if (sf) {
     if (!(Number.isInteger(sf.passes) && sf.passes >= 1 && sf.passes <= 10)) return 'Finish passes must be 1 to 10';
     if (sf.step !== undefined && !pos(sf.step)) return 'Finish step must be more than zero';
+    if (sf.depth !== undefined && !pos(sf.depth)) return 'Finish pass depth must be more than zero';
   }
   return checkCut(t);
 }
