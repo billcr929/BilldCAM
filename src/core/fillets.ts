@@ -1,17 +1,18 @@
-// Rounded and chamfered corners. The sketch itself keeps its sharp corners;
-// this works out the finished outline from them each time. So a radius can be
-// changed or taken off at any point, one fillet can cover many corners, and
-// dimensions keep measuring to the true corners.
+// Finished corners: fillets, chamfers, dog bones and T-bones. The sketch
+// itself keeps its sharp corners; this works out the finished outline from
+// them each time. So a size can be changed or taken off at any point, one
+// fillet can cover many corners, and dimensions keep measuring to the true
+// corners.
 
 import { add, angleOf, ccwSweep, cross, dist, dot, mul, polar, sub, TAU, type Vec } from './geometry';
-import { curveEnds, curvePointIds, findLayer, type BilldDocument, type Fillet, type Sketch, type SketchCurve, type SketchPoint } from './model';
+import { curveEnds, curvePointIds, findLayer, type BilldDocument, type CornerKind, type Fillet, type Sketch, type SketchCurve, type SketchPoint } from './model';
 import { MIN_LENGTH } from './sketchCommands';
 
 export type FilletCommand =
   /** One size on every corner given. A corner that already has a fillet moves to the new one. */
-  | { readonly type: 'addFillet'; readonly kind: Fillet['kind']; readonly size: number; readonly points: readonly string[] }
+  | { readonly type: 'addFillet'; readonly kind: CornerKind; readonly size: number; readonly into?: Fillet['into']; readonly points: readonly string[] }
   /** Change the size or kind, or replace the list of corners. */
-  | { readonly type: 'setFillet'; readonly id: string; readonly kind?: Fillet['kind']; readonly size?: number; readonly points?: readonly string[] }
+  | { readonly type: 'setFillet'; readonly id: string; readonly kind?: CornerKind; readonly size?: number; readonly into?: Fillet['into']; readonly points?: readonly string[] }
   | { readonly type: 'deleteFillet'; readonly id: string };
 
 export interface CornerProblem {
@@ -21,7 +22,7 @@ export interface CornerProblem {
 }
 
 export interface FinishedSketch {
-  /** The outline as it will be cut. Curves keep their ids; a corner's own curve is named `F1:P2`. */
+  /** The outline as it will be cut. Curves keep their ids; a corner's own curve is named `F1:P2`, plus `F1:P2:a` and `F1:P2:b` where it needs straight runs too. */
   readonly sketch: Sketch;
   /** For each corner curve, the fillet and corner it comes from and the two curves it joins. */
   readonly corners: ReadonlyMap<string, { readonly filletId: string; readonly pointId: string; readonly joins: readonly [string, string] }>;
@@ -72,7 +73,7 @@ function finish(sketch: Sketch, fillets: readonly Fillet[]): FinishedSketch {
         continue;
       }
       const [a, b] = [walkFrom(sketch, ca, pointId), walkFrom(sketch, cb, pointId)];
-      const cut = f.kind === 'fillet' ? round(a, b, f.size) : chamfer(a, b, f.size);
+      const cut = cutFor(f, a, b);
       if (typeof cut === 'string') {
         bad(cut);
         continue;
@@ -97,12 +98,24 @@ function finish(sketch: Sketch, fillets: readonly Fillet[]): FinishedSketch {
         lost.get(c.id)!.set(pointId, { length, to });
       }
       const id = `${f.id}:${pointId}`;
-      corners.set(id, { filletId: f.id, pointId, joins: [ca.id, cb.id] });
+      const own = (curve: SketchCurve) => {
+        curves[curve.id] = curve;
+        corners.set(curve.id, { filletId: f.id, pointId, joins: [ca.id, cb.id] });
+      };
       if (cut.arc) {
+        // A straight run between a side and the arc, where the arc doesn't reach the side itself.
+        const run = (end: 'a' | 'b', side: string, p: Vec | undefined): string => {
+          if (!p) return side;
+          const mid = `${id}:${end}`;
+          points[mid] = { id: mid, x: p[0], y: p[1] };
+          own({ id: mid, layerId: ca.layerId, kind: 'line', a: side, b: mid });
+          return mid;
+        };
+        const [ea, eb] = [run('a', ta, cut.arc.from), run('b', tb, cut.arc.to)];
         const center = `${id}:c`;
         points[center] = { id: center, x: cut.arc.center[0], y: cut.arc.center[1] };
-        curves[id] = { id, layerId: ca.layerId, kind: 'arc', center, start: cut.arc.ccw ? ta : tb, end: cut.arc.ccw ? tb : ta };
-      } else curves[id] = { id, layerId: ca.layerId, kind: 'line', a: ta, b: tb };
+        own({ id, layerId: ca.layerId, kind: 'arc', center, start: cut.arc.ccw ? ea : eb, end: cut.arc.ccw ? eb : ea });
+      } else own({ id, layerId: ca.layerId, kind: 'line', a: ta, b: tb });
     }
   }
 
@@ -167,13 +180,107 @@ interface Cut {
   readonly b: Vec;
   readonly sa: number;
   readonly sb: number;
-  readonly arc: { readonly center: Vec; /** Runs counter-clockwise from a to b. */ readonly ccw: boolean } | null;
+  readonly arc: {
+    readonly center: Vec;
+    /** Runs counter-clockwise from a to b. */
+    readonly ccw: boolean;
+    /** Where the arc itself starts and ends, when a straight run joins it to that side. */
+    readonly from?: Vec;
+    readonly to?: Vec;
+  } | null;
+}
+
+function cutFor(f: Fillet, a: Path, b: Path): Cut | string {
+  if (Math.abs(cross(a.dir(0), b.dir(0))) < 1e-6) return 'The lines already meet smoothly';
+  switch (f.kind) {
+    case 'fillet':
+      return round(a, b, f.size);
+    case 'chamfer':
+      return chamfer(a, b, f.size);
+    case 'dogbone':
+      return dogbone(a, b, f.size);
+    case 'tbone':
+      return tbone(a, b, f.size, f.into ?? 'long');
+  }
+}
+
+/** Out along the line that halves the corner, until the bit's edge reaches the corner itself. */
+function dogbone(a: Path, b: Path, r: number): Cut | string {
+  const [u, v] = [a.dir(0), b.dir(0)];
+  const mid: Vec = [u[0] + v[0], u[1] + v[1]];
+  const d = mul(mid, 1 / Math.hypot(mid[0], mid[1]));
+  const center = add(a.from, mul(d, r));
+  const [ea, eb] = [leaves(a, center, r, d), leaves(b, center, r, d)];
+  return ea && eb ? relief(center, d, ea, eb) : TOO_BIG;
+}
+
+/** Along one side, touching it, until the bit's edge reaches the corner. That side keeps its line; the other is cut into. */
+function tbone(a: Path, b: Path, r: number, into: 'long' | 'short'): Cut | string {
+  const along = sideAlong(a, b, into);
+  if (!along) return 'A T-bone needs a straight side';
+  const [p, q] = along === 'a' ? [a, b] : [b, a];
+  const d = p.dir(0);
+  const w = q.dir(0);
+  const left: Vec = [-d[1], d[0]];
+  const n = mul(left, dot(left, w) < 0 ? -1 : 1);
+  const center = add(p.from, mul(n, r));
+  const e = leaves(q, center, r, d);
+  if (!e || 2 * r > p.length + NEAR) return TOO_BIG;
+  const start: Exit = { s: 0, p: p.from };
+  return along === 'a' ? relief(center, d, start, e) : relief(center, d, e, start);
+}
+
+/** The side a T-bone runs along: a straight one, so that the other, `into`, is the one it cuts into. */
+function sideAlong(a: Path, b: Path, into: 'long' | 'short'): 'a' | 'b' | null {
+  if (a.arc && b.arc) return null;
+  if (a.arc) return 'b';
+  if (b.arc) return 'a';
+  const [longer, shorter] = Math.abs(a.length - b.length) > NEAR ? (a.length > b.length ? (['a', 'b'] as const) : (['b', 'a'] as const)) : upright(a, b);
+  return into === 'long' ? shorter : longer;
+}
+
+/** Sides of the same length: the more upright one counts as the longer, so all corners of a square match. */
+const upright = (a: Path, b: Path) => (Math.abs(a.dir(0)[1]) >= Math.abs(b.dir(0)[1]) ? (['a', 'b'] as const) : (['b', 'a'] as const));
+
+interface Exit {
+  /** How far along the side, and where. */
+  readonly s: number;
+  readonly p: Vec;
+  /** Set when it comes out of the straight part of the sweep: where that meets the arc. */
+  readonly arcAt?: Vec;
+}
+
+/**
+ * Where a side comes out of the space a bit sweeps as it moves into the corner
+ * along -d and stops at `center`: half a circle at the end, with a straight
+ * run back along d on each side of it.
+ */
+function leaves(side: Path, center: Vec, r: number, d: Vec): Exit | null {
+  const n: Vec = [-d[1], d[0]];
+  const track: Track = side.arc ? { center: side.arc.center, r: side.arc.r } : { p: side.from, d: side.dir(0) };
+  let best: Exit | null = null;
+  const take = (p: Vec, arcAt?: Vec) => {
+    const s = nearest(side, p);
+    if (s !== null && (!best || s < best.s)) best = { s, p, ...(arcAt ? { arcAt } : {}) };
+  };
+  for (const p of crossings(track, { center, r })) if (dot(sub(p, center), d) <= MIN_LENGTH) take(p);
+  for (const k of [r, -r]) {
+    const edge = add(center, mul(n, k));
+    // Within MIN_LENGTH of the arc's end there is no straight run worth having; the circle above covers it.
+    for (const p of crossings(track, { p: edge, d })) if (dot(sub(p, edge), d) > MIN_LENGTH) take(p, edge);
+  }
+  return best;
+}
+
+function relief(center: Vec, d: Vec, a: Exit, b: Exit): Cut {
+  const ccw = cross(sub(a.arcAt ?? a.p, center), mul(d, -1)) > 0;
+  return { a: a.p, b: b.p, sa: a.s, sb: b.s, arc: { center, ccw, ...(a.arcAt ? { from: a.arcAt } : {}), ...(b.arcAt ? { to: b.arcAt } : {}) } };
 }
 
 function chamfer(a: Path, b: Path, size: number): Cut | string {
   if (size > a.length + NEAR || size > b.length + NEAR) return TOO_BIG;
   const [p, q] = [a.at(size), b.at(size)];
-  if (dist(p, q) < MIN_LENGTH || Math.abs(cross(a.dir(0), b.dir(0))) < 1e-6) return 'The lines already meet smoothly';
+  if (dist(p, q) < MIN_LENGTH) return 'The lines already meet smoothly';
   return { a: p, b: q, sa: size, sb: size, arc: null };
 }
 
@@ -182,7 +289,6 @@ function chamfer(a: Path, b: Path, size: number): Cut | string {
  * so it is where the two sides, moved over by r, cross.
  */
 function round(a: Path, b: Path, r: number): Cut | string {
-  if (Math.abs(cross(a.dir(0), b.dir(0))) < 1e-6) return 'The lines already meet smoothly';
   let best: Cut | null = null;
   for (const pa of moved(a, r)) {
     for (const pb of moved(b, r)) {
@@ -257,7 +363,7 @@ export function applyFilletCommand(doc: BilldDocument, cmd: FilletCommand): Resu
   if (cmd.type === 'addFillet') {
     if (cmd.points.length === 0) return { ok: false, error: 'No corners picked' };
     const id = `F${doc.nextId}`;
-    return put({ ...doc, nextId: doc.nextId + 1 }, { id, kind: cmd.kind, size: cmd.size, points: [...new Set(cmd.points)] }, doc);
+    return put({ ...doc, nextId: doc.nextId + 1 }, { id, kind: cmd.kind, size: cmd.size, ...(cmd.into ? { into: cmd.into } : {}), points: [...new Set(cmd.points)] }, doc);
   }
   const f = doc.fillets.find((x) => x.id === cmd.id);
   if (!f) return { ok: false, error: `No fillet ${cmd.id}` };
@@ -265,7 +371,8 @@ export function applyFilletCommand(doc: BilldDocument, cmd: FilletCommand): Resu
     const locked = lockedAt(doc, f.points);
     return locked ? { ok: false, error: locked } : { ok: true, doc: { ...doc, fillets: doc.fillets.filter((x) => x.id !== f.id) } };
   }
-  const next: Fillet = { id: f.id, kind: cmd.kind ?? f.kind, size: cmd.size ?? f.size, points: cmd.points ? [...new Set(cmd.points)] : f.points };
+  const into = cmd.into ?? f.into;
+  const next: Fillet = { id: f.id, kind: cmd.kind ?? f.kind, size: cmd.size ?? f.size, ...(into ? { into } : {}), points: cmd.points ? [...new Set(cmd.points)] : f.points };
   return put(doc, next, doc);
 }
 

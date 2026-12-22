@@ -156,14 +156,23 @@ export interface Dimension {
 export type Constraint = GeometricConstraint | Dimension;
 
 /**
+ * How a corner is finished. Dog bones and T-bones clear an inside corner so a
+ * square part fits into it: a dog bone goes out through the corner, a T-bone
+ * into one of the two sides.
+ */
+export type CornerKind = 'fillet' | 'chamfer' | 'dogbone' | 'tbone';
+
+/**
  * One size on many corners. The sketch keeps its sharp corners, so dimensions
- * still measure to them; the rounded outline is worked out in fillets.ts.
+ * still measure to them; the finished outline is worked out in fillets.ts.
  */
 export interface Fillet {
   readonly id: string;
-  readonly kind: 'fillet' | 'chamfer';
-  /** mm: the radius, or how far a chamfer runs along each side. */
+  readonly kind: CornerKind;
+  /** mm: the radius, or how far a chamfer runs along each side. For a dog bone or T-bone, the bit's radius. */
   readonly size: number;
+  /** T-bones only: which of the corner's two sides is cut into. Left out: the longer. */
+  readonly into?: 'long' | 'short';
   /** Corner point ids. */
   readonly points: readonly string[];
 }

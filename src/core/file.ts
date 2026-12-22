@@ -8,6 +8,7 @@ import {
   type BilldDocument,
   type BuildStep,
   type Constraint,
+  type CornerKind,
   type Fillet,
   type Go,
   type Layer,
@@ -187,6 +188,8 @@ function parseConstraints(raw: unknown, sketch: Sketch): Record<string, Constrai
   return out;
 }
 
+const CORNER_KINDS: ReadonlySet<CornerKind> = new Set(['fillet', 'chamfer', 'dogbone', 'tbone'] as const);
+
 function parseFillets(raw: unknown, sketch: Sketch): Fillet[] {
   if (raw === undefined) return [];
   if (!Array.isArray(raw)) throw new BilldFileError('Fillets are damaged');
@@ -194,13 +197,13 @@ function parseFillets(raw: unknown, sketch: Sketch): Fillet[] {
   const corners = new Set<string>();
   return raw.map((f, i) => {
     const bad = () => new BilldFileError(`Fillet ${i + 1} is damaged`);
-    if (!isObject(f) || typeof f.id !== 'string' || ids.has(f.id) || (f.kind !== 'fillet' && f.kind !== 'chamfer') || !num(f.size) || f.size <= 0) throw bad();
+    if (!isObject(f) || typeof f.id !== 'string' || ids.has(f.id) || !CORNER_KINDS.has(f.kind as CornerKind) || (f.into !== undefined && f.into !== 'long' && f.into !== 'short') || !num(f.size) || f.size <= 0) throw bad();
     ids.add(f.id);
     if (!Array.isArray(f.points) || f.points.length === 0) throw bad();
     for (const p of f.points) {
       if (typeof p !== 'string' || !Object.hasOwn(sketch.points, p) || corners.has(p)) throw bad();
       corners.add(p);
     }
-    return { id: f.id, kind: f.kind, size: f.size, points: f.points as string[] };
+    return { id: f.id, kind: f.kind as CornerKind, size: f.size, ...(f.into ? { into: f.into as 'long' | 'short' } : {}), points: f.points as string[] };
   });
 }
