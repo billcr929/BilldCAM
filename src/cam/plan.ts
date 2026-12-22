@@ -312,11 +312,13 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
   // An overcut asked for with negative material to leave is allowed; the
   // check is on what the toolpath would cut without it.
   const sweptAsDrawn = leaveSides < 0 ? sweptOf(line) : swept;
+  // What the bit really reaches: a pocket's sharp inside corners keep their wood.
+  const reached = spec.op === 'pocket' ? offset(offset(region, -radius), radius) : swept;
   // Wood still standing above the start depth: the bit has to go through it
   // anyway, so it's cut in passes from the stock top, unless earlier toolpaths
   // already cleared this whole area down to the start.
   let from = top;
-  if (top < stock.top - 1e-6 && !clearedTo(swept, top, cleared)) from = stock.top;
+  if (top < stock.top - 1e-6 && !clearedTo(reached, top, cleared)) from = stock.top;
   let error: string | null;
   // Roughing leaves the finish allowances on the walls and floor.
   if (spec.op === 'pocket') {
@@ -336,7 +338,7 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
   }
   if (error) return { ...empty, tool, cut, error };
   if (cutsIntoModel(model, sweptAsDrawn, top, Math.max(bottom, depthBottom))) return { ...empty, tool, cut, error: 'The bit would cut into the part next to it' };
-  cleared.push({ area: swept, floor: bottom });
+  cleared.push({ area: reached, floor: bottom });
   const seconds = moveSeconds(list.moves, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID });
   return { feature, toolpath, spec, tool, cut, moves: list.moves, error: null, seconds, ...known };
 }
