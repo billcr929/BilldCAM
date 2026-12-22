@@ -170,3 +170,31 @@ test('growing a board pushes the next one aside; Remove and New job leave nothin
   await expect(boards(page)).toBeHidden();
   expect((await getDoc(page)).boards).toBeUndefined();
 });
+
+test('nesting more sheets on a board pushes the next one along; Split makes each sheet a board', async ({ page }) => {
+  await twoBoards(page);
+  await rect(page, 1, 1, 6, 4);
+  await rect(page, 11, 1, 14, 4);
+  await cutOut(page, 11, 2);
+  await cutOut(page, 1, 2);
+  // Nothing picked: only Board 1's part is nested.
+  await click(page, 4, 9);
+  await page.getByRole('button', { name: 'Nest', exact: true }).click();
+  const nest = page.getByRole('group', { name: 'Nest' });
+  await expect(page.getByTestId('nest-part-1')).toBeHidden();
+  await nest.getByLabel('Quantity of Shape', { exact: true }).fill('5');
+  await nest.getByLabel('Quantity of Shape', { exact: true }).press('Enter');
+  await expect(nest.getByRole('status', { name: 'Layout' })).toContainText('5 parts · 3 sheets');
+  await nest.getByRole('button', { name: 'OK' }).click();
+  await expect(boards(page).getByRole('button', { name: /^Board 1/ })).toContainText('3 sheets');
+  // Three 8" sheets 2" apart, then 2" more.
+  expect((await getDoc(page)).boards!.find((b) => b.name === 'Bottom')!.setup!.stock.size.minX / 25.4).toBeCloseTo(30, 6);
+  await cam(page).getByRole('button', { name: 'Split' }).click();
+  await expect(boards(page).getByRole('listitem')).toHaveCount(4);
+  await expect(page.getByTestId('toolpath-0')).toContainText('Profile outside 1');
+  await boards(page).getByRole('button', { name: /^Bottom/ }).click();
+  await expect(cam(page).getByText('isn’t on this board')).toHaveCount(0);
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+  expect((await getDoc(page)).boards!.find((b) => b.name === 'Bottom')!.setup?.stock.size.minX).toBeCloseTo(254, 6);
+});
