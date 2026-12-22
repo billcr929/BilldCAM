@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { planCam } from '../cam/plan';
+import { depthsForShapes, planCam } from '../cam/plan';
 import { IN, centredStock, coasterSketch, coasterWayA, run } from '../cam/testJobs';
 import { applyCommand, type Command } from './commands';
 import { parseDocument, serializeDocument } from './file';
@@ -183,5 +183,28 @@ describe('toolpaths with variables', () => {
     const text = serializeDocument(doc).replace('"value": 12.7', '"value": 25.4');
     expect(parseDocument(text).steps[0]!.go).toEqual({ kind: 'distance', d: 25.4 });
     expect(() => parseDocument(serializeDocument(doc).replace('"d": "thick"', '"d": "thin"'))).toThrow('Extrude1: Distance: No value called thin');
+  });
+});
+
+describe('feature names in equations', () => {
+  const stocked = (doc: BilldDocument) => run(doc, { type: 'setStock', stock: centredStock(5 * IN) });
+  const rename = (doc: BilldDocument, at: number, name: string): Command => ({ type: 'renameStep', id: doc.steps[at]!.id, name });
+  const depths = (doc: BilldDocument) => depthsForShapes(doc, planCam(doc), [doc.steps[1]!.profiles[0]!.key]);
+  it('fills in a plain depth when equations can’t read the name', () => {
+    const doc = stocked(coasterWayA());
+    expect(depths(doc)).toEqual({ cutDepthExpr: 'Pocket1.depth' });
+    expect(depths(run(doc, rename(doc, 1, 'Drip-tray')))).toEqual({ cutDepth: expect.closeTo(0.2 * IN) });
+  });
+  it('refuses names that differ only by spaces or capitals', () => {
+    const doc = coasterWayA();
+    for (const n of ['Pocket 1', 'pocket1', 'Stock']) expect(error(doc, rename(doc, 0, n))).toBe(`${n} is already used`);
+    expect(error(doc, rename(doc, 1, 'Pocket 1'))).toBeNull();
+  });
+  it('guesses neither when an older job has two alike', () => {
+    const doc = stocked(coasterWayA());
+    const alike = { ...doc, steps: [{ ...doc.steps[0]!, name: 'Pocket 1' }, doc.steps[1]!] };
+    const used = run(alike, { type: 'addToolpath', toolpath: { name: 'T', op: 'pocket', toolId: 'em250', direction: 'climb', tabs: 0, enabled: true, shapes: [doc.steps[1]!.profiles[0]!.key], cutDepthExpr: 'Pocket1.depth' } });
+    expect(planCam(used).rows[0]!.error).toBe('Cut depth: No value called Pocket1.depth');
+    expect(depths(alike)).toEqual({ cutDepth: expect.closeTo(0.2 * IN) });
   });
 });

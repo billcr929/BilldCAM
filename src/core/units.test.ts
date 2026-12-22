@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatLength, fromMm, toMm } from './units';
+import { formatLength, fromMm, parseNumber, toMm } from './units';
 
 describe('units', () => {
   it('converts inches to mm and back', () => {
@@ -35,5 +35,15 @@ describe('typed lengths', () => {
     expect(parseLength('', 'in')).toBeNull();
     expect(parseNumber('-45')).toBe(-45);
     expect(parseNumber('-1/2')).toBe(-0.5);
+  });
+});
+
+describe('a hyphen between a number and a fraction', () => {
+  it('joins them when typed tight, and is a minus otherwise', () => {
+    expect(parseNumber('1-1/2')).toBe(1.5);
+    expect(parseNumber('-1-1/2')).toBe(-1.5);
+    // A sum, for boxes that take equations; the others refuse it.
+    expect(parseNumber('1 - 1/2')).toBeNull();
+    expect(parseNumber('3-4/2')).toBeNull();
   });
 });

@@ -31,9 +31,9 @@ interface At {
 type Tok = At & ({ k: 'num'; v: number; unit: string | null } | { k: 'name'; v: string; text: string } | { k: 'op'; v: string } | { k: 'inch'; v: string });
 
 const UNIT = '(?:\\s*(mm|cm|inches|inch|in|")(?![A-Za-z0-9_]))';
-// 1 1/2 (with or without a unit), 3/4" (the unit is on the whole fraction), then plain numbers.
-const MIXED = new RegExp(`^(\\d+)\\s+(\\d+)\\s*/\\s*(\\d+)(?![\\d.])${UNIT}?`, 'i');
-const FRACTION = new RegExp(`^()(\\d+)\\s*/\\s*(\\d+)${UNIT}`, 'i');
+// 1 1/2 or 1-1/2 (see parseNumber in units.ts), 3/4" (the unit is on the whole fraction), then plain numbers.
+const MIXED = new RegExp(`^(\\d+)(\\s+|-)(\\d+)\\s*/\\s*(\\d+)(?![\\d.])${UNIT}?`, 'i');
+const FRACTION = new RegExp(`^()()(\\d+)\\s*/\\s*(\\d+)${UNIT}`, 'i');
 const NUMBER = new RegExp(`^(\\d+\\.?\\d*|\\.\\d+)${UNIT}?`, 'i');
 
 function tokens(s: string): Tok[] | string {
@@ -58,10 +58,14 @@ function tokens(s: string): Tok[] | string {
       add(1, { k: 'inch', v: c });
       continue;
     }
-    const frac = MIXED.exec(rest) ?? FRACTION.exec(rest);
+    // After a divide sign the number is the bottom of a fraction: 3/4-1/2 is a sum.
+    let mixed = out[out.length - 1]?.v === '/' ? null : MIXED.exec(rest);
+    // A hyphen only joins a proper fraction: 3-4/2 is a sum too.
+    if (mixed?.[2] === '-' && Number(mixed[3]) >= Number(mixed[4])) mixed = null;
+    const frac = mixed ?? FRACTION.exec(rest);
     if (frac) {
-      if (Number(frac[3]) === 0) return 'Divides by zero';
-      add(frac[0].length, { k: 'num', v: Number(frac[1] || 0) + Number(frac[2]) / Number(frac[3]), unit: frac[4]?.toLowerCase() ?? null });
+      if (Number(frac[4]) === 0) return 'Divides by zero';
+      add(frac[0].length, { k: 'num', v: Number(frac[1] || 0) + Number(frac[3]) / Number(frac[4]), unit: frac[5]?.toLowerCase() ?? null });
       continue;
     }
     const num = NUMBER.exec(rest);
