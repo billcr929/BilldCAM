@@ -2,7 +2,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } f
 import { applyCommand, type Command } from '../core/commands';
 import { profilesFromSelection, selectionFromProfiles } from '../core/picks';
 import { buildModel, depthLayers, faceAt, topView } from '../core/solid';
-import type { Level, StepKind } from '../core/model';
+import type { BilldDocument, Level, StepKind } from '../core/model';
 import type { DepthMode } from '../views/depthColors';
 import { BuildBar, type BuildTarget, type FaceSlot } from './BuildBar';
 import { DepthControl } from './DepthControl';
@@ -35,11 +35,12 @@ import { BitsPanel } from './BitList';
 import { exportGcode, postJob, simPrograms } from '../cam/export';
 import { createGrid, simulate, type SimGrid } from '../cam/sim';
 import { MM_PER_INCH } from '../core/units';
-import { StockPanel, type StockPick } from './StockPanel';
+import { StockPanel, zeroName, type StockPick } from './StockPanel';
 import { boxSnaps, type CamOverlay, type CamPick } from '../views/camOverlay';
 import type { Cam3D } from '../views/ModelView3D';
 import { askSavePath, baseName, openFile, saveFiles, saveTo } from './platform';
 import { createDocument } from '../core/model';
+import { copyPath, unreadSettings } from '../core/unread';
 
 declare const __APP_VERSION__: string;
 
@@ -92,6 +93,10 @@ export function App() {
   const [gcodeMenu, setGcodeMenu] = useState(false);
   /** Where the job was last saved or opened from. */
   const [jobPath, setJobPath] = useState<string | null>(null);
+  /** Where Save suggests putting a job opened as a copy. It is never written without asking. */
+  const [suggestedPath, setSuggestedPath] = useState<string | null>(null);
+  /** A job with settings this version can't read, waiting for an answer. */
+  const [partJob, setPartJob] = useState<{ doc: BilldDocument; path: string; unread: string[] } | null>(null);
 
   const show = (v: ViewMode) => {
     setView(v);
@@ -392,7 +397,15 @@ export function App() {
     const what = loop.curveIds.length === 1 && c?.kind === 'circle' ? 'Circle' : 'Shape';
     return `${what} ${formatLength(Math.max(...xs) - Math.min(...xs), doc.units)} × ${formatLength(Math.max(...ys) - Math.min(...ys), doc.units)}`;
   };
-  const jobName = () => (jobPath ? baseName(jobPath).replace(/\.billd$/i, '') : 'job');
+  const jobName = () => {
+    const path = jobPath ?? suggestedPath;
+    return path ? baseName(path).replace(/\.billd$/i, '') : 'job';
+  };
+  /** The job on screen now comes from (or was just saved to) `path`. */
+  const setJobFile = (path: string | null, suggested: string | null = null) => {
+    setJobPath(path);
+    setSuggestedPath(suggested);
+  };
   const simulateJob = () => {
     if (sim) return setSim(null);
     const { doc, plan } = planNow();
@@ -433,10 +446,10 @@ export function App() {
   const JOB_FILTER = { name: 'BilldCAM job', extensions: [FILE_EXTENSION] };
   const saveJob = async (as: boolean) => {
     try {
-      const path = !as && jobPath ? jobPath : await askSavePath(`${jobName()}.${FILE_EXTENSION}`, JOB_FILTER);
+      const path = !as && jobPath ? jobPath : await askSavePath(suggestedPath ?? `${jobName()}.${FILE_EXTENSION}`, JOB_FILTER);
       if (!path) return;
       await saveTo(path, serializeDocument(doc));
-      setJobPath(path);
+      setJobFile(path);
       store.markSaved();
       setToast(`Saved ${baseName(path)}`);
     } catch (e) {
@@ -444,18 +457,24 @@ export function App() {
     }
   };
   const confirmDiscard = () => !store.isDirty() || window.confirm('Discard changes to this job?');
+  /** Put a job on screen. With no path of its own it counts as unsaved, and Save asks where. */
+  const showJob = (next: BilldDocument, path: string | null, suggested: string | null = null) => {
+    store.replace(next, path === null);
+    setJobFile(path, suggested);
+    setSelection(new Set());
+    closeStockSetup();
+    setBuild(null);
+    setTimeout(() => view2d.current?.home(), 50);
+  };
   const openJob = async () => {
     if (!confirmDiscard()) return;
     try {
       const f = await openFile(JOB_FILTER);
       if (!f) return;
       const next = parseDocument(f.text);
-      store.replace(next);
-      setJobPath(f.path);
-      setSelection(new Set());
-      closeStockSetup();
-      setBuild(null);
-      setTimeout(() => view2d.current?.home(), 50);
+      const unread = unreadSettings(f.text, next);
+      if (unread.length) setPartJob({ doc: next, path: f.path, unread });
+      else showJob(next, f.path);
     } catch (e) {
       showError(e instanceof Error ? e.message : String(e));
     }
@@ -463,17 +482,33 @@ export function App() {
   const newJob = () => {
     if (!confirmDiscard()) return;
     store.replace(createDocument());
-    setJobPath(null);
+    setJobFile(null);
     setSelection(new Set());
     closeStockSetup();
     setBuild(null);
   };
+
+  // Deleting the point X/Y zero was picked on leaves zero where it was (holdZero); say so.
+  const lastDoc = useRef(doc);
+  useEffect(() => {
+    const before = lastDoc.current;
+    const was = before.stock?.xyZero;
+    const now = doc.stock?.xyZero;
+    lastDoc.current = doc;
+    if (was?.kind !== 'point' || now?.kind !== 'xy' || doc.sketch.points[was.pointId]) return;
+    const p = before.sketch.points[was.pointId];
+    if (p?.x === now.x && p.y === now.y) setToast(`X/Y zero stays at ${zeroName(now, doc.units)}`);
+  }, [doc]);
 
   const home = () => (view === '2d' ? view2d.current?.home() : view3d.current?.home());
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (partJob) {
+        if (e.key === 'Escape') setPartJob(null);
+        return;
+      }
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
       if (mod && key === 'z' && !e.shiftKey) {
@@ -601,7 +636,7 @@ export function App() {
       />
       <MenuBar
         menus={menus}
-        fileName={jobPath ? baseName(jobPath) : 'Untitled.billd'}
+        fileName={baseName(jobPath ?? suggestedPath ?? 'Untitled.billd')}
         dirty={store.isDirty()}
         units={doc.units}
         onUnits={(units) => store.dispatch({ type: 'setUnits', units })}
@@ -821,6 +856,36 @@ export function App() {
           }
         />
       </div>
+      {partJob && (
+        <div className="modal-back">
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="part-title">
+            <div id="part-title" className="strong">
+              {baseName(partJob.path)} has settings this version can’t read
+            </div>
+            <p>Left out if you open it:</p>
+            <ul className="unread">
+              {partJob.unread.map((u) => (
+                <li key={u}>{u}</li>
+              ))}
+            </ul>
+            <p>Parts can come out different. It opens as a copy; the file stays as it is.</p>
+            <div className="modal-foot gap">
+              <button
+                className="btn"
+                onClick={() => {
+                  showJob(partJob.doc, null, copyPath(partJob.path));
+                  setPartJob(null);
+                }}
+              >
+                Open a copy
+              </button>
+              <button className="btn pri" autoFocus onClick={() => setPartJob(null)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {gcodeMenu && (
         <div className="modal-back" onClick={() => setGcodeMenu(false)}>
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="gcode-title" onClick={(e) => e.stopPropagation()}>

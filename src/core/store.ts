@@ -62,12 +62,13 @@ export class DocumentStore {
     this.set(this.keepViewOnly(next));
   };
 
-  /** Start over with a different document (New or Open). Clears history. */
-  replace = (doc: BilldDocument): void => {
+  /** Start over with a different document (New or Open). Clears history. `unsaved`: it isn't in a file yet. */
+  replace = (doc: BilldDocument, unsaved = false): void => {
     this.past = [];
     this.future = [];
+    // Set before listeners run, so they see the right isDirty().
+    this.savedAt = unsaved ? -1 : this.changeCount + 1;
     this.set(doc);
-    this.savedAt = this.changeCount;
   };
 
   markSaved = (): void => {

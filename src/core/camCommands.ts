@@ -71,6 +71,17 @@ export function checkStock(doc: BilldDocument, s: Stock): string | null {
   return checkMaterial(s.material);
 }
 
+/**
+ * When the sketch point X/Y zero was picked on is deleted, zero stays at the
+ * spot the point had, so a job never points at something that isn't there.
+ */
+export function holdZero(before: BilldDocument, after: BilldDocument): BilldDocument {
+  const xy = after.stock?.xyZero;
+  if (!after.stock || xy?.kind !== 'point' || after.sketch.points[xy.pointId]) return after;
+  const p = before.sketch.points[xy.pointId];
+  return p ? { ...after, stock: { ...after.stock, xyZero: { kind: 'xy', x: p.x, y: p.y } } } : after;
+}
+
 function checkToolpath(doc: BilldDocument, t: ToolpathPatch): string | null {
   if (t.name !== undefined && !t.name.trim()) return 'Name is empty';
   if (t.op !== undefined && t.op !== 'pocket' && t.op !== 'profileOutside' && t.op !== 'profileInside') return 'Unknown operation';
@@ -137,6 +148,7 @@ export function applyCamCommand(doc: BilldDocument, cmd: CamCommand): Result {
       return { ok: true, doc: { ...doc, stock: cmd.stock, toolpaths } };
     }
     case 'clearStock':
+      // Toolpaths stay in the job, uncut, until there is stock again.
       if (!doc.stock) return { ok: true, doc };
       return { ok: true, doc: { ...doc, stock: null } };
     case 'acceptToolpaths': {

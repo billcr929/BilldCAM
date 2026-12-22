@@ -6,7 +6,7 @@ import { LAYER_COLORS, type BilldDocument, type Layer, findLayer } from './model
 import { movePoints, transformCurves, type MovePoints, type TransformCurves } from './editCommands';
 import { addCurves, deleteCurves, withoutLayerCurves, type AddCurves, type DeleteCurves } from './sketchCommands';
 import { applyStepCommand, type StepCommand } from './stepCommands';
-import { applyCamCommand, type CamCommand } from './camCommands';
+import { applyCamCommand, holdZero, type CamCommand } from './camCommands';
 import type { Units } from './units';
 
 export type Command =
@@ -60,6 +60,11 @@ function uniqueLayerName(doc: BilldDocument): string {
 }
 
 export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
+  const r = run(doc, cmd);
+  return r.ok ? { ok: true, doc: holdZero(doc, r.doc) } : r;
+}
+
+function run(doc: BilldDocument, cmd: Command): CommandResult {
   switch (cmd.type) {
     case 'setUnits':
       if (cmd.units !== 'in' && cmd.units !== 'mm') return fail(doc, 'Units must be in or mm');
