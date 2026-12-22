@@ -3,7 +3,7 @@ N20 O0001 (coaster 1 1/4" Flat End Mill)
 N30 G90 G94 G17 G40 G49 G80
 N40 G21
 N50 G54
-N60 ( Operation 1: Pocket 1 )
+N60 ( Operation 1: Pocket1 )
 N70 ( Tool 1: 1/4" Flat End Mill )
 N80 M3 S18000
 N90 G0 Z17.780
@@ -5375,7 +5375,7 @@ N53740 X66.460 Y25.516
 N53750 X65.277 Y25.442
 N53760 X64.093 Y25.405
 N53770 G0 Z17.780
-N53780 ( Operation 2: Extrude 1 outline )
+N53780 ( Operation 2: Extrude1 outline )
 N53790 ( Tool 1: 1/4" Flat End Mill )
 N53800 X64.970 Y9.545
 N53810 Z13.700

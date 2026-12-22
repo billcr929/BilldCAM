@@ -81,8 +81,8 @@ describe('smart CAM finds the coaster’s features', () => {
     const model = camModel(doc);
     const f = recognize(doc, model, resolveStock(doc, model) as StockBox);
     expect(f.map((x) => [x.kind, x.name])).toEqual([
-      ['pocket', 'Pocket 1'],
-      ['outline', 'Extrude 1 outline'],
+      ['pocket', 'Pocket1'],
+      ['outline', 'Extrude1 outline'],
     ]);
     expect(summary(doc)).toEqual([
       { kind: 'pocket', top: 12.7, bottom: 7.62, area: 5351, through: false },
@@ -133,7 +133,7 @@ describe('smart CAM finds the coaster’s features', () => {
       ['outline', 18, 0, 6000],
     ]);
     const model = camModel(doc);
-    expect(recognize(doc, model, resolveStock(doc, model) as StockBox).map((f) => f.name)).toEqual(['Pocket 1', 'Pocket 2', 'Cutout 1', 'Extrude 1 outline']);
+    expect(recognize(doc, model, resolveStock(doc, model) as StockBox).map((f) => f.name)).toEqual(['Pocket1', 'Pocket2', 'Cutout1', 'Extrude1 outline']);
   });
 });
 
@@ -142,8 +142,8 @@ describe('proposals', () => {
     const plan = planCam(run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN) }));
     expect(plan.rows).toEqual([]);
     expect(plan.proposals.map((p) => [p.spec.name, p.spec.op, p.tool?.name, p.spec.tabs, p.error])).toEqual([
-      ['Pocket 1', 'pocket', '1/4" Flat End Mill', 0, null],
-      ['Extrude 1 outline', 'profileOutside', '1/4" Flat End Mill', 4, null],
+      ['Pocket1', 'pocket', '1/4" Flat End Mill', 0, null],
+      ['Extrude1 outline', 'profileOutside', '1/4" Flat End Mill', 4, null],
     ]);
   });
 
@@ -156,7 +156,7 @@ describe('proposals', () => {
       'Enter spindle speed, feed, plunge, pass depth, stepover for 1/4" Flat End Mill',
       'Enter spindle speed, feed, plunge, pass depth for 1/4" Flat End Mill',
     ]);
-    expect(postJob(doc, plan, 'x')).toMatch(/^Pocket 1: Enter /);
+    expect(postJob(doc, plan, 'x')).toMatch(/^Pocket1: Enter /);
     // Numbers typed on the toolpath itself are enough.
     const tp = doc.toolpaths[1]!;
     const d2 = run(doc, { type: 'updateToolpath', id: tp.id, patch: { rpm: 18000, feed: 1500, plunge: 500, stepdown: 3 } });
@@ -169,10 +169,10 @@ describe('proposals', () => {
     doc = run(doc, { type: 'deleteStep', id: doc.steps[1]!.id });
     const plan = planCam(doc);
     expect(plan.rows.map((r) => [r.spec.name, r.error])).toEqual([
-      ['Pocket 1', 'What it cut is gone from the model'],
-      ['Extrude 1 outline', null],
+      ['Pocket1', 'What it cut is gone from the model'],
+      ['Extrude1 outline', null],
     ]);
-    expect(postJob(doc, plan, 'x')).toBe('Pocket 1: What it cut is gone from the model');
+    expect(postJob(doc, plan, 'x')).toBe('Pocket1: What it cut is gone from the model');
   });
 
   it('follows a depth change without being accepted again', () => {

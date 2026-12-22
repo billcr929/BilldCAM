@@ -65,7 +65,7 @@ describe('Mach3 program', () => {
       'N30 G90 G94 G17 G40 G49 G80',
       'N40 G20',
       'N50 G54',
-      'N60 ( Operation 1: Pocket 1 )',
+      'N60 ( Operation 1: Pocket1 )',
       'N70 ( Tool 1: 1/4in Flat End Mill )'.replace('1/4in', '1/4"'),
       'N80 M3 S18000',
       'N90 G0 Z0.2000',

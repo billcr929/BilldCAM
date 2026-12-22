@@ -28,7 +28,7 @@ describe('stock and toolpath commands', () => {
       [`T${withStock.nextId}`, 'profileOutside'],
     ]);
     const again = applyCommand(doc, { type: 'acceptToolpaths', toolpaths: [specs[0]!] });
-    expect(again.ok ? null : again.error).toBe('Extrude 1 outline already has a toolpath');
+    expect(again.ok ? null : again.error).toBe('Extrude1 outline already has a toolpath');
   });
 
   it('changes settings, and unsetting one follows the material again', () => {

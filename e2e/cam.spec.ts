@@ -87,16 +87,16 @@ test('cuts the coaster: stock setup, show and OK, simulate, Mach3 G-code', async
   // Smart CAM suggests a pocket and the outline only when asked; OK accepts them.
   await expect(cam(page).getByText('No toolpaths')).toBeVisible();
   await cam(page).getByRole('button', { name: 'Suggest' }).click();
-  await expect(cam(page).getByText('Pocket 1')).toBeVisible();
-  await expect(cam(page).getByText('Extrude 1 outline')).toBeVisible();
-  await expect(cam(page).getByLabel('Operation for Pocket 1')).toHaveValue('pocket');
-  await expect(cam(page).getByLabel('Operation for Extrude 1 outline')).toHaveValue('profileOutside');
+  await expect(cam(page).getByText('Pocket1')).toBeVisible();
+  await expect(cam(page).getByText('Extrude1 outline')).toBeVisible();
+  await expect(cam(page).getByLabel('Operation for Pocket1')).toHaveValue('pocket');
+  await expect(cam(page).getByLabel('Operation for Extrude1 outline')).toHaveValue('profileOutside');
   await cam(page).getByRole('button', { name: 'OK' }).click();
   await expect(cam(page).locator('.tag')).toHaveCount(0);
   await expect(page.getByTestId('cam-total')).not.toHaveText('Total 0:00');
 
   // Settings: four tabs on the outline.
-  await cam(page).getByRole('button', { name: 'Settings for Extrude 1 outline' }).click();
+  await cam(page).getByRole('button', { name: 'Settings for Extrude1 outline' }).click();
   await expect(cam(page).getByLabel('Tabs', { exact: true })).toBeChecked();
   await expect(cam(page).getByLabel('Number of tabs')).toHaveValue('4');
   // The bit's numbers show as the toolpath's own until changed.
@@ -166,7 +166,7 @@ test('saves the job with its stock and toolpaths, and opens it again', async ({ 
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Control+o')]);
   await chooser.setFiles(path);
   await expect(page.getByTestId('stock-summary')).toContainText('5.000" × 5.000" × 0.500"');
-  await expect(cam(page).getByText('Extrude 1 outline')).toBeVisible();
+  await expect(cam(page).getByText('Extrude1 outline')).toBeVisible();
   await expect(cam(page).locator('.tag')).toHaveCount(0);
 });
 
@@ -213,6 +213,7 @@ test('makes a toolpath by hand: pick shapes, depths, finishing, save to bit', as
   await cam(page).getByLabel('Cut depth').fill('Pocket1.depth - 0.05');
   await cam(page).getByLabel('Cut depth').press('Enter');
   await expect(cam(page).getByLabel('Cut depth')).toHaveValue('Pocket1.depth - 0.05');
+  await expect(cam(page).getByText('1/4" Flat End Mill · 0.150"')).toBeVisible();
   await cam(page).getByLabel('Cut depth').fill('0.2');
   await cam(page).getByLabel('Cut depth').press('Enter');
   await expect(cam(page).getByLabel('Cut depth')).toHaveValue('0.200');
@@ -263,9 +264,9 @@ test('a suggestion opens for editing like any toolpath', async ({ page }) => {
   await page.getByRole('group', { name: 'Stock setup' }).getByRole('button', { name: 'OK' }).click();
   await cam(page).getByRole('button', { name: 'Suggest' }).click();
   await expect(cam(page).locator('.tag')).toHaveCount(2);
-  await cam(page).getByRole('button', { name: 'Settings for Pocket 1' }).click();
+  await cam(page).getByRole('button', { name: 'Settings for Pocket1' }).click();
   // Taken into the list and opened; the other suggestion still waits for OK.
-  await expect(cam(page).getByLabel('Toolpath name')).toHaveValue('Pocket 1');
+  await expect(cam(page).getByLabel('Toolpath name')).toHaveValue('Pocket1');
   await expect(cam(page).locator('.tag')).toHaveCount(1);
   await cam(page).getByLabel('Cut depth').fill('0.1');
   await cam(page).getByLabel('Cut depth').press('Enter');
