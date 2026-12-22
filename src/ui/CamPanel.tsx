@@ -59,6 +59,16 @@ export function CamPanel(props: Props) {
   const [ops, setOps] = useState<Record<string, OpKind>>({});
   const [skip, setSkip] = useState<Record<string, boolean>>({});
   const [expanded, setExpanded] = useState<string | null>(null);
+  /** Dragging rows to change the cutting order. */
+  const [armed, setArmed] = useState<string | null>(null);
+  const [drag, setDrag] = useState<string | null>(null);
+  const [dropAt, setDropAt] = useState<number | null>(null);
+  const [dropBelow, setDropBelow] = useState(false);
+  const endDrag = () => {
+    setDrag(null);
+    setDropAt(null);
+    setArmed(null);
+  };
   /** Smart suggestions show only when asked for. */
   const [suggesting, setSuggesting] = useState(false);
 
@@ -124,15 +134,61 @@ export function CamPanel(props: Props) {
   const live = plan?.rows.filter((r) => r.toolpath?.enabled) ?? [];
   const canSave = live.length > 0 && live.every((r) => !r.error);
 
-  const row = (r: PlannedRow, proposal: boolean) => {
+  const row = (r: PlannedRow, proposal: boolean, index = 0) => {
     const key = r.spec.key;
     const tp = r.toolpath;
     const op = proposal ? ops[key] ?? r.spec.op : r.spec.op;
     const choices = r.spec.shapes ? ALL_OPS : r.feature ? OPS_FOR[r.feature.kind] : [r.spec.op];
     const isOpen = !proposal && expanded === tp?.id;
     return (
-      <li key={key + (tp?.id ?? 'new')} className={'tp-row' + (picked === key ? ' picked' : '') + (r.error ? ' bad' : '') + (tp && !tp.enabled ? ' off' : '')}>
+      <li
+        key={key + (tp?.id ?? 'new')}
+        className={
+          'tp-row' +
+          (picked === key ? ' picked' : '') +
+          (r.error ? ' bad' : '') +
+          (tp && !tp.enabled ? ' off' : '') +
+          (drag && dropAt === index && drag !== tp?.id ? (dropBelow ? ' drop-after' : ' drop-before') : '')
+        }
+        data-testid={proposal ? undefined : `toolpath-${index}`}
+        // Dragging starts only from the handle, so text boxes keep working.
+        draggable={!proposal && armed === tp?.id}
+        onDragStart={(e) => {
+          e.dataTransfer.setData('text/plain', tp!.id);
+          e.dataTransfer.effectAllowed = 'move';
+          setDrag(tp!.id);
+        }}
+        onDragOver={(e) => {
+          if (!drag || proposal) return;
+          e.preventDefault();
+          const box = e.currentTarget.getBoundingClientRect();
+          setDropAt(index);
+          setDropBelow(e.clientY > box.top + box.height / 2);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          if (!drag || proposal) return;
+          const from = doc.toolpaths.findIndex((t) => t.id === drag);
+          let to = index + (dropBelow ? 1 : 0);
+          if (from < to) to--;
+          send({ type: 'moveToolpath', id: drag, to });
+          endDrag();
+        }}
+        onDragEnd={endDrag}
+      >
         <div className="tp-main" onClick={() => onPick(picked === key ? null : key)}>
+          {!proposal && (
+            <span
+              className="drag-handle"
+              title="Drag to change the cutting order"
+              aria-label={`Drag ${r.spec.name}`}
+              onMouseDown={() => setArmed(tp!.id)}
+              onMouseUp={() => setArmed(null)}
+              onClick={(e) => e.stopPropagation()}
+            >
+              ⠿
+            </span>
+          )}
           {proposal ? (
             <input type="checkbox" aria-label={`Accept ${r.spec.name}`} checked={!skip[key]} onClick={(e) => e.stopPropagation()} onChange={(e) => setSkip({ ...skip, [key]: !e.target.checked })} />
           ) : (
@@ -280,7 +336,7 @@ export function CamPanel(props: Props) {
           <div className="cam-body">
             {!stock && <div className="empty">Set up stock first</div>}
             {stock && plan && plan.rows.length === 0 && proposals.length === 0 && <div className="empty">{suggesting ? 'Nothing to suggest' : 'No toolpaths'}</div>}
-            {plan && plan.rows.length > 0 && <ul className="tp-list">{plan.rows.map((r) => row(r, false))}</ul>}
+            {plan && plan.rows.length > 0 && <ul className="tp-list">{plan.rows.map((r, i) => row(r, false, i))}</ul>}
             {proposals.length > 0 && (
               <>
                 <ul className="tp-list proposals">{proposals.map((r) => row(r, true))}</ul>

@@ -420,3 +420,104 @@ describe('toolpaths made by hand', () => {
     expect(zs.has(0.3)).toBe(true);
   });
 });
+
+describe('safe to run', () => {
+  const base = run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN) });
+  const [inner] = [...findLoops(base, true)].sort((a, b) => a.area - b.area);
+  const stockTop = 0.5 * IN;
+  /** Lowest a rapid comes before the toolpath has cut anything. */
+  const firstRapidLow = (moves: readonly { kind: string; z: number }[]) => {
+    let low = Infinity;
+    for (const m of moves) {
+      if (m.kind !== 'rapid') break;
+      low = Math.min(low, m.z);
+    }
+    return low;
+  };
+
+  it('never rapids into wood: a toolpath starting below the stock top comes down from above it', () => {
+    const doc = run(base, {
+      type: 'addToolpath',
+      toolpath: { name: 'Deep', op: 'pocket', toolId: 'em250', direction: 'climb', tabs: 0, enabled: true, shapes: [inner!.key], startDepth: 0.05 * IN, cutDepth: 0.1 * IN },
+    });
+    const row = planCam(doc).rows[0]!;
+    expect(row.error).toBeNull();
+    expect(firstRapidLow(row.moves)).toBeGreaterThanOrEqual(stockTop);
+    // Within the toolpath, rapids only come down to just above the last pass it finished.
+    let deepest = Infinity;
+    for (const m of row.moves) {
+      if (m.kind === 'rapid') expect(m.z).toBeGreaterThanOrEqual(Math.min(stockTop, deepest) - 1e-9);
+      else deepest = Math.min(deepest, m.z);
+    }
+  });
+
+  it('a pocket inside a pocket comes down from the stock top, in case its parent is turned off', () => {
+    let doc = run(createDocument('in'), rectCommand(-50, -30, 50, 30), rectCommand(-40, -20, 0, 20), rectCommand(-30, -10, -10, 10));
+    const [part, big, tiny] = findLoops(doc, true).sort((a, b) => b.area - a.area).map((l) => l.key) as [string, string, string];
+    doc = run(
+      doc,
+      { type: 'addStep', kind: 'extrude', profiles: [{ kind: 'shape', key: part }], start: { kind: 'sketch' }, go: { kind: 'distance', d: 18 } },
+      { type: 'addStep', kind: 'cut', profiles: [{ kind: 'shape', key: big }], start: { kind: 'top' }, go: { kind: 'distance', d: 5 } },
+      { type: 'addStep', kind: 'cut', profiles: [{ kind: 'shape', key: tiny }], start: { kind: 'top' }, go: { kind: 'distance', d: 9 } },
+      { type: 'setStock', stock: centredStock(120) },
+    );
+    const inside = planCam(doc).proposals.find((p) => p.feature!.top < 18 - 1e-6)!;
+    expect(inside.error).toBeNull();
+    expect(firstRapidLow(inside.moves)).toBeGreaterThanOrEqual(18);
+  });
+
+  it('climb milling with a clockwise spindle: clockwise around a part, counter-clockwise inside a pocket', () => {
+    const rows = planCam(accepted(base)).rows;
+    const signedArea = (pts: readonly { x: number; y: number }[]) => pts.reduce((s, a, i) => s + a.x * pts[(i + 1) % pts.length]!.y - pts[(i + 1) % pts.length]!.x * a.y, 0) / 2;
+    const firstLoop = (moves: readonly { kind: string; x: number; y: number; z: number }[]) => {
+      const i = moves.findIndex((m) => m.kind === 'cut');
+      const z = moves[i]!.z;
+      const loop = [];
+      for (let k = i; k < moves.length && moves[k]!.kind === 'cut' && moves[k]!.z === z; k++) loop.push(moves[k]!);
+      return loop;
+    };
+    expect(signedArea(firstLoop(rows[0]!.moves))).toBeGreaterThan(0); // pocket ring
+    expect(signedArea(firstLoop(rows[1]!.moves))).toBeLessThan(0); // outline
+  });
+
+  it('won’t cut out a part when the bit would gouge a neighbour closer than its width', () => {
+    let doc = run(createDocument('in'), rectCommand(0, 0, 40, 40), rectCommand(44, 0, 84, 40));
+    const [a, b] = findLoops(doc, true).map((l) => l.key) as [string, string];
+    doc = run(
+      doc,
+      { type: 'addStep', kind: 'extrude', profiles: [{ kind: 'shape', key: a }], start: { kind: 'sketch' }, go: { kind: 'distance', d: 12 } },
+      { type: 'addStep', kind: 'extrude', profiles: [{ kind: 'shape', key: b }], start: { kind: 'sketch' }, go: { kind: 'distance', d: 12 } },
+      { type: 'setStock', stock: centredStock(200) },
+    );
+    const outlines = planCam(doc).proposals.filter((p) => p.spec.op === 'profileOutside');
+    expect(outlines.map((p) => p.error)).toEqual(['The bit would cut into the part next to it', 'The bit would cut into the part next to it']);
+    // 10 mm apart is fine for a 1/4" bit.
+    let far = run(createDocument('in'), rectCommand(0, 0, 40, 40), rectCommand(50, 0, 90, 40));
+    const [c, d] = findLoops(far, true).map((l) => l.key) as [string, string];
+    far = run(
+      far,
+      { type: 'addStep', kind: 'extrude', profiles: [{ kind: 'shape', key: c }], start: { kind: 'sketch' }, go: { kind: 'distance', d: 12 } },
+      { type: 'addStep', kind: 'extrude', profiles: [{ kind: 'shape', key: d }], start: { kind: 'sketch' }, go: { kind: 'distance', d: 12 } },
+      { type: 'setStock', stock: centredStock(200) },
+    );
+    expect(planCam(far).proposals.filter((p) => p.spec.op === 'profileOutside').map((p) => p.error)).toEqual([null, null]);
+  });
+
+  it('pocketing a through hole leaves a part standing inside it', () => {
+    let doc = run(createDocument('in'), rectCommand(-50, -50, 50, 50), rectCommand(-30, -30, 30, 30), rectCommand(-10, -10, 10, 10));
+    const [outer, hole, island] = findLoops(doc, true).sort((x, y) => y.area - x.area).map((l) => l.key) as [string, string, string];
+    doc = run(
+      doc,
+      { type: 'addStep', kind: 'extrude', profiles: [{ kind: 'area', key: outer, holes: [hole] }], start: { kind: 'sketch' }, go: { kind: 'distance', d: 12 } },
+      { type: 'addStep', kind: 'extrude', profiles: [{ kind: 'shape', key: island }], start: { kind: 'sketch' }, go: { kind: 'distance', d: 12 } },
+      { type: 'setStock', stock: centredStock(120) },
+    );
+    const hp = planCam(doc).proposals.find((p) => p.feature!.kind === 'hole')!;
+    const asPocket = planCam(run(doc, { type: 'acceptToolpaths', toolpaths: [{ ...hp.spec, op: 'pocket', tabs: 0 }] })).rows[0]!;
+    expect(asPocket.error).toBeNull();
+    // No cut inside the island (bit edge stays out of the 20 mm square).
+    const r = 0.125 * IN;
+    const fromIsland = (x: number, y: number) => Math.hypot(Math.max(Math.abs(x) - 10, 0), Math.max(Math.abs(y) - 10, 0));
+    expect(asPocket.moves.filter((m) => m.kind !== 'rapid').every((m) => fromIsland(m.x, m.y) >= r - 0.01)).toBe(true);
+  });
+});

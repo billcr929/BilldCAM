@@ -198,3 +198,7 @@ select.fld { padding: 0 4px; }
 .var-row .hover-only { display: none; }
 .var-row:hover .hover-only, .var-row:focus-within .hover-only { display: flex; visibility: visible; }
 .var-worth { padding: 0 6px 3px; font-size: 11px; text-align: right; color: #5B6470; }
+.drag-handle { cursor: grab; color: #A4ABB4; font-size: 14px; padding: 0 2px; user-select: none; }
+.drag-handle:hover { color: #3B4450; }
+.tp-row.drop-before { box-shadow: inset 0 2px 0 #177274; }
+.tp-row.drop-after { box-shadow: inset 0 -2px 0 #177274; }

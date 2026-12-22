@@ -23,7 +23,9 @@ export type CamCommand =
    * `numbers` are what its equations work out to now; the bit keeps plain numbers.
    */
   | { readonly type: 'saveToBit'; readonly id: string; readonly numbers?: CutNumbers }
-  | { readonly type: 'deleteToolpath'; readonly id: string };
+  | { readonly type: 'deleteToolpath'; readonly id: string }
+  /** Put a toolpath at another place in the cutting order (0 = first). */
+  | { readonly type: 'moveToolpath'; readonly id: string; readonly to: number };
 
 type Result = { ok: true; doc: BilldDocument } | { ok: false; error: string };
 
@@ -119,6 +121,23 @@ export function cuttingOrder(list: readonly Toolpath[]): Toolpath[] {
     .map((x) => x.t);
 }
 
+/**
+ * Add new toolpaths without disturbing the order the user set: each goes
+ * after the last one of its kind or earlier (pockets, then inside, then
+ * outside profiles), so a new pocket doesn't land after the cut-outs.
+ */
+function insertInOrder(list: readonly Toolpath[], added: readonly Toolpath[]): Toolpath[] {
+  const out = [...list];
+  for (const t of cuttingOrder(added)) {
+    let at = 0;
+    out.forEach((x, i) => {
+      if (RANK[x.op] <= RANK[t.op]) at = i + 1;
+    });
+    out.splice(at, 0, t);
+  }
+  return out;
+}
+
 export function applyCamCommand(doc: BilldDocument, cmd: CamCommand): Result {
   switch (cmd.type) {
     case 'setStock': {
@@ -147,7 +166,7 @@ export function applyCamCommand(doc: BilldDocument, cmd: CamCommand): Result {
         keys.add(spec.key);
         added.push({ ...spec, id: `T${next++}` });
       }
-      return { ok: true, doc: { ...doc, toolpaths: cuttingOrder([...doc.toolpaths, ...added]), nextId: next } };
+      return { ok: true, doc: { ...doc, toolpaths: insertInOrder(doc.toolpaths, added), nextId: next } };
     }
     case 'addToolpath': {
       if (!doc.stock) return { ok: false, error: 'Set up stock first' };
@@ -156,7 +175,7 @@ export function applyCamCommand(doc: BilldDocument, cmd: CamCommand): Result {
       if (!cmd.toolpath.name.trim()) return { ok: false, error: 'Name is empty' };
       const id = `T${doc.nextId}`;
       const t: Toolpath = { ...cmd.toolpath, name: cmd.toolpath.name.trim(), shapes: cmd.toolpath.shapes ?? [], id, key: id };
-      return { ok: true, doc: { ...doc, toolpaths: cuttingOrder([...doc.toolpaths, t]), nextId: doc.nextId + 1 } };
+      return { ok: true, doc: { ...doc, toolpaths: insertInOrder(doc.toolpaths, [t]), nextId: doc.nextId + 1 } };
     }
     case 'saveToBit': {
       const t = doc.toolpaths.find((x) => x.id === cmd.id);
@@ -195,7 +214,18 @@ export function applyCamCommand(doc: BilldDocument, cmd: CamCommand): Result {
       const updated = { ...t, ...patch } as Toolpath;
       for (const k of Object.keys(patch)) if (patch[k] === undefined) delete (updated as unknown as Record<string, unknown>)[k];
       const list = doc.toolpaths.map((x) => (x.id === t.id ? updated : x));
-      return { ok: true, doc: { ...doc, toolpaths: cmd.patch.op ? cuttingOrder(list) : list } };
+      // The order is the user's: changing the operation doesn't move it.
+      return { ok: true, doc: { ...doc, toolpaths: list } };
+    }
+    case 'moveToolpath': {
+      const from = doc.toolpaths.findIndex((t) => t.id === cmd.id);
+      if (from < 0) return { ok: false, error: 'That toolpath is gone' };
+      const to = Math.max(0, Math.min(doc.toolpaths.length - 1, Math.round(cmd.to)));
+      if (to === from) return { ok: true, doc };
+      const list = [...doc.toolpaths];
+      const [t] = list.splice(from, 1);
+      list.splice(to, 0, t!);
+      return { ok: true, doc: { ...doc, toolpaths: list } };
     }
     case 'deleteToolpath':
       if (!doc.toolpaths.some((t) => t.id === cmd.id)) return { ok: false, error: 'That toolpath is gone' };
