@@ -5,17 +5,18 @@
 
 import type { BilldDocument, BuildStep, Material, Tool, ToolCut, Toolpath } from '../core/model';
 import type { ToolpathSpec } from '../core/camCommands';
-import { cuttingOrder } from '../core/camCommands';
+import { bitFor, cuttingOrder } from '../core/camCommands';
 import { FillRule, union, xor, type Paths64 } from 'clipper2-ts';
 import { findLoops } from '../core/regions';
 import { evalLength, type NameLookup } from '../core/expr';
 import type { BuiltModel } from '../core/solid';
 import { SCALE, areaMm2, meet, minus, offset, sweptByLoops, unite } from './clip';
-import { MoveList, moveLengths, type Move } from './moves';
+import { MoveList, moveSeconds, type Move } from './moves';
 import { pocket } from './pocket';
 import { profile, profileLoops, type TabPlan } from './profile';
 import { OPS_FOR, camModel, recognize, uncutSteps, type CamFeature } from './recognize';
 import { resolveStock, type StockBox } from './stock';
+import { vcarve, wallSlope, type VCarveJob, type VCarveResult } from './vcarve';
 
 /** Settings a toolpath actually cuts with: its own, or the material's for the bit. */
 export interface ResolvedCut {
@@ -85,25 +86,29 @@ export function proposalFor(f: CamFeature, m: Material): ToolpathSpec {
     key: f.key,
     name: f.name,
     op,
-    toolId: op === 'pocket' ? m.pocketTool : m.profileTool,
+    toolId: bitFor(op, m),
     direction: 'climb',
     tabs: op === 'pocket' ? 0 : defaultTabs(f),
     enabled: true,
   };
 }
 
+/** A V-carve only steps over on a flat floor. */
+export const needsStepover = (t: Pick<ToolpathSpec, 'op' | 'cutDepth' | 'cutDepthExpr'>): boolean => t.op === 'pocket' || (t.op === 'vcarve' && (t.cutDepth !== undefined || t.cutDepthExpr !== undefined));
+
 export function resolveCut(spec: ToolpathSpec, m: Material): { tool: Tool; cut: ResolvedCut } | string {
   const tool = m.tools.find((t) => t.id === spec.toolId);
   if (!tool) return 'Its bit is not in the material’s list';
-  if (tool.type !== 'flat') return `${tool.name} can’t cut this yet`;
+  if (spec.op === 'vcarve' ? tool.type !== 'vbit' : tool.type !== 'flat') return spec.op === 'vcarve' ? 'Pick a V-bit' : `${tool.name} can’t cut this yet`;
+  if (tool.type === 'vbit' && !tool.angle) return `Enter the angle of ${tool.name}`;
   const base: ToolCut | undefined = m.cuts.find((c) => c.toolId === tool.id);
-  const pick = (k: keyof ResolvedCut): number | undefined => spec[k] ?? base?.[k];
+  const pick = (k: keyof ResolvedCut): number | undefined => spec[k] ?? base?.[k] ?? tool.start?.[k];
   const rpm = pick('rpm');
   const feed = pick('feed');
   const plunge = pick('plunge');
   const stepdown = pick('stepdown');
   const stepover = pick('stepover');
-  // Nothing is filled in for the user: a missing number stops the toolpath.
+  // A number set nowhere stops the toolpath.
   const missing = [
     [rpm, 'spindle speed'],
     [feed, 'feed'],
@@ -111,7 +116,7 @@ export function resolveCut(spec: ToolpathSpec, m: Material): { tool: Tool; cut: 
     [stepdown, 'pass depth'],
     [stepover, 'stepover'],
   ]
-    .filter(([v, name]) => v === undefined && (name !== 'stepover' || spec.op === 'pocket'))
+    .filter(([v, name]) => v === undefined && (name !== 'stepover' || needsStepover(spec)))
     .map(([, name]) => name as string);
   if (missing.length) return `Enter ${missing.join(', ')} for ${tool.name}`;
   return { tool, cut: { rpm: rpm!, feed: feed!, plunge: plunge!, stepdown: stepdown!, stepover: stepover ?? 0.4 } };
@@ -121,7 +126,8 @@ export function resolveCut(spec: ToolpathSpec, m: Material): { tool: Tool; cut: 
 interface Target {
   readonly region: Paths64;
   readonly top: number;
-  readonly bottom: number;
+  /** Null for a V-carve with no flat depth: as deep as the shape needs. */
+  readonly bottom: number | null;
   readonly through: boolean;
 }
 
@@ -184,11 +190,13 @@ function targetOf(doc: BilldDocument, feature: CamFeature | null, spec: Toolpath
   }
   if (startDepth !== undefined) top = stock.top - startDepth;
   if (cutDepth !== undefined) bottom = top - cutDepth;
+  else if (spec.op === 'vcarve') bottom = null;
   else if (spec.shapes) return 'Enter the cut depth';
   else if (startDepth !== undefined) bottom = Math.min(bottom!, top);
-  if (bottom! < stock.bottom - 1e-6) return 'It cuts deeper than the stock';
-  if (top - bottom! < 1e-6) return 'Nothing to cut between start and cut depth';
-  return { region, top, bottom: bottom!, through: bottom! <= stock.bottom + 1e-6 };
+  if (bottom === null) return top <= stock.bottom + 1e-6 ? 'It starts below the stock' : { region, top, bottom, through: false };
+  if (bottom < stock.bottom - 1e-6) return 'It cuts deeper than the stock';
+  if (top - bottom < 1e-6) return 'Nothing to cut between start and cut depth';
+  return { region, top, bottom, through: bottom <= stock.bottom + 1e-6 };
 }
 
 /** True when the area swept between `top` and `bottom` overlaps material the finished model keeps there. */
@@ -203,20 +211,80 @@ function cutsIntoModel(model: BuiltModel, swept: Paths64, top: number, bottom: n
 /** Areas earlier toolpaths cleared, and how deep. */
 type Cleared = { area: Paths64; floor: number }[];
 
+/** True when earlier toolpaths took everything in the area down to `z`. */
+function clearedTo(area: Paths64, z: number, cleared: Cleared): boolean {
+  let gone: Paths64 = [];
+  for (const c of cleared) if (c.floor <= z + 1e-6) gone = unite(gone, c.area);
+  return areaMm2(minus(area, offset(gone, 0.05))) <= 0.05;
+}
+
+/**
+ * The last few V-carves. The plan is worked out again on every change to the
+ * document, and detailed artwork takes about a second to carve.
+ */
+const carved = new Map<string, VCarveResult | string>();
+const KEEP_CARVED = 40;
+
+function carveOnce(job: VCarveJob): VCarveResult | string {
+  const { region, ...rest } = job;
+  const key = JSON.stringify(rest) + region.map((p) => p.map((q) => `${q.x},${q.y}`).join(' ')).join('|');
+  const r = carved.get(key) ?? vcarve(job);
+  // Put back at the end, so the first one is always the longest unused.
+  carved.delete(key);
+  carved.set(key, r);
+  if (carved.size > KEEP_CARVED) carved.delete(carved.keys().next().value!);
+  return r;
+}
+
+/** V-carve the area: to its outline at the start depth, and no deeper than the cut depth when one is set. */
+function planVCarve(target: Target, spec: ToolpathSpec, tool: Tool, cut: ResolvedCut, stock: StockBox, cleared: Cleared): Pick<PlannedRow, 'error'> & Partial<PlannedRow> {
+  const { region, top, bottom } = target;
+  const angle = tool.angle!;
+  let materialTop = stock.top;
+  if (top < stock.top - 1e-6 && clearedTo(region, top, cleared)) {
+    // Down in a cleared pocket the bit widens above the start depth, and needs that room too.
+    if (!clearedTo(offset(region, (stock.top - top) * wallSlope(angle)), top, cleared)) return { error: 'The V-bit would hit the wall above the start depth' };
+    materialTop = top;
+  }
+  const r = carveOnce({
+    region,
+    top,
+    materialTop,
+    flatDepth: bottom === null ? null : top - bottom,
+    cut: { bit: { angle, diameter: tool.diameter }, stepdown: cut.stepdown, stepover: cut.stepover * tool.diameter, climb: spec.direction === 'climb' },
+    clearing: null,
+    safe: stock.safe,
+  });
+  if (typeof r === 'string') return { error: r };
+  if (r.bottom < stock.bottom - 1e-6) return { error: 'It cuts deeper than the stock' };
+  return { error: null, moves: r.carve, depth: top - r.bottom, seconds: moveSeconds(r.carve, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID }) };
+}
+
 function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | null, toolpath: Toolpath | null, spec: ToolpathSpec, m: Material, stock: StockBox, values: NameLookup, cleared: Cleared): PlannedRow {
   const target = targetOf(doc, feature, spec, stock, values);
-  const known = typeof target === 'string' ? { through: false, depth: null } : { through: target.through, depth: target.top - target.bottom };
+  const known = typeof target === 'string' ? { through: false, depth: null } : { through: target.through, depth: target.bottom === null ? null : target.top - target.bottom };
   const empty = { feature, toolpath, spec, moves: [] as Move[], seconds: 0, ...known };
   if (typeof target === 'string') return { ...empty, tool: null, cut: null, error: target };
   const r = resolveCut(spec, m);
   if (typeof r === 'string') return { ...empty, tool: null, cut: null, error: r };
   const { tool, cut } = r;
   if (feature && !spec.shapes && !OPS_FOR[feature.kind].includes(spec.op)) return { ...empty, tool, cut, error: 'That operation doesn’t fit this feature' };
-  const { region, top, bottom, through } = target;
+  if (spec.op === 'vcarve') return { ...empty, tool, cut, ...planVCarve(target, spec, tool, cut, stock, cleared) };
+  const { region: line, top, bottom: depthBottom, through } = target;
+  if (depthBottom === null) return { ...empty, tool, cut, error: 'Enter the cut depth' };
+  const leaveSides = spec.leaveSides ?? 0;
+  const leaveBottom = spec.leaveBottom ?? 0;
+  // Material to leave moves the wall off the line (into the waste when
+  // negative) and the floor off the cut depth.
+  const sideSign = spec.op === 'profileOutside' ? 1 : -1;
+  const region = leaveSides !== 0 ? offset(line, sideSign * leaveSides) : line;
+  const bottom = depthBottom + leaveBottom;
+  if (bottom >= top - 1e-6) return { ...empty, tool, cut, error: 'Material to leave on the bottom is as deep as the cut' };
+  if (areaMm2(region) < 1e-6) return { ...empty, tool, cut, error: 'Material to leave on the sides closes up the shape' };
   const radius = tool.diameter / 2;
   const climb = spec.direction === 'climb';
   // Nothing above the stock top is wood; below it nothing is assumed cleared by other toolpaths.
-  const p = { r: radius, stepover: cut.stepover * tool.diameter, stepdown: cut.stepdown, climb, clear: stock.top };
+  const p = { r: radius, stepover: cut.stepover * tool.diameter, stepdown: cut.stepdown, climb, clear: stock.top, ramp: spec.plungeStraight ? null : { angle: spec.rampAngle } };
   const bf = spec.op === 'pocket' ? spec.bottomFinish : undefined;
   const sf = spec.sideFinish;
   if (bf && bf.stepover === undefined) return { ...empty, tool, cut, error: 'Enter the bottom finish stepover' };
@@ -224,32 +292,33 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
   const sideLeave = sf ? sf.passes * sf.step! : 0;
   const floorLeave = bf ? Math.min(bf.leave, top - bottom) : 0;
   const list = new MoveList(stock.safe);
-  const tabs = through && spec.op !== 'pocket' && spec.tabs > 0 ? { count: spec.tabs, width: m.tabWidth, height: m.tabHeight } : null;
+  // Tabs stand on the stock bottom, also when the cut goes into the spoilboard.
+  const tabs = through && spec.op !== 'pocket' && spec.tabs > 0 ? { count: spec.tabs, width: m.tabWidth, height: m.tabHeight + Math.max(0, stock.bottom - bottom) } : null;
   const side = spec.op === 'profileOutside' ? 'outside' : 'inside';
   const tabPlan: TabPlan = { centres: [], starts: [], span: 0 };
   // Never cut into what the model keeps: a neighbouring part closer than the
   // bit, or a part standing inside a hole.
-  let swept: Paths64;
-  if (spec.op === 'pocket') swept = region;
-  else {
+  const sweptOf = (reg: Paths64): Paths64 => {
+    if (spec.op === 'pocket') return reg;
     const toPaths = (ls: readonly (readonly (readonly [number, number])[])[]) => ls.map((l) => l.map(([x, y]) => ({ x: Math.round(x * SCALE), y: Math.round(y * SCALE) })));
-    swept = [];
+    let out: Paths64 = [];
     for (const r of new Set([radius, radius + sideLeave])) {
-      const loops = profileLoops(region, side, { ...p, r });
-      if (typeof loops !== 'string') swept = unite(swept, sweptByLoops(toPaths(loops), radius));
+      const loops = profileLoops(reg, side, { ...p, r });
+      if (typeof loops !== 'string') out = unite(out, sweptByLoops(toPaths(loops), radius));
     }
-  }
+    return out;
+  };
+  const swept = sweptOf(region);
+  // An overcut asked for with negative material to leave is allowed; the
+  // check is on what the toolpath would cut without it.
+  const sweptAsDrawn = leaveSides < 0 ? sweptOf(line) : swept;
   // What the bit really reaches: a pocket's sharp inside corners keep their wood.
   const reached = spec.op === 'pocket' ? offset(offset(region, -radius), radius) : swept;
   // Wood still standing above the start depth: the bit has to go through it
   // anyway, so it's cut in passes from the stock top, unless earlier toolpaths
   // already cleared this whole area down to the start.
   let from = top;
-  if (top < stock.top - 1e-6) {
-    let gone: Paths64 = [];
-    for (const c of cleared) if (c.floor <= top + 1e-6) gone = unite(gone, c.area);
-    if (areaMm2(minus(reached, offset(gone, 0.05))) > 0.05) from = stock.top;
-  }
+  if (top < stock.top - 1e-6 && !clearedTo(reached, top, cleared)) from = stock.top;
   let error: string | null;
   // Roughing leaves the finish allowances on the walls and floor.
   if (spec.op === 'pocket') {
@@ -268,10 +337,9 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
     error = profile(region, from, bottom, side, fp, tabs, list, tabPlan);
   }
   if (error) return { ...empty, tool, cut, error };
-  if (cutsIntoModel(model, swept, top, bottom)) return { ...empty, tool, cut, error: 'The bit would cut into the part next to it' };
+  if (cutsIntoModel(model, sweptAsDrawn, top, Math.max(bottom, depthBottom))) return { ...empty, tool, cut, error: 'The bit would cut into the part next to it' };
   cleared.push({ area: reached, floor: bottom });
-  const len = moveLengths(list.moves);
-  const seconds = 60 * (len.cut / cut.feed + len.plunge / cut.plunge + len.rapid / RAPID);
+  const seconds = moveSeconds(list.moves, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID });
   return { feature, toolpath, spec, tool, cut, moves: list.moves, error: null, seconds, ...known };
 }
 

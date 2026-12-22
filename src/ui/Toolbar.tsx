@@ -15,6 +15,7 @@ export interface Tool {
 // Tools not built yet are shown but off; they arrive in later stages.
 export const TOOLS: Tool[] = [
   { id: 'select', key: 'S', label: 'Select', icon: 'select' },
+  { id: 'nodes', key: 'N', label: 'Nodes', icon: 'nodes' },
   { id: 'line', key: 'L', label: 'Line', icon: 'line', group: true },
   { id: 'arc', key: 'A', label: 'Arc', icon: 'arc' },
   { id: 'circle', key: 'C', label: 'Circle', icon: 'circle' },
@@ -32,7 +33,7 @@ export const TOOLS: Tool[] = [
   { id: 'carve', label: 'Carve', icon: 'carve' },
 ];
 
-export const ENABLED_TOOLS = new Set(['select', 'line', 'arc', 'circle', 'rect', 'poly', 'curve', 'off', 'ext', 'cut', 'carve']);
+export const ENABLED_TOOLS = new Set(['select', 'nodes', 'line', 'arc', 'circle', 'rect', 'poly', 'curve', 'off', 'ext', 'cut', 'carve']);
 
 interface Props {
   tool: string;

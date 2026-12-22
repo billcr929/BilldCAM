@@ -1,7 +1,8 @@
 // Tool moves, as the toolpath generators make them and the G-code writer reads
 // them. Model coordinates in mm; the writer moves them to the machine's zero.
 
-export type MoveKind = 'rapid' | 'cut' | 'plunge';
+/** `ramp`: cutting while sloping down into the material. */
+export type MoveKind = 'rapid' | 'cut' | 'plunge' | 'ramp';
 
 export interface Move {
   readonly kind: MoveKind;
@@ -52,8 +53,14 @@ export class MoveList {
   }
 
   cut(x: number, y: number, z = this.z) {
-    // Going down is a plunge (plunge rate); level or up is a cut.
-    this.push(z < this.z - 1e-7 && Math.abs(x - this.x) < 1e-7 && Math.abs(y - this.y) < 1e-7 ? 'plunge' : 'cut', x, y, z);
+    // Straight down is a plunge, sloping down a ramp; level or up is a cut.
+    const still = Math.abs(x - this.x) < 1e-7 && Math.abs(y - this.y) < 1e-7;
+    this.push(z < this.z - 1e-7 ? (still ? 'plunge' : 'ramp') : 'cut', x, y, z);
+  }
+
+  /** Slope down into the material along the path. */
+  ramp(x: number, y: number, z: number) {
+    this.push('ramp', x, y, z);
   }
 
   retract() {
@@ -61,13 +68,20 @@ export class MoveList {
   }
 }
 
-/** Length of a move list's cutting moves and its rapid moves, mm. */
-export function moveLengths(moves: readonly Move[]): { cut: number; plunge: number; rapid: number } {
-  const out = { cut: 0, plunge: 0, rapid: 0 };
+/** Feed along a ramp of length `len` dropping `drop`: the cutting feed, slowed so it never goes down faster than the plunge rate. */
+export function rampFeed(len: number, drop: number, feed: number, plunge: number): number {
+  return drop > 1e-9 ? Math.min(feed, (plunge * len) / drop) : feed;
+}
+
+/** Time a move list takes, seconds, with every rate in mm/min. */
+export function moveSeconds(moves: readonly Move[], rates: { feed: number; plunge: number; rapid: number }): number {
+  let min = 0;
   for (let i = 1; i < moves.length; i++) {
     const a = moves[i - 1]!;
     const b = moves[i]!;
-    out[b.kind] += Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+    const len = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+    if (len === 0) continue;
+    min += len / (b.kind === 'cut' ? rates.feed : b.kind === 'ramp' ? rampFeed(len, a.z - b.z, rates.feed, rates.plunge) : rates[b.kind]);
   }
-  return out;
+  return min * 60;
 }

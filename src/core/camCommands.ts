@@ -1,6 +1,6 @@
 // Commands for the CAM panel: stock setup and accepted toolpaths.
 
-import type { BilldDocument, Material, Stock, Toolpath } from './model';
+import type { BilldDocument, CutNumbers, Material, Stock, Toolpath } from './model';
 
 export type ToolpathSpec = Omit<Toolpath, 'id'>;
 export type ToolpathPatch = Partial<Omit<Toolpath, 'id' | 'key'>>;
@@ -28,7 +28,11 @@ const pos = (v: number) => Number.isFinite(v) && v > 0;
 export function checkMaterial(m: Material): string | null {
   if (!m.name.trim()) return 'Material has no name';
   const ids = new Set(m.tools.map((t) => t.id));
-  for (const t of m.tools) if (!pos(t.diameter)) return `${t.name}: diameter must be more than zero`;
+  for (const t of m.tools) {
+    if (!pos(t.diameter)) return `${t.name}: diameter must be more than zero`;
+    const err = t.start && checkCut(t.start);
+    if (err) return `${t.name}: ${err}`;
+  }
   if (!ids.has(m.pocketTool) || !ids.has(m.profileTool)) return 'Material names a bit that is not in its list';
   for (const c of m.cuts) {
     if (!ids.has(c.toolId)) return 'Material names a bit that is not in its list';
@@ -39,7 +43,7 @@ export function checkMaterial(m: Material): string | null {
   return null;
 }
 
-function checkCut(c: { rpm?: number; feed?: number; plunge?: number; stepdown?: number; stepover?: number }): string | null {
+function checkCut(c: CutNumbers): string | null {
   if (c.rpm !== undefined && !pos(c.rpm)) return 'Spindle speed must be more than zero';
   if (c.feed !== undefined && !pos(c.feed)) return 'Feed rate must be more than zero';
   if (c.plunge !== undefined && !pos(c.plunge)) return 'Plunge rate must be more than zero';
@@ -71,9 +75,12 @@ export function checkStock(doc: BilldDocument, s: Stock): string | null {
   return checkMaterial(s.material);
 }
 
+/** Steepest slope a ramp may be given, degrees. */
+export const validRampAngle = (v: number) => Number.isFinite(v) && v >= 0.5 && v <= 45;
+
 function checkToolpath(doc: BilldDocument, t: ToolpathPatch): string | null {
   if (t.name !== undefined && !t.name.trim()) return 'Name is empty';
-  if (t.op !== undefined && t.op !== 'pocket' && t.op !== 'profileOutside' && t.op !== 'profileInside') return 'Unknown operation';
+  if (t.op !== undefined && !Object.hasOwn(RANK, t.op)) return 'Unknown operation';
   if (t.toolId !== undefined && !doc.stock?.material.tools.some((x) => x.id === t.toolId)) return 'That bit is not in the material’s list';
   if (t.direction !== undefined && t.direction !== 'climb' && t.direction !== 'conventional') return 'Direction must be climb or conventional';
   if (t.tabs !== undefined && !(Number.isInteger(t.tabs) && t.tabs >= 0 && t.tabs <= 32)) return 'Tabs must be a whole number from 0 to 32';
@@ -82,6 +89,8 @@ function checkToolpath(doc: BilldDocument, t: ToolpathPatch): string | null {
   if (t.cutDepth !== undefined && !pos(t.cutDepth)) return 'Cut depth must be more than zero';
   for (const x of [t.startDepthUnits, t.cutDepthUnits]) if (x !== undefined && x !== 'in' && x !== 'mm') return 'Unknown units';
   for (const e of [t.startDepthExpr, t.cutDepthExpr]) if (e !== undefined && (typeof e !== 'string' || !e.trim())) return 'Equation is empty';
+  if (t.rampAngle !== undefined && !validRampAngle(t.rampAngle)) return 'Ramp angle must be 0.5° to 45°';
+  for (const v of [t.leaveSides, t.leaveBottom]) if (v !== undefined && !(Number.isFinite(v) && Math.abs(v) <= 25.4)) return 'Material to leave must be within 1"';
   const bf = t.bottomFinish;
   if (bf) {
     if (!(Number.isInteger(bf.passes) && bf.passes >= 1 && bf.passes <= 10)) return 'Finish passes must be 1 to 10';
@@ -97,7 +106,13 @@ function checkToolpath(doc: BilldDocument, t: ToolpathPatch): string | null {
   return checkCut(t);
 }
 
-const RANK: Record<Toolpath['op'], number> = { pocket: 0, profileInside: 1, profileOutside: 2 };
+/** The bit a new toolpath starts with. A V-carve takes the first V-bit; without one it takes the pocket bit, and says so when planned. */
+export function bitFor(op: Toolpath['op'], m: Material): string {
+  if (op === 'vcarve') return m.tools.find((t) => t.type === 'vbit')?.id ?? m.pocketTool;
+  return op === 'pocket' ? m.pocketTool : m.profileTool;
+}
+
+const RANK: Record<Toolpath['op'], number> = { pocket: 0, vcarve: 1, profileInside: 2, profileOutside: 3 };
 
 /** Pockets first, then inside profiles, then outside profiles, so the part stays held until the end. */
 export function cuttingOrder(list: readonly Toolpath[]): Toolpath[] {
@@ -132,7 +147,7 @@ export function applyCamCommand(doc: BilldDocument, cmd: CamCommand): Result {
       // A bit the new material doesn't have falls back to the material's own choice.
       const ids = new Set(cmd.stock.material.tools.map((t) => t.id));
       const toolpaths = doc.toolpaths.map((t) =>
-        ids.has(t.toolId) ? t : { ...t, toolId: t.op === 'pocket' ? cmd.stock.material.pocketTool : cmd.stock.material.profileTool },
+        ids.has(t.toolId) ? t : { ...t, toolId: bitFor(t.op, cmd.stock.material) },
       );
       return { ok: true, doc: { ...doc, stock: cmd.stock, toolpaths } };
     }
@@ -171,7 +186,9 @@ export function applyCamCommand(doc: BilldDocument, cmd: CamCommand): Result {
       for (const k of CUT_KEYS) if (t[k] !== undefined) own[k] = t[k]!;
       if (Object.keys(own).length === 0) return { ok: false, error: 'Nothing to save' };
       const old = m.cuts.find((c) => c.toolId === t.toolId);
-      const cuts = [...m.cuts.filter((c) => c.toolId !== t.toolId), { ...old, ...own, toolId: t.toolId }];
+      // Every number the toolpath shows is kept, so starting values left as they were become the user's too.
+      const start = m.tools.find((x) => x.id === t.toolId)?.start;
+      const cuts = [...m.cuts.filter((c) => c.toolId !== t.toolId), { ...start, ...old, ...own, toolId: t.toolId }];
       const cleared = { ...t };
       for (const k of CUT_KEYS) delete (cleared as Record<string, unknown>)[k];
       return {

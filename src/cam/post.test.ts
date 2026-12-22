@@ -1,36 +1,14 @@
-/// <reference types="node" />
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { BilldDocument } from '../core/model';
 import { exportGcode, postJob } from './export';
 import { planCam } from './plan';
 import { gcodeFiles, slug, writeProgram, type PostJob } from './post';
+import { golden } from './testGolden';
 import { IN, centredStock, coasterWayA, run } from './testJobs';
-
-const here = dirname(fileURLToPath(import.meta.url));
-const GOLDEN = join(here, 'golden');
 
 function accepted(doc: BilldDocument): BilldDocument {
   const plan = planCam(doc);
   return run(doc, { type: 'acceptToolpaths', toolpaths: plan.proposals.map((p) => p.spec) });
-}
-
-/**
- * Golden G-code: the exact files saved for known jobs. A change that alters a
- * toolpath, even by accident, fails here. When a change is meant to alter
- * them, run `UPDATE_GOLDEN=1 npx vitest run src/cam/post.test.ts`, look at the
- * diff of src/cam/golden, and commit it with the change.
- */
-function golden(name: string, text: string) {
-  const file = join(GOLDEN, name);
-  if (process.env.UPDATE_GOLDEN || !existsSync(file)) {
-    mkdirSync(GOLDEN, { recursive: true });
-    writeFileSync(file, text);
-    if (!process.env.UPDATE_GOLDEN) throw new Error(`Wrote new golden file ${name}; run again`);
-  }
-  expect(text).toBe(readFileSync(file, 'utf8'));
 }
 
 describe('golden G-code', () => {
@@ -59,16 +37,17 @@ describe('Mach3 program', () => {
   const lines = text.trimEnd().split('\n');
 
   it('starts with the Mach3 header and ends with the spindle off and M30', () => {
-    expect(lines.slice(0, 9)).toEqual([
+    expect(lines.slice(0, 10)).toEqual([
       'N10 %',
       'N20 O0001 (coaster)',
       'N30 G90 G94 G17 G40 G49 G80',
-      'N40 G20',
-      'N50 G54',
-      'N60 ( Operation 1: Pocket1 )',
-      'N70 ( Tool 1: 1/4in Flat End Mill )'.replace('1/4in', '1/4"'),
-      'N80 M3 S18000',
-      'N90 G0 Z0.2000',
+      'N40 G91.1',
+      'N50 G20',
+      'N60 G54',
+      'N70 ( Operation 1: Pocket1 )',
+      'N80 ( Tool 1: 1/4in Flat End Mill )'.replace('1/4in', '1/4"'),
+      'N90 M3 S18000',
+      'N100 G0 Z0.2000',
     ]);
     expect(lines.slice(-3)).toEqual([expect.stringMatching(/^N\d+ G0 Z0\.2000$/), expect.stringMatching(/^N\d+ M5$/), expect.stringMatching(/^N\d+ M30$/)]);
   });

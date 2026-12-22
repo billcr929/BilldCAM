@@ -6,7 +6,7 @@ import type { Level, StepKind } from '../core/model';
 import type { DepthMode } from '../views/depthColors';
 import { BuildBar, type BuildTarget, type FaceSlot } from './BuildBar';
 import { DepthControl } from './DepthControl';
-import { findLoops, findRegions, loopAt, pointInPolygon } from '../core/regions';
+import { findLoops, loopsOf, loopsWithin, findRegions, loopAt, pointInPolygon } from '../core/regions';
 import { pickableCurves } from '../core/sketchQuery';
 import { AREA } from '../views/SketchView2D';
 import { DEFAULT_OPTIONS, isDrawTool, type ToolId, type ToolOptions } from '../views/tools';
@@ -15,23 +15,27 @@ import { SketchView2D, type ViewHandle } from '../views/SketchView2D';
 import { CamPanel } from './CamPanel';
 import { Icon } from './icons';
 import { LeftPanel } from './LeftPanel';
-import { IMPORT_ACCEPT, importCommand } from './importFile';
+import { IMPORT_ACCEPT, importCommand, importedMessage } from './importFile';
 import { OffsetBar, type Side } from './OffsetBar';
 import { distToCurve, resolveCurve } from '../core/sketchQuery';
 import { formatLength } from '../core/units';
 import type { Vec } from '../core/geometry';
 import { SelectionBar } from './SelectionBar';
+import { CloseBar } from './CloseBar';
+import { NodeBar } from './NodeBar';
+import { chainsOf, curvesAtPoints, openShapeCount } from '../core/nodes';
 import type { AddCurves } from '../core/sketchCommands';
 import { MenuBar, type Menu } from './MenuBar';
 import { ENABLED_TOOLS, TOOLS, Toolbar, type ViewMode } from './Toolbar';
 import { useDocument, useStore } from './useStore';
-import type { Material, Stock, XYZero } from '../core/model';
+import type { Stock, XYZero } from '../core/model';
 import { FILE_EXTENSION, parseDocument, serializeDocument } from '../core/file';
 import { depthsForShapes, planCam } from '../cam/plan';
 import { camModel } from '../cam/recognize';
 import { modelHeight, resolveStock } from '../cam/stock';
-import { loadMaterials, saveMaterial } from './library';
-import { BitsPanel } from './BitList';
+import { jobMaterial, keepBit, materialFrom, type BitLibrary } from '../cam/bitLibrary';
+import { loadLibrary, saveLibrary } from './library';
+import { BitLibraryScreen } from './BitLibraryScreen';
 import { exportGcode, postJob, simPrograms } from '../cam/export';
 import { createGrid, simulate, type SimGrid } from '../cam/sim';
 import { MM_PER_INCH } from '../core/units';
@@ -60,6 +64,12 @@ export function App() {
   const [snapToGrid, setSnapToGrid] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
   const [offsetOpen, setOffsetOpen] = useState(false);
+  const [closeOpen, setCloseOpen] = useState(false);
+  /** Editing shapes node by node, and the nodes picked. */
+  const [nodesOn, setNodesOn] = useState(false);
+  const [rawNodes, setNodes] = useState<ReadonlySet<string>>(new Set());
+  /** Width and height of the selection change together. */
+  const [lockSize, setLockSize] = useState(false);
   const [ghost, setGhost] = useState<AddCurves | null>(null);
   const [offsetDistance, setOffsetDistance] = useState('');
   const [offsetSide, setOffsetSide] = useState<Side>('out');
@@ -80,14 +90,10 @@ export function App() {
   const [pickedRow, setPickedRow] = useState<string | null>(null);
   /** The hand-made toolpath whose shapes are being clicked. */
   const [tpShapePick, setTpShapePick] = useState<string | null>(null);
-  /** The bit list being edited on the Bits screen (not saved until OK). */
-  const [bitsDraft, setBitsDraft] = useState<Material | null>(null);
-  const openBits = () => {
-    setStockDraft(null);
-    setStockPick(null);
-    setCamOpen(true);
-    setBitsDraft(doc.stock?.material ?? loadMaterials()[0]!);
-  };
+  /** The user's bits and their numbers, kept on this computer. */
+  const [library, setLibrary] = useState(loadLibrary);
+  /** The bit library screen, and the toolpath it is picking a bit for. */
+  const [bitsOpen, setBitsOpen] = useState<{ toolpath: string | null } | null>(null);
   const [sim, setSim] = useState<SimGrid | null>(null);
   const [gcodeMenu, setGcodeMenu] = useState(false);
   /** Where the job was last saved or opened from. */
@@ -117,6 +123,16 @@ export function App() {
     }
     return ids;
   }, [selection, regions]);
+
+  const openCount = useMemo(() => openShapeCount(doc, selectedCurves), [doc, selectedCurves]);
+  const pickableIds = useMemo(() => pickable.map((c) => c.id), [pickable]);
+  // Nodes that are still there, on the shapes being edited.
+  const nodes = useMemo(() => {
+    if (!nodesOn) return new Set<string>();
+    const edited = chainsOf(doc, selectedCurves);
+    const at = curvesAtPoints(doc.sketch);
+    return new Set([...rawNodes].filter((id) => at.get(id)?.some((c) => edited.has(c.id))));
+  }, [nodesOn, rawNodes, doc, selectedCurves]);
 
   // The model, and the model with the step being built, shown in both views until OK.
   const model = useMemo(() => buildModel(doc), [doc]);
@@ -196,8 +212,42 @@ export function App() {
     pickFace({ kind: 'value', stepId: s.id, value: s.kind === 'extrude' ? 'top' : 'bottom' });
   };
 
-  const openBuild = (kind: StepKind) => {
+  /** Close whatever bar is open over the canvas. */
+  const closeBars = () => {
     setOffsetOpen(false);
+    setCloseOpen(false);
+    setNodesOn(false);
+    setBuild(null);
+  };
+  const openNodes = () => {
+    closeBars();
+    setTool('select');
+    if (view !== '2d') show('2d');
+    setNodes(new Set());
+    setNodesOn(true);
+  };
+  const openCloseShapes = () => {
+    closeBars();
+    setTool('select');
+    if (view !== '2d') show('2d');
+    setCloseOpen(true);
+  };
+  /** Change the shapes being edited, and keep them all in edit: a break can leave two where there was one. */
+  const editNodes = (cmd: Command): string | null => {
+    const before = chainsOf(store.getDocument(), selectedCurves);
+    const err = store.dispatch(cmd);
+    if (!err) setSelection(chainsOf(store.getDocument(), before));
+    return err;
+  };
+  const deleteNodes = () => {
+    if (nodes.size === 0) return;
+    const err = editNodes({ type: 'deleteNodes', ids: [...nodes] });
+    if (err) showError(err);
+    else setNodes(new Set());
+  };
+
+  const openBuild = (kind: StepKind) => {
+    closeBars();
     setTool('select');
     editSelection.current = null;
     setBuild({ stepId: null, kind });
@@ -205,7 +255,7 @@ export function App() {
   const editStep = (id: string) => {
     const step = doc.steps.find((s) => s.id === id);
     if (!step) return;
-    setOffsetOpen(false);
+    closeBars();
     setTool('select');
     const sel = selectionFromProfiles(step.profiles, loops);
     editSelection.current = sel;
@@ -216,7 +266,7 @@ export function App() {
   const showError = useCallback((message: string) => setToast(message), []);
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 3000);
+    const t = setTimeout(() => setToast(null), Math.max(3000, toast.length * 70));
     return () => clearTimeout(t);
   }, [toast]);
 
@@ -225,15 +275,16 @@ export function App() {
       if (build && !build.stepId && build.kind === (id === 'ext' ? 'extrude' : id)) return setBuild(null);
       return openBuild(id === 'ext' ? 'extrude' : id);
     }
-    setBuild(null);
+    if (id === 'nodes') return nodesOn ? setNodesOn(false) : openNodes();
+    const offsetWasOpen = offsetOpen;
+    closeBars();
     if (id === 'off') {
-      if (offsetOpen) return setOffsetOpen(false);
+      if (offsetWasOpen) return;
       setTool('select');
       setOffsetOpen(true);
       return;
     }
     if (id !== 'select' && !isDrawTool(id)) return;
-    setOffsetOpen(false);
     if (id !== 'select') {
       const layer = doc.layers.find((l) => l.id === doc.activeLayerId);
       if (layer && (layer.locked || !layer.visible)) {
@@ -268,6 +319,7 @@ export function App() {
     else setSelection(new Set());
   };
   const selectAll = () => {
+    if (nodesOn) return setNodes(new Set(curvesAtPoints(doc.sketch).keys()));
     setTool('select');
     setSelection(new Set(pickable.map((c) => c.id)));
   };
@@ -277,10 +329,15 @@ export function App() {
     if (typeof out === 'string') return showError(out);
     const err = store.dispatch(out.cmd);
     if (err) return showError(err);
+    closeBars();
     setTool('select');
-    setSelection(new Set());
     show('2d');
-    setToast(out.message);
+    // Leave the artwork picked and in proportion, ready to be sized and placed.
+    const next = store.getDocument();
+    const ids = Object.values(next.sketch.curves).filter((c) => c.layerId === next.activeLayerId).map((c) => c.id);
+    setSelection(new Set(ids));
+    setLockSize(true);
+    setToast(importedMessage(out, next, ids));
     // Show the whole drawing once it is in.
     setTimeout(() => view2d.current?.home(), 50);
   };
@@ -293,9 +350,7 @@ export function App() {
 
   // Stock setup: start from the job's stock, or from the model's outline plus 1/2" (shown, not saved until OK).
   const openStockSetup = () => {
-    setBitsDraft(null);
-    setBuild(null);
-    setOffsetOpen(false);
+    closeBars();
     setTool('select');
     setSim(null);
     setCamOpen(true);
@@ -309,9 +364,33 @@ export function App() {
       zZero: 'top',
       xyZero: { kind: 'anchor', fx: 0, fy: 0 },
       safeZ: 0.2 * MM_PER_INCH,
-      material: loadMaterials()[0]!,
+      material: materialFrom(library, library.materials[0]!.id)!,
     });
     if (view !== '2d') show('2d');
+  };
+  const keepLibrary = (next: BitLibrary) => {
+    setLibrary(next);
+    if (!saveLibrary(next)) showError('Couldn’t save the bit library on this computer');
+  };
+  /** OK in the bit library: bring what changed into the open job, and keep the library even if the job can't take it. */
+  const saveBits = (next: BitLibrary, picked?: string) => {
+    const inUse = new Set(doc.toolpaths.map((t) => t.toolId));
+    if (doc.stock) {
+      const material = jobMaterial(doc.stock.material, library, next, inUse, picked);
+      if (JSON.stringify(material) !== JSON.stringify(doc.stock.material)) {
+        const err = store.dispatch({ type: 'setStock', stock: { ...doc.stock, material } });
+        if (err) showError(err);
+      }
+      const id = bitsOpen?.toolpath;
+      if (picked && id && doc.toolpaths.find((t) => t.id === id)?.toolId !== picked) {
+        const err = store.dispatch({ type: 'updateToolpath', id, patch: { toolId: picked } });
+        if (err) showError(err);
+      }
+    }
+    // A stock setup still open holds its own copy of the material.
+    setStockDraft((d) => d && { ...d, material: jobMaterial(d.material, library, next, inUse) });
+    if (next !== library) keepLibrary(next);
+    setBitsOpen(null);
   };
   const closeStockSetup = () => {
     setStockDraft(null);
@@ -324,13 +403,17 @@ export function App() {
         kind: 'shape',
         onShape: (p, tol) => {
           // Each click adds a shape, or takes it off again.
-          const hit = loopAt(findLoops(doc, true), p, tol);
+          const loops = findLoops(doc, true);
+          const hit = loopAt(loops, p, tol);
           if (!hit) return;
-          const shapes = tp.shapes!.includes(hit.key) ? tp.shapes!.filter((k) => k !== hit.key) : [...tp.shapes!, hit.key];
+          // A V-carve takes a shape with everything inside it: artwork comes as one piece.
+          const keysHit = tp.op === 'vcarve' ? loopsWithin(loops, hit).map((l) => l.key) : [hit.key];
+          const rest = tp.shapes!.filter((k) => !keysHit.includes(k));
+          const shapes = tp.shapes!.includes(hit.key) ? rest : [...rest, ...keysHit];
           // Depths come from the Cut or Extrude that made the shapes, until the user types their own.
           const keys = ['startDepth', 'startDepthExpr', 'cutDepth', 'cutDepthExpr'] as const;
           const before = plan ? depthsForShapes(doc, plan, tp.shapes!) ?? {} : {};
-          const auto = keys.every((k) => tp[k] === undefined || tp[k] === before[k]);
+          const auto = tp.op !== 'vcarve' && keys.every((k) => tp[k] === undefined || tp[k] === before[k]);
           const after = auto && plan ? depthsForShapes(doc, plan, shapes) : null;
           const depths = auto ? Object.fromEntries(keys.map((k) => [k, after?.[k]])) : {};
           const err = store.dispatch({ type: 'updateToolpath', id: tp.id, patch: { shapes, ...depths } });
@@ -353,7 +436,8 @@ export function App() {
         kind: 'shape',
         onShape: (p, tol) => {
           // A shape whose outline was clicked, else the smallest one around the click.
-          const hit = loopAt(findLoops(doc, true), p, tol);
+          const loops = findLoops(doc, true);
+          const hit = loopAt(loops, p, tol);
           if (!hit) return showError('Click a closed shape');
           const margin = stockDraft.size.kind === 'shape' ? stockDraft.size.margin : 0.5 * MM_PER_INCH;
           setStockDraft({ ...stockDraft, size: { kind: 'shape', key: hit.key, margin } });
@@ -454,7 +538,7 @@ export function App() {
       setJobPath(f.path);
       setSelection(new Set());
       closeStockSetup();
-      setBuild(null);
+      closeBars();
       setTimeout(() => view2d.current?.home(), 50);
     } catch (e) {
       showError(e instanceof Error ? e.message : String(e));
@@ -466,13 +550,15 @@ export function App() {
     setJobPath(null);
     setSelection(new Set());
     closeStockSetup();
-    setBuild(null);
+    closeBars();
   };
 
   const home = () => (view === '2d' ? view2d.current?.home() : view3d.current?.home());
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // The bit library covers the app: no drawing, deleting or undoing behind it.
+      if (bitsOpen) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
@@ -499,6 +585,11 @@ export function App() {
         home();
       } else if (!mod && e.key === 'Escape' && stockPick) {
         setStockPick(null);
+      } else if (!mod && e.key === 'Escape' && nodesOn) {
+        if (nodes.size > 0) setNodes(new Set());
+        else setNodesOn(false);
+      } else if (!mod && e.key === 'Escape' && closeOpen) {
+        setCloseOpen(false);
       } else if (!mod && e.key === 'Escape' && offsetOpen) {
         setOffsetOpen(false);
       } else if (!mod && e.key === 'Escape' && facePick) {
@@ -507,7 +598,8 @@ export function App() {
         setBuild(null);
       } else if (!mod && (e.key === 'Delete' || e.key === 'Backspace')) {
         e.preventDefault();
-        deleteSelection();
+        if (nodesOn) deleteNodes();
+        else deleteSelection();
       } else if (!mod && !e.altKey && e.key.length === 1) {
         const t = TOOLS.find((x) => x.key?.toLowerCase() === key && ENABLED_TOOLS.has(x.id));
         if (t) pickTool(t.id);
@@ -557,13 +649,13 @@ export function App() {
     },
     {
       label: 'Sketch',
-      items: TOOLS.filter((t) => t.id !== 'select' && t.id !== 'ext' && t.id !== 'cut' && t.id !== 'carve').map((t) => ({
+      items: [...TOOLS.filter((t) => t.id !== 'select' && t.id !== 'ext' && t.id !== 'cut' && t.id !== 'carve').map((t) => ({
         label: t.label,
         shortcut: t.key,
-        checked: tool === t.id,
+        checked: t.id === 'nodes' ? nodesOn : tool === t.id,
         disabled: !ENABLED_TOOLS.has(t.id),
         onSelect: () => pickTool(t.id),
-      })),
+      })), { separator: true, label: '' }, { label: 'Close shapes…', checked: closeOpen, onSelect: openCloseShapes }],
     },
     {
       label: 'Build',
@@ -577,7 +669,7 @@ export function App() {
       label: 'CAM',
       items: [
         { label: 'Stock setup…', onSelect: openStockSetup },
-        { label: 'Bits…', onSelect: openBits },
+        { label: 'Bit library…', onSelect: () => setBitsOpen({ toolpath: null }) },
         { label: 'Simulate', checked: !!sim, disabled: !plan?.rows.some((r) => r.toolpath?.enabled), onSelect: simulateJob },
         { label: 'Save G-code…', disabled: !plan?.rows.some((r) => r.toolpath?.enabled), onSelect: startSaveGcode },
       ],
@@ -606,7 +698,7 @@ export function App() {
         units={doc.units}
         onUnits={(units) => store.dispatch({ type: 'setUnits', units })}
       />
-      <Toolbar tool={offsetOpen ? 'off' : build && !build.stepId ? (build.kind === 'extrude' ? 'ext' : build.kind) : tool} onTool={pickTool} view={view} camOpen={camOpen} onView={show} onToggleCam={() => setCamOpen((o) => !o)} />
+      <Toolbar tool={nodesOn ? 'nodes' : offsetOpen ? 'off' : build && !build.stepId ? (build.kind === 'extrude' ? 'ext' : build.kind) : tool} onTool={pickTool} view={view} camOpen={camOpen} onView={show} onToggleCam={() => setCamOpen((o) => !o)} />
       <div className="main">
         <LeftPanel
           doc={doc}
@@ -637,11 +729,15 @@ export function App() {
               offsetMode={offsetOpen}
               onOffsetDrag={offsetDrag}
               onOffset={() => {
+                closeBars();
                 setTool('select');
-                setBuild(null);
                 setOffsetOpen(true);
               }}
               onBuild={openBuild}
+              onNodes={openNodes}
+              onCloseShapes={openCloseShapes}
+              markOpen={closeOpen && selectedCurves.size === 0 ? pickableIds : null}
+              nodeMode={nodesOn ? { selected: nodes, onSelect: setNodes, run: editNodes } : null}
               picking={build !== null}
               onPickPoint={facePick ? (p) => pickFace(faceAt(doc, p, buildIndex)) : undefined}
               depth={shownDepth === 'off' ? null : { mode: shownDepth, levels: depthLevels, layers: depthPaint }}
@@ -672,6 +768,17 @@ export function App() {
               }}
             />
           )}
+          {view === '2d' && closeOpen && (
+            <CloseBar
+              doc={doc}
+              curveIds={selectedCurves.size > 0 ? selectedCurves : pickableIds}
+              onPreview={setGhost}
+              dispatch={store.dispatch}
+              onError={showError}
+              onClose={() => setCloseOpen(false)}
+            />
+          )}
+          {view === '2d' && nodesOn && <NodeBar doc={doc} curveIds={selectedCurves} nodes={nodes} onNodes={setNodes} dispatch={editNodes} onError={showError} />}
           {build && (
             <BuildBar
               key={build.stepId ?? `new-${build.kind}`}
@@ -695,8 +802,8 @@ export function App() {
           {view === '2d' && (
             <DepthControl mode={shownDepth} onMode={setDepthMode} levels={depthLevels} units={doc.units} />
           )}
-          {view === '2d' && !offsetOpen && !build && tool === 'select' && selectedCurves.size > 0 && (
-            <SelectionBar doc={doc} selection={selectedCurves} count={selection.size} dispatch={store.dispatch} onError={showError} />
+          {view === '2d' && !offsetOpen && !closeOpen && !nodesOn && !build && tool === 'select' && selectedCurves.size > 0 && (
+            <SelectionBar doc={doc} selection={selectedCurves} count={selection.size} lock={lockSize} onLock={setLockSize} open={openCount} onCloseShapes={openCloseShapes} dispatch={store.dispatch} onError={showError} />
           )}
           {toast && (
             <div className="toast" role="status">
@@ -759,38 +866,25 @@ export function App() {
           simulating={!!sim}
           onSimulate={simulateJob}
           onSave={startSaveGcode}
-          onEditBits={openBits}
-          bitsSetup={
-            bitsDraft && (
-              <BitsPanel
-                units={doc.units}
-                material={bitsDraft}
-                onChange={setBitsDraft}
-                onCancel={() => setBitsDraft(null)}
-                onOK={() => {
-                  if (doc.stock) {
-                    const err = store.dispatch({ type: 'setStock', stock: { ...doc.stock, material: bitsDraft } });
-                    if (err) return showError(err);
-                  }
-                  saveMaterial(bitsDraft);
-                  setBitsDraft(null);
-                }}
-              />
-            )
-          }
+          bitCount={library.tools.length}
+          onOpenBits={(toolpath) => setBitsOpen({ toolpath })}
           shapePick={tpShapePick}
           onShapePick={(id) => {
             if (id && view !== '2d') show('2d');
             setTpShapePick(id);
           }}
-          onSavedToBit={() => {
+          onSavedToBit={(toolId) => {
             const m = store.getDocument().stock?.material;
-            if (m) saveMaterial(m);
+            const next = m && keepBit(library, m, toolId);
+            if (next) keepLibrary(next);
+            else showError('Saved in this job only: the library has a different bit under that name');
           }}
+          selectedShapes={(op) => loopsOf(findLoops(doc, true), selectedCurves, op === 'profileOutside').map((l) => l.key)}
           stockSetup={
             stockDraft && (
               <StockPanel
                 doc={doc}
+                library={library}
                 draft={stockDraft}
                 box={draftBox ?? 'Working…'}
                 modelHeight={draftModel ? modelHeight(draftModel) : null}
@@ -812,8 +906,6 @@ export function App() {
                 onOK={() => {
                   const err = store.dispatch({ type: 'setStock', stock: stockDraft });
                   if (err) return showError(err);
-                  // Bits and numbers carry over to the next job.
-                  saveMaterial(stockDraft.material);
                   closeStockSetup();
                 }}
               />
@@ -821,6 +913,16 @@ export function App() {
           }
         />
       </div>
+      {bitsOpen && (
+        <BitLibraryScreen
+          units={doc.units}
+          library={library}
+          job={doc.stock?.material ?? null}
+          pickFor={doc.toolpaths.find((t) => t.id === bitsOpen.toolpath) ?? null}
+          onCancel={() => setBitsOpen(null)}
+          onSave={saveBits}
+        />
+      )}
       {gcodeMenu && (
         <div className="modal-back" onClick={() => setGcodeMenu(false)}>
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="gcode-title" onClick={(e) => e.stopPropagation()}>

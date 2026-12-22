@@ -1,17 +1,17 @@
 // Stock setup, in the CAM side panel (VCarve-like, not a dialog). Changes show
 // on the canvas straight away and go into the job on OK.
 
-import { stockRect } from '../cam/stock';
 import type { BilldDocument, Stock, XYZero } from '../core/model';
 import { formatLength, type Units } from '../core/units';
-import { useMemo } from 'react';
 import { LengthField, Seg } from './fields';
-import { loadMaterials } from './library';
+import { switchMaterial, type BitLibrary } from '../cam/bitLibrary';
+import { stockRect } from '../cam/stock';
 
 export type StockPick = 'rect' | 'shape' | 'zero';
 
 interface Props {
   doc: BilldDocument;
+  library: BitLibrary;
   draft: Stock;
   /** The stock box the draft works out to, or why it can't be. */
   box: { minX: number; minY: number; maxX: number; maxY: number; bottom: number; top: number } | string;
@@ -48,11 +48,11 @@ export function zeroName(z: XYZero, units: Units): string {
 export function StockPanel(props: Props) {
   const { doc, draft, box, modelHeight, picking, onPicking, onDraft } = props;
   const u = doc.units;
-  const materials = useMemo(loadMaterials, []);
+  const materials = props.library.materials;
   const set = (patch: Partial<Stock>) => onDraft({ ...draft, ...patch });
-  // The size from above doesn't need the thickness: with Model and nothing built yet it still shows.
-  const r2 = stockRect(doc, draft);
-  const rect = typeof r2 === 'string' ? null : r2;
+  // The size stands on its own: it can be set before the thickness is known.
+  const sized = stockRect(doc, draft);
+  const rect = typeof sized === 'string' ? null : sized;
   const thick = typeof box === 'string' ? null : box.top - box.bottom;
   // Picking a shape shows From shape straight away, before the click.
   const sizeMode = picking === 'shape' ? 'shape' : picking === 'rect' ? 'box' : draft.size.kind;
@@ -203,10 +203,7 @@ export function StockPanel(props: Props) {
             className="fld grow"
             aria-label="Material"
             value={draft.material.id}
-            onChange={(e) => {
-              const m = materials.find((x) => x.id === e.target.value);
-              if (m) set({ material: m });
-            }}
+            onChange={(e) => set({ material: switchMaterial(props.library, draft.material, e.target.value, new Set(doc.toolpaths.map((t) => t.toolId))) })}
           >
             {!materials.some((m) => m.id === draft.material.id) && <option value={draft.material.id}>{draft.material.name}</option>}
             {materials.map((m) => (

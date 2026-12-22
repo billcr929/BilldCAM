@@ -49,9 +49,9 @@ export function selectionSize(doc: BilldDocument, ids: Iterable<string>): Select
 /**
  * The command that makes the selection `mm` big in `field`. Circles and arcs
  * keep their centre; a line keeps its first end; anything else keeps the
- * centre of its box. Returns an error message when it can't be done.
+ * centre of its box. `lock` keeps width and height in proportion. Returns an error message when it can't be done.
  */
-export function resizeCommand(doc: BilldDocument, ids: readonly string[], field: SizeField, mm: number): Command | string {
+export function resizeCommand(doc: BilldDocument, ids: readonly string[], field: SizeField, mm: number, lock = false): Command | string {
   if (!Number.isFinite(mm) || mm < MIN_LENGTH) return 'Size must be more than zero';
   const size = selectionSize(doc, ids);
   if (!size) return 'Nothing selected';
@@ -78,7 +78,7 @@ export function resizeCommand(doc: BilldDocument, ids: readonly string[], field:
     const now = field === 'width' ? size.width : size.height;
     if (now < MIN_LENGTH) return field === 'width' ? 'It has no width to change' : 'It has no height to change';
     const k = mm / now;
-    if (size.even) return { type: 'transformCurves', ids, m: scaleAbout(center, k) };
+    if (size.even || lock) return { type: 'transformCurves', ids, m: scaleAbout(center, k) };
     return { type: 'transformCurves', ids, m: field === 'width' ? stretchAbout(center, k, 1) : stretchAbout(center, 1, k) };
   }
   return `No ${field} for this selection`;
