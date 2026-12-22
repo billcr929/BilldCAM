@@ -10,7 +10,7 @@ body {
   user-select: none;
   -webkit-font-smoothing: antialiased;
 }
-button, select, input { font: inherit; color: inherit; }
+button, select, input, textarea { font: inherit; color: inherit; }
 button:focus-visible, input:focus-visible { outline: 2px solid #177274; outline-offset: 1px; }
 
 .app { height: 100%; display: flex; flex-direction: column; min-width: 900px; }
@@ -184,14 +184,44 @@ select.fld { padding: 0 4px; }
 .form-row.check, label.check { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #3B4450; cursor: pointer; }
 .form-row.sub { padding-left: 20px; }
 .fld::placeholder { color: #A4ABB4; }
-.bit-list { padding: 0 14px 8px; display: flex; flex-direction: column; gap: 6px; }
-.bit-group-head { font-size: 11px; font-weight: 600; color: #8A929C; padding: 4px 0 2px; }
-.bit-row { border: 1px solid #E1E4E8; border-radius: 4px; margin-bottom: 4px; background: #fff; }
-.bit-row.open { border-color: #177274; }
-.bit-head { width: 100%; display: flex; gap: 8px; align-items: center; padding: 6px 8px; border: none; background: none; cursor: pointer; font-size: 13px; text-align: left; }
-.bit-edit { padding: 4px 8px 8px; border-top: 1px solid #EEF0F2; }
 .fld.expr { color: #177274; font-family: ui-monospace, monospace; font-size: 12px; }
 .adv { display: flex; flex-direction: column; gap: 6px; padding-left: 20px; border-left: 2px solid #E3F1F1; }
+
+/* Bit library */
+.lib { width: min(960px, calc(100vw - 48px)); height: min(720px, calc(100vh - 48px)); max-width: none; max-height: none; padding: 0; border: none; border-radius: 8px; background: #fff; color: inherit; box-shadow: 0 12px 40px rgba(20,24,30,.2); }
+.lib[open] { display: flex; flex-direction: column; }
+.lib::backdrop { background: rgba(20,24,30,.25); }
+.lib-head { flex: none; padding: 14px 16px; display: flex; align-items: baseline; gap: 12px; border-bottom: 1px solid #EEF0F2; }
+.lib-main { flex: 1; min-height: 0; display: flex; }
+.lib-side { flex: 1; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid #E1E4E8; }
+.lib-tools { display: flex; gap: 8px; padding: 12px; }
+.lib-list { flex: 1; overflow: auto; padding: 0 6px 12px; }
+.lib-group { padding: 10px 8px 4px; font-size: 11px; font-weight: 700; color: #5B6470; }
+.lib-row { width: 100%; display: flex; align-items: center; gap: 12px; padding: 6px 8px; border: none; border-radius: 5px; background: none; cursor: pointer; text-align: left; font-variant-numeric: tabular-nums; }
+.lib-row:hover { background: #F1F3F5; }
+.lib-row.on { background: #E3F1F1; }
+.lib-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-warn { font-size: 12px; color: #B4532A; white-space: nowrap; }
+.lib-dia { width: 76px; white-space: nowrap; color: #5B6470; }
+.lib-no { width: 32px; text-align: right; color: #5B6470; }
+.lib-detail { width: 420px; flex: none; overflow: auto; padding: 14px 4px; }
+.lib-detail .form-label { min-width: 72px; }
+.lib-cols { display: flex; align-items: flex-start; }
+.lib-cols > .form { flex: 1; min-width: 0; }
+.form-row.one { flex-wrap: nowrap; }
+.form-row.one .fld { min-width: 0; }
+.form-row.one .btn { flex: none; }
+.starting { font-size: 12px; color: #B4532A; }
+.lib-facts { align-items: flex-start; }
+.lib-notes { height: auto; padding: 5px 6px; resize: vertical; }
+.lib-shared { font-size: 12px; color: #B4532A; }
+.lib-pic { width: 100px; flex: none; margin-right: 10px; }
+.lib-pic .shank { fill: #E6E9ED; stroke: #8A929C; }
+.lib-pic .cutter { fill: #C9CED5; stroke: #3B4450; }
+.lib-pic .dim { fill: none; stroke: #8A929C; }
+.lib-pic text { font-size: 11px; fill: #3B4450; }
+.lib-numbers { display: flex; align-items: center; justify-content: space-between; margin: 14px 14px 10px; padding-top: 14px; border-top: 1px solid #EEF0F2; }
+.lib-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 14px 0; }
 .drag-handle { cursor: grab; color: #A4ABB4; font-size: 14px; padding: 0 2px; user-select: none; }
 .drag-handle:hover { color: #3B4450; }
 .tp-row.drop-before { box-shadow: inset 0 2px 0 #177274; }
