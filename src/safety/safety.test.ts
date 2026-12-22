@@ -62,6 +62,20 @@ describe('the checker catches bad moves', () => {
   });
 });
 
+describe('too-deep bites', () => {
+  // Two slots 6 mm wide leave a wall between them; a last cut at full depth goes along it.
+  const wall = (gap: number) => {
+    const slot = (y: number) => ['G0 X20 Y' + y, 'G0 Z1', 'G1 Z-3 F300', 'G1 X40 F1000', 'G1 Z-6 F300', 'G1 X20 F1000', 'G0 Z5'];
+    return [...slot(20.25), ...slot(26.25 + gap), `G0 X17 Y${23.25 + gap / 2}`, 'G0 Z1', 'G1 Z-3 F300', 'G1 Z-6', 'G1 X40 F1000'];
+  };
+  it('a thin wall is a real bite', () => expect(names(dangers(wall(1)))).toEqual(['too-deep']));
+
+  it('a splinter at the corners of wide-spaced rings isn’t', () => {
+    // The 0.16 mm splinters stand 7.18 mm tall; the pass depth is 1.7 mm.
+    expect(verify(makeJob(5042)).issues).toEqual([]);
+  });
+});
+
 describe('arcs', () => {
   it('cuts where the arc goes: a half circle the short, right way round', () => {
     const { findings, grid } = dangers(['G0 X20 Y30', 'G1 Z-3 F300', 'G2 X40 Y30 I10 J0 F1000']);

@@ -104,8 +104,11 @@ export function bitRise(bit: Bit, d: number): number {
 /** Wood this close to the bit's edge isn't counted as a bite, mm: rounding leaves hairlines there. */
 const RIM = 0.05;
 
-/** Cut with the bit at one spot. Returns how far wood stood above the bit's surface. */
-function press(g: Grid, bit: Bit, x: number, y: number, z: number): number {
+/** A too-tall piece whose cells are no further apart than this, mm, is a leftover splinter, too thin to load the bit. A single cell always is. */
+const SPLINTER = 0.2;
+
+/** Cut with the bit at one spot. Returns how far wood stood above the bit's surface; `tall` gets the cells over `limit`. */
+function press(g: Grid, bit: Bit, x: number, y: number, z: number, limit = Infinity, tall: number[] = []): number {
   const edge = bit.diameter / 2;
   // A V-bit only touches wood where its slope is below the top of the block.
   const r = bit.type === 'vbit' ? Math.min(edge, Math.max(0, g.top - z) / bitRise(bit, 1) + g.cell) : edge;
@@ -123,11 +126,43 @@ function press(g: Grid, bit: Bit, x: number, y: number, z: number): number {
       const d = Math.hypot(x0 + i * cell - x, dy);
       const surface = z + bitRise(bit, d);
       const over = h[k]! - surface;
-      if (over > deepest && d < edge - RIM) deepest = over;
+      if (d < edge - RIM) {
+        if (over > deepest) deepest = over;
+        if (over > limit) tall.push(k);
+      }
       if (over > 0) h[k] = surface;
     }
   }
   return deepest;
+}
+
+interface Bite {
+  readonly line: number;
+  readonly detail: string;
+}
+
+/** The first bite into a piece of too-tall wood wider than a splinter. Touching cells are one piece. */
+function firstRealBite(g: Grid, bites: ReadonlyMap<number, Bite>): Bite | null {
+  const todo = new Set(bites.keys());
+  let first: Bite | null = null;
+  for (const start of bites.keys()) {
+    if (!todo.delete(start)) continue;
+    const piece = [start];
+    let [i0, i1, j0, j1] = [Infinity, -Infinity, Infinity, -Infinity];
+    for (const k of piece) {
+      const i = k % g.nx;
+      const j = (k - i) / g.nx;
+      i0 = Math.min(i0, i);
+      i1 = Math.max(i1, i);
+      j0 = Math.min(j0, j);
+      j1 = Math.max(j1, j);
+      for (let q = Math.max(0, j - 1); q <= Math.min(g.ny - 1, j + 1); q++)
+        for (let p = Math.max(0, i - 1); p <= Math.min(g.nx - 1, i + 1); p++) if (todo.delete(q * g.nx + p)) piece.push(q * g.nx + p);
+    }
+    if (Math.max(i1 - i0, j1 - j0) * g.cell <= SPLINTER) continue;
+    for (const k of piece) if (!first || bites.get(k)!.line < first.line) first = bites.get(k)!;
+  }
+  return first;
 }
 
 /** Run every file in order over one block. Repeats of the same danger in one operation are reported once. */
@@ -145,6 +180,8 @@ export function check(files: readonly ProgramFile[], block: Block, cell: number)
       seen.add(id);
       findings.push({ danger, file: fi, line, operation: file.operations[op - 1]?.name ?? '', detail });
     };
+    // Too-tall wood each operation bit into, by cell.
+    const tooDeep = new Map<number, Map<number, Bite>>();
     for (const p of program.problems) report('unreadable', p.line, 0, p.text);
 
     for (const m of program.motions) {
@@ -213,14 +250,24 @@ export function check(files: readonly ProgramFile[], block: Block, cell: number)
         for (let i = 1; i <= n; i++) {
           const t = i / n;
           const z = a.z + (b.z - a.z) * t;
-          const over = press(grid, bit, a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, z);
+          const tall: number[] = [];
+          const over = press(grid, bit, a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, z, asked.passDepth + Z_TOL, tall);
           if (m.kind === 'rapid') {
             // Going up out of a cut touches nothing new.
             if (over > (m.to.z < m.from.z || sideways ? -RAPID_CLEAR : Z_TOL)) report('rapid-into-wood', m.line, op, at(over > 0 ? `Rapid ${over.toFixed(2)} mm into wood` : 'Rapid almost touches the wood'));
-          } else if (over > asked.passDepth + Z_TOL) report('too-deep', m.line, op, at(`Bites ${over.toFixed(2)} mm, pass depth is ${asked.passDepth.toFixed(2)} mm`));
+          } else if (tall.length) {
+            if (!tooDeep.has(op)) tooDeep.set(op, new Map());
+            const bites = tooDeep.get(op)!;
+            const bite = { line: m.line, detail: at(`Bites ${over.toFixed(2)} mm, pass depth is ${asked.passDepth.toFixed(2)} mm`) };
+            for (const k of tall) if (!bites.has(k)) bites.set(k, bite);
+          }
         }
         a = b;
       }
+    }
+    for (const [op, bites] of tooDeep) {
+      const bite = firstRealBite(grid, bites);
+      if (bite) report('too-deep', bite.line, op, bite.detail);
     }
   });
   return { findings, grid, moves };

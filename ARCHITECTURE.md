@@ -39,7 +39,7 @@ Stock and accepted toolpaths are part of the model (`doc.stock`, `doc.toolpaths`
 
 A normal test run does a couple of dozen jobs. For a long one: `SAFETY_JOBS=2000 SAFETY_SEED=5000 npx vitest run src/safety`. A failure names its seed; `makeJob(seed)` builds the same job again.
 
-What it can't see: slivers thinner than its grid (0.25 mm or more), clamps, bit and holder length, and anything about the machine itself.
+What it can't see: slivers thinner than its grid (0.25 mm or more), including tall splinters one grid cell wide that a bit clips on its way past, clamps, bit and holder length, and anything about the machine itself.
 
 ## Units
 
