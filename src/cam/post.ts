@@ -39,8 +39,20 @@ export interface PostDefinition {
     readonly lineNumberIncrement: number;
   };
   readonly workCoordinates: { readonly selectCommand: string };
-  readonly motion: { readonly rapidCommand: string; readonly linearCommand: string; /** How far a rounded-off corner may stray from the path; fills {pathTolerance}. */ readonly pathTolerance?: { readonly mm: number; readonly inch: number } };
-  readonly feedSpeed: { readonly feedCommand: string; readonly rpmCommand: string; readonly spindleOnCW: string; readonly spindleOff: string; /** Lines after the spindle starts or changes speed, such as a wait. */ readonly afterSpindleOn?: readonly string[] };
+  readonly motion: {
+    readonly rapidCommand: string;
+    readonly linearCommand: string;
+    /** How far a rounded-off corner may stray from the path; fills {pathTolerance}. */
+    readonly pathTolerance?: { readonly mm: number; readonly inch: number };
+  };
+  readonly feedSpeed: {
+    readonly feedCommand: string;
+    readonly rpmCommand: string;
+    readonly spindleOnCW: string;
+    readonly spindleOff: string;
+    /** Lines after the spindle starts or changes speed, such as a wait. */
+    readonly afterSpindleOn?: readonly string[];
+  };
   /**
    * Null: the machine can't change bits inside a program, so it only gets one
    * file per bit. `loadFirst`: a file with several bits loads its first one
