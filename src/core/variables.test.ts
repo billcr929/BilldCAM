@@ -165,6 +165,15 @@ describe('toolpaths with variables', () => {
     expect(saved.stock!.material.cuts.find((c) => c.toolId === 'em250')).toMatchObject({ rpm: 12000, feed: expect.closeTo(80 * IN) });
     expect(saved.toolpaths[0]!.exprs).toEqual({ 'side.step': 'pass / 10' });
   });
+  it('opens depth equations that name their units beside them', () => {
+    const doc = run(job(), { type: 'setUnits', units: 'mm' });
+    const old = JSON.parse(serializeDocument(doc)) as { toolpaths: Record<string, unknown>[] };
+    Object.assign(old.toolpaths[0]!, { cutDepthExpr: 'Pocket1.depth - 0.05', cutDepthUnits: 'in' });
+    const opened = parseDocument(JSON.stringify(old));
+    expect(opened.toolpaths[0]).toMatchObject({ cutDepthExpr: 'Pocket1.depth - 0.05in' });
+    expect(opened.toolpaths[0]).not.toHaveProperty('cutDepthUnits');
+    expect(planCam(opened).rows[0]!.depth).toBeCloseTo(0.15 * IN);
+  });
   it('saves and opens, and older files open with no variables', () => {
     const doc = job();
     expect(parseDocument(serializeDocument(doc))).toEqual(doc);

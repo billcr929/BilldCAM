@@ -244,7 +244,7 @@ export function CamPanel(props: Props) {
             <Icon name={isOpen ? 'left' : 'right'} width={2} />
           </button>
         </div>
-        {isOpen && tp && (
+        {isOpen && tp && doc.stock && (
           <Settings
             doc={doc}
             row={r}
@@ -483,7 +483,7 @@ function SettingsForm(props: SettingsProps) {
           value={tp.startDepth}
           expr={tp.startDepthExpr}
           fallback={f ? Math.max(0, props.stockTop - f.top) : 0}
-          onSet={(v) => patch({ startDepth: v.value, startDepthExpr: v.expr })}
+          onSet={(v) => patch({ startDepth: v.value, startDepthExpr: v.expr, startDepthUnits: undefined })}
         />
       </div>
       <div className="form-row">
@@ -494,7 +494,7 @@ function SettingsForm(props: SettingsProps) {
           value={tp.cutDepth}
           expr={tp.cutDepthExpr}
           fallback={f ? f.top - f.bottom : undefined}
-          onSet={(v) => patch({ cutDepth: v.value, cutDepthExpr: v.expr })}
+          onSet={(v) => patch({ cutDepth: v.value, cutDepthExpr: v.expr, cutDepthUnits: undefined })}
         />
       </div>
       <div className="form-row">

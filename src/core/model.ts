@@ -273,6 +273,9 @@ export interface Toolpath {
   /** Equations (see core/expr.ts) that replace startDepth / cutDepth and follow the model. */
   readonly startDepthExpr?: string;
   readonly cutDepthExpr?: string;
+  /** Units plain numbers in each equation were typed in, so switching the job's units doesn't change them. */
+  readonly startDepthUnits?: Units;
+  readonly cutDepthUnits?: Units;
   readonly bottomFinish?: BottomFinish;
   readonly sideFinish?: SideFinish;
   /** Equations behind the other number boxes (keys in core/formulas.ts). Worked out when it is planned, as they can use the model's values. */

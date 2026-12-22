@@ -89,6 +89,7 @@ export function checkToolpath(doc: BilldDocument, t: ToolpathPatch): string | nu
   if (t.shapes !== undefined && !(Array.isArray(t.shapes) && t.shapes.every((k) => typeof k === 'string'))) return 'Shapes are damaged';
   if (t.startDepth !== undefined && !(Number.isFinite(t.startDepth) && t.startDepth >= 0)) return 'Start depth can’t be less than zero';
   if (t.cutDepth !== undefined && !pos(t.cutDepth)) return 'Cut depth must be more than zero';
+  for (const x of [t.startDepthUnits, t.cutDepthUnits]) if (x !== undefined && x !== 'in' && x !== 'mm') return 'Unknown units';
   for (const e of [t.startDepthExpr, t.cutDepthExpr]) if (e !== undefined && (typeof e !== 'string' || !e.trim())) return 'Equation is empty';
   for (const e of Object.values(t.exprs ?? {})) if (e !== undefined && (typeof e !== 'string' || !e.trim())) return 'Equation is empty';
   const bf = t.bottomFinish;

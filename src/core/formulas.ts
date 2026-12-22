@@ -98,7 +98,25 @@ export function renameEverywhere(doc: BilldDocument, from: string, to: string): 
 /** Writes the job's units into every equation, so changing units changes no sizes. */
 export function unitsWritten(doc: BilldDocument): BilldDocument {
   const lookup = variableLookup(doc.variables);
-  return mapExprs(doc, (text, kind) => withUnits(text, kind, doc.units, lookup));
+  return mapExprs(depthUnitsWritten(doc), (text, kind) => withUnits(text, kind, doc.units, lookup));
+}
+
+/**
+ * Files from before variables name the units of a depth equation beside it
+ * (cutDepthUnits). This writes them into the equation, as everywhere else.
+ */
+export function depthUnitsWritten(doc: BilldDocument): BilldDocument {
+  if (!doc.toolpaths.some((t) => t.startDepthUnits || t.cutDepthUnits)) return doc;
+  const lookup = variableLookup(doc.variables);
+  const written = (text: string | undefined, units: Units | undefined) =>
+    text === undefined || units === undefined || units === doc.units ? text : withUnits(text, 'length', units, lookup);
+  const toolpaths = doc.toolpaths.map((t) => {
+    const { startDepthUnits, cutDepthUnits, ...rest } = t;
+    const start = written(t.startDepthExpr, startDepthUnits);
+    const cut = written(t.cutDepthExpr, cutDepthUnits);
+    return { ...rest, ...(start === undefined ? {} : { startDepthExpr: start }), ...(cut === undefined ? {} : { cutDepthExpr: cut }) };
+  });
+  return { ...doc, toolpaths };
 }
 
 function settleStep(doc: BilldDocument, step: BuildStep, at: number, lookup: NameLookup): BuildStep | string {

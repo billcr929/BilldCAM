@@ -521,3 +521,18 @@ describe('safe to run', () => {
     expect(asPocket.moves.filter((m) => m.kind !== 'rapid').every((m) => fromIsland(m.x, m.y) >= r - 0.01)).toBe(true);
   });
 });
+
+describe('equations and units', () => {
+  it('a plain number in an equation keeps the units it was typed in when the job switches units', () => {
+    const base = run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN) });
+    const [inner] = [...findLoops(base, true)].sort((a, b) => a.area - b.area);
+    const doc = run(base, {
+      type: 'addToolpath',
+      toolpath: { name: 'Mine', op: 'pocket', toolId: 'em250', direction: 'climb', tabs: 0, enabled: true, shapes: [inner!.key], cutDepthExpr: 'Pocket1.depth - 0.05', cutDepthUnits: 'in' },
+    });
+    const inches = planCam(doc).rows[0]!.depth!;
+    const mm = planCam(run(doc, { type: 'setUnits', units: 'mm' })).rows[0]!.depth!;
+    expect(inches).toBeCloseTo(0.15 * IN, 6);
+    expect(mm).toBeCloseTo(0.15 * IN, 6);
+  });
+});

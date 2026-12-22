@@ -23,7 +23,7 @@ import {
 } from './model';
 import { dist } from './geometry';
 import { checkStock } from './camCommands';
-import { settleValues } from './formulas';
+import { depthUnitsWritten, settleValues } from './formulas';
 import { applyVariableCommand } from './variables';
 
 export const FILE_EXTENSION = 'billd';
@@ -87,7 +87,7 @@ export function parseDocument(text: string): BilldDocument {
   const variables = parseVariables(raw.variables, base);
   const varHighest = Math.max(0, ...variables.map((v) => Number(/^[A-Z](\d+)$/.exec(v.id)?.[1] ?? 0)));
   // Equations are worked out again, so a file edited by hand opens with the numbers its equations give.
-  const doc = settleValues({ ...base, stock, toolpaths, variables, nextId: Math.max(nextId, tpHighest + 1, varHighest + 1) });
+  const doc = settleValues(depthUnitsWritten({ ...base, stock, toolpaths, variables, nextId: Math.max(nextId, tpHighest + 1, varHighest + 1) }));
   if (typeof doc === 'string') throw new BilldFileError(doc);
   return doc;
 }
@@ -284,6 +284,11 @@ function parseToolpaths(raw: unknown, stock: Stock | null): Toolpath[] {
       Object.assign(extra, { shapes: t.shapes });
     }
     Object.assign(extra, opt('startDepth', (v) => v >= 0), opt('cutDepth', p));
+    for (const k of ['startDepthUnits', 'cutDepthUnits'] as const) {
+      if (t[k] === undefined) continue;
+      if (t[k] !== 'in' && t[k] !== 'mm') throw bad();
+      Object.assign(extra, { [k]: t[k] });
+    }
     for (const k of ['startDepthExpr', 'cutDepthExpr'] as const) {
       if (t[k] === undefined) continue;
       if (typeof t[k] !== 'string') throw bad();

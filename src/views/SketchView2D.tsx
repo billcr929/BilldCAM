@@ -5,7 +5,7 @@
 // or centre point to reshape. Drawing tools: click points, or click once and
 // type sizes; Esc cancels.
 
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { applyCommand, type Command } from '../core/commands';
 import { scaleAbout, stretchAbout, translate } from '../core/editCommands';
 import { arcThrough, dist, sub, type Box, type Vec } from '../core/geometry';
@@ -237,11 +237,14 @@ export function SketchView2D(props: Props) {
     setFields({});
   }, [tool]);
 
-  // Track the canvas size.
-  useEffect(() => {
+  // Track the canvas size. It is measured once before the first paint, so a click
+  // can't arrive while the view has no camera yet and be lost.
+  useLayoutEffect(() => {
     const el = canvasRef.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setSize({ width: el.clientWidth, height: el.clientHeight }));
+    const measure = () => setSize({ width: el.clientWidth, height: el.clientHeight });
+    measure();
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
