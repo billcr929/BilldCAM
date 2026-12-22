@@ -16,6 +16,8 @@ import { CamPanel } from './CamPanel';
 import { Icon } from './icons';
 import { LeftPanel } from './LeftPanel';
 import { IMPORT_ACCEPT, importCommand, importedMessage } from './importFile';
+import { TracePanel } from './TracePanel';
+import { isPicture, PICTURE_ACCEPT, useTrace } from './useTrace';
 import { OffsetBar, type Side } from './OffsetBar';
 import { distToCurve, resolveCurve } from '../core/sketchQuery';
 import { formatLength } from '../core/units';
@@ -82,6 +84,7 @@ export function App() {
   const editSelection = useRef<ReadonlySet<string> | null>(null);
   const view2d = useRef<ViewHandle>(null);
   const importInput = useRef<HTMLInputElement>(null);
+  const pictureInput = useRef<HTMLInputElement>(null);
   const view3d = useRef<View3DHandle>(null);
   // CAM view state: the stock setup being edited, what it is picking, the picked row, the simulation.
   const [stockDraft, setStockDraft] = useState<Stock | null>(null);
@@ -272,6 +275,56 @@ export function App() {
     const t = setTimeout(() => setToast(null), Math.max(3000, toast.length * 70));
     return () => clearTimeout(t);
   }, [toast]);
+
+  // Tracing a picture: view state until Trace adds the shapes.
+  const { state: trace, open: openTrace } = useTrace(showError);
+  const [cropping, setCropping] = useState(false);
+  const tracePicture = async (file: File) => {
+    closeBars();
+    setTool('select');
+    setSelection(new Set());
+    setCropping(false);
+    closeStockSetup();
+    setBitsDraft(null);
+    show('2d');
+    // With stock set up, the picture starts in the middle of it.
+    const st = plan && typeof plan.stock !== 'string' ? plan.stock : null;
+    await openTrace(file, st ? [(st.minX + st.maxX) / 2, (st.minY + st.maxY) / 2] : null);
+  };
+  const closeTrace = () => {
+    setCropping(false);
+    trace?.close();
+  };
+  // Show the whole picture when a new one opens or it is cropped.
+  const traceImage = trace?.overlay.image;
+  useEffect(() => {
+    if (!trace) return;
+    const { x, y, width, height, scale } = trace.overlay;
+    view2d.current?.fit(x, y, x + width * scale, y + height * scale);
+  }, [traceImage]);
+  const finishTrace = () => {
+    const cmd = trace?.command();
+    if (!trace || !cmd) return;
+    const before = new Set(Object.keys(doc.sketch.curves));
+    const err = store.dispatch(cmd);
+    if (err) return showError(err);
+    closeTrace();
+    // Leave the artwork picked and in proportion, as an import does.
+    setSelection(new Set(Object.keys(store.getDocument().sketch.curves).filter((id) => !before.has(id))));
+    setLockSize(true);
+    setToast(`Traced ${trace.shapeCount} shape${trace.shapeCount === 1 ? '' : 's'}.`);
+  };
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      const file = [...(e.clipboardData?.files ?? [])].find(isPicture);
+      if (!file) return;
+      e.preventDefault();
+      void tracePicture(file);
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  });
 
   const pickTool = (id: string) => {
     if (id === 'ext' || id === 'cut' || id === 'carve') {
@@ -510,6 +563,7 @@ export function App() {
       if (!f) return;
       const next = parseDocument(f.text);
       store.replace(next);
+      closeTrace();
       setJobPath(f.path);
       setSelection(new Set());
       closeStockSetup();
@@ -522,6 +576,7 @@ export function App() {
   const newJob = () => {
     if (!confirmDiscard()) return;
     store.replace(createDocument());
+    closeTrace();
     setJobPath(null);
     setSelection(new Set());
     closeStockSetup();
@@ -550,12 +605,17 @@ export function App() {
       } else if (mod && key === 'i') {
         e.preventDefault();
         importInput.current?.click();
+      } else if (mod && key === 't') {
+        e.preventDefault();
+        pictureInput.current?.click();
       } else if (mod && key === 'a') {
         e.preventDefault();
         selectAll();
       } else if (!mod && e.key === 'Home') {
         e.preventDefault();
         home();
+      } else if (!mod && e.key === 'Escape' && cropping) {
+        setCropping(false);
       } else if (!mod && e.key === 'Escape' && stockPick) {
         setStockPick(null);
       } else if (!mod && e.key === 'Escape' && nodesOn) {
@@ -592,6 +652,7 @@ export function App() {
         { label: 'Save as…', shortcut: 'Ctrl+Shift+S', onSelect: () => void saveJob(true) },
         { separator: true, label: '' },
         { label: 'Import SVG or DXF…', shortcut: 'Ctrl+I', onSelect: () => importInput.current?.click() },
+        { label: 'Trace picture…', shortcut: 'Ctrl+T', onSelect: () => pictureInput.current?.click() },
       ],
     },
     {
@@ -664,6 +725,18 @@ export function App() {
           if (file) void importFile(file);
         }}
       />
+      <input
+        ref={pictureInput}
+        type="file"
+        accept={PICTURE_ACCEPT}
+        hidden
+        data-testid="picture-file"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file) void tracePicture(file);
+        }}
+      />
       <MenuBar
         menus={menus}
         fileName={jobPath ? baseName(jobPath) : 'Untitled.billd'}
@@ -715,7 +788,18 @@ export function App() {
               onPickPoint={facePick ? (p) => pickFace(faceAt(doc, p, buildIndex)) : undefined}
               depth={shownDepth === 'off' ? null : { mode: shownDepth, levels: depthLevels, layers: depthPaint }}
               camOverlay={camOverlay}
-              camPick={camPick}
+              camPick={
+                trace && cropping
+                  ? {
+                      kind: 'rect',
+                      onRect: (a, b) => {
+                        setCropping(false);
+                        trace.cropTo(a, b);
+                      },
+                    }
+                  : camPick
+              }
+              trace={trace?.overlay ?? null}
             />
           </div>
           {seen3d && (
@@ -826,80 +910,97 @@ export function App() {
             </button>
           </div>
         </main>
-        <CamPanel
-          doc={doc}
-          plan={plan}
-          open={camOpen}
-          onToggle={() => setCamOpen((o) => !o)}
-          onSetUpStock={openStockSetup}
-          picked={pickedRow}
-          onPick={setPickedRow}
-          dispatch={store.dispatch}
-          onError={showError}
-          simulating={!!sim}
-          onSimulate={simulateJob}
-          onSave={startSaveGcode}
-          onEditBits={openBits}
-          bitsSetup={
-            bitsDraft && (
-              <BitsPanel
-                units={doc.units}
-                material={bitsDraft}
-                onChange={setBitsDraft}
-                onCancel={() => setBitsDraft(null)}
-                onOK={() => {
-                  if (doc.stock) {
-                    const err = store.dispatch({ type: 'setStock', stock: { ...doc.stock, material: bitsDraft } });
+        {trace && (
+          <TracePanel
+            units={doc.units}
+            trace={trace}
+            cropping={cropping}
+            onCropping={(on) => {
+              if (on && view !== '2d') show('2d');
+              setCropping(on);
+            }}
+            onOpen={() => pictureInput.current?.click()}
+            onTrace={finishTrace}
+            onCancel={closeTrace}
+          />
+        )}
+        {/* Kept in place while a picture is traced, so it comes back as it was. */}
+        <div style={{ display: trace ? 'none' : 'contents' }}>
+          <CamPanel
+            doc={doc}
+            plan={plan}
+            open={camOpen}
+            onToggle={() => setCamOpen((o) => !o)}
+            onSetUpStock={openStockSetup}
+            picked={pickedRow}
+            onPick={setPickedRow}
+            dispatch={store.dispatch}
+            onError={showError}
+            simulating={!!sim}
+            onSimulate={simulateJob}
+            onSave={startSaveGcode}
+            onEditBits={openBits}
+            bitsSetup={
+              bitsDraft && (
+                <BitsPanel
+                  units={doc.units}
+                  material={bitsDraft}
+                  onChange={setBitsDraft}
+                  onCancel={() => setBitsDraft(null)}
+                  onOK={() => {
+                    if (doc.stock) {
+                      const err = store.dispatch({ type: 'setStock', stock: { ...doc.stock, material: bitsDraft } });
+                      if (err) return showError(err);
+                    }
+                    saveMaterial(bitsDraft);
+                    setBitsDraft(null);
+                  }}
+                />
+              )
+            }
+            shapePick={tpShapePick}
+            onShapePick={(id) => {
+              if (id && view !== '2d') show('2d');
+              setTpShapePick(id);
+            }}
+            onSavedToBit={() => {
+              const m = store.getDocument().stock?.material;
+              if (m) saveMaterial(m);
+            }}
+            stockSetup={
+              stockDraft && (
+                <StockPanel
+                  doc={doc}
+                  draft={stockDraft}
+                  box={draftBox ?? 'Working…'}
+                  modelHeight={draftModel ? modelHeight(draftModel) : null}
+                  shapeName={stockDraft.size.kind === 'shape' ? shapeName(stockDraft.size.key) : null}
+                  picking={stockPick}
+                  onPicking={(p) => {
+                    // Picks happen in the 2D view.
+                    if (p && view !== '2d') show('2d');
+                    setStockPick(p);
+                  }}
+                  onDraft={setStockDraft}
+                  existing={!!doc.stock}
+                  onRemove={() => {
+                    const err = store.dispatch({ type: 'clearStock' });
+                    if (err) showError(err);
+                    else closeStockSetup();
+                  }}
+                  onCancel={closeStockSetup}
+                  onOK={() => {
+                    const err = store.dispatch({ type: 'setStock', stock: stockDraft });
                     if (err) return showError(err);
-                  }
-                  saveMaterial(bitsDraft);
-                  setBitsDraft(null);
-                }}
-              />
-            )
-          }
-          shapePick={tpShapePick}
-          onShapePick={(id) => {
-            if (id && view !== '2d') show('2d');
-            setTpShapePick(id);
-          }}
-          onSavedToBit={() => {
-            const m = store.getDocument().stock?.material;
-            if (m) saveMaterial(m);
-          }}
-          stockSetup={
-            stockDraft && (
-              <StockPanel
-                doc={doc}
-                draft={stockDraft}
-                box={draftBox ?? 'Working…'}
-                modelHeight={draftModel ? modelHeight(draftModel) : null}
-                shapeName={stockDraft.size.kind === 'shape' ? shapeName(stockDraft.size.key) : null}
-                picking={stockPick}
-                onPicking={(p) => {
-                  // Picks happen in the 2D view.
-                  if (p && view !== '2d') show('2d');
-                  setStockPick(p);
-                }}
-                onDraft={setStockDraft}
-                existing={!!doc.stock}
-                onRemove={() => {
-                  const err = store.dispatch({ type: 'clearStock' });
-                  if (err) showError(err);
-                  else closeStockSetup();
-                }}
-                onCancel={closeStockSetup}
-                onOK={() => {
-                  const err = store.dispatch({ type: 'setStock', stock: stockDraft });
-                  if (err) return showError(err);
-                  // Bits and numbers carry over to the next job.
-                  saveMaterial(stockDraft.material);
-                  closeStockSetup();
-                }}
-              />
-            )
-          }
-        />
+                    // Bits and numbers carry over to the next job.
+                    saveMaterial(stockDraft.material);
+                    closeStockSetup();
+                  }}
+                />
+              )
+            }
+          />
+        </div>
       </div>
       {gcodeMenu && (
         <div className="modal-back" onClick={() => setGcodeMenu(false)}>

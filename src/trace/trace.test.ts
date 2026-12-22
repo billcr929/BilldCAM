@@ -1,0 +1,245 @@
+import { describe, expect, it } from 'vitest';
+import { applyCommand } from '../core/commands';
+import { findLoops } from '../core/regions';
+import { openShapeCount } from '../core/nodes';
+import { createDocument } from '../core/model';
+import { dotsPerInch } from './dpi';
+import type { Piece } from './fit';
+import type { Picture } from './image';
+import { but, circle, paint, photograph, polygon, rect, roundRect, stroke } from './testPictures';
+import { shapesToSketch } from './toSketch';
+import { DEFAULT_SETTINGS, suggest, Tracer, type TraceSettings } from './trace';
+
+const BLACK = [0, 0, 0] as const;
+const trace = (p: Picture, s: Partial<TraceSettings> = {}) => {
+  const t = new Tracer(p);
+  return t.trace({ ...DEFAULT_SETTINGS, ...suggest(t.analysis), ...s });
+};
+const shapesOf = (p: Picture, s: Partial<TraceSettings> = {}) => trace(p, s).layers.flatMap((l) => l.shapes);
+const kinds = (pieces: readonly Piece[]) => pieces.map((p) => p.kind).sort();
+const ends = (pieces: readonly Piece[]) => pieces.flatMap((p) => (p.kind === 'circle' ? [] : [p.a]));
+/** Every true corner has a node on it, to within `off` pixels. */
+const expectNodes = (pieces: readonly Piece[], at: readonly (readonly [number, number])[], off: number) => {
+  for (const c of at) expect(Math.min(...ends(pieces).map((p) => Math.hypot(p[0] - c[0], p[1] - c[1]))), `corner ${c}`).toBeLessThan(off);
+};
+
+describe('outlines', () => {
+  it('traces a disc as one true circle', () => {
+    const [s, ...more] = shapesOf(paint(120, 100, [[circle(60.3, 48.7, 31.4), BLACK]]));
+    expect(more).toEqual([]);
+    const c = s!.pieces[0]!;
+    if (c.kind !== 'circle') throw new Error(c.kind);
+    expect(c.center[0]).toBeCloseTo(60.3, 1);
+    expect(c.center[1]).toBeCloseTo(48.7, 1);
+    expect(Math.abs(c.r - 31.4)).toBeLessThan(0.05);
+  });
+
+  it('traces a box as four lines with square corners in the right place', () => {
+    const [s] = shapesOf(paint(120, 100, [[rect(20.5, 15.25, 100, 80), BLACK]]));
+    expect(kinds(s!.pieces)).toEqual(['line', 'line', 'line', 'line']);
+    expectNodes(s!.pieces, [[20.5, 15.25], [100, 15.25], [100, 80], [20.5, 80]], 0.1);
+    for (const p of s!.pieces) if (p.kind === 'line') expect(Math.min(Math.abs(p.a[0] - p.b[0]), Math.abs(p.a[1] - p.b[1]))).toBeLessThan(1e-9);
+  });
+
+  it('traces rounded corners as arcs tangent to the sides', () => {
+    const [s] = shapesOf(paint(200, 160, [[roundRect(20, 20, 180, 140, 24), BLACK]]));
+    expect(kinds(s!.pieces)).toEqual(['arc', 'arc', 'arc', 'arc', 'line', 'line', 'line', 'line']);
+    for (const p of s!.pieces) if (p.kind === 'arc') {
+      expect(Math.abs(Math.hypot(p.a[0] - p.center[0], p.a[1] - p.center[1]) - 24)).toBeLessThan(0.4);
+      // Tangent: the radius at each end is level or upright.
+      for (const e of [p.a, p.b]) expect(Math.min(Math.abs(e[0] - p.center[0]), Math.abs(e[1] - p.center[1]))).toBeLessThan(0.02);
+    }
+  });
+
+  it('keeps the points of a star sharp', () => {
+    const star = Array.from({ length: 10 }, (_, i) => {
+      const a = -Math.PI / 2 + (i * Math.PI) / 5;
+      const r = i % 2 ? 40 : 90;
+      return [100 + r * Math.cos(a), 100 + r * Math.sin(a)] as const;
+    });
+    const [s] = shapesOf(paint(200, 200, [[polygon(star), BLACK]]));
+    expect(kinds(s!.pieces)).toEqual(Array(10).fill('line'));
+    expectNodes(s!.pieces, star, 0.5);
+  });
+
+  it('finds the same shapes when the picture has no soft edges', () => {
+    const [plate, ...holes] = shapesOf(paint(200, 160, [[but(roundRect(20, 20, 180, 140, 24), circle(60, 80, 15), circle(140, 80, 15)), BLACK]], { hard: true }));
+    expect(kinds(plate!.pieces)).toEqual(['arc', 'arc', 'arc', 'arc', 'line', 'line', 'line', 'line']);
+    expect(holes.map((h) => kinds(h.pieces))).toEqual([['circle'], ['circle']]);
+  });
+
+  it('uses few nodes on a flowing curve', () => {
+    const ellipse = (x: number, y: number) => ((x - 150) / 120) ** 2 + ((y - 100) / 70) ** 2 < 1;
+    const [s] = shapesOf(paint(300, 200, [[ellipse, BLACK]]));
+    expect(s!.pieces.length).toBeLessThanOrEqual(6);
+  });
+
+  it('closes shapes that run off the edge of the picture', () => {
+    const [s] = shapesOf(paint(100, 100, [[circle(0, 50, 30), BLACK]]));
+    expect(s!.closed).toBe(true);
+  });
+
+  it('leaves out specks, and holes the same size', () => {
+    const p = paint(120, 100, [[but(rect(20, 20, 100, 80), rect(50, 50, 53, 53)), BLACK], [rect(5, 5, 8, 8), BLACK]]);
+    expect(shapesOf(p, { specks: 0 })).toHaveLength(3);
+    expect(shapesOf(p, { specks: 6 })).toHaveLength(1);
+  });
+
+  it('traces light artwork on a dark picture', () => {
+    const p = paint(120, 100, [[circle(60, 50, 30), [250, 250, 250]]], { paper: [20, 20, 30] });
+    expect(new Tracer(p).analysis.lightInk).toBe(true);
+    expect(kinds(shapesOf(p)[0]!.pieces)).toEqual(['circle']);
+  });
+
+  it('traces white artwork on a clear background', () => {
+    const p = paint(120, 100, [[circle(60, 50, 30), [255, 255, 255]]], { paper: [0, 0, 0] });
+    for (let i = 0; i < p.data.length; i += 4) {
+      p.data[i + 3] = p.data[i]!;
+      p.data[i] = p.data[i + 1] = p.data[i + 2] = 255;
+    }
+    expect(kinds(shapesOf(p)[0]!.pieces)).toEqual(['circle']);
+  });
+
+  it('finds nothing on a blank picture', () => {
+    for (const mode of ['outline', 'centreline'] as const) expect(shapesOf(paint(60, 60, []), { mode })).toEqual([]);
+  });
+});
+
+describe('photos', () => {
+  it('takes out uneven light and still finds true shapes', () => {
+    const p = photograph(paint(300, 200, [[but(rect(30, 30, 270, 170), circle(90, 100, 30), circle(210, 100, 30)), BLACK]]));
+    expect(new Tracer(p).analysis.uneven).toBe(true);
+    const shapes = shapesOf(p);
+    expect(shapes).toHaveLength(3);
+    expectNodes(shapes[0]!.pieces, [[30, 30], [270, 30], [270, 170], [30, 170]], 1);
+    expect(shapes.slice(1).map((s) => kinds(s.pieces))).toEqual([['circle'], ['circle']]);
+  });
+});
+
+describe('colours', () => {
+  const RED = [200, 30, 30] as const;
+  const GREY = [128, 128, 128] as const;
+  const BLUE = [30, 60, 160] as const;
+
+  it('gives each colour its own shapes, with no thin outline from blended edges', () => {
+    // Grey is in the picture too, and is just what a black edge on white blends to.
+    const p = paint(240, 120, [[circle(60, 60, 40), BLACK], [rect(120, 20, 170, 100), GREY], [circle(205, 60, 20), RED]]);
+    const r = trace(p, { mode: 'colours' });
+    expect(r.palette).toHaveLength(4);
+    const of = (rgb: readonly number[]) => r.layers.find((l) => l.rgb!.every((v, i) => Math.abs(v - rgb[i]!) < 6))!.shapes.map((s) => kinds(s.pieces));
+    expect(of(BLACK)).toEqual([['circle']]);
+    expect(of(RED)).toEqual([['circle']]);
+    expect(of(GREY)).toEqual([['line', 'line', 'line', 'line']]);
+  });
+
+  it('leaves the paper out until it is asked for', () => {
+    const p = paint(200, 120, [[circle(60, 60, 30), RED], [circle(140, 60, 30), BLUE]]);
+    expect(trace(p, { mode: 'colours' }).layers).toHaveLength(2);
+    expect(trace(p, { mode: 'colours', skip: [] }).layers).toHaveLength(3);
+  });
+
+  it('traces picked colours as one shape', () => {
+    const p = paint(200, 120, [[rect(20, 20, 100, 100), RED], [rect(100, 20, 180, 100), BLUE]]);
+    const all = trace(p, { mode: 'colours' });
+    const paper = all.palette.findIndex((c) => c.rgb[0] > 240 && c.rgb[1] > 240);
+    const [layer, ...more] = trace(p, { mode: 'colours', skip: [paper], together: true }).layers;
+    expect(more).toEqual([]);
+    expect(layer!.shapes).toHaveLength(1);
+    expectNodes(layer!.shapes[0]!.pieces, [[20, 20], [180, 20], [180, 100], [20, 100]], 0.2);
+    expect(layer!.shapes[0]!.pieces).toHaveLength(4);
+  });
+
+  it('keeps the number of colours asked for', () => {
+    const p = paint(240, 120, [[circle(60, 60, 40), BLACK], [rect(120, 20, 170, 100), GREY], [circle(205, 60, 20), RED]]);
+    expect(trace(p, { mode: 'colours', colours: 3 }).palette).toHaveLength(3);
+  });
+});
+
+describe('centrelines', () => {
+  it('draws one line down the middle of a stroke, with its corner', () => {
+    const p = paint(200, 150, [[stroke([[20, 30], [150, 30], [150, 120]], 9), BLACK]]);
+    const [s, ...more] = shapesOf(p, { mode: 'centreline' });
+    expect(more).toEqual([]);
+    expect(s!.closed).toBe(false);
+    expect(kinds(s!.pieces)).toEqual(['line', 'line']);
+    expectNodes(s!.pieces, [[150, 30]], 0.5);
+  });
+
+  it('traces a drawn ring as one circle down its middle', () => {
+    const [s, ...more] = shapesOf(paint(160, 160, [[but(circle(80, 80, 60), circle(80, 80, 52)), BLACK]]), { mode: 'centreline' });
+    expect(more).toEqual([]);
+    const c = s!.pieces[0]!;
+    if (c.kind !== 'circle') throw new Error(c.kind);
+    expect(Math.abs(c.r - 56)).toBeLessThan(0.3);
+  });
+
+  it('meets at one point where strokes cross', () => {
+    const p = paint(200, 200, [[stroke([[20, 40], [180, 160]], 8), BLACK], [stroke([[20, 160], [180, 40]], 8), BLACK]]);
+    const shapes = shapesOf(p, { mode: 'centreline' });
+    expect(shapes).toHaveLength(4);
+    const r = shapesToSketch(shapes, { x: 0, y: 0, scale: 0.5, height: 200 });
+    const done = applyCommand(createDocument(), { type: 'importSketch', layerName: 'x', ...r });
+    if (!done.ok) throw new Error(done.error);
+    // Four arms: four loose ends and one shared point.
+    expect(Object.keys(done.doc.sketch.points)).toHaveLength(5);
+    const centre = Object.values(done.doc.sketch.points).find((q) => Math.hypot(q.x - 50, q.y - 50) < 0.5);
+    expect(centre).toBeDefined();
+  });
+});
+
+describe('into the sketch', () => {
+  it('adds closed shapes the right way up, on a layer per colour, as one step', () => {
+    const p = paint(200, 160, [[roundRect(20, 20, 180, 100, 24), BLACK]]);
+    const shapes = shapesOf(p);
+    const r = shapesToSketch(shapes, { x: 10, y: 5, scale: 0.25, height: 160 });
+    const doc = createDocument();
+    const done = applyCommand(doc, { type: 'importLayers', layers: [{ name: 'a', color: '#112233', ...r }, { name: 'b', ...r }] });
+    if (!done.ok) throw new Error(done.error);
+    expect(done.doc.layers.map((l) => l.name)).toEqual(['a', 'b', 'Layer 1']);
+    expect(done.doc.layers[0]!.color).toBe('#112233');
+    expect(openShapeCount(done.doc, Object.keys(done.doc.sketch.curves))).toBe(0);
+    const loops = findLoops(done.doc);
+    expect(loops.length).toBeGreaterThan(0);
+    const ys = loops[0]!.polygon.map((q) => q[1]);
+    // Picture rows 20 to 100 of 160, from the top, at 0.25 mm and 5 mm up.
+    expect(Math.min(...ys)).toBeCloseTo(5 + 60 * 0.25, 1);
+    expect(Math.max(...ys)).toBeCloseTo(5 + 140 * 0.25, 1);
+  });
+
+  it('refuses an empty trace and leaves the job alone', () => {
+    const doc = createDocument();
+    const r = applyCommand(doc, { type: 'importLayers', layers: [] });
+    expect(r.ok).toBe(false);
+    expect(r.doc).toBe(doc);
+  });
+});
+
+describe('dots per inch', () => {
+  const png = (perMetre: number, unit: number) => {
+    const b = new Uint8Array(8 + 25 + 21 + 12);
+    const v = new DataView(b.buffer);
+    v.setUint32(0, 0x89504e47);
+    v.setUint32(8, 13);
+    v.setUint32(33, 9);
+    v.setUint32(37, 0x70485973);
+    v.setUint32(41, perMetre);
+    v.setUint32(45, perMetre);
+    b[49] = unit;
+    v.setUint32(58, 0x49444154);
+    return b;
+  };
+  it('reads a PNG', () => {
+    expect(dotsPerInch(png(11811, 1))).toBeCloseTo(300, 1);
+    expect(dotsPerInch(png(1, 0))).toBeNull();
+  });
+  it('reads a JPEG, in inches or centimetres', () => {
+    const jpeg = (unit: number, dots: number) => Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, unit, dots >> 8, dots & 255, 0, 0, 0, 0]);
+    expect(dotsPerInch(jpeg(1, 200))).toBe(200);
+    expect(dotsPerInch(jpeg(2, 118))).toBeCloseTo(299.7, 1);
+  });
+  it('gives nothing for other or cut-off files', () => {
+    expect(dotsPerInch(new Uint8Array(3))).toBeNull();
+    expect(dotsPerInch(Uint8Array.from([0xff, 0xd8, 0xff]))).toBeNull();
+    expect(dotsPerInch(png(11811, 1).slice(0, 40))).toBeNull();
+  });
+});
