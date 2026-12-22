@@ -22,7 +22,7 @@ import {
   type Toolpath,
 } from './model';
 import { dist } from './geometry';
-import { checkStock } from './camCommands';
+import { checkStock, validRampAngle } from './camCommands';
 
 export const FILE_EXTENSION = 'billd';
 const FORMAT = 'billdcam';
@@ -287,6 +287,8 @@ function parseToolpaths(raw: unknown, stock: Stock | null): Toolpath[] {
       ...opt('plunge', p),
       ...opt('stepdown', p),
       ...opt('stepover', (v) => v >= 0.05 && v <= 0.9),
+      ...opt('rampAngle', validRampAngle),
+      ...(t.plungeStraight === true ? { plungeStraight: true } : {}),
       direction: t.direction === 'conventional' ? 'conventional' : 'climb',
       tabs: t.tabs,
       enabled: t.enabled !== false,
