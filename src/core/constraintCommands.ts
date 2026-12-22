@@ -3,6 +3,7 @@
 import { angleFlip, isDimension, measure, orderRefs, placementOf, refPoints, ruleFor } from './constraints';
 import { addsAnything } from './freedom';
 import { cross, type Vec } from './geometry';
+import { inferred } from './infer';
 import {
   curvePointIds,
   findLayer,
@@ -18,9 +19,13 @@ import { MIN_LENGTH, pruneOrphans } from './sketchCommands';
 import { CONFLICT, constrainedGroups, flipped, lockedPoints, settle, type SettleResult } from './settle';
 import { solverReady } from './solver';
 
+/**
+ * `infer`: a shape that has no constraints yet first gets the ones it was
+ * drawn with (level and upright lines, square corners, smooth joins).
+ */
 export type ConstraintCommand =
   /** Two points become one point, so the curves on them are joined and can close an area. */
-  | { readonly type: 'addConstraint'; readonly kind: GeometricKind; readonly refs: readonly string[] }
+  | { readonly type: 'addConstraint'; readonly kind: GeometricKind; readonly refs: readonly string[]; readonly infer?: boolean }
   | {
       readonly type: 'addDimension';
       readonly kind: DimensionKind;
@@ -33,10 +38,14 @@ export type ConstraintCommand =
       readonly orReference?: boolean;
       /** Angles only; left out: the corner the lines make now. */
       readonly flip?: readonly [boolean, boolean];
+      readonly label?: readonly [number, number];
+      readonly infer?: boolean;
     }
   | { readonly type: 'setDimension'; readonly id: string; readonly value: number }
   /** Turn a dimension into a reference, or a reference into a dimension at the size it reads now. */
   | { readonly type: 'setDimensionReference'; readonly id: string; readonly reference: boolean }
+  /** Where the number is shown. Changes nothing else. */
+  | { readonly type: 'moveDimension'; readonly id: string; readonly label: readonly [number, number] }
   | { readonly type: 'deleteConstraints'; readonly ids: readonly string[] };
 
 export const DEFINED = 'Already set by other dimensions or constraints';
@@ -49,7 +58,11 @@ export function applyConstraintCommand(doc: BilldDocument, cmd: ConstraintComman
       const refs = orderRefs(doc.sketch, cmd.kind, cmd.refs);
       if (!refs || isDimension({ id: '', kind: cmd.kind, refs })) return fail(`Can’t put ${cmd.kind === 'pointOn' ? 'point on' : cmd.kind} on that`);
       if (cmd.kind === 'coincident' && refs.every((id) => doc.sketch.points[id])) return joinPoints(doc, refs[0]!, refs[1]!);
-      return add(doc, { id: `K${doc.nextId}`, kind: cmd.kind, refs });
+      if (!cmd.infer) return add(doc, { id: `K${doc.nextId}`, kind: cmd.kind, refs });
+      const base = withInferred(doc, refs);
+      const r = add(base, { id: `K${base.nextId}`, kind: cmd.kind, refs });
+      // It may be one of those just worked out from the drawing.
+      return !r.ok && r.error === DEFINED && base !== doc ? { ok: true, doc: base } : r;
     }
 
     case 'addDimension': {
@@ -65,7 +78,8 @@ export function applyConstraintCommand(doc: BilldDocument, cmd: ConstraintComman
         if (!parallel(doc, refs[0]!, refs[1]!)) return fail('The lines are not parallel');
         refs = lowerLeftFirst(doc, refs);
       }
-      const base = { id: `K${doc.nextId}`, kind: cmd.kind, refs, ...(flip ? { flip } : {}) };
+      if (cmd.infer) doc = withInferred(doc, refs);
+      const base = { id: `K${doc.nextId}`, kind: cmd.kind, refs, ...(flip ? { flip } : {}), ...(cmd.label ? { label: cmd.label } : {}) };
       const now = measure(doc.sketch, base);
       if (cmd.reference) return { ok: true, doc: withConstraint(doc, { ...base, value: null }) };
       const value = cmd.value ?? now;
@@ -94,6 +108,13 @@ export function applyConstraintCommand(doc: BilldDocument, cmd: ConstraintComman
       const bad = badValue(d.kind, value);
       if (bad) return fail(bad);
       return addDriving(without(doc, [d.id]), { ...d, value }, value);
+    }
+
+    case 'moveDimension': {
+      const d = doc.constraints[cmd.id];
+      if (!d || !isDimension(d)) return fail(`No dimension ${cmd.id}`);
+      if (!cmd.label.every(Number.isFinite)) return fail('Not a position');
+      return { ok: true, doc: withConstraint(doc, { ...d, label: cmd.label }) };
     }
 
     case 'deleteConstraints': {
@@ -127,6 +148,14 @@ function withConstraint(doc: BilldDocument, c: Constraint): BilldDocument {
 function without(doc: BilldDocument, ids: readonly string[]): BilldDocument {
   const gone = new Set(ids);
   return { ...doc, constraints: Object.fromEntries(Object.entries(doc.constraints).filter(([id]) => !gone.has(id))) };
+}
+
+function withInferred(doc: BilldDocument, refs: readonly string[]): BilldDocument {
+  for (const c of inferred(doc, refs)) {
+    const r = add(doc, { id: `K${doc.nextId}`, ...c });
+    if (r.ok) doc = r.doc; // the last corner of a square follows from the others
+  }
+  return doc;
 }
 
 /** Add a driving constraint and move the sketch to meet it. Refused if it can't be met, or says nothing new. */

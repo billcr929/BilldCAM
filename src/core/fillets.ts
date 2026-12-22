@@ -355,6 +355,20 @@ function nearest(path: Path, p: Vec): number | null {
   return Math.min(s, path.length);
 }
 
+/** Corners that can be finished: two lines or arcs that meet at an angle, on layers that are shown and not locked. */
+export function sketchCorners(doc: BilldDocument): { readonly pointId: string; readonly p: Vec; readonly curveIds: readonly [string, string] }[] {
+  const ok = new Set(doc.layers.filter((l) => l.visible && !l.locked).map((l) => l.id));
+  const meet = new Map<string, SketchCurve[]>();
+  for (const c of Object.values(doc.sketch.curves)) for (const p of curveEnds(c) ?? []) meet.set(p, [...(meet.get(p) ?? []), c]);
+  const out: { pointId: string; p: Vec; curveIds: [string, string] }[] = [];
+  for (const [pointId, [a, b, more]] of meet) {
+    if (!a || !b || more || a === b || a.kind === 'bezier' || b.kind === 'bezier' || !ok.has(a.layerId) || !ok.has(b.layerId)) continue;
+    if (Math.abs(cross(walkFrom(doc.sketch, a, pointId).dir(0), walkFrom(doc.sketch, b, pointId).dir(0))) < 1e-6) continue;
+    out.push({ pointId, p: xy(doc.sketch.points, pointId), curveIds: [a.id, b.id] });
+  }
+  return out;
+}
+
 // ---- commands ----
 
 type Result = { ok: true; doc: BilldDocument } | { ok: false; error: string };

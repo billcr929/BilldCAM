@@ -96,6 +96,29 @@ export function orderRefs(sketch: Sketch, kind: ConstraintKind, refs: readonly s
   return out;
 }
 
+/**
+ * Picks made so far, for a button that can mean any of `kinds`: the constraint
+ * they make, 'more' when another pick could complete one, or null.
+ */
+export function fits<K extends ConstraintKind>(sketch: Sketch, kinds: readonly K[], refs: readonly string[]): { kind: K; refs: string[] } | 'more' | null {
+  for (const kind of kinds) {
+    const done = orderRefs(sketch, kind, refs);
+    if (done) return { kind, refs: done };
+  }
+  if (new Set(refs).size !== refs.length) return null;
+  const types = refs.map((id) => refType(sketch, id));
+  if (types.some((t) => !t)) return null;
+  const partOf = (take: string) => {
+    let rest = take;
+    for (const t of types) {
+      if (!rest.includes(t!)) return false;
+      rest = rest.replace(t!, '');
+    }
+    return rest.length > 0;
+  };
+  return kinds.some((k) => TAKES[k].some(partOf)) ? 'more' : null;
+}
+
 /** Sketch points a reference stands on. The origin and axes have none: they never move. */
 export function refPoints(sketch: Sketch, id: string): string[] {
   if (isBuiltIn(id)) return [];

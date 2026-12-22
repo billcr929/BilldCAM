@@ -183,7 +183,9 @@ function parseConstraints(raw: unknown, sketch: Sketch): Record<string, Constrai
     if (c.value !== null && !(num(c.value) && c.value > 0 && (kind !== 'angle' || c.value < 180))) throw bad();
     const flip = c.flip;
     if (kind === 'angle' && !(Array.isArray(flip) && flip.length === 2 && flip.every((f) => typeof f === 'boolean'))) throw bad();
-    out[id] = { ...base, value: c.value as number | null, ...(kind === 'angle' ? { flip: flip as [boolean, boolean] } : {}) };
+    const label = c.label;
+    if (label !== undefined && !(Array.isArray(label) && label.length === 2 && label.every(num))) throw bad();
+    out[id] = { ...base, value: c.value as number | null, ...(kind === 'angle' ? { flip: flip as [boolean, boolean] } : {}), ...(label ? { label: label as [number, number] } : {}) };
   }
   return out;
 }

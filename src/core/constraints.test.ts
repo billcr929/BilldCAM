@@ -518,3 +518,60 @@ describe('living with the rest of the app', () => {
     expect(done).toBeGreaterThan(120);
   });
 });
+
+describe('constraints worked out from the drawing', () => {
+  const lines = (pts: [number, number][]): Command => ({ type: 'addCurves', points: pts.map(([x, y]) => ({ x, y })), curves: pts.map((_, i) => ({ kind: 'line', a: i, b: (i + 1) % pts.length })) });
+  const kinds = (doc: BilldDocument) => Object.values(doc.constraints).map((c) => c.kind).sort();
+
+  it('a rectangle stays a rectangle when its width is typed', () => {
+    let doc = run(createDocument('mm'), lines([[10, 10], [110, 10], [110, 70], [10, 70]]));
+    doc = run(doc, { type: 'addDimension', kind: 'distance', refs: ['C6'], infer: true, label: [0, -12] });
+    expect(kinds(doc)).toEqual(['distance', 'horizontal', 'horizontal', 'vertical', 'vertical']);
+    const d = Object.values(doc.constraints).find(isDimension)!;
+    expect(d.label).toEqual([0, -12]);
+    doc = run(doc, { type: 'setDimension', id: d.id, value: 150 });
+    expect(Object.values(doc.sketch.points).map((p) => [Math.round(p.x * 1e6) / 1e6, Math.round(p.y * 1e6) / 1e6])).toEqual([[10, 10], [160, 10], [160, 70], [10, 70]]);
+    // Only the first time: a constraint taken off stays off.
+    const h = Object.values(doc.constraints).find((c) => c.kind === 'horizontal')!;
+    doc = run(doc, { type: 'deleteConstraints', ids: [h.id] }, { type: 'addDimension', kind: 'distance', refs: ['C7'], infer: true });
+    expect(kinds(doc)).toEqual(['distance', 'distance', 'horizontal', 'vertical', 'vertical']);
+  });
+
+  it('a turned rectangle keeps its square corners; a freehand shape gets nothing', () => {
+    const [c, s] = [Math.cos(0.3), Math.sin(0.3)];
+    const turned = run(createDocument('mm'), lines(([[0, 0], [80, 0], [80, 40], [0, 40]] as [number, number][]).map(([x, y]) => [x * c - y * s, x * s + y * c])));
+    expect(kinds(run(turned, { type: 'addDimension', kind: 'distance', refs: ['C6'], infer: true }))).toEqual(['distance', 'perpendicular', 'perpendicular', 'perpendicular']);
+    const loose = run(createDocument('mm'), lines([[0, 0], [80, 3], [60, 50]]));
+    expect(kinds(run(loose, { type: 'addDimension', kind: 'distance', refs: ['C5'], infer: true }))).toEqual(['distance']);
+  });
+
+  it('a slot keeps its round ends smooth', () => {
+    const slot = run(createDocument('mm'), {
+      type: 'addCurves',
+      points: [{ x: 0, y: 0 }, { x: 50, y: 0 }, { x: 50, y: 20 }, { x: 0, y: 20 }, { x: 50, y: 10 }, { x: 0, y: 10 }],
+      curves: [{ kind: 'line', a: 0, b: 1 }, { kind: 'arc', center: 4, start: 1, end: 2 }, { kind: 'line', a: 2, b: 3 }, { kind: 'arc', center: 5, start: 3, end: 0 }],
+    });
+    const doc = run(slot, { type: 'addDimension', kind: 'radius', refs: ['C9'], infer: true });
+    const d = Object.values(doc.constraints).find(isDimension)!;
+    const wide = run(doc, { type: 'setDimension', id: d.id, value: 14 });
+    expect(measure(wide.sketch, { kind: 'radius', refs: ['C11'] })).toBeCloseTo(14, 6);
+  });
+
+  it('putting on a constraint the drawing already has is fine', () => {
+    const doc = run(createDocument('mm'), lines([[0, 0], [80, 0], [80, 40], [0, 40]]), { type: 'addConstraint', kind: 'horizontal', refs: ['C6'], infer: true });
+    expect(kinds(doc)).toEqual(['horizontal', 'horizontal', 'vertical', 'vertical']);
+  });
+
+  it('moves a label, and saves it', () => {
+    let doc = run(createDocument('mm'), lines([[0, 0], [80, 0], [80, 40], [0, 40]]), { type: 'addDimension', kind: 'distance', refs: ['C6'] });
+    const id = Object.values(doc.constraints).find(isDimension)!.id;
+    const { sketch } = doc;
+    doc = run(doc, { type: 'moveDimension', id, label: [5, -20] });
+    expect(doc.sketch).toBe(sketch);
+    expect(parseDocument(serializeDocument(doc))).toEqual(doc);
+    expect(applyCommand(doc, { type: 'moveDimension', id, label: [Number.NaN, 0] }).ok).toBe(false);
+    const raw = JSON.parse(serializeDocument(doc)) as { constraints: Record<string, { label: unknown }> };
+    raw.constraints[id]!.label = 'left';
+    expect(() => parseDocument(JSON.stringify(raw))).toThrow(/damaged/);
+  });
+});

@@ -151,6 +151,8 @@ export interface Dimension {
   readonly value: number | null;
   /** Angles only: measure from a line's `b` end instead of its `a` end, for each of the two lines. */
   readonly flip?: readonly [boolean, boolean];
+  /** Where its number is shown, mm from the middle of what it measures (a circle's centre, an angle's corner). */
+  readonly label?: readonly [number, number];
 }
 
 export type Constraint = GeometricConstraint | Dimension;
