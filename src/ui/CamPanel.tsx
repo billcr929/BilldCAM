@@ -11,6 +11,7 @@ import { ChipLoad, CutFields, NumField, OptLength, OptPercent, Seg, TextField } 
 import { evalLength, type NameLookup } from '../core/expr';
 import { formatLength, parseLength, type Units } from '../core/units';
 import { toolGroups } from '../cam/materials';
+import { MACHINES, type PostDefinition } from '../cam/post';
 import { Icon } from './icons';
 import { zeroName } from './StockPanel';
 
@@ -39,6 +40,8 @@ interface Props {
   simulating: boolean;
   onSimulate(): void;
   onSave(): void;
+  machine: PostDefinition;
+  onMachine(m: PostDefinition): void;
   /** The hand-made toolpath whose shapes are being clicked in the 2D view. */
   shapePick: string | null;
   onShapePick(id: string | null): void;
@@ -366,6 +369,26 @@ export function CamPanel(props: Props) {
                 ))}
               </ul>
             )}
+          </div>
+          <div className="machine-row">
+            <label className="form-label" htmlFor="machine">
+              Machine
+            </label>
+            <select
+              id="machine"
+              className="fld grow"
+              value={props.machine.id}
+              onChange={(e) => {
+                const m = MACHINES.find((x) => x.id === e.target.value);
+                if (m) props.onMachine(m);
+              }}
+            >
+              {MACHINES.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
           </div>
           <div className="cam-foot">
             <span className="grow muted" data-testid="cam-total">

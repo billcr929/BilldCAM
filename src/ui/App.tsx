@@ -30,7 +30,7 @@ import { FILE_EXTENSION, parseDocument, serializeDocument } from '../core/file';
 import { depthsForShapes, planCam } from '../cam/plan';
 import { camModel } from '../cam/recognize';
 import { modelHeight, resolveStock } from '../cam/stock';
-import { loadMaterials, saveMaterial } from './library';
+import { loadMachine, loadMaterials, saveMachine, saveMaterial } from './library';
 import { BitsPanel } from './BitList';
 import { exportGcode, postJob, simPrograms } from '../cam/export';
 import { createGrid, simulate, type SimGrid } from '../cam/sim';
@@ -90,6 +90,7 @@ export function App() {
   };
   const [sim, setSim] = useState<SimGrid | null>(null);
   const [gcodeMenu, setGcodeMenu] = useState(false);
+  const [machine, setMachine] = useState(loadMachine);
   /** Where the job was last saved or opened from. */
   const [jobPath, setJobPath] = useState<string | null>(null);
 
@@ -402,7 +403,7 @@ export function App() {
     const st = plan.stock;
     const cell = Math.max(0.2, Math.max(st.maxX - st.minX, st.maxY - st.minY) / 700);
     const grid = createGrid(st, st.bottom, st.top, cell);
-    const res = simulate(grid, simPrograms(job), st.zero);
+    const res = simulate(grid, simPrograms(job, machine), st.zero);
     if (typeof res === 'string') return showError(res);
     setSim(grid);
     show('3d');
@@ -411,10 +412,10 @@ export function App() {
     setGcodeMenu(false);
     const { doc, plan } = planNow();
     if (!plan) return;
-    const files = exportGcode(doc, plan, jobName(), mode);
+    const files = exportGcode(doc, plan, jobName(), mode, machine);
     if (typeof files === 'string') return showError(files);
     try {
-      const where = await saveFiles(files, { name: 'Mach3 G-code', extensions: ['tap', 'nc', 'txt'] }, 'Folder for the G-code files');
+      const where = await saveFiles(files, { name: `${machine.name} G-code`, extensions: [...new Set([machine.fileExtension, 'tap', 'nc', 'txt'])] }, 'Folder for the G-code files');
       if (where) setToast(files.length === 1 ? `Saved ${where}` : `Saved ${files.length} files to ${where}`);
     } catch (e) {
       showError(String(e));
@@ -426,7 +427,7 @@ export function App() {
     const job = postJob(doc, plan, jobName());
     if (typeof job === 'string') return showError(job);
     const bits = new Set(job.operations.map((o) => o.tool.number));
-    if (bits.size > 1) setGcodeMenu(true);
+    if (bits.size > 1 && machine.toolChange) setGcodeMenu(true);
     else void saveGcode('perBit');
   };
 
@@ -759,6 +760,11 @@ export function App() {
           simulating={!!sim}
           onSimulate={simulateJob}
           onSave={startSaveGcode}
+          machine={machine}
+          onMachine={(m) => {
+            setMachine(m);
+            saveMachine(m);
+          }}
           onEditBits={openBits}
           bitsSetup={
             bitsDraft && (

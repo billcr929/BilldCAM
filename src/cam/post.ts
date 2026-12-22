@@ -1,5 +1,6 @@
 // The G-code writer. It follows a post-processor definition in the format
-// PureCutCNC uses (src/cam/post/mach3.json is copied from it, see NOTICE),
+// PureCutCNC uses (src/cam/post/mach3.json is copied from it, see NOTICE; the
+// other machines' files are BilldCAM's own and add a few optional fields),
 // reading the parts a 3-axis router job needs: number format, header,
 // operation comments, tool change, spindle and the program end.
 //
@@ -11,9 +12,13 @@ import { MM_PER_INCH } from '../core/units';
 import type { Tool } from '../core/model';
 import type { Move } from './moves';
 import type { ResolvedCut } from './plan';
+import grbl from './post/grbl.json';
+import linuxcnc from './post/linuxcnc.json';
 import mach3 from './post/mach3.json';
+import mach4 from './post/mach4.json';
 
 export interface PostDefinition {
+  readonly id: string;
   readonly name: string;
   readonly fileExtension: string;
   readonly numberFormat: { readonly decimalPlaces: { readonly mm: number; readonly inch: number } };
@@ -24,17 +29,46 @@ export interface PostDefinition {
     readonly footer: readonly string[];
     readonly commentPrefix: string;
     readonly commentSuffix: string;
+    /**
+     * Keep comments to short, plain letters. GRBL acts on some characters the
+     * moment they arrive, even inside a comment: ! pauses the machine, and
+     * bytes above 127 (any accent, dash or degree sign) can change its speed.
+     */
+    readonly plainComments?: boolean;
     readonly lineNumbers: boolean;
     readonly lineNumberIncrement: number;
   };
   readonly workCoordinates: { readonly selectCommand: string };
-  readonly motion: { readonly rapidCommand: string; readonly linearCommand: string };
-  readonly feedSpeed: { readonly feedCommand: string; readonly rpmCommand: string; readonly spindleOnCW: string; readonly spindleOff: string };
-  readonly toolChange: { readonly commands: readonly string[] };
+  readonly motion: {
+    readonly rapidCommand: string;
+    readonly linearCommand: string;
+    /** How far a rounded-off corner may stray from the path; fills {pathTolerance}. */
+    readonly pathTolerance?: { readonly mm: number; readonly inch: number };
+  };
+  readonly feedSpeed: {
+    readonly feedCommand: string;
+    readonly rpmCommand: string;
+    readonly spindleOnCW: string;
+    readonly spindleOff: string;
+    /** Lines after the spindle starts or changes speed, such as a wait. */
+    readonly afterSpindleOn?: readonly string[];
+  };
+  /**
+   * Null: the machine can't change bits inside a program, so it only gets one
+   * file per bit. `loadFirst`: a file with several bits loads its first one
+   * too, so every bit's length comes from the machine's tool table.
+   */
+  readonly toolChange: { readonly commands: readonly string[]; readonly loadFirst?: boolean } | null;
   readonly stop: { readonly programEndCommand: string };
 }
 
 export const MACH3: PostDefinition = mach3;
+export const GRBL: PostDefinition = grbl;
+export const MACH4: PostDefinition = mach4;
+export const LINUXCNC: PostDefinition = linuxcnc;
+
+/** Every machine BilldCAM writes for, in the order shown. The first is the default. */
+export const MACHINES: readonly PostDefinition[] = [MACH3, MACH4, GRBL, LINUXCNC];
 
 export interface PostOperation {
   readonly name: string;
@@ -57,6 +91,16 @@ export interface PostJob {
 function safeComment(text: string, def: PostDefinition): string {
   let t = text.replace(/[\r\n]+/g, ' ');
   for (const ch of [def.program.commentPrefix, def.program.commentSuffix]) if (ch) t = t.split(ch).join(' ');
+  if (def.program.plainComments) {
+    t = t
+      .replace(/"/g, 'in')
+      .replace(/°/g, 'deg')
+      .normalize('NFKD')
+      .replace(/[^A-Za-z0-9 .,:/+_-]/g, ' ')
+      .replace(/ +/g, ' ')
+      .trim()
+      .slice(0, 48);
+  }
   return t.trim();
 }
 
@@ -85,6 +129,7 @@ export function writeProgram(job: PostJob, def: PostDefinition = MACH3): string 
     programName: safeComment(job.programName, def),
     unitsCommand: inch ? def.units.inchCommand : def.units.mmCommand,
     wcsCommand: def.workCoordinates.selectCommand,
+    pathTolerance: def.motion.pathTolerance?.[inch ? 'inch' : 'mm'] ?? '',
   };
   for (const h of def.program.header) emit(fill(h, vars));
 
@@ -97,6 +142,8 @@ export function writeProgram(job: PostJob, def: PostDefinition = MACH3): string 
   let toolId: string | null = null;
   let rpm = NaN;
   const safeZ = job.safe - job.zero.z;
+  const change = def.toolChange;
+  const loadFirst = !!change?.loadFirst && job.operations.some((o) => o.tool.id !== job.operations[0]!.tool.id);
 
   job.operations.forEach((op, i) => {
     const opVars = {
@@ -112,10 +159,11 @@ export function writeProgram(job: PostJob, def: PostDefinition = MACH3): string 
       if (h.includes('{operationDescription}')) continue;
       emit(fill(h, opVars));
     }
-    if (toolId !== null && toolId !== op.tool.id) {
+    if (toolId === null ? loadFirst : toolId !== op.tool.id) {
+      if (!change) throw new Error(`${def.name} can't change bits inside a program`);
       // Lift before the bit comes out.
-      emit(`${def.motion.rapidCommand} Z${fmt(safeZ)}`);
-      for (const c of def.toolChange.commands) emit(fill(c, opVars));
+      if (toolId !== null) emit(`${def.motion.rapidCommand} Z${fmt(safeZ)}`);
+      for (const c of change.commands) emit(fill(c, opVars));
       // After a tool change nothing is assumed about where the machine is:
       // the next move lifts to safe Z before going across, and feed is written again.
       g = '';
@@ -127,6 +175,7 @@ export function writeProgram(job: PostJob, def: PostDefinition = MACH3): string 
     if (Math.round(op.cut.rpm) !== rpm) {
       rpm = Math.round(op.cut.rpm);
       emit(`${def.feedSpeed.spindleOnCW} ${def.feedSpeed.rpmCommand}${rpm}`);
+      for (const c of def.feedSpeed.afterSpindleOn ?? []) emit(fill(c, opVars));
     }
     for (const m of op.moves) {
       const mx = m.x - job.zero.x;
@@ -184,11 +233,11 @@ export function slug(text: string): string {
 /**
  * Split a job into files. `perBit`: one file for each run of operations that
  * share a bit, numbered in cutting order (job-1-1-4in-flat-end-mill.tap).
- * `single`: one file with tool changes.
+ * `single`: one file with tool changes, for machines that can do them.
  */
 export function gcodeFiles(job: PostJob, mode: 'perBit' | 'single', def: PostDefinition = MACH3): GcodeFile[] {
   const base = slug(job.programName);
-  if (mode === 'single' || job.operations.length === 0) return [{ name: `${base}.${def.fileExtension}`, text: writeProgram(job, def) }];
+  if ((mode === 'single' && def.toolChange) || job.operations.length === 0) return [{ name: `${base}.${def.fileExtension}`, text: writeProgram(job, def) }];
   const runs: PostOperation[][] = [];
   for (const op of job.operations) {
     const last = runs[runs.length - 1];

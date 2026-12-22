@@ -4,9 +4,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { BilldDocument } from '../core/model';
-import { exportGcode, postJob } from './export';
+import { exportGcode, postJob, simPrograms } from './export';
 import { planCam } from './plan';
-import { gcodeFiles, slug, writeProgram, type PostJob } from './post';
+import { createGrid, simulate } from './sim';
+import type { StockBox } from './stock';
+import { GRBL, LINUXCNC, MACH4, MACHINES, gcodeFiles, slug, writeProgram, type PostDefinition, type PostJob } from './post';
 import { IN, centredStock, coasterWayA, run } from './testJobs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -49,6 +51,26 @@ describe('golden G-code', () => {
     const files = exportGcode(doc, planCam(doc), 'coaster', 'perBit');
     if (typeof files === 'string') throw new Error(files);
     golden('coaster-mm-corner-bottom.tap', files[0]!.text);
+  });
+
+  it.each([
+    ['in', GRBL],
+    ['mm', GRBL],
+    ['in', MACH4],
+    ['mm', LINUXCNC],
+    ['in', LINUXCNC],
+  ] as const)('coaster (%s) for $name', (units, machine) => {
+    const doc = accepted(run(coasterWayA(), { type: 'setUnits', units }, { type: 'setStock', stock: centredStock(5 * IN) }));
+    const files = exportGcode(doc, planCam(doc), 'coaster', 'perBit', machine);
+    if (typeof files === 'string') throw new Error(files);
+    expect(files).toHaveLength(1);
+    // The moves are the Mach3 file's own, so the golden file holds the first and last lines only.
+    const mach3 = exportGcode(doc, planCam(doc), 'coaster', 'perBit');
+    if (typeof mach3 === 'string') throw new Error(mach3);
+    const moves = (t: string) => t.split('\n').map((l) => l.replace(/^N\d+ /, '')).filter((l) => /^(G[0-3] )?[XYZ]/.test(l));
+    expect(moves(files[0]!.text)).toEqual(moves(mach3[0]!.text));
+    const lines = files[0]!.text.trimEnd().split('\n');
+    golden(`coaster-${machine.id}-${units}-ends.${machine.fileExtension}`, [...lines.slice(0, 14), '( ... )', ...lines.slice(-3)].join('\n') + '\n');
   });
 });
 
@@ -130,5 +152,57 @@ describe('Mach3 program', () => {
   it('makes file names from job and bit names', () => {
     expect(slug('Coaster #2 (maple)')).toBe('coaster-2-maple');
     expect(slug('60° V-Bit')).toBe('60deg-v-bit');
+  });
+});
+
+describe('other machines', () => {
+  const doc = accepted(run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN) }));
+  const job = postJob(doc, planCam(doc), 'coaster') as PostJob;
+  const two: PostJob = { ...job, operations: [job.operations[0]!, { ...job.operations[1]!, tool: { ...job.operations[1]!.tool, id: 'em125', number: 2, name: '1/8" Flat End Mill' } }] };
+
+  it('GRBL gets one file per bit, even when one file is asked for', () => {
+    const files = gcodeFiles(two, 'single', GRBL);
+    expect(files.map((f) => f.name)).toEqual(['coaster-1-1-4in-flat-end-mill.nc', 'coaster-2-1-8in-flat-end-mill.nc']);
+    for (const f of files) expect(f.text).not.toMatch(/M6|G43|%|^O/m);
+    expect(() => writeProgram(two, GRBL)).toThrow("can't change bits");
+  });
+
+  it.each(MACHINES.slice(1))('Simulate reads the $name file and cuts the same as for Mach3', (machine) => {
+    const stock = planCam(doc).stock as StockBox;
+    const cut = (m: PostDefinition) => {
+      const grid = createGrid(stock, stock.bottom, stock.top, 0.5);
+      expect(simulate(grid, simPrograms(two, m), stock.zero)).toEqual({ moves: expect.any(Number) });
+      return grid.h;
+    };
+    expect(cut(machine)).toEqual(cut(MACHINES[0]!));
+  });
+
+  it('GRBL waits for the spindle each time its speed changes', () => {
+    const ops = job.operations;
+    const text = writeProgram({ ...job, operations: [ops[0]!, { ...ops[1]!, cut: { ...ops[1]!.cut, rpm: 12000 } }] }, GRBL);
+    expect(text.match(/M3 S\d+\nG4 P3\n/g)).toHaveLength(2);
+  });
+
+  it.each([MACH4, LINUXCNC])('$name loads every bit, the first too, in one file', (machine) => {
+    const [file, ...more] = gcodeFiles(two, 'single', machine);
+    expect(more).toEqual([]);
+    expect(file!.text).toMatch(/M5\nT1 M6\nG43 H1\nM3 S18000\nG0 Z0\.2000\nX/);
+    expect(file!.text).toMatch(/G0 Z0\.2000\nM5\nT2 M6\nG43 H2\nM3 S18000\nG0 Z0\.2000\nX/);
+    // One bit in the job: it is already in, zeroed by hand.
+    expect(writeProgram(job, machine)).not.toMatch(/M6|G43/);
+  });
+
+  it('LinuxCNC limits corner rounding in the units of the job', () => {
+    expect(writeProgram(job, LINUXCNC)).toMatch(/G20\nG54\nG64 P0\.001\n/);
+    expect(writeProgram({ ...job, units: 'mm' }, LINUXCNC)).toMatch(/G21\nG54\nG64 P0\.025\n/);
+  });
+
+  it.each(MACHINES.slice(1))('$name comments are short, plain text', (machine) => {
+    const op = job.operations[0]!;
+    const text = writeProgram({ ...job, programName: 'MSG, Señor’s sign! (50% ~ ok?) — für Zoë', operations: [{ ...op, name: 'Pocket '.repeat(40), tool: { ...op.tool, name: '60° V-Bit 1/2"' } }] }, machine);
+    expect(text).toContain('( Tool 1: 60deg V-Bit 1/2in )');
+    expect(text).toMatch(/^\( Job: MSG, Sen/);
+    expect(text).not.toMatch(/[^\x20-\x7e\n]|[!?~%]/);
+    expect(Math.max(...text.split('\n').map((l) => l.length))).toBeLessThan(80);
   });
 });
