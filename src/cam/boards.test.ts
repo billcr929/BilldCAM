@@ -32,7 +32,7 @@ const bare = (files: ReturnType<typeof exportSheets>) => {
   return files.map((f) => f.text.replace(/\([^)]*\)/g, ''));
 };
 
-/** A box: a 3/4" side with a hole and a pocket on Board 1, a 1/4" bottom on Board 2. Both parts share no step. */
+/** A box: a 3/4" side with a hole and a pocket on Stock 1, a 1/4" bottom on Stock 2. Both parts share no step. */
 function box(): BilldDocument {
   let doc = run(createDocument('in'), rectCommand(1 * IN, 1 * IN, 9 * IN, 5 * IN), rectCommand(2 * IN, 2 * IN, 4 * IN, 3 * IN), { type: 'addCurves', points: [{ x: 7 * IN, y: 3 * IN }], curves: [{ kind: 'circle', center: 0, r: 0.5 * IN }] }, rectCommand(15 * IN, 1 * IN, 20 * IN, 5 * IN));
   const shape = (x: number, y: number) => ({ kind: 'shape' as const, key: shapeAt(doc, x * IN, y * IN) });
@@ -53,7 +53,7 @@ const go = (doc: BilldDocument, k: number) => run(doc, { type: 'setActiveBoard',
 describe('boards', () => {
   it('a job with one stock has no boards; the first added makes two', () => {
     const doc = box();
-    expect(doc.boards!.map((b) => [b.name, b.setup === null])).toEqual([['Board 1', false], ['Board 2', true]]);
+    expect(doc.boards!.map((b) => [b.name, b.setup === null])).toEqual([['Stock 1', false], ['Stock 2', true]]);
     expect(doc.toolpaths).toEqual([]);
     expect(run(createDocument('in'), { type: 'setStock', stock: at(0, 0, 5, 5) }).boards).toBeUndefined();
     expect(error(createDocument('in'), { type: 'addBoard', stock: at(0, 0, 5, 5) })).toBe('Set up stock first');
@@ -74,26 +74,26 @@ describe('boards', () => {
     expect(go(doc, TWO).toolpaths).toHaveLength(1);
     const files = exportBoards(doc, 'box', 'single');
     if (typeof files === 'string') throw new Error(files);
-    expect(files.map((f) => f.name)).toEqual(['box-board-1.tap', 'box-board-2.tap']);
+    expect(files.map((f) => f.name)).toEqual(['box-stock-1.tap', 'box-stock-2.tap']);
     const xs = [...files[1]!.text.matchAll(/X(-?[\d.]+)/g)].map((m) => Number(m[1]));
     expect(Math.min(...xs)).toBeGreaterThan(0.8);
     expect(Math.max(...xs)).toBeLessThan(6.2);
     // One that can't be cut stops them all.
     doc = run(doc, { type: 'addBoard', stock: at(30, 0, 5, 5, { thickness: { kind: 'custom', t: 10 } }) });
-    expect(exportBoards(doc, 'box', 'single')).toBe('Board 3: No toolpaths to save');
+    expect(exportBoards(doc, 'box', 'single')).toBe('Stock 3: No toolpaths to save');
   });
 
   it('a picked shape on another board is an error, and is found on the board it lies on', () => {
     const doc = go(box(), ONE);
     const far = shapeAt(doc, 16 * IN, 2 * IN);
     const t = run(doc, { type: 'addToolpath', toolpath: { name: 'P', op: 'profileOutside', toolId: HARD_MAPLE.profileTool, direction: 'climb', tabs: 0, enabled: true, shapes: [far], cutDepth: 3 } });
-    expect(planCam(t).rows[0]!.error).toBe('A picked shape isn’t on this board');
+    expect(planCam(t).rows[0]!.error).toBe('A picked shape isn’t on this stock');
     expect([...boardsOfShapes(doc, [far])]).toEqual([doc.boards![TWO]!.id]);
   });
 
   it('refuses boards on the same spot', () => {
     const doc = run(box(), { type: 'setStock', stock: at(10, 0, 12, 6) });
-    expect(planCam(doc).stock).toBe('It overlaps Board 1');
+    expect(planCam(doc).stock).toBe('It overlaps Stock 1');
   });
 
   it('counts parts lying on no board', () => {
@@ -105,21 +105,21 @@ describe('boards', () => {
   it('names: unique, never empty, renamed with the stock in one step', () => {
     const doc = box();
     const id = activeBoard(doc)!.id;
-    expect(error(doc, { type: 'renameBoard', id, name: ' ' })).toBe('Board name is empty');
-    expect(error(doc, { type: 'renameBoard', id, name: 'board-1' })).toBe('There is already a board called board-1');
+    expect(error(doc, { type: 'renameBoard', id, name: ' ' })).toBe('Stock name is empty');
+    expect(error(doc, { type: 'renameBoard', id, name: 'stock-1' })).toBe('There is already stock called stock-1');
     const named = run(doc, { type: 'setStock', stock: at(14, 0, 9, 6), boardName: 'Bottom' });
     expect(activeBoard(named)!.name).toBe('Bottom');
-    expect(run(named, { type: 'addBoard', stock: at(40, 0, 9, 6) }).boards!.map((b) => b.name)).toEqual(['Board 1', 'Bottom', 'Board 3']);
+    expect(run(named, { type: 'addBoard', stock: at(40, 0, 9, 6) }).boards!.map((b) => b.name)).toEqual(['Stock 1', 'Bottom', 'Stock 3']);
   });
 
   it('removing the open board opens its neighbour and keeps the drawing', () => {
     const doc = accept(go(box(), ONE));
     const gone = run(go(doc, TWO), { type: 'removeBoard', id: doc.boards![TWO]!.id });
-    expect(gone.boards!.map((b) => b.name)).toEqual(['Board 1']);
+    expect(gone.boards!.map((b) => b.name)).toEqual(['Stock 1']);
     expect(gone.toolpaths).toHaveLength(3);
     expect(gone.sketch).toEqual(doc.sketch);
-    expect(error(gone, { type: 'removeBoard', id: gone.boards![0]!.id })).toBe('A job keeps at least one board');
-    expect(error(gone, { type: 'clearStock' })).toBe('Remove the board instead');
+    expect(error(gone, { type: 'removeBoard', id: gone.boards![0]!.id })).toBe('A job keeps at least one stock');
+    expect(error(gone, { type: 'clearStock' })).toBe('Remove one from the stock list instead');
   });
 
   it('switching boards isn’t an undo step, and undo puts a removed board back', () => {
@@ -151,8 +151,8 @@ describe('boards', () => {
     expect(serializeDocument(cabinet())).not.toContain('boards');
     expect(parseDocument(serializeDocument(cabinet())).boards).toBeUndefined();
     const raw = JSON.parse(text);
-    expect(() => parseDocument(JSON.stringify({ ...raw, boards: raw.boards.map((b: object) => ({ ...b, setup: null })) }))).toThrow('Boards are damaged');
-    expect(() => parseDocument(JSON.stringify({ ...raw, boards: raw.boards.map((b: object) => ({ ...b, name: 'x' })) }))).toThrow('already a board called x');
+    expect(() => parseDocument(JSON.stringify({ ...raw, boards: raw.boards.map((b: object) => ({ ...b, setup: null })) }))).toThrow('Stock list is damaged');
+    expect(() => parseDocument(JSON.stringify({ ...raw, boards: raw.boards.map((b: object) => ({ ...b, name: 'x' })) }))).toThrow('already stock called x');
   });
 });
 
@@ -178,7 +178,7 @@ describe('moving a board', () => {
 
   it('can’t land on another board', () => {
     const doc = box();
-    expect(moveBoardCommand(doc, doc.boards![ONE]!.id, 5 * IN, 0)).toBe('It would overlap Board 2');
+    expect(moveBoardCommand(doc, doc.boards![ONE]!.id, 5 * IN, 0)).toBe('It would overlap Stock 2');
   });
 
   it('a new board starts beside the others; growing one pushes the next aside with its parts', () => {
@@ -202,7 +202,7 @@ describe('nested sheets', () => {
     const cmd = splitCommand(doc);
     if (typeof cmd === 'string') throw new Error(cmd);
     const split = run(doc, cmd);
-    expect(split.boards!.map((b) => b.name)).toEqual(Array.from({ length: n }, (_, k) => `Board ${k + 1}`));
+    expect(split.boards!.map((b) => b.name)).toEqual(Array.from({ length: n }, (_, k) => `Stock ${k + 1}`));
     const files = exportBoards(split, 'x', 'single');
     expect(bare(files)).toEqual(bare(exportSheets(doc, 'x', 'single')));
     expect(parseDocument(serializeDocument(split))).toEqual(split);

@@ -87,7 +87,7 @@ export function parseDocument(text: string): BilldDocument {
   const sheets = parseSheets(raw.sheets);
   const boards = parseBoards(raw.boards, base, stock);
   const later = [...toolpaths, ...(boards ?? []).flatMap((b) => [b, ...(b.setup?.toolpaths ?? [])])].map((t) => t.id);
-  if (new Set(later).size !== later.length) throw new BilldFileError('Boards are damaged: a toolpath is in two places');
+  if (new Set(later).size !== later.length) throw new BilldFileError('Stock list is damaged: a toolpath is in two places');
   const laterHighest = Math.max(0, ...later.map((id) => Number(/^[A-Z](\d+)$/.exec(id)?.[1] ?? 0)));
   return { ...base, stock, ...(sheets ? { sheets } : {}), toolpaths, ...(boards ? { boards } : {}), nextId: Math.max(nextId, laterHighest + 1) };
 }
@@ -95,7 +95,7 @@ export function parseDocument(text: string): BilldDocument {
 /** Boards. Jobs with just the one stock have none. The open one's setup is the job's own stock and toolpaths. */
 function parseBoards(raw: unknown, base: BilldDocument, open: Stock | null): Board[] | null {
   if (raw === undefined || raw === null) return null;
-  const bad = (why = 'Boards are damaged') => new BilldFileError(why);
+  const bad = (why = 'Stock list is damaged') => new BilldFileError(why);
   if (!Array.isArray(raw) || !open) throw bad();
   const boards = raw.map((b): Board => {
     if (!isObject(b) || typeof b.id !== 'string' || typeof b.name !== 'string') throw bad();
@@ -109,7 +109,7 @@ function parseBoards(raw: unknown, base: BilldDocument, open: Stock | null): Boa
   if (boards.filter((b) => b.setup === null).length !== 1) throw bad();
   for (const b of boards) {
     const err = checkBoardName(boards, b.name, b.id);
-    if (err) throw bad(`Boards are damaged: ${err}`);
+    if (err) throw bad(`Stock list is damaged: ${err}`);
   }
   return boards;
 }

@@ -177,7 +177,7 @@ function targetOf(doc: BilldDocument, feature: CamFeature | null, spec: Toolpath
     if (spec.shapes.length === 0) return 'Pick the shapes to cut';
     const r = shapesRegion(doc, spec.shapes);
     if (!r) return 'A picked shape is gone from the sketch';
-    if (!onOpenBoard(doc, r)) return 'A picked shape isn’t on this board';
+    if (!onOpenBoard(doc, r)) return 'A picked shape isn’t on this stock';
     region = doc.sheets && doc.sheets.count > 1 ? piecesOn(doc.sheets, stock, r).flat() : r;
     top = stock.top;
     bottom = null;

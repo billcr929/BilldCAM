@@ -24,7 +24,7 @@ interface Doc {
 const getDoc = (page: Page) => page.evaluate(() => (window as unknown as { billdcam: { getDocument(): unknown } }).billdcam.getDocument()) as Promise<Doc>;
 const cam = (page: Page) => page.getByRole('complementary', { name: 'CAM panel' });
 const setup = (page: Page) => page.getByRole('group', { name: 'Stock setup' });
-const boards = (page: Page) => cam(page).getByRole('list', { name: 'Boards' });
+const boards = (page: Page) => cam(page).getByRole('list', { name: 'Stock list' });
 async function type(page: Page, label: string, v: string) {
   const box = cam(page).getByRole('textbox', { name: label, exact: true });
   await box.fill(v);
@@ -57,14 +57,14 @@ async function size(page: Page, w: string, l: string, t: string) {
   await page.waitForTimeout(150);
   await fit(page);
 }
-/** Board 1: 8 x 6 x 3/4. Board 2: 6 x 6 x 1/4, beside it. */
+/** Stock 1: 8 x 6 x 3/4. Stock 2: 6 x 6 x 1/4, beside it. */
 async function twoBoards(page: Page) {
   await size(page, '8', '6', '0.75');
-  await cam(page).getByRole('button', { name: 'Add board' }).click();
+  await cam(page).getByRole('button', { name: 'Add stock' }).click();
   // The next board's size is the user's to enter too.
   for (const l of ['Width', 'Length', 'Thickness']) await expect(setup(page).getByRole('textbox', { name: l })).toHaveValue('');
   await expect(setup(page).getByRole('button', { name: 'OK' })).toBeDisabled();
-  await type(page, 'Board name', 'Bottom');
+  await type(page, 'Stock name', 'Bottom');
   await size(page, '6', '6', '0.25');
 }
 async function cutOut(page: Page, x: number, y: number) {
@@ -75,7 +75,7 @@ async function cutOut(page: Page, x: number, y: number) {
 
 test('two boards of different thickness, each with its own toolpaths and files', async ({ page }) => {
   await twoBoards(page);
-  await expect(boards(page).getByRole('button', { name: /^Board 1/ })).toContainText('8.000" × 6.000" × 0.750"');
+  await expect(boards(page).getByRole('button', { name: /^Stock 1/ })).toContainText('8.000" × 6.000" × 0.750"');
   await expect(boards(page).getByRole('button', { name: /^Bottom/ })).toContainText('6.000" × 6.000" × 0.250"');
   await rect(page, 1, 1, 6, 4);
   await rect(page, 11, 1, 14, 4);
@@ -86,7 +86,7 @@ test('two boards of different thickness, each with its own toolpaths and files',
   await cam(page).getByRole('button', { name: 'Save to bit' }).click();
   // Shapes on the other board open that board, where the bit has the same numbers.
   await cutOut(page, 1, 2);
-  await expect(boards(page).getByRole('button', { name: /^Board 1/ })).toHaveAttribute('aria-pressed', 'true');
+  await expect(boards(page).getByRole('button', { name: /^Stock 1/ })).toHaveAttribute('aria-pressed', 'true');
   await expect(cam(page).locator('.tp-error')).toHaveCount(0);
   await expect(page.getByTestId('toolpath-0')).toContainText('Through (0.750")');
   await expect(page.getByTestId('toolpath-1')).toBeHidden();
@@ -100,11 +100,11 @@ test('two boards of different thickness, each with its own toolpaths and files',
   await page.getByRole('dialog').getByRole('button', { name: 'One file per bit' }).click();
   await expect.poll(() => Object.keys(files)).toEqual(['job-bottom-1-1-4in-flat-end-mill.tap']);
   await cam(page).getByRole('button', { name: 'Save G-code' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'All boards' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'All stock' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'One file per bit' }).click();
-  await expect.poll(() => Object.keys(files).sort()).toContain('job-board-1-1-1-4in-flat-end-mill.tap');
+  await expect.poll(() => Object.keys(files).sort()).toContain('job-stock-1-1-1-4in-flat-end-mill.tap');
   const deepest = (t: string) => Math.min(...[...t.matchAll(/Z(-?[\d.]+)/g)].map((m) => Number(m[1])));
-  expect(deepest(files['job-board-1-1-1-4in-flat-end-mill.tap']!)).toBeCloseTo(-0.75, 3);
+  expect(deepest(files['job-stock-1-1-1-4in-flat-end-mill.tap']!)).toBeCloseTo(-0.75, 3);
   expect(deepest(files['job-bottom-1-1-4in-flat-end-mill.tap']!)).toBeCloseTo(-0.25, 3);
 
   await cam(page).getByRole('button', { name: 'Simulate' }).click();
@@ -120,9 +120,9 @@ test('a board’s name on the canvas opens it, and drags it with its parts', asy
     return [px + 8, py - 10] as const;
   };
   await page.mouse.click(...(await name(0, 6)));
-  expect((await getDoc(page)).boards!.find((b) => b.setup === null)!.name).toBe('Board 1');
+  expect((await getDoc(page)).boards!.find((b) => b.setup === null)!.name).toBe('Stock 1');
 
-  // Drag Bottom under Board 1.
+  // Drag Bottom under Stock 1.
   const [fx, fy] = await name(10, 6);
   const [tx, ty] = await name(0, -0.5);
   await page.mouse.move(fx, fy);
@@ -135,7 +135,7 @@ test('a board’s name on the canvas opens it, and drags it with its parts', asy
   expect(box.minX / 25.4).toBeCloseTo(0, 1);
   expect(box.minY / 25.4).toBeCloseTo(-6.5, 1);
   await page.mouse.click(...(await name(0, -0.5)));
-  await expect(page.getByTestId('toolpath-0')).not.toContainText('isn’t on this board');
+  await expect(page.getByTestId('toolpath-0')).not.toContainText('isn’t on this stock');
   await page.keyboard.press('Control+z');
   const back = (await getDoc(page)).boards!.find((b) => b.name === 'Bottom')!;
   expect(back.setup?.stock.size.minX ?? (await getDoc(page)).stock!.size.minX).toBeCloseTo(254, 6);
@@ -146,12 +146,12 @@ test('a board’s name on the canvas opens it, and drags it with its parts', asy
   await page.mouse.move(fx - 60, fy);
   await page.mouse.move(fx - 120, fy);
   await page.mouse.up();
-  await expect(page.getByText('It would overlap Board 1')).toBeVisible();
+  await expect(page.getByText('It would overlap Stock 1')).toBeVisible();
 });
 
 test('growing a board pushes the next one aside; Remove and New job leave nothing behind', async ({ page }) => {
   await twoBoards(page);
-  await boards(page).getByRole('button', { name: /^Board 1/ }).click();
+  await boards(page).getByRole('button', { name: /^Stock 1/ }).click();
   await boards(page).getByRole('button', { name: 'Edit' }).click();
   await type(page, 'Width', '20');
   await setup(page).getByRole('button', { name: 'OK' }).click();
@@ -177,7 +177,7 @@ test('nesting more sheets on a board pushes the next one along; Split makes each
   await rect(page, 11, 1, 14, 4);
   await cutOut(page, 11, 2);
   await cutOut(page, 1, 2);
-  // Nothing picked: only Board 1's part is nested.
+  // Nothing picked: only Stock 1's part is nested.
   await click(page, 4, 9);
   await page.getByRole('button', { name: 'Nest', exact: true }).click();
   const nest = page.getByRole('group', { name: 'Nest' });
@@ -186,14 +186,14 @@ test('nesting more sheets on a board pushes the next one along; Split makes each
   await nest.getByLabel('Quantity of Shape', { exact: true }).press('Enter');
   await expect(nest.getByRole('status', { name: 'Layout' })).toContainText('5 parts · 3 sheets');
   await nest.getByRole('button', { name: 'OK' }).click();
-  await expect(boards(page).getByRole('button', { name: /^Board 1/ })).toContainText('3 sheets');
+  await expect(boards(page).getByRole('button', { name: /^Stock 1/ })).toContainText('3 sheets');
   // Three 8" sheets 2" apart, then 2" more.
   expect((await getDoc(page)).boards!.find((b) => b.name === 'Bottom')!.setup!.stock.size.minX / 25.4).toBeCloseTo(30, 6);
   await cam(page).getByRole('button', { name: 'Split' }).click();
   await expect(boards(page).getByRole('listitem')).toHaveCount(4);
   await expect(page.getByTestId('toolpath-0')).toContainText('Profile outside 1');
   await boards(page).getByRole('button', { name: /^Bottom/ }).click();
-  await expect(cam(page).getByText('isn’t on this board')).toHaveCount(0);
+  await expect(cam(page).getByText('isn’t on this stock')).toHaveCount(0);
   await page.keyboard.press('Control+z');
   await page.keyboard.press('Control+z');
   expect((await getDoc(page)).boards!.find((b) => b.name === 'Bottom')!.setup?.stock.size.minX).toBeCloseTo(254, 6);

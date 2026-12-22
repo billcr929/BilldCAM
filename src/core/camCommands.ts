@@ -140,7 +140,7 @@ export function applyCamCommand(doc: BilldDocument, cmd: CamCommand): Result {
     }
     case 'clearStock':
       if (!doc.stock) return { ok: true, doc };
-      if (doc.boards) return { ok: false, error: 'Remove the board instead' };
+      if (doc.boards) return { ok: false, error: 'Remove one from the stock list instead' };
       return { ok: true, doc: { ...doc, stock: null } };
     case 'acceptToolpaths': {
       if (!doc.stock) return { ok: false, error: 'Set up stock first' };

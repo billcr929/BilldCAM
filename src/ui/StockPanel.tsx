@@ -79,8 +79,8 @@ export function StockPanel(props: Props) {
       {props.boardName !== null && (
         <div className="form board-name">
           <div className="form-row">
-            <span className="form-label">Board</span>
-            <TextField label="Board name" value={props.boardName} onValue={props.onBoardName} />
+            <span className="form-label">Name</span>
+            <TextField label="Stock name" value={props.boardName} onValue={props.onBoardName} />
           </div>
         </div>
       )}

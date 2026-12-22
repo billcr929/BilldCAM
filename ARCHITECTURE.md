@@ -48,7 +48,7 @@ Stock and accepted toolpaths are part of the model (`doc.stock`, `doc.toolpaths`
 
 ## Boards
 
-A job can hold several stock setups, laid out on the canvas like artboards, all in one `.billd` file. A job with one stock has no `doc.boards`, and its file is as it always was.
+A job can hold several stock setups, laid out on the canvas like artboards, all in one `.billd` file. A job with one stock has no `doc.boards`, and its file is as it always was. The app calls each one stock (the word on every label); the code says board, because `doc.stock` is already the open one's setup.
 
 - The open board's setup **is** `doc.stock`, `doc.sheets` and `doc.toolpaths`; the other boards keep theirs in `doc.boards` (`setup: null` marks the open one). So everything written for "the stock" works on the open board without knowing about boards. `src/core/boardCommands.ts` has the commands; opening a board is view state, not an undo step.
 - The sketch and the model are shared. A part belongs to the board it covers most of (`src/cam/boards.ts`), and `planCam` only sees the open board's parts, so each board gets its own thickness and heights. Boards may not overlap: making one bigger, or nesting more sheets on it, pushes the others to the right with everything on them.

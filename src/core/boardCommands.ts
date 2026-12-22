@@ -76,21 +76,21 @@ const nameKey = (name: string) => name.toLowerCase().replace(/"/g, 'in').replace
 
 /** Why a board can't be called this, or null. */
 export function checkBoardName(boards: readonly Board[], name: string, id?: string): string | null {
-  if (!name.trim()) return 'Board name is empty';
-  if (!nameKey(name)) return 'Board name needs a letter or number';
-  return boards.some((b) => b.id !== id && nameKey(b.name) === nameKey(name)) ? `There is already a board called ${name.trim()}` : null;
+  if (!name.trim()) return 'Stock name is empty';
+  if (!nameKey(name)) return 'Stock name needs a letter or number';
+  return boards.some((b) => b.id !== id && nameKey(b.name) === nameKey(name)) ? `There is already stock called ${name.trim()}` : null;
 }
 
 /** The name the next board gets when none is typed. */
 export function nextBoardName(doc: BilldDocument): string {
-  const boards = doc.boards ?? [{ id: '', name: 'Board 1', setup: null }];
-  for (let n = boards.length + 1; ; n++) if (!checkBoardName(boards, `Board ${n}`)) return `Board ${n}`;
+  const boards = doc.boards ?? [{ id: '', name: 'Stock 1', setup: null }];
+  for (let n = boards.length + 1; ; n++) if (!checkBoardName(boards, `Stock ${n}`)) return `Stock ${n}`;
 }
 
 /** The job with one more board, open and with no toolpaths. Nothing is checked, so a setup still being typed can be shown. */
 export function withNewBoard(doc: BilldDocument, stock: Stock, name: string): BilldDocument {
   let next = doc.nextId;
-  const before: readonly Board[] = doc.boards ?? [{ id: `B${next++}`, name: 'Board 1', setup: null }];
+  const before: readonly Board[] = doc.boards ?? [{ id: `B${next++}`, name: 'Stock 1', setup: null }];
   const parked = before.map((b) => (b.setup === null ? { ...b, setup: openSetup(doc) } : b));
   return withSetup({ ...doc, nextId: next + 1 }, { stock, toolpaths: [] }, [...parked, { id: `B${next}`, name, setup: null }]);
 }
@@ -148,7 +148,7 @@ function splitSheets(doc: BilldDocument, cmd: Extract<BoardCommand, { type: 'spl
     const size: Stock['size'] = k > 0 && stock.size.kind === 'shape' ? { kind: 'box', ...box } : moved.stock.size;
     // Keeping one sheet each leaves the toolpaths of nested holes tied to them.
     const setup: BoardSetup = { stock: { ...(k === 0 ? { ...stock, thickness: part.thickness, modelAt: part.modelAt } : moved.stock), size }, sheets: { count: 1, pitch: sheets.pitch, active: 0, box }, toolpaths };
-    if (k === 0) out = withSetup(out, setup, out.boards ?? [{ id: `B${next++}`, name: 'Board 1', setup: null }]);
+    if (k === 0) out = withSetup(out, setup, out.boards ?? [{ id: `B${next++}`, name: 'Stock 1', setup: null }]);
     else out = { ...out, boards: [...out.boards!, { id: `B${next++}`, name: nextBoardName(out), setup }] };
   });
   return { ok: true, doc: { ...out, nextId: next } };
@@ -160,12 +160,12 @@ export function applyBoardCommand(doc: BilldDocument, cmd: BoardCommand): Result
     const err = checkStock(doc, cmd.stock);
     if (err) return { ok: false, error: err };
     const name = cmd.name?.trim() || nextBoardName(doc);
-    const taken = checkBoardName(doc.boards ?? [{ id: '', name: 'Board 1', setup: null }], name);
+    const taken = checkBoardName(doc.boards ?? [{ id: '', name: 'Stock 1', setup: null }], name);
     return taken ? { ok: false, error: taken } : { ok: true, doc: withNewBoard(doc, cmd.stock, name) };
   }
   if (cmd.type === 'splitSheets') return splitSheets(doc, cmd);
   const board = doc.boards?.find((b) => b.id === cmd.id);
-  if (!board) return { ok: false, error: 'That board is gone' };
+  if (!board) return { ok: false, error: 'That stock is gone' };
   const boards = doc.boards!;
   switch (cmd.type) {
     case 'setActiveBoard':
@@ -177,7 +177,7 @@ export function applyBoardCommand(doc: BilldDocument, cmd: BoardCommand): Result
       return name === board.name ? { ok: true, doc } : { ok: true, doc: { ...doc, boards: boards.map((b) => (b.id === cmd.id ? { ...b, name } : b)) } };
     }
     case 'removeBoard': {
-      if (boards.length === 1) return { ok: false, error: 'A job keeps at least one board' };
+      if (boards.length === 1) return { ok: false, error: 'A job keeps at least one stock' };
       const at = boards.indexOf(board);
       const next = board.setup === null ? openBoard(doc, (boards[at + 1] ?? boards[at - 1])!.id) : doc;
       return { ok: true, doc: { ...next, boards: next.boards!.filter((b) => b.id !== cmd.id) } };

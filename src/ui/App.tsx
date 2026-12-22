@@ -545,7 +545,7 @@ export function App() {
     const shapes = toolpathShapes(whole, findLoops(doc, true), regions, op);
     // The toolpath goes with the board the shapes are on.
     const on = doc.boards ? [...boardsOfShapes(doc, shapes)] : [];
-    if (on.length > 1) return showError('Those shapes are on different boards');
+    if (on.length > 1) return showError('Those shapes are on different stock');
     if (on[0]) openBoardSheet(on[0], null);
     const { doc: now, plan } = planNow();
     const material = now.stock!.material;
@@ -843,7 +843,7 @@ export function App() {
       label: 'CAM',
       items: [
         { label: 'Stock setup…', onSelect: openStockSetup },
-        { label: 'Add board…', disabled: !doc.stock, onSelect: addBoard },
+        { label: 'Add stock…', disabled: !doc.stock, onSelect: addBoard },
         { label: 'Bits…', onSelect: openBits },
         { label: 'Nest…', checked: nesting, onSelect: () => (nesting ? setNestDraft(null) : openNest()) },
         { separator: true, label: '' },
@@ -1130,11 +1130,11 @@ export function App() {
             {(doc.boards?.length ?? 0) > 1 ? (
               <div className="form-row board-name">
                 <Seg
-                  label="Boards to save"
+                  label="Stock to save"
                   value={saveAll ? 'all' : 'open'}
                   options={[
                     ['open', activeBoard(doc)!.name],
-                    ['all', 'All boards'],
+                    ['all', 'All stock'],
                   ]}
                   onChange={(v) => setSaveAll(v === 'all')}
                 />

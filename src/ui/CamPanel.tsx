@@ -274,15 +274,15 @@ export function CamPanel(props: Props) {
       {props.stockSetup ?? props.bitsSetup ?? props.nestSetup ?? (
         <>
           <div className="sec-head">
-            <span className="lbl">{props.boards.length ? 'Boards' : 'Stock'}</span>
+            <span className="lbl">Stock</span>
             {stock && (
               <button className="btn small" onClick={props.onAddBoard}>
-                Add board
+                Add stock
               </button>
             )}
           </div>
           {props.boards.length > 0 && (
-            <ul className="tp-list" aria-label="Boards">
+            <ul className="tp-list" aria-label="Stock list">
               {props.boards.map(({ board, setup, stock: s }) => {
                 const on = board.setup === null;
                 const sheets = setup.sheets?.count ?? 1;
@@ -306,7 +306,7 @@ export function CamPanel(props: Props) {
               })}
             </ul>
           )}
-          {props.offBoards > 0 && <div className="tp-error board-note">{props.offBoards === 1 ? '1 part isn’t on a board' : `${props.offBoards} parts aren’t on a board`}</div>}
+          {props.offBoards > 0 && <div className="tp-error board-note">{props.offBoards === 1 ? '1 part isn’t on any stock' : `${props.offBoards} parts aren’t on any stock`}</div>}
           {props.boards.length === 0 && (
           <div className="card stock-card">
             {stock ? (
@@ -343,7 +343,7 @@ export function CamPanel(props: Props) {
               </button>
               <span className="grow" />
               {stock && (
-                <button className="btn small" title="Make each sheet its own board" onClick={props.onSplitSheets}>
+                <button className="btn small" title="Make each sheet its own stock" onClick={props.onSplitSheets}>
                   Split
                 </button>
               )}

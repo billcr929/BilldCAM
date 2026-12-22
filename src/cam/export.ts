@@ -65,7 +65,7 @@ export function exportBoards(doc: BilldDocument, programName: string, mode: 'per
   // "Board 1" with two sheets and a board named "Board 1 sheet 2" would land in the same file.
   const names = new Set<string>();
   for (const f of out) {
-    if (names.has(f.name)) return `Two boards would both save ${f.name}. Rename one.`;
+    if (names.has(f.name)) return `Two stock setups would both save ${f.name}. Rename one.`;
     names.add(f.name);
   }
   return out;
