@@ -132,6 +132,31 @@ describe('passes', () => {
   });
 });
 
+describe('cut direction', () => {
+  // A square ring: walls outside it at 0 and 40, and round an island from 15 to 25. The floor's edge is 1 mm in.
+  const region = [...box(0, 0, 40, 40), ...box(15, 15, 25, 25).map((p) => [...p].reverse())];
+  const flatDepth = 1 / wallSlope(60);
+
+  it.each([
+    ['climb', true],
+    ['conventional', false],
+  ] as const)('%s: outer walls and islands are followed opposite ways', (_, climb) => {
+    const res = vcarve({ region, top: TOP, flatDepth, cut: { ...V60, climb }, clearing: MILL, safe: SAFE });
+    if (typeof res === 'string') throw new Error(res);
+    /** Which way the long move along a front wall goes: 1 to the right, -1 to the left. */
+    const way = (y: number) => {
+      for (let i = 1; i < res.carve.length; i++) {
+        const [a, b] = [res.carve[i - 1]!, res.carve[i]!];
+        if (b.kind === 'cut' && Math.abs(a.y - y) < 0.01 && Math.abs(b.y - y) < 0.01 && Math.abs(b.x - a.x) > 8) return Math.sign(b.x - a.x);
+      }
+      return 0;
+    };
+    // Climb, spindle clockwise: the wall is on the right. Along the front, the outer wall is nearer the
+    // user than the bit, so the bit goes right; the island is further away, so it goes left.
+    expect([way(1), way(14)]).toEqual(climb ? [1, -1] : [-1, 1]);
+  });
+});
+
 describe('V-carve problems it explains', () => {
   const base: VCarveJob = { region: box(0, 0, 40, 40), top: TOP, flatDepth: null, cut: V60, clearing: null, safe: SAFE };
   const small = { ...V60, bit: { angle: 60, diameter: 12.7 } };

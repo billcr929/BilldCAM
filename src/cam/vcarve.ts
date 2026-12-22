@@ -30,6 +30,7 @@ export interface VCut {
   readonly stepdown: number;
   /** Distance between lines where the V-bit clears a flat floor, mm. */
   readonly stepover: number;
+  /** Climb: the wall is on the bit's right as it moves (spindle turning clockwise). */
   readonly climb: boolean;
 }
 
@@ -224,8 +225,8 @@ function floorLines(part: CarvePart, cut: VCut, milled: Paths64, clearing: CutPa
   const edges: Paths64 = [];
   for (const piece of pieces(floor))
     simplifyLoops(piece).forEach((path, i) => {
-      // Climb keeps the wall on the bit's left: outside the outer edge, inside an island's.
-      const wantCcw = i > 0 ? cut.climb : !cut.climb;
+      // Climb (spindle clockwise, M3) keeps the wall on the bit's right: counter-clockwise inside the outer edge, clockwise round an island.
+      const wantCcw = i > 0 ? !cut.climb : cut.climb;
       const loop = areaPaths([path]) > 0 === wantCcw ? path : [...path].reverse();
       const closed = [...loop, loop[0]!];
       if (i > 0 || !open) out.push({ pts: closed.map(toPt), oneWay: true });
