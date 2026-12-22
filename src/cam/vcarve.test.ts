@@ -12,6 +12,9 @@ import { vcarve, wallSlope, type VCarveJob, type VCut } from './vcarve';
 
 const V60: VCut = { bit: { angle: 60, diameter: 30 }, stepdown: 3, stepover: 0.4, climb: true };
 const MILL: CutParams = { r: 1.5875, stepover: 1.2, stepdown: 2, climb: true };
+/** What fitting arcs in the G-code may add in depth, mm: up to 0.006 mm sideways, on a 60° bit's wall. */
+const ARC = 0.011;
+
 function carved(region: Paths64, over: Partial<VCarveJob> = {}, cell = 0.17) {
   const job: VCarveJob = { region, top: TOP, flatDepth: null, cut: V60, clearing: null, safe: SAFE, ...over };
   const res = vcarve(job);
@@ -74,7 +77,7 @@ describe('V-carve to full depth', () => {
   it.each(SHAPES)('%s matches the perfect carve to 0.02 mm', (_, region) => {
     const { res, grid, job } = carved(region);
     const { gouged, left } = compare(grid, job);
-    expect(gouged).toBeLessThan(0.01);
+    expect(gouged).toBeLessThan(0.01 + ARC);
     expect(left).toBeLessThan(0.025);
     checkRapids(res.carve, region, { r: 15, angle: 60 });
   });
@@ -99,7 +102,7 @@ describe('V-carve with a flat floor', () => {
   it.each(SHAPES)('%s, V-bit alone', (_, region) => {
     const { grid, job, res } = carved(region, { flatDepth: 2.5 });
     const { gouged, left } = compare(grid, job);
-    expect(gouged).toBeLessThan(0.015);
+    expect(gouged).toBeLessThan(0.015 + ARC);
     expect(left).toBeLessThan(ridge + 0.02);
     checkRapids(res.carve, region, { r: 15, angle: 60 });
   });
@@ -107,7 +110,7 @@ describe('V-carve with a flat floor', () => {
   it.each(SHAPES)('%s, cleared by an end mill first', (_, region) => {
     const { grid, job, res } = carved(region, { flatDepth: 2.5, clearing: MILL });
     const { gouged, left } = compare(grid, job);
-    expect(gouged).toBeLessThan(0.015);
+    expect(gouged).toBeLessThan(0.015 + ARC);
     expect(left).toBeLessThan(ridge + 0.02);
     checkRapids(res.clear, region, { r: MILL.r });
   });
@@ -200,7 +203,7 @@ describe('random areas', () => {
       const over: Partial<VCarveJob> = seed % 2 ? {} : { flatDepth: 3, clearing: seed % 4 ? MILL : null };
       const { grid, job } = carved(region, over, 0.23);
       const { gouged, left } = compare(grid, job);
-      expect(gouged, `seed ${seed}`).toBeLessThan(0.02);
+      expect(gouged, `seed ${seed}`).toBeLessThan(0.02 + ARC);
       expect(left, `seed ${seed}`).toBeLessThan((job.flatDepth ? 0.2 / wallSlope(60) : 0) + 0.03);
     }
   });

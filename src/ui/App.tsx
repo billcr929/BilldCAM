@@ -6,7 +6,7 @@ import type { Level, StepKind } from '../core/model';
 import type { DepthMode } from '../views/depthColors';
 import { BuildBar, type BuildTarget, type FaceSlot } from './BuildBar';
 import { DepthControl } from './DepthControl';
-import { findLoops, findRegions, loopAt, pointInPolygon } from '../core/regions';
+import { findLoops, loopsOf, loopsWithin, findRegions, loopAt, pointInPolygon } from '../core/regions';
 import { pickableCurves } from '../core/sketchQuery';
 import { AREA } from '../views/SketchView2D';
 import { DEFAULT_OPTIONS, isDrawTool, type ToolId, type ToolOptions } from '../views/tools';
@@ -398,13 +398,17 @@ export function App() {
         kind: 'shape',
         onShape: (p, tol) => {
           // Each click adds a shape, or takes it off again.
-          const hit = loopAt(findLoops(doc, true), p, tol);
+          const loops = findLoops(doc, true);
+          const hit = loopAt(loops, p, tol);
           if (!hit) return;
-          const shapes = tp.shapes!.includes(hit.key) ? tp.shapes!.filter((k) => k !== hit.key) : [...tp.shapes!, hit.key];
+          // A V-carve takes a shape with everything inside it: artwork comes as one piece.
+          const keysHit = tp.op === 'vcarve' ? loopsWithin(loops, hit).map((l) => l.key) : [hit.key];
+          const rest = tp.shapes!.filter((k) => !keysHit.includes(k));
+          const shapes = tp.shapes!.includes(hit.key) ? rest : [...rest, ...keysHit];
           // Depths come from the Cut or Extrude that made the shapes, until the user types their own.
           const keys = ['startDepth', 'startDepthExpr', 'cutDepth', 'cutDepthExpr'] as const;
           const before = plan ? depthsForShapes(doc, plan, tp.shapes!) ?? {} : {};
-          const auto = keys.every((k) => tp[k] === undefined || tp[k] === before[k]);
+          const auto = tp.op !== 'vcarve' && keys.every((k) => tp[k] === undefined || tp[k] === before[k]);
           const after = auto && plan ? depthsForShapes(doc, plan, shapes) : null;
           const depths = auto ? Object.fromEntries(keys.map((k) => [k, after?.[k]])) : {};
           const err = store.dispatch({ type: 'updateToolpath', id: tp.id, patch: { shapes, ...depths } });
@@ -427,7 +431,8 @@ export function App() {
         kind: 'shape',
         onShape: (p, tol) => {
           // A shape whose outline was clicked, else the smallest one around the click.
-          const hit = loopAt(findLoops(doc, true), p, tol);
+          const loops = findLoops(doc, true);
+          const hit = loopAt(loops, p, tol);
           if (!hit) return showError('Click a closed shape');
           const margin = stockDraft.size.kind === 'shape' ? stockDraft.size.margin : 0.5 * MM_PER_INCH;
           setStockDraft({ ...stockDraft, size: { kind: 'shape', key: hit.key, margin } });
@@ -866,6 +871,7 @@ export function App() {
             if (next) keepLibrary(next);
             else showError('Saved in this job only: the library has a different bit under that name');
           }}
+          selectedShapes={(op) => loopsOf(findLoops(doc, true), selectedCurves, op === 'profileOutside').map((l) => l.key)}
           stockSetup={
             stockDraft && (
               <StockPanel

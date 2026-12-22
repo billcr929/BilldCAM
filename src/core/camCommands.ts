@@ -80,7 +80,7 @@ export const validRampAngle = (v: number) => Number.isFinite(v) && v >= 0.5 && v
 
 function checkToolpath(doc: BilldDocument, t: ToolpathPatch): string | null {
   if (t.name !== undefined && !t.name.trim()) return 'Name is empty';
-  if (t.op !== undefined && t.op !== 'pocket' && t.op !== 'profileOutside' && t.op !== 'profileInside') return 'Unknown operation';
+  if (t.op !== undefined && !Object.hasOwn(RANK, t.op)) return 'Unknown operation';
   if (t.toolId !== undefined && !doc.stock?.material.tools.some((x) => x.id === t.toolId)) return 'That bit is not in the material’s list';
   if (t.direction !== undefined && t.direction !== 'climb' && t.direction !== 'conventional') return 'Direction must be climb or conventional';
   if (t.tabs !== undefined && !(Number.isInteger(t.tabs) && t.tabs >= 0 && t.tabs <= 32)) return 'Tabs must be a whole number from 0 to 32';
@@ -105,7 +105,13 @@ function checkToolpath(doc: BilldDocument, t: ToolpathPatch): string | null {
   return checkCut(t);
 }
 
-const RANK: Record<Toolpath['op'], number> = { pocket: 0, profileInside: 1, profileOutside: 2 };
+/** The bit a new toolpath starts with. A V-carve takes the first V-bit; without one it takes the pocket bit, and says so when planned. */
+export function bitFor(op: Toolpath['op'], m: Material): string {
+  if (op === 'vcarve') return m.tools.find((t) => t.type === 'vbit')?.id ?? m.pocketTool;
+  return op === 'pocket' ? m.pocketTool : m.profileTool;
+}
+
+const RANK: Record<Toolpath['op'], number> = { pocket: 0, vcarve: 1, profileInside: 2, profileOutside: 3 };
 
 /** Pockets first, then inside profiles, then outside profiles, so the part stays held until the end. */
 export function cuttingOrder(list: readonly Toolpath[]): Toolpath[] {
@@ -140,7 +146,7 @@ export function applyCamCommand(doc: BilldDocument, cmd: CamCommand): Result {
       // A bit the new material doesn't have falls back to the material's own choice.
       const ids = new Set(cmd.stock.material.tools.map((t) => t.id));
       const toolpaths = doc.toolpaths.map((t) =>
-        ids.has(t.toolId) ? t : { ...t, toolId: t.op === 'pocket' ? cmd.stock.material.pocketTool : cmd.stock.material.profileTool },
+        ids.has(t.toolId) ? t : { ...t, toolId: bitFor(t.op, cmd.stock.material) },
       );
       return { ok: true, doc: { ...doc, stock: cmd.stock, toolpaths } };
     }
