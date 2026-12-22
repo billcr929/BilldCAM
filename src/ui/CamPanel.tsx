@@ -26,6 +26,9 @@ interface Props {
   onToggle(): void;
   /** The stock setup, shown in place of the list while it is open. */
   stockSetup: ReactNode | null;
+  /** The Bits screen, shown in place of the list while it is open. */
+  bitsSetup: ReactNode | null;
+  onEditBits(): void;
   onSetUpStock(): void;
   /** The row picked in the list (feature key), drawn stronger on the canvas. */
   picked: string | null;
@@ -111,6 +114,15 @@ export function CamPanel(props: Props) {
     }
   };
   const proposals = suggesting ? plan?.proposals ?? [] : [];
+  /** Opening a suggestion's settings takes it into the list, so every setting can be edited. */
+  const editProposal = (r: PlannedRow) => {
+    const op = ops[r.spec.key] ?? r.spec.op;
+    const spec = op === r.spec.op ? r.spec : { ...r.spec, op, toolId: op === 'pocket' ? material!.pocketTool : material!.profileTool, tabs: op === 'pocket' ? 0 : r.spec.tabs };
+    if (!send({ type: 'acceptToolpaths', toolpaths: [spec] })) return;
+    const id = `T${doc.nextId}`;
+    setExpanded(id);
+    onPick(r.spec.key);
+  };
   const live = plan?.rows.filter((r) => r.toolpath?.enabled) ?? [];
   const canSave = live.length > 0 && live.every((r) => !r.error);
 
@@ -140,7 +152,7 @@ export function CamPanel(props: Props) {
               {proposal && <span className="tag">New</span>}
             </div>
             <div className="tp-sub">
-              {r.tool?.name ?? '—'} · {depthText(r, doc)}
+              {r.tool?.name ?? material?.tools.find((t) => t.id === r.spec.toolId)?.name ?? '—'} · {depthText(r, doc)}
               {!r.error && r.seconds > 0 && ` · ${formatTime(r.seconds)}`}
             </div>
             {r.error && <div className="tp-error">{r.error}</div>}
@@ -162,22 +174,21 @@ export function CamPanel(props: Props) {
               </option>
             ))}
           </select>
-          {!proposal && (
-            <button
-              className="ib"
-              aria-label={`Settings for ${r.spec.name}`}
-              aria-expanded={isOpen}
-              title="Settings"
-              onClick={(e) => {
-                e.stopPropagation();
-                setExpanded(isOpen ? null : tp!.id);
-                if (!isOpen) onPick(key);
-                if (isOpen && props.shapePick === tp!.id) props.onShapePick(null);
-              }}
-            >
-              <Icon name={isOpen ? 'left' : 'right'} width={2} />
-            </button>
-          )}
+          <button
+            className="ib"
+            aria-label={`Settings for ${r.spec.name}`}
+            aria-expanded={isOpen}
+            title="Settings"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (proposal) return editProposal(r);
+              setExpanded(isOpen ? null : tp!.id);
+              if (!isOpen) onPick(key);
+              if (isOpen && props.shapePick === tp!.id) props.onShapePick(null);
+            }}
+          >
+            <Icon name={isOpen ? 'left' : 'right'} width={2} />
+          </button>
         </div>
         {isOpen && tp && (
           <Settings
@@ -198,12 +209,12 @@ export function CamPanel(props: Props) {
   return (
     <aside className="panel panel-right" aria-label="CAM panel">
       <div className="cam-head">
-        <span className="cam-title">{props.stockSetup ? 'Stock setup' : 'CAM'}</span>
+        <span className="cam-title">{props.stockSetup ? 'Stock setup' : props.bitsSetup ? 'Bits' : 'CAM'}</span>
         <button className="ib" onClick={onToggle} aria-label="Collapse CAM panel" title="Collapse">
           <Icon name="right" width={2} />
         </button>
       </div>
-      {props.stockSetup ?? (
+      {props.stockSetup ?? props.bitsSetup ?? (
         <>
           <div className="sec-head">
             <span className="lbl">Stock</span>
@@ -227,6 +238,18 @@ export function CamPanel(props: Props) {
             )}
             <button className="btn small" onClick={props.onSetUpStock}>
               {stock ? 'Edit' : 'Set up'}
+            </button>
+          </div>
+          <div className="sec-head">
+            <span className="lbl">Bits</span>
+          </div>
+          <div className="card stock-card">
+            <div className="stock-sum">
+              <div className="strong">{material ? `${material.tools.length} bits` : 'Bit list'}</div>
+              {material && <div className="muted">Numbers for {material.name}</div>}
+            </div>
+            <button className="btn small" aria-label="Edit bits" onClick={props.onEditBits}>
+              Edit
             </button>
           </div>
           <div className="sec-head">
