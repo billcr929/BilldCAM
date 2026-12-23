@@ -167,6 +167,8 @@ export interface BuildStep {
   readonly wallAngle?: number;
   /** Equations behind `d` (distance), `startZ`, `toZ` and `wallAngle`; see core/formulas.ts. */
   readonly exprs?: Exprs;
+  /** Cuts and carves only: made from underneath, going up from the bottom face. Absent: from above. */
+  readonly side?: 'bottom';
   readonly enabled: boolean;
 }
 
@@ -336,6 +338,39 @@ export type XYZero =
   | { readonly kind: 'point'; readonly pointId: string }
   | { readonly kind: 'xy'; readonly x: number; readonly y: number };
 
+/** A face of the board. Shapes on either one are drawn as seen from above. */
+export type Side = 'top' | 'bottom';
+
+/**
+ * Two dowels that hold the board in place after it is turned over. They stand
+ * on the line it is turned about, so their holes land on themselves.
+ */
+export interface Pins {
+  /** mm */
+  readonly diameter: number;
+  /** mm from the front (or left) edge to the first pin's centre. */
+  readonly near: number;
+  /**
+   * mm from the back (or right) edge to the second pin's centre. Unlike `near`,
+   * a board turned the wrong way doesn't fit the pins.
+   */
+  readonly far: number;
+  /** mm the holes go into the table. */
+  readonly into: number;
+}
+
+/** The board is cut on one face, turned over, and cut on the other. */
+export interface TwoSided {
+  /** How it is turned: like a page (left edge goes right), or front edge to the back. */
+  readonly turn: 'leftRight' | 'frontBack';
+  readonly first: Side;
+  /**
+   * With pins, the machine's X/Y zero stays where it is. Without, zero is set
+   * again on the same corner (or point) of the board.
+   */
+  readonly pins?: Pins;
+}
+
 export interface Stock {
   readonly size: StockSize;
   /** `model` is the height of the tallest part of the model. */
@@ -349,6 +384,8 @@ export interface Stock {
   readonly material: Material;
   /** Equations behind `margin`, `width`, `length`, `x`, `y`, `thickness` and `safeZ`. */
   readonly exprs?: Exprs;
+  /** Absent: everything is cut from the top. */
+  readonly twoSided?: TwoSided;
 }
 
 /** What a toolpath does. */
@@ -397,9 +434,11 @@ export interface Toolpath {
   /** Profiles only; 0 for no tabs. */
   readonly tabs: number;
   readonly enabled: boolean;
+  /** The face it cuts, in a two-sided job. Absent: the top. */
+  readonly side?: 'bottom';
   /** Closed sketch shapes picked by hand (loop keys); absent when it cuts a feature. */
   readonly shapes?: readonly string[];
-  /** mm below the stock top where cutting starts. Unset: the feature's top, or the stock top. */
+  /** mm below the face it cuts (the stock top, or the bottom turned up) where cutting starts. Unset: the feature's top, or the stock top. */
   readonly startDepth?: number;
   /** mm it cuts down from the start. Unset: down to the feature's floor (picked shapes need it). */
   readonly cutDepth?: number;

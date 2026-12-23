@@ -14,7 +14,7 @@
 // Carves are left out here; V-carving arrives in a later stage.
 
 import { getBoundsPaths, type Paths64, type Rect64 } from 'clipper2-ts';
-import type { BilldDocument, BuildStep, OpKind } from '../core/model';
+import type { BilldDocument, BuildStep, OpKind, Side } from '../core/model';
 import { SCALE, buildModel, stepPaths, type BuiltModel } from '../core/solid';
 import { isRepeated, keysWithCopies } from '../core/patterns';
 import { loopTable } from '../core/areas';
@@ -22,7 +22,8 @@ import { formatLength } from '../core/units';
 import type { StockBox } from './stock';
 import { MIN_AREA, areaMm2, centre, meet, minus, offset, pieces, rectPaths, unite } from './clip';
 
-export type FeatureKind = 'surface' | 'pocket' | 'hole' | 'outline';
+/** `pins`: the holes for the dowels that line up a two-sided part. */
+export type FeatureKind = 'surface' | 'pocket' | 'hole' | 'outline' | 'pins';
 
 export interface CamFeature {
   /** Stable name, so an accepted toolpath stays tied to the same feature as the model changes. */
@@ -36,6 +37,8 @@ export interface CamFeature {
   readonly bottom: number;
   /** True when it goes all the way through the stock, so tabs make sense. */
   readonly through: boolean;
+  /** The face it is cut from, in a two-sided job. Holes and outlines can be cut from either. */
+  readonly side?: Side;
   /** Steps it was matched to, for names. */
   readonly stepIds: readonly string[];
   /** Holes: the key of the feature they are part of once the job is nested. */
@@ -48,6 +51,7 @@ export const OPS_FOR: Record<FeatureKind, readonly OpKind[]> = {
   pocket: ['pocket', 'profileInside'],
   hole: ['profileInside', 'pocket'],
   outline: ['profileOutside'],
+  pins: ['pocket'],
 };
 
 const Z_TOL = 1e-6;
@@ -71,7 +75,11 @@ const placeKey = (p: Paths64) => {
 
 const holesOf = (ids: readonly string[]) => `hole:${ids.join('+')}:`;
 
-export function recognize(doc: BilldDocument, model: BuiltModel, stock: StockBox): CamFeature[] {
+/**
+ * `side` is the face that is up. For the bottom, `model` and `stock` come
+ * upside down (flipModel) but not mirrored, so areas still match the sketch.
+ */
+export function recognize(doc: BilldDocument, model: BuiltModel, stock: StockBox, side: Side = 'top'): CamFeature[] {
   const out: CamFeature[] = [];
   if (model.zMin === null || model.zMax === null || model.slabs.length === 0) return out;
   const zMin = model.zMin;
@@ -93,6 +101,8 @@ export function recognize(doc: BilldDocument, model: BuiltModel, stock: StockBox
     doc.steps.filter((s) => {
       const r = results.get(s.id);
       if (!s.enabled || !r || r.error || !kinds.includes(s.kind)) return false;
+      // A cut from the other face opens at this height rather than stopping there.
+      if (s.kind !== 'extrude' && (s.side ?? 'top') !== side && s.go.kind !== 'through') return false;
       const h = value === 'top' ? r.top : r.bottom;
       if (h === null || Math.abs(h - z) > 1e-4) return false;
       const a = areaOf(s);

@@ -11,6 +11,10 @@ import { theme } from '../ui/theme';
 export interface CamOverlay {
   readonly stock: { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number } | null;
   readonly zero: Vec | null;
+  /** The axis that points the other way because the bottom is up on the machine. */
+  readonly mirrored?: 'x' | 'y' | null;
+  /** Holes for the pins that hold a two-sided part. */
+  readonly pins?: { readonly at: readonly { readonly x: number; readonly y: number }[]; readonly diameter: number };
   /** Toolpaths to draw; `on` ones are drawn stronger (the row picked in the panel). */
   readonly paths: readonly { readonly moves: readonly Move[]; readonly on: boolean }[];
   /** Curves of the shape the stock is sized from, drawn as picked. */
@@ -146,6 +150,17 @@ export function drawCamOverlay(ctx: CanvasRenderingContext2D, cam: Camera2D, siz
     ctx.strokeRect(Math.min(ax, bx), Math.min(ay, by), Math.abs(bx - ax), Math.abs(by - ay));
     ctx.setLineDash([]);
   }
+  for (const p of o.pins?.at ?? []) {
+    const [x, y] = worldToScreen(cam, size, p.x, p.y);
+    const [ex] = worldToScreen(cam, size, p.x + o.pins!.diameter / 2, p.y);
+    ctx.fillStyle = '#fff';
+    ctx.strokeStyle = STOCK_COLOR;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(2, ex - x), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
   for (const l of o.labels ?? []) {
     const [x, y] = worldToScreen(cam, size, l.at[0], l.at[1]);
     ctx.fillStyle = STOCK_COLOR;
@@ -197,8 +212,8 @@ export function drawCamOverlay(ctx: CanvasRenderingContext2D, cam: Camera2D, siz
       ctx.font = `600 11px ${theme.font}`;
       ctx.fillText(label, x + dx * (L + 10) + (dy ? 5 : -3), y + dy * (L + 10) + (dx ? 4 : 0));
     };
-    arrow(1, 0, theme.axisX, 'X');
-    arrow(0, -1, theme.axisY, 'Y');
+    arrow(o.mirrored === 'x' ? -1 : 1, 0, theme.axisX, 'X');
+    arrow(0, o.mirrored === 'y' ? 1 : -1, theme.axisY, 'Y');
     ctx.fillStyle = '#fff';
     ctx.strokeStyle = theme.text;
     ctx.lineWidth = 1.5;

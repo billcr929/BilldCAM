@@ -14,6 +14,8 @@ export interface StepSpec {
   readonly wallAngle?: number;
   /** Equations behind the numbers above; see BuildStep.exprs. */
   readonly exprs?: Exprs;
+  /** Cuts and carves only; see BuildStep.side. */
+  readonly side?: 'bottom';
 }
 
 /** Wall angle a new carve starts with: a 60° V-bit. */
@@ -61,6 +63,7 @@ export function checkSpec(doc: BilldDocument, spec: StepSpec, before: number, se
   if (spec.profiles.length === 0) return 'Pick one or more closed shapes or areas first';
   if (spec.go.kind === 'distance' && !(Number.isFinite(spec.go.d) && spec.go.d > 0)) return 'Distance must be more than zero';
   if (spec.go.kind === 'through' && spec.kind === 'extrude') return 'An extrude can’t go through';
+  if (spec.side !== undefined && spec.side !== 'bottom') return 'Unknown side';
   if (spec.wallAngle !== undefined && !(Number.isFinite(spec.wallAngle) && spec.wallAngle >= 0 && spec.wallAngle < 89)) {
     return 'Wall angle must be from 0° to less than 89°';
   }
@@ -100,7 +103,7 @@ function hasBox(key: string, kind: StepKind, start: StartFrom, go: Go): boolean 
   return key === 'wallAngle' && kind === 'carve';
 }
 
-/** A tidy spec: only carves have a wall angle (or get the default), and equations only stay for boxes it has. */
+/** A tidy spec: only carves have a wall angle (or get the default), extrudes have no side, and equations only stay for boxes it has. */
 function specOf(s: StepSpec): StepSpec {
   const { kind, profiles, start, go } = s;
   const exprs = Object.entries(s.exprs ?? {}).filter(([k]) => hasBox(k, kind, start, go));
@@ -110,6 +113,7 @@ function specOf(s: StepSpec): StepSpec {
     start,
     go,
     ...(kind === 'carve' ? { wallAngle: s.wallAngle ?? DEFAULT_WALL_ANGLE } : {}),
+    ...(s.side && kind !== 'extrude' ? { side: s.side } : {}),
     ...(exprs.length ? { exprs: Object.fromEntries(exprs) } : {}),
   };
 }
@@ -143,6 +147,7 @@ export function applyStepCommand(doc: BilldDocument, cmd: StepCommand): Result {
         start: cmd.start ?? step.start,
         go: cmd.go ?? step.go,
         wallAngle: 'wallAngle' in cmd ? cmd.wallAngle : step.wallAngle,
+        side: 'side' in cmd ? cmd.side : step.side,
         exprs: { ...Object.fromEntries(kept), ...cmd.exprs },
       });
       const err = checkSpec(doc, spec, at, step.id);
@@ -150,7 +155,7 @@ export function applyStepCommand(doc: BilldDocument, cmd: StepCommand): Result {
       let name = step.name;
       const prefix = namePrefix(spec.kind, spec.go);
       if (step.autoName && !new RegExp(`^${prefix} ?\\d+$`).test(name)) name = nextName(doc.steps, prefix);
-      const { wallAngle: _angle, exprs: _exprs, ...rest } = step;
+      const { wallAngle: _angle, side: _side, exprs: _exprs, ...rest } = step;
       return { ok: true, doc: replace({ ...rest, ...spec, name }) };
     }
     case 'renameStep': {

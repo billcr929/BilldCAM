@@ -2,12 +2,15 @@
 // where the machine's zero sits. Heights here are model heights (mm above the
 // sketch); G-code moves them to the machine's zero only when it is written.
 
+import type { Paths64 } from 'clipper2-ts';
 import { setupOf } from '../core/boardCommands';
 import type { BilldDocument, Board, Stock } from '../core/model';
 import type { BuiltModel } from '../core/solid';
 import type { Box } from '../core/geometry';
 import { loopTable } from '../core/areas';
 import { sketchBounds } from '../core/sketchQuery';
+import { MIN_AREA, areaMm2, meet } from './clip';
+import { discs, pinCentres } from './turn';
 
 export interface StockBox {
   readonly minX: number;
@@ -85,6 +88,7 @@ export function resolveStock(doc: BilldDocument, model: BuiltModel): StockBox | 
   // On a nested job the stock, and the zero on it, stand at the active sheet.
   const dx = doc.sheets ? doc.sheets.active * doc.sheets.pitch : 0;
   if (doc.sheets && doc.sheets.count > 1 && first.maxX - first.minX > doc.sheets.pitch + TOL) return 'The sheets overlap. Nest the parts again.';
+  if (doc.sheets && doc.sheets.count > 1 && stock.twoSided) return 'Two-sided stock can’t have more than one sheet';
   const rect = { ...first, minX: first.minX + dx, maxX: first.maxX + dx };
   // Two boards on the same spot would each take the other's parts.
   const open = doc.boards?.find((b) => b.setup === null);
@@ -123,6 +127,15 @@ export function resolveStock(doc: BilldDocument, model: BuiltModel): StockBox | 
   } else {
     x = xy.x + dx;
     y = xy.y;
+  }
+  if (stock.twoSided?.pins) {
+    const { diameter } = stock.twoSided.pins;
+    const at = pinCentres(stock, rect);
+    const edge = diameter / 2;
+    if (at.some((p) => p.x - edge < rect.minX || p.x + edge > rect.maxX || p.y - edge < rect.minY || p.y + edge > rect.maxY)) return 'A pin is off the stock';
+    if (Math.hypot(at[1]!.x - at[0]!.x, at[1]!.y - at[0]!.y) < diameter + 1) return 'The pins are too close together';
+    const holes = discs(at, edge);
+    if (model.slabs.some((s) => areaMm2(meet(s.paths as Paths64, holes)) > MIN_AREA)) return 'A pin is inside the part';
   }
   return { ...rect, bottom, top, zero: { x, y, z: stock.zZero === 'top' ? top : bottom }, safe: top + stock.safeZ };
 }

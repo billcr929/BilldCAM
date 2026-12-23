@@ -3,7 +3,7 @@
 // proposals waiting for OK. Nothing here is stored: it is worked out from the
 // document every time, so it never drifts from the model.
 
-import type { BilldDocument, BuildStep, Material, Tool, ToolCut, Toolpath } from '../core/model';
+import type { BilldDocument, BuildStep, Material, Side, Tool, ToolCut, Toolpath } from '../core/model';
 import { wrongBit } from '../core/bits';
 import type { ToolpathSpec } from '../core/camCommands';
 import { bitFor, cuttingOrder } from '../core/camCommands';
@@ -11,9 +11,11 @@ import { FillRule, xor, type Paths64 } from 'clipper2-ts';
 import { evalLength, plainName, type Named, type NameLookup } from '../core/expr';
 import { resolveToolpath } from '../core/formulas';
 import { variableLookup } from '../core/variables';
-import type { BuiltModel } from '../core/solid';
-import { MIN_AREA, SCALE, areaMm2, centre, meet, minus, offset, pieces, sweptByLoops, unite } from './clip';
-import { MoveList, moveSeconds, type Move } from './moves';
+import { loopTable } from '../core/areas';
+import { activeBoard } from '../core/boardCommands';
+import { stepPaths, type BuiltModel } from '../core/solid';
+import { MIN_AREA, SCALE, areaMm2, centre, meet, minus, offset, pieces, rectPaths, sweptByLoops, unite } from './clip';
+import { APPROACH, MoveList, moveSeconds, passDepths, type Move } from './moves';
 import { pocket } from './pocket';
 import { profile, profileLoops, type TabPlan } from './profile';
 import { OPS_FOR, camModel, featureFor, recognize, uncutSteps, type CamFeature } from './recognize';
@@ -21,6 +23,8 @@ import { boardSpans, boardUnder, modelOnBoard } from './boards';
 import { modelOnSheet, piecesOn, shapesRegion } from './sheets';
 import { resolveStock, type StockBox } from './stock';
 import { vcarve, wallSlope, type VCarveJob, type VCarveResult } from './vcarve';
+import { discs, otherSide, pinCentres, sideBoxes, turnModel, turnOf, turnPaths, type Turn } from './turn';
+import { twoSidedFeatures } from './sides';
 
 /** Settings a toolpath actually cuts with: its own, or the material's for the bit. */
 export interface ResolvedCut {
@@ -40,6 +44,7 @@ export interface PlannedRow {
   readonly spec: ToolpathSpec;
   readonly tool: Tool | null;
   readonly cut: ResolvedCut | null;
+  /** In a two-sided job, with the board as it lies when this face is cut (see turn.ts). */
   readonly moves: readonly Move[];
   readonly error: string | null;
   /** Estimated cutting time. */
@@ -50,6 +55,19 @@ export interface PlannedRow {
   readonly depth: number | null;
   /** Nested jobs: it has nothing to cut on the active sheet, only on others. */
   readonly elsewhere?: boolean;
+  /** The face it cuts. */
+  readonly side: Side;
+}
+
+/** What a two-sided job adds to the plan. */
+export interface TwoSidedPlan {
+  readonly first: Side;
+  readonly turn: Turn;
+  /** The stock as it lies when each face is cut, with the machine's zero, in that face's own coordinates. */
+  readonly boxes: Readonly<Record<Side, StockBox>>;
+  readonly pins: readonly { readonly x: number; readonly y: number }[];
+  /** Longest pin the bit won't reach while the second face is cut, mm; null without pins. */
+  readonly pinLength: number | null;
 }
 
 export interface CamPlan {
@@ -59,10 +77,17 @@ export interface CamPlan {
   readonly rows: readonly PlannedRow[];
   /** Features with no toolpath yet. */
   readonly proposals: readonly PlannedRow[];
-  /** Steps this stage can't cut (carves). */
+  /** Steps this stage can't cut (carves), and cuts from the bottom while the stock is set to one side. */
   readonly uncut: readonly BuildStep[];
   /** Named values for equations (see camValues). */
   readonly values: NameLookup;
+  /** Null when everything is cut from the top. */
+  readonly two: TwoSidedPlan | null;
+}
+
+/** The stock as it lies when a face is cut. */
+export function boxOf(plan: CamPlan, side: Side): StockBox | string {
+  return typeof plan.stock === 'string' ? plan.stock : (plan.two?.boxes[side] ?? plan.stock);
 }
 
 /** Rapid speed used for time estimates, mm/min (about 200 in/min). */
@@ -94,16 +119,24 @@ export function defaultTabs(f: CamFeature, m: Material): number {
   return Math.min(want(Math.max(...all)), Math.max(2, Math.floor(Math.min(...all) / (2 * span))));
 }
 
+/** The bit for pin holes: one the pin's size, else the biggest that fits inside. */
+function pinTool(f: CamFeature, m: Material): string {
+  const width = Math.max(...f.region[0]!.map((p) => p.x)) - Math.min(...f.region[0]!.map((p) => p.x));
+  const fits = m.tools.filter((t) => t.type === 'flat' && t.diameter <= width / SCALE + PIN_FIT);
+  return fits.sort((a, b) => b.diameter - a.diameter)[0]?.id ?? m.pocketTool;
+}
+
 export function proposalFor(f: CamFeature, m: Material): ToolpathSpec {
   const op = OPS_FOR[f.kind][0]!;
   return {
     key: f.key,
     name: f.name,
     op,
-    toolId: bitFor(op, m),
+    toolId: f.kind === 'pins' ? pinTool(f, m) : bitFor(op, m),
     direction: 'climb',
     tabs: op === 'pocket' ? 0 : defaultTabs(f, m),
     enabled: true,
+    ...(f.side === 'bottom' ? { side: 'bottom' as const } : {}),
   };
 }
 
@@ -191,7 +224,7 @@ function pickedRegion(doc: BilldDocument, keys: readonly string[]): Paths64 | st
 }
 
 /** The area and heights a toolpath cuts, from its feature or picked shapes, with its own depths. */
-function targetOf(doc: BilldDocument, feature: CamFeature | null, spec: ToolpathSpec, stock: StockBox, values: NameLookup): Target | string {
+function targetOf(doc: BilldDocument, feature: CamFeature | null, spec: ToolpathSpec, { stock, turn }: Setup, values: NameLookup): Target | string {
   let region: Paths64;
   let top: number;
   let bottom: number | null;
@@ -199,7 +232,8 @@ function targetOf(doc: BilldDocument, feature: CamFeature | null, spec: Toolpath
     if (spec.shapes.length === 0) return 'Pick the shapes to cut';
     const r = pickedRegion(doc, spec.shapes);
     if (typeof r === 'string') return r;
-    region = doc.sheets && doc.sheets.count > 1 ? piecesOn(doc.sheets, stock, r).flat() : r;
+    const here = doc.sheets && doc.sheets.count > 1 ? piecesOn(doc.sheets, stock, r).flat() : r;
+    region = turn ? turnPaths(here, turn) : here;
     top = stock.top;
     bottom = null;
   } else {
@@ -228,9 +262,11 @@ function targetOf(doc: BilldDocument, feature: CamFeature | null, spec: Toolpath
   else if (spec.shapes) return 'Enter the cut depth';
   else if (startDepth !== undefined) bottom = Math.min(bottom!, top);
   if (bottom === null) return top <= stock.bottom + 1e-6 ? 'It starts below the stock' : { region, top, bottom, through: false };
-  if (bottom < stock.bottom - 1e-6) return 'It cuts deeper than the stock';
+  // Pin holes go on into the table, as deep as the stock setup says.
+  const lowest = feature?.kind === 'pins' ? feature.bottom : stock.bottom;
+  if (bottom < lowest - 1e-6) return 'It cuts deeper than the stock';
   if (top - bottom < 1e-6) return 'Nothing to cut between start and cut depth';
-  return { region, top, bottom, through: bottom <= stock.bottom + 1e-6 };
+  return { region, top, bottom, through: feature?.kind !== 'pins' && bottom <= stock.bottom + 1e-6 };
 }
 
 /** True when the area swept between `top` and `bottom` overlaps material the finished model keeps there. */
@@ -338,17 +374,78 @@ function planVCarve(target: Target, spec: ToolpathSpec, tool: Tool, cut: Resolve
   return { error: null, moves: r.carve, depth: top - r.bottom, seconds: moveSeconds(r.carve, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID }) };
 }
 
-function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | null, toolpath: Toolpath | null, spec: ToolpathSpec, m: Material, stock: StockBox, values: NameLookup, cleared: Cleared, beside: Paths64 = []): PlannedRow {
-  const target = targetOf(doc, feature, spec, stock, values);
-  const known = typeof target === 'string' ? { through: false, depth: null } : { through: target.through, depth: target.bottom === null ? null : target.top - target.bottom };
+/** One face of the board, up on the table: everything in the coordinates it has then. */
+interface Setup {
+  readonly side: Side;
+  readonly model: BuiltModel;
+  readonly stock: StockBox;
+  /** Null for the top, whose coordinates are the sketch's. */
+  readonly turn: Turn | null;
+  /** Cleared so far with this face up. */
+  readonly cleared: Cleared;
+  readonly two: { readonly second: boolean; /** Where the pins are, or empty. */ readonly pins: Paths64; /** The other face still has toolpaths after this one. */ readonly more: boolean } | null;
+}
+
+/** A pin hole is drilled when the bit is this close to its size, mm. */
+const PIN_FIT = 0.025;
+/** Bits stay this far off the pins, mm. */
+const PIN_CLEAR = 0.5;
+
+/** Straight down in steps of `stepdown`, lifting out each time to clear the chips. */
+function drill(region: Paths64, from: number, bottom: number, stepdown: number, list: MoveList) {
+  for (const path of region) {
+    const xs = path.map((p) => p.x / SCALE);
+    const ys = path.map((p) => p.y / SCALE);
+    const x = (Math.min(...xs) + Math.max(...xs)) / 2;
+    const y = (Math.min(...ys) + Math.max(...ys)) / 2;
+    let done = from;
+    for (const z of passDepths(from, bottom, stepdown)) {
+      list.travelTo(x, y, done + APPROACH);
+      list.plunge(z);
+      done = z;
+    }
+    list.retract();
+  }
+}
+
+/**
+ * Whether tabs reach the part. They stand at the very bottom of the cut, where
+ * a part shaped on both faces may have no edge left for them to hold.
+ */
+function tabsHold(s: Setup, centres: readonly (readonly [number, number])[], r: number, bottom: number, height: number): boolean {
+  // Stock still under the part holds it, unless the other face is yet to take that away.
+  if (s.two!.second && s.model.zMin !== null && bottom + height <= s.model.zMin + 1e-6) return true;
+  return centres.every(([x, y]) => {
+    const near = discs([{ x, y }], r + 0.5);
+    let held = 0;
+    for (const sl of s.model.slabs) {
+      const h = Math.min(sl.z1, bottom + height) - Math.max(sl.z0, bottom);
+      if (h > 0 && areaMm2(meet(sl.paths as Paths64, near)) > 0.02) held += h;
+    }
+    return held >= height / 2;
+  });
+}
+
+function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, toolpath: Toolpath | null, spec: ToolpathSpec, m: Material, values: NameLookup, beside: Paths64 = []): PlannedRow {
+  const { model, stock, cleared, two, side: face } = setup;
+  const target = targetOf(doc, feature, spec, setup, values);
+  const known = { side: face, ...(typeof target === 'string' ? { through: false, depth: null } : { through: target.through, depth: target.bottom === null ? null : target.top - target.bottom }) };
   const empty = { feature, toolpath, spec, moves: [] as Move[], seconds: 0, ...known };
   if (typeof target === 'string') return { ...empty, tool: null, cut: null, error: target };
   const r = resolveCut(spec, m);
   if (typeof r === 'string') return { ...empty, tool: null, cut: null, error: r };
   const { tool, cut } = r;
   if (feature && !spec.shapes && !OPS_FOR[feature.kind].includes(spec.op)) return { ...empty, tool, cut, error: 'That operation doesn’t fit this feature' };
-  if (spec.op === 'vcarve') return { ...empty, tool, cut, ...planVCarve(target, spec, tool, cut, stock, cleared) };
-  const { region: line, top, bottom: depthBottom, through } = target;
+  if (spec.op === 'vcarve') {
+    // Above the start depth the bit is wider than the area.
+    const wide = offset(target.region, (stock.top - target.top) * wallSlope(tool.angle!) + PIN_CLEAR);
+    if (two && areaMm2(meet(wide, two.pins)) > 0.01) return { ...empty, tool, cut, error: 'The bit would hit a pin' };
+    return { ...empty, tool, cut, ...planVCarve(target, spec, tool, cut, stock, cleared) };
+  }
+  const { top, bottom: depthBottom, through } = target;
+  const radius = tool.diameter / 2;
+  // A board to be turned over has to lie flat then: surfacing runs off its edges so no corners are left standing.
+  const line = two && feature?.kind === 'surface' ? offset(target.region, radius) : target.region;
   if (depthBottom === null) return { ...empty, tool, cut, error: 'Enter the cut depth' };
   const leaveSides = spec.leaveSides ?? 0;
   const leaveBottom = spec.leaveBottom ?? 0;
@@ -359,7 +456,6 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
   const bottom = depthBottom + leaveBottom;
   if (bottom >= top - 1e-6) return { ...empty, tool, cut, error: 'Material to leave on the bottom is as deep as the cut' };
   if (areaMm2(region) < 1e-6) return { ...empty, tool, cut, error: 'Material to leave on the sides closes up the shape' };
-  const radius = tool.diameter / 2;
   const climb = spec.direction === 'climb';
   // Nothing above the stock top is wood; below it nothing is assumed cleared by other toolpaths.
   const p = { r: radius, stepover: cut.stepover * tool.diameter, stepdown: cut.stepdown, climb, clear: stock.top, ramp: spec.plungeStraight ? null : { angle: spec.rampAngle } };
@@ -370,6 +466,17 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
   const sideLeave = sf ? sf.passes * sf.step! : 0;
   const floorLeave = bf ? Math.min(bf.leave, top - bottom) : 0;
   const list = new MoveList(stock.safe);
+  if (feature?.kind === 'pins') {
+    const width = 2 * Math.sqrt(areaMm2([region[0]!]) / Math.PI);
+    let error: string | null = null;
+    if (Math.abs(width - tool.diameter) < PIN_FIT) drill(region, stock.top, bottom, cut.stepdown, list);
+    else error = pocket(region, top, bottom, p, list);
+    if (error) return { ...empty, tool, cut, error };
+    return { ...empty, tool, cut, moves: list.moves, error: null, seconds: moveSeconds(list.moves, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID }) };
+  }
+  if (two && !two.second && two.more && through && leaveBottom <= 0 && spec.op === 'profileOutside' && spec.tabs === 0) {
+    return { ...empty, tool, cut, error: 'It needs tabs: the part would come loose before the board is turned over' };
+  }
   // Tabs stand on the stock bottom, also when the cut goes into the spoilboard.
   const tabs = through && spec.op !== 'pocket' && spec.tabs > 0 ? { count: spec.tabs, width: m.tabWidth, height: m.tabHeight + Math.max(0, stock.bottom - bottom) } : null;
   const side = spec.op === 'profileOutside' ? 'outside' : 'inside';
@@ -401,6 +508,7 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
   // already cleared this whole area down to the start.
   let from = top;
   if (top < stock.top - 1e-6 && !clearedTo(reached, top, cleared)) from = stock.top;
+  const tabCentres: TabPlan['centres'] = [];
   // Separate areas are finished one at a time, nearest next, instead of hopping between them on every pass.
   const cutPiece = (region: Paths64): string | null => {
     const tabPlan: TabPlan = { centres: [], starts: [], span: 0 };
@@ -421,6 +529,7 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
       const fp = { ...p, r: radius + Math.max(0, left), climb: sf.reverse ? !climb : climb, stepdown: sf.depth ?? p.stepdown };
       error = profile(region, from, bottom, side, fp, tabs, list, tabPlan);
     }
+    tabCentres.push(...tabPlan.centres);
     return error;
   };
   const fits = (area: Paths64) => side === 'outside' || areaMm2(offset(area, -(radius + sideLeave))) > 0;
@@ -434,17 +543,137 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
   // Parts beside it are checked against the real path: leaving wood on the sides moves the bit closer to them.
   const hitsNext = areaMm2(meet(swept, offset(beside, -0.05))) > 0.05;
   if (hitsNext || cutsIntoModel(model, sweptAsDrawn, top, Math.max(bottom, depthBottom))) return { ...empty, tool, cut, error: 'The bit would cut into the part next to it' };
+  if (two && feature?.kind !== 'surface' && areaMm2(meet(offset(swept, PIN_CLEAR), two.pins)) > 0.01) return { ...empty, tool, cut, error: 'The bit would hit a pin' };
+  // Wood left on the sides stands between the tabs and the part.
+  if (two && tabs && side === 'outside' && !tabsHold(setup, tabCentres, Math.max(radius, radius + sideLeave + leaveSides), Math.max(bottom, stock.bottom), m.tabHeight)) {
+    return { ...empty, tool, cut, error: 'The part has no edge there for the tabs to hold' };
+  }
   // Areas left out still have their wood: a later toolpath must not come down fast into them.
   cleared.push({ area: done.length < areas.length && areas.length > 1 ? done.reduce<Paths64>((all, a) => unite(all, reachedIn(a)), []) : reached, floor: bottom });
   const seconds = moveSeconds(list.moves, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID });
   return { feature, toolpath, spec, tool, cut, moves: list.moves, error: null, seconds, ...known };
 }
 
+/** The highest wood left on a face once `cleared` is gone: what the board lies on when it is turned over. */
+function restHeight(box: StockBox, cleared: Cleared): number {
+  const all = rectPaths(box.minX, box.minY, box.maxX, box.maxY);
+  for (const floor of [...new Set(cleared.map((c) => c.floor))].sort((a, b) => a - b)) {
+    let gone: Paths64 = [];
+    for (const c of cleared) if (c.floor <= floor + 1e-6) gone = unite(gone, c.area);
+    if (areaMm2(minus(all, offset(gone, 0.02))) < 0.01) return floor;
+  }
+  return box.top;
+}
+
+/**
+ * The feature a toolpath cuts. The first toolpath for one of a pattern's holes
+ * takes them all; the rest have nothing left to cut.
+ */
+function claim(byKey: ReadonlyMap<string, CamFeature>, taken: Set<string>, t: Toolpath): CamFeature | null {
+  if (t.shapes) return null;
+  const f = byKey.get(t.key);
+  if (f) return f;
+  const group = featureFor(byKey, t.key);
+  if (!group || taken.has(group.key)) return null;
+  taken.add(group.key);
+  return group;
+}
+
+/** Cuts from the bottom on the open board, which a board set to one side leaves out. */
+function bottomCutsHere(doc: BilldDocument): BuildStep[] {
+  const cuts = doc.steps.filter((s) => s.enabled && s.kind === 'cut' && s.side === 'bottom');
+  const open = activeBoard(doc);
+  if (!open || !cuts.length) return cuts;
+  const spans = boardSpans(doc);
+  const loops = loopTable(doc);
+  return cuts.filter((s) => pieces(stepPaths(doc, s.profiles, loops) ?? []).some((p) => boardUnder(spans, p) === open.id));
+}
+
+/** A row that isn't planned: turned off, or something stands in the way before any cutting is worked out. */
+function unplanned(feature: CamFeature | null, toolpath: Toolpath, spec: ToolpathSpec | string, side: Side, error: string | null = null): PlannedRow {
+  const why = !toolpath.enabled ? null : typeof spec === 'string' ? spec : error;
+  return { feature, toolpath, spec: typeof spec === 'string' ? toolpath : spec, tool: null, cut: null, moves: [], error: why, seconds: 0, through: false, depth: null, side };
+}
+
+function planTwoSided(doc: BilldDocument, model: BuiltModel, full: StockBox, uncut: readonly BuildStep[]): CamPlan {
+  const stock = doc.stock!;
+  const m = stock.material;
+  const two = stock.twoSided!;
+  const first = two.first;
+  const second = otherSide(first);
+  const turn = turnOf(two.turn, full);
+  const { own, through, on } = twoSidedFeatures(doc, model, full, turn);
+  const byKey = new Map([...own, ...through].map((f) => [f.key, f]));
+  const taken = new Set(doc.toolpaths.map((t) => t.key));
+  const values = camValues(doc, model, full);
+  const pins = pinCentres(stock, full);
+  const pinArea = pins.length ? discs(pins, two.pins!.diameter / 2) : [];
+  const sideOf = (t: { readonly side?: 'bottom' }): Side => t.side ?? 'top';
+  const setupFor = (side: Side, box: StockBox, more: boolean, cleared: Cleared): Setup => ({
+    side,
+    model: side === 'bottom' ? turnModel(model, turn) : model,
+    stock: box,
+    turn: side === 'bottom' ? turn : null,
+    cleared,
+    two: { second: side === second, pins: pinArea, more },
+  });
+
+  const rows = new Map<string, PlannedRow>();
+  const rowsOn = (setup: Setup) => {
+    for (const t of doc.toolpaths) {
+      if (sideOf(t) !== setup.side) continue;
+      const found = claim(byKey, taken, t);
+      const f = found && on(found, setup.side, setup.stock);
+      const spec = resolveToolpath(doc, t, values);
+      if (!t.enabled || typeof spec === 'string') rows.set(t.id, unplanned(f, t, spec, setup.side));
+      else if (f && f.side !== setup.side) rows.set(t.id, unplanned(f, t, spec, setup.side, `It is cut from the ${f.side}`));
+      else rows.set(t.id, planRow(doc, setup, f, t, spec, m, values, setup.turn ? turnPaths(neighbours(doc, t), setup.turn) : neighbours(doc, t)));
+    }
+  };
+  const proposalsOn = (setup: Setup) =>
+    cuttingOrder([...own, ...through].filter((f) => f.side === setup.side && !taken.has(f.key)).map((f, i) => ({ ...proposalFor(f, m), id: String(i) }))).map(({ id: _id, ...spec }) => {
+      void _id;
+      return planRow(doc, setup, on(byKey.get(spec.key)!, setup.side, setup.stock), null, spec, m, values);
+    });
+
+  const more = doc.toolpaths.some((t) => t.enabled && sideOf(t) === second);
+  const one = setupFor(first, sideBoxes(stock, full, turn)[first], more, []);
+  rowsOn(one);
+  // The second face is planned on what the first one leaves: the board lies lower if all of it was cut down.
+  const boxes = sideBoxes(stock, full, turn, restHeight(one.stock, one.cleared));
+  const next = setupFor(second, boxes[second], false, []);
+  rowsOn(next);
+  // Suggestions are worked out as if they were all accepted.
+  const oneAfter = { ...one, cleared: [...one.cleared] };
+  const proposals = proposalsOn(oneAfter);
+  const after = sideBoxes(stock, full, turn, restHeight(one.stock, oneAfter.cleared));
+  proposals.push(...proposalsOn({ ...next, stock: after[second], cleared: [...next.cleared] }));
+
+  let pinLength: number | null = null;
+  if (two.pins) {
+    // Only surfacing may pass over the pins.
+    let lowest = boxes[second].top;
+    for (const r of rows.values()) if (r.side === second && r.feature?.kind === 'surface') for (const v of r.moves) lowest = Math.min(lowest, v.z);
+    pinLength = two.pins.into + lowest - boxes[second].bottom;
+  }
+  return {
+    stock: { ...full, zero: boxes.top.zero },
+    features: [...own, ...through],
+    rows: doc.toolpaths.map((t) => rows.get(t.id)!),
+    proposals,
+    uncut,
+    values,
+    two: { first, turn, boxes, pins, pinLength },
+  };
+}
+
 export function planCam(doc: BilldDocument): CamPlan {
   const whole = modelOnBoard(doc, camModel(doc));
   const stock = resolveStock(doc, whole);
   const uncut = uncutSteps(doc);
-  if (typeof stock === 'string' || !doc.stock) return { stock, features: [], rows: [], proposals: [], uncut, values: camValues(doc, whole, null) };
+  if (typeof stock === 'string' || !doc.stock) return { stock, features: [], rows: [], proposals: [], uncut, values: camValues(doc, whole, null), two: null };
+  if (doc.stock.twoSided) return planTwoSided(doc, whole, stock, uncut);
+  uncut.push(...bottomCutsHere(doc));
   const m = doc.stock.material;
   const nested = !!doc.sheets && doc.sheets.count > 1;
   const model = modelOnSheet(doc, whole, stock);
@@ -454,32 +683,24 @@ export function planCam(doc: BilldDocument): CamPlan {
   // What the other sheets hold, so a toolpath with nothing to cut here isn't taken for a lost one.
   const everywhere = nested ? recognize(doc, whole, stock) : features;
   const others = new Map(everywhere.filter((f) => !byKey.has(f.key)).map((f) => [f.key, f]));
-  const idle = (t: Toolpath | null, spec: ToolpathSpec, f: CamFeature | null): PlannedRow => ({ feature: f, toolpath: t, spec, tool: null, cut: null, moves: [], error: null, seconds: 0, through: f?.through ?? false, depth: f ? f.top - f.bottom : null, elsewhere: true });
+  const idle = (t: Toolpath | null, spec: ToolpathSpec, f: CamFeature | null): PlannedRow => ({ feature: f, toolpath: t, spec, tool: null, cut: null, moves: [], error: null, seconds: 0, through: f?.through ?? false, depth: f ? f.top - f.bottom : null, side: 'top', elsewhere: true });
   // Picked-shape toolpaths have no feature.
   const taken = new Set(doc.toolpaths.map((t) => t.key));
-  const cleared: Cleared = [];
+  const setup: Setup = { side: 'top', model, stock, turn: null, cleared: [], two: null };
   const rows = doc.toolpaths.map((t) => {
-    let f = t.shapes ? null : byKey.get(t.key) ?? null;
-    if (!f && !t.shapes) {
-      // The first toolpath for one of a pattern's holes takes them all; the rest have nothing left to cut.
-      const group = featureFor(byKey, t.key);
-      if (group && !taken.has(group.key)) {
-        f = group;
-        taken.add(group.key);
-      }
-    }
+    const f = claim(byKey, taken, t);
     const spec = resolveToolpath(doc, t, values);
-    if (typeof spec === 'string') return { feature: f, toolpath: t, spec: t, tool: null, cut: null, moves: [], error: t.enabled ? spec : null, seconds: 0, through: false, depth: null };
-    if (!t.enabled) return { feature: f, toolpath: t, spec, tool: null, cut: null, moves: [], error: null, seconds: 0, through: false, depth: null };
+    if (!t.enabled || typeof spec === 'string') return unplanned(f, t, spec, 'top');
+    if (t.side === 'bottom') return unplanned(f, t, spec, 'bottom', 'It cuts the bottom, but the stock is set to one side');
     if (nested) {
       const away = f || t.shapes ? undefined : featureFor(others, t.key);
       if (away && (away.key === t.key || !taken.has(away.key))) return idle(t, spec, away);
       const picked = t.shapes?.length ? pickedRegion(doc, t.shapes) : 'none';
       if (typeof picked !== 'string' && piecesOn(doc.sheets!, stock, picked).length === 0) return idle(t, spec, null);
     }
-    return planRow(doc, model, f, t, spec, m, stock, values, cleared, neighbours(doc, t));
+    return planRow(doc, setup, f, t, spec, m, values, neighbours(doc, t));
   });
-  const clearedBySuggestions: Cleared = [...cleared];
+  const suggested: Setup = { ...setup, cleared: [...setup.cleared] };
   // Suggestions cover every sheet, so one OK sets up them all.
   const proposals = cuttingOrder(
     [...features, ...others.values()].filter((f) => !taken.has(f.key)).map((f, i) => ({ ...proposalFor(f, m), id: String(i) })),
@@ -488,9 +709,9 @@ export function planCam(doc: BilldDocument): CamPlan {
     void _id;
     const f = byKey.get(rest.key);
     if (!f) return idle(null, rest, others.get(rest.key)!);
-    return planRow(doc, model, f, null, rest, m, stock, values, clearedBySuggestions);
+    return planRow(doc, suggested, f, null, rest, m, values);
   });
-  return { stock, features, rows, proposals, uncut, values };
+  return { stock, features, rows, proposals, uncut, values, two: null };
 }
 
 /** Total estimated time of the accepted toolpaths. */
@@ -511,12 +732,16 @@ export function formatTime(seconds: number): string {
  * Cut or Extrude made, the depths are written as equations on that step
  * (Pocket1.depth, Stock.thickness) so they follow later changes.
  */
-export function depthsForShapes(doc: BilldDocument, plan: CamPlan, keys: readonly string[]): Partial<Toolpath> | null {
-  const stock = plan.stock;
-  const region = shapesRegion(doc, keys);
-  if (typeof stock === 'string' || !region || keys.length === 0) return null;
-  const a = areaMm2(region);
+export function depthsForShapes(doc: BilldDocument, plan: CamPlan, keys: readonly string[], side: Side = 'top'): Partial<Toolpath> | null {
+  const stock = boxOf(plan, side);
+  const picked = shapesRegion(doc, keys);
+  if (typeof stock === 'string' || !picked || keys.length === 0) return null;
+  const turned = plan.two ? turnPaths(picked, plan.two.turn) : picked;
+  const a = areaMm2(picked);
   const f = plan.features.find((x) => {
+    if (x.kind === 'pins' || (x.side && x.side !== side && !x.through)) return false;
+    // Holes and outlines are listed as seen from the top whichever face cuts them.
+    const region = side === 'bottom' && !x.through ? turned : picked;
     const diff = areaMm2(xor(x.region, region, FillRule.NonZero));
     return diff < Math.max(1, a * 0.005);
   });
@@ -534,7 +759,10 @@ export function depthsForShapes(doc: BilldDocument, plan: CamPlan, keys: readonl
   const out: Record<string, unknown> = {};
   // A through-cut goes from the stock top to its bottom.
   if (f.through) {
-    out.cutDepthExpr = 'Stock.thickness';
+    const full = plan.stock as StockBox;
+    // A board already surfaced on the other face is thinner than the stock.
+    if (stock.bottom > full.bottom + 1e-6) out.cutDepth = stock.top - stock.bottom;
+    else out.cutDepthExpr = 'Stock.thickness';
     return out as Partial<Toolpath>;
   }
   // With extra stock on top, the pocket's own depth stops short: go down to its floor.
@@ -542,7 +770,7 @@ export function depthsForShapes(doc: BilldDocument, plan: CamPlan, keys: readonl
   if (cutExpr) out.cutDepthExpr = cutExpr;
   else out.cutDepth = cut;
   if (start > 1e-6) {
-    const startExpr = n ? follow(start, `Stock.top - ${n}.top`) : undefined;
+    const startExpr = n ? follow(start, side === 'bottom' ? `${n}.bottom - Stock.bottom` : `Stock.top - ${n}.top`) : undefined;
     if (startExpr) out.startDepthExpr = startExpr;
     else out.startDepth = start;
   }

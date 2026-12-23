@@ -16,6 +16,8 @@ export interface SimGrid {
   readonly ny: number;
   /** Height of each cell (model heights, mm), row by row from the front. */
   readonly h: Float32Array;
+  /** Two-sided jobs: height of the underside of each cell. At or above `h`, nothing is left there. */
+  readonly under?: Float32Array;
   readonly top: number;
   readonly bottom: number;
 }

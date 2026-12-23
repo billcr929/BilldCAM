@@ -14,7 +14,9 @@ import { boundsOf, resolveCurve } from '../core/sketchQuery';
 import { MIN_AREA, areaMm2, centre, meet, offset, pieces, rectPaths, unite } from './clip';
 import { camModel, featureFor, recognize, type CamFeature } from './recognize';
 import { modelOnSheet, piecesOn, shapesRegion } from './sheets';
+import { twoSidedFeatures } from './sides';
 import { boardSpan, resolveStock, type StockBox } from './stock';
+import { turnOf } from './turn';
 
 type MoveBoard = Extract<BoardCommand, { type: 'moveBoard' }>;
 
@@ -140,7 +142,11 @@ function featuresOn(doc: BilldDocument, id: string): CamFeature[] {
   const on = openBoard(doc, id);
   const model = modelOnBoard(on, camModel(on));
   const stock = resolveStock(on, model);
-  return typeof stock === 'string' ? [] : recognize(on, model, stock);
+  if (typeof stock === 'string') return [];
+  const two = on.stock!.twoSided;
+  if (!two) return recognize(on, model, stock);
+  const { own, through } = twoSidedFeatures(on, model, stock, turnOf(two.turn, stock));
+  return [...own, ...through];
 }
 
 /**

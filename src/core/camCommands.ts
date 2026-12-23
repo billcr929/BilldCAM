@@ -80,6 +80,17 @@ export function checkStock(doc: BilldDocument, s: Stock): string | null {
     if (!Number.isFinite(xy.x) || !Number.isFinite(xy.y)) return 'X/Y zero is not a number';
   } else return 'Unknown X/Y zero';
   if (!(Number.isFinite(s.safeZ) && s.safeZ > 0)) return 'Safe Z must be more than zero';
+  const two = s.twoSided;
+  if (two) {
+    if (two.turn !== 'leftRight' && two.turn !== 'frontBack') return 'Turn must be left to right or front to back';
+    if (two.first !== 'top' && two.first !== 'bottom') return 'First side must be top or bottom';
+    const p = two.pins;
+    if (p) {
+      if (!pos(p.diameter)) return 'Pin diameter must be more than zero';
+      if (!pos(p.near) || !pos(p.far)) return 'Pin distance from the edge must be more than zero';
+      if (!(Number.isFinite(p.into) && p.into >= 0)) return 'Pin depth into the table can’t be less than zero';
+    }
+  }
   return checkMaterial(s.material);
 }
 
@@ -95,6 +106,7 @@ export function checkToolpath(doc: BilldDocument, t: ToolpathPatch): string | nu
   if (t.shapes !== undefined && !(Array.isArray(t.shapes) && t.shapes.every((k) => typeof k === 'string'))) return 'Shapes are damaged';
   if (t.startDepth !== undefined && !(Number.isFinite(t.startDepth) && t.startDepth >= 0)) return 'Start depth can’t be less than zero';
   if (t.cutDepth !== undefined && !pos(t.cutDepth)) return 'Cut depth must be more than zero';
+  if (t.side !== undefined && t.side !== 'bottom') return 'Unknown side';
   for (const x of [t.startDepthUnits, t.cutDepthUnits]) if (x !== undefined && x !== 'in' && x !== 'mm') return 'Unknown units';
   for (const e of [t.startDepthExpr, t.cutDepthExpr]) if (e !== undefined && (typeof e !== 'string' || !e.trim())) return 'Equation is empty';
   for (const v of [t.leaveSides, t.leaveBottom]) if (v !== undefined && !(Number.isFinite(v) && Math.abs(v) <= 25.4)) return 'Material to leave must be within 1"';
