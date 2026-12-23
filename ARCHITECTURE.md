@@ -86,7 +86,17 @@ Stock and accepted toolpaths are part of the model (`doc.stock`, `doc.toolpaths`
 - `bitFiles.ts` reads and writes bit library files: BilldCAM's own `.billdbits` (JSON, all types and numbers) and Fusion tool libraries (`.json`, or zipped `.tools`), import only. Bits that can't be read exactly are listed with the reason.
 - `post.ts` writes G-code from a post-processor definition, one file per machine in `post/` (PureCutCNC's format plus a few optional fields): Mach3, Mach4, GRBL and LinuxCNC. The moves are the same for all of them; only the lines around them differ. At the end of every file the bit lifts to safe Z above its last cut, or, with `doc.stock.endAt`, lifts, stops the spindle and goes to that spot, measured from X/Y zero. The machine is a setting on this computer (`src/ui/library.ts`), not part of the job. GRBL, Mach4 and LinuxCNC output has not been run on a real machine; it is written from their documentation and GRBL's source.
 - `sim.ts` reads the written G-code back (with PureCutCNC's parser) and cuts a height grid with it, using a flat end mill or a V-bit. The tests compare that grid with the model, and `golden/` holds the exact G-code for known jobs: a change that alters a toolpath fails there. Update them on purpose with `UPDATE_GOLDEN=1 npx vitest run src/cam`. The inlay tests also turn the simulated plug over, press it into the simulated pocket and measure the gap everywhere.
-- `playback.ts` plays the same cut over time: `seek(t)` puts the grid and the bit where they are at that second of the job, going by the feed rates in the G-code. `src/views/simView.ts` draws it and `src/ui/SimBar.tsx` has the controls. A new bit shape is added in `cutSegment` (`sim.ts`) for the cut and `bitProfile` (`simView.ts`) for the picture. A two-sided job plays each face as it lies on the machine, and shows the finished part from both. 3D carving has too many moves to play, so it shows the finished cut only.
+- `simulateJob.ts` works out what a whole job leaves (both faces of a two-sided one), in the background, and hands the simulator its files.
+
+### The simulator
+
+The simulator (`src/ui/SimScreen.tsx`) is a screen of its own. It is fed only by G-code: the open job's files, exactly as they would be saved, or files from any program. It never looks at the drawing. A two-sided job plays one face at a time. 3D carving has too many moves to play, so only the finished cut is shown.
+
+- `src/cam/gcode.ts` reads a file the way Mach3 would, into straight moves, and guesses the bits from comments. A line that could move the machine in a way it can't follow ends the reading there; anything only shown roughly is listed. Nothing is skipped quietly.
+- `src/cam/playback.ts` puts the wood and the bit where they are at any second of the job, going by the feed rates in the file.
+- `src/cam/simStock.ts` estimates the board when the file doesn't say.
+- A new bit shape is added in `bitCut.ts` for the cut and in `bitProfile` (`src/views/simView.ts`) for the picture.
+- With the simulator switched off (Sections), Simulate shows the finished cut in the 3D view.
 
 ### 3D carving
 

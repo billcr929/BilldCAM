@@ -83,6 +83,15 @@ fn install_fusion_addin(app: tauri::AppHandle) -> Result<String, String> {
     fusion::install(&data, &exe).map(|p| p.display().to_string())
 }
 
+/// Read a G-code file the user chose. Older programs write comments in other
+/// alphabets than UTF-8; those letters come out as marks, the code is unharmed.
+#[tauri::command]
+fn read_gcode_file(files: State<'_, Picked>, path: String) -> Result<String, String> {
+    fs::read(files.to_read(&path)?)
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .map_err(|e| format!("Could not open {path}: {e}"))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -105,6 +114,7 @@ pub fn run() {
             write_text_file,
             read_text_file,
             read_binary_file,
+            read_gcode_file,
             autosave_write,
             autosave_clear,
             autosave_left,

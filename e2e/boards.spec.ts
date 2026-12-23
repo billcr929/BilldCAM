@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
-import { openSetup, pickTool, rightPanel, setup } from './ui';
+import { noProblems, openSetup, pickTool, rightPanel, setup, simulate } from './ui';
 
 // Several boards in one job: add one, cut each from its own setup, drag one, save them all.
 
@@ -108,8 +108,7 @@ test('two boards of different thickness, each with its own toolpaths and files',
   expect(deepest(files['job-stock-1-1-1-4in-flat-end-mill.tap']!)).toBeCloseTo(-0.75, 3);
   expect(deepest(files['job-bottom-1-1-4in-flat-end-mill.tap']!)).toBeCloseTo(-0.25, 3);
 
-  await cam(page).getByRole('button', { name: 'Simulate' }).click();
-  await expect(page.getByTestId('view-3d')).toBeVisible();
+  await simulate(page).then(noProblems);
 });
 
 test('a board’s name on the canvas opens it, and drags it with its parts', async ({ page }) => {
