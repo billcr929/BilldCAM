@@ -71,7 +71,10 @@ import { MM_PER_INCH } from '../core/units';
 import { StockPanel, withSize, zeroName, type StockPick } from './StockPanel';
 import { boxSnaps, type BoardLabel, type CamOverlay, type CamPick, type SheetBox } from '../views/camOverlay';
 import type { Cam3D } from '../views/ModelView3D';
-import { askSavePath, baseName, closeWindow, onWindowClose, openFile, saveFiles, saveTo } from './platform';
+import { askSavePath, baseName, closeWindow, installFusionAddin, onWindowClose, openFile, saveFiles, saveTo, sentFile } from './platform';
+import { FusionDialog } from './FusionDialog';
+import { PARTS_EXTENSION, parseParts, type FusionFile } from '../fusion/read';
+import { readImport } from '../fusion/place';
 import { createDocument } from '../core/model';
 import { parseRecovery, recoveredPath, recoveryPath, unreadInRecovery } from '../core/recovery';
 import type { Autosaver, LeftCopy } from './autosave';
@@ -107,6 +110,11 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const [camOpen, setCamOpen] = useState(true);
   const [seen3d, setSeen3d] = useState(false);
   const [about, setAbout] = useState(false);
+  /** What came from Fusion, while the user picks what to bring in. */
+  const [fusionFile, setFusionFile] = useState<FusionFile | null>(null);
+  const fromFusion = useMemo(() => fusionFile && readImport(fusionFile, doc), [fusionFile, doc]);
+  /** Where the Fusion add-in was just installed. */
+  const [addinAt, setAddinAt] = useState<string | null>(null);
   const [tool, setTool] = useState<ToolId>('select');
   const [options, setOptions] = useState<ToolOptions>(DEFAULT_OPTIONS);
   const [rawSelection, setSelection] = useState<ReadonlySet<string>>(new Set());
@@ -653,7 +661,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
   };
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
-      if (partJob || closing || leftCopies.length || bitsOpen) return;
+      if (partJob || closing || leftCopies.length || bitsOpen || fromFusion) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       const file = [...(e.clipboardData?.files ?? [])].find(isPicture);
       if (!file) return;
@@ -772,6 +780,50 @@ export function App({ autosave }: { autosave: Autosaver }) {
     // Show the whole drawing once it is in.
     setTimeout(() => view2d.current?.home(), 50);
   };
+
+  const readFusion = (text: string) => {
+    try {
+      const file = parseParts(text);
+      readImport(file, store.getDocument());
+      setFusionFile(file);
+    } catch (e) {
+      showError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const importFusion = async () => {
+    try {
+      const f = await openFile({ name: 'Parts from Fusion', extensions: [PARTS_EXTENSION] });
+      if (f) readFusion(f.text);
+    } catch (e) {
+      showError(String(e));
+    }
+  };
+  const addFromFusion = (cmd: Command) => {
+    const err = store.dispatch(cmd);
+    if (err) return showError(err);
+    setFusionFile(null);
+    closeStockSetup();
+    closeTrace();
+    closeBars();
+    setTool('select');
+    setSelection(new Set());
+    setTimeout(() => (view === '2d' ? view2d.current?.home() : view3d.current?.home()), 50);
+  };
+  const installAddin = async () => {
+    try {
+      setAddinAt(await installFusionAddin());
+    } catch (e) {
+      showError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  // Started by the add-in's Send button: show what it sent. Only once, though effects can run twice.
+  const asked = useRef(false);
+  useEffect(() => {
+    if (asked.current) return;
+    asked.current = true;
+    sentFile().then((f) => f && readFusion(f.text), (e) => showError(String(e)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // For the browser tests: show a known area so they can click at known spots.
   useEffect(() => {
@@ -1288,6 +1340,12 @@ export function App({ autosave }: { autosave: Autosaver }) {
       const typing = at instanceof HTMLTextAreaElement || (at instanceof HTMLInputElement && at.type !== 'checkbox');
       const file = mod && (key === 's' || key === 'o');
       if (typing && !file) return;
+      // Nor may the job change behind an open Fusion import.
+      if (fromFusion && !leftCopies.length && !closing) {
+        if (file) e.preventDefault();
+        if (e.key === 'Escape') setFusionFile(null);
+        return;
+      }
       if (partJob || closing || leftCopies.length) {
         if (file) e.preventDefault();
         if (e.key === 'Escape') {
@@ -1386,6 +1444,9 @@ export function App({ autosave }: { autosave: Autosaver }) {
         { separator: true, label: '' },
         { label: 'Import SVG or DXF…', shortcut: 'Ctrl+I', onSelect: () => importInput.current?.click() },
         { label: 'Trace picture…', shortcut: 'Ctrl+T', onSelect: () => pictureInput.current?.click() },
+        { label: 'Import from Fusion…', onSelect: () => void importFusion() },
+        { separator: true, label: '' },
+        { label: 'Install Fusion add-in…', onSelect: () => void installAddin() },
       ],
     },
     {
@@ -1970,6 +2031,24 @@ export function App({ autosave }: { autosave: Autosaver }) {
               )}
               <button className="btn pri" autoFocus onClick={() => void saveGcode('perBit', saveAll)}>
                 One file per bit
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Work left from last time comes first: opening it replaces the job. */}
+      {fromFusion && !leftCopies.length && <FusionDialog doc={doc} from={fromFusion} stock={doc.stock ?? emptyStock(library)} onAdd={addFromFusion} onCancel={() => setFusionFile(null)} />}
+      {addinAt && (
+        <div className="modal-back" onClick={() => setAddinAt(null)}>
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="addin-title" onClick={(e) => e.stopPropagation()}>
+            <div id="addin-title" className="strong">
+              Fusion add-in installed
+            </div>
+            <p>Restart Fusion. The button is under Utilities, Add-Ins: Send to BilldCAM.</p>
+            <p className="muted path">{addinAt}</p>
+            <div className="modal-foot">
+              <button className="btn pri" autoFocus onClick={() => setAddinAt(null)}>
+                OK
               </button>
             </div>
           </div>

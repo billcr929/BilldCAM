@@ -169,6 +169,8 @@ The model stores every length in millimetres. Units (`in` / `mm`, default inches
 | `src/cam/purecut` | G-code parser copied from PureCutCNC (see NOTICE) | Checked by `tsconfig.import.json` with the original code's settings. |
 | `src/import` | SVG and DXF readers (copied from PureCutCNC, see NOTICE) and `toSketch.ts`, which turns their shapes into sketch curves | Checked by `tsconfig.import.json` with the original code's settings. Doesn't import from the rest of the app. |
 | `src/text` | Text to outlines. `font.ts` is the only file that talks to HarfBuzz (kerning, ligatures, script fonts); `outline.ts` joins overlapping letters into clean curves; `text.ts` lays out lines and hands the result to the sketch | Works from font file bytes, offline. No React, no DOM. `src/ui/fonts.ts` finds the files: installed ones through `src-tauri/src/fonts.rs`, opened ones from the app's storage. |
+| `src/fusion` | Turns what the Fusion add-in sends into flat parts, and lays them out in the job | Reads a `.billdparts` file. No React. |
+| `fusion-addin` | The add-in that runs inside Autodesk Fusion (Python), and its tests | Only reads the design and writes the file; everything worked out from it happens in `src/fusion`. The app carries a copy and installs it. |
 | `e2e` | Browser smoke tests of the whole app | |
 | `src-tauri` | The native Windows window and installer | Kept thin; logic stays in TypeScript. |
 

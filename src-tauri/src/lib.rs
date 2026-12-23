@@ -3,9 +3,9 @@
 // open and save dialogs (jobs, G-code and bit libraries), lists the installed fonts, and
 // keeps the autosave copies.
 
-mod fonts;
-
 mod autosave;
+mod fonts;
+mod fusion;
 
 use autosave::{write_whole, Autosave, LeftCopy};
 use std::fs;
@@ -64,6 +64,20 @@ fn autosave_discard(session: State<'_, Session>, id: String) -> Result<(), Strin
     session.run(|a| a.discard(&id))
 }
 
+/// The file the Fusion add-in opened the app with, if any.
+#[tauri::command]
+fn sent_file() -> Option<String> {
+    fusion::sent_file(std::env::args())
+}
+
+/// Put the Fusion add-in into Fusion's add-ins folder, when the user asks for it.
+#[tauri::command]
+fn install_fusion_addin(app: tauri::AppHandle) -> Result<String, String> {
+    let data = app.path().data_dir().map_err(|e| e.to_string())?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    fusion::install(&data, &exe).map(|p| p.display().to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -86,6 +100,8 @@ pub fn run() {
             autosave_clear,
             autosave_left,
             autosave_discard,
+            sent_file,
+            install_fusion_addin,
             fonts::list_fonts,
             fonts::read_font
         ])

@@ -1,0 +1,14 @@
+{
+  "autodeskProduct": "Fusion",
+  "type": "addin",
+  "id": "6f0f3f0e-6d6b-4b1b-9a55-0c1c7b0a5f21",
+  "author": "BilldCAM contributors",
+  "description": {
+    "": "Sends flat parts and sketches to BilldCAM. Nothing leaves this computer."
+  },
+  "version": "1.0.0",
+  "runOnStartup": true,
+  "supportedOS": "windows|mac",
+  "editEnabled": true,
+  "iconFilename": "AddInIcon.svg"
+}
