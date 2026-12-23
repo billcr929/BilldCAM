@@ -8,7 +8,7 @@ import { addCurves, withoutLayerCurves, type AddCurves, type DeleteCurves } from
 import { applyNodeCommand, tidyImport, type NodeCommand } from './nodeCommands';
 import type { TrimCurve } from './trim';
 import { applyStepCommand, type StepCommand } from './stepCommands';
-import { applyConstraintCommand, type ConstraintCommand } from './constraintCommands';
+import { applyConstraintCommand, keepSizes, type ConstraintCommand } from './constraintCommands';
 import { applyFilletCommand, type FilletCommand } from './fillets';
 import { settleDrawn } from './settleDrawn';
 import { followFlip } from './flip';
@@ -197,7 +197,14 @@ function run(doc: BilldDocument, cmd: Command): CommandResult {
 
     case 'addCurves': {
       const r = addCurves(doc, cmd);
-      return r.ok ? r : fail(doc, r.error);
+      if (!r.ok) return fail(doc, r.error);
+      if (!cmd.sizes) return r;
+      const made = Object.keys(r.doc.sketch.curves).filter((id) => !doc.sketch.curves[id]);
+      const bad = cmd.sizes.some((s) => !r.doc.sketch.curves[made[s.curve] ?? '']);
+      if (bad) return fail(doc, 'A size needs a curve');
+      const base = drawnOnly(r.doc);
+      const sized = keepSizes(base, made, cmd.sizes);
+      return { ok: true, doc: sized === base ? r.doc : sized };
     }
 
     case 'trimCurve': {

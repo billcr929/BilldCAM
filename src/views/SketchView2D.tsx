@@ -37,6 +37,7 @@ import { chooseGrid, fitBox, homeCamera, pan, screenToWorld, worldToScreen, zoom
 import {
   buildCommand,
   chainReach,
+  drawnSizes,
   clicksNeeded,
   currentValues,
   pickFromValues,
@@ -44,6 +45,7 @@ import {
   readout,
   TOOL_FIELDS,
   isDrawTool,
+  type FieldExprs,
   type FieldValues,
   type Pick,
   type PreviewShape,
@@ -86,6 +88,8 @@ interface Props {
   /** Draw them solid: text is too fine to read in dashes. */
   ghostSolid?: boolean;
   snapToGrid: boolean;
+  /** Sizes typed while drawing stay on the shape as dimensions. */
+  keepSizes: boolean;
   onSelect(ids: ReadonlySet<string>): void;
   /** Send a command to the model. Returns an error message if it was refused. */
   dispatch(cmd: Command): string | null;
@@ -150,6 +154,8 @@ interface Props {
 /** Snap and pick distance, in screen pixels. */
 const SNAP_PX = 10;
 const PICK_PX = 6;
+/** How far off a shape the sizes typed for it are written, in screen pixels. */
+const SIZE_GAP = 26;
 const DRAG_PX = 4;
 /** With more curves picked than this, a drag moves the artwork; ends and handles stay out of the way. */
 const DETAIL_MAX = 24;
@@ -451,16 +457,18 @@ export function SketchView2D(props: Props) {
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
 
-  /** Typed sizes, in mm and degrees; blank or unreadable boxes are left out. */
-  const typedValues = (onUnread?: (why: string) => void): FieldValues => {
+  /** Typed sizes, in mm and degrees; blank or unreadable boxes are left out. `exprs` gets the ones that use a variable. */
+  const typedValues = (onUnread?: (why: string) => void, exprs: FieldExprs = {}): FieldValues => {
     const out: FieldValues = {};
     const lookup = variableLookup(doc.variables);
     for (const f of toolFields) {
       const text = fields[f.key]?.trim();
       if (!text) continue;
       const v = readBox(f.kind === 'angle' ? text.replace('°', '') : text, f.kind === 'angle' ? 'number' : 'length', doc.units, lookup);
-      if (typeof v !== 'string') out[f.key] = v.value;
-      else onUnread?.(`${f.label}: ${v}`);
+      if (typeof v !== 'string') {
+        out[f.key] = v.value;
+        if (v.expr) exprs[f.key] = v.expr;
+      } else onUnread?.(`${f.label}: ${v}`);
     }
     return out;
   };
@@ -584,7 +592,9 @@ export function SketchView2D(props: Props) {
       onError(cmd);
       return;
     }
-    const err = dispatch(cmd);
+    const exprs: FieldExprs = {};
+    const typed = typedValues(undefined, exprs);
+    const err = dispatch(props.keepSizes && cam ? { ...cmd, sizes: drawnSizes(tool, next[0]!.p, pick.p, typed, exprs, SIZE_GAP / cam.scale) } : cmd);
     setFields({});
     if (err) {
       onError(err);

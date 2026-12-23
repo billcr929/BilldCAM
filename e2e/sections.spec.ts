@@ -197,3 +197,21 @@ test('with everything off, the coaster made on screen gives the round 1 G-code',
   const text = readFileSync(await (await wait).path(), 'utf8');
   expect(text.replace('(job ', '(coaster ')).toBe(readFileSync('src/cam/golden/coaster-inch-round1.tap', 'utf8'));
 });
+
+test('typed sizes become dimensions only with that section on', async ({ page }) => {
+  const draw = async (x: number) => {
+    const b = (await page.getByTestId('view-2d').boundingBox())!;
+    await page.keyboard.press('r');
+    await page.mouse.click(b.x + x, b.y + 400);
+    await page.mouse.move(b.x + x + 60, b.y + 300, { steps: 2 });
+    await page.keyboard.type('1');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Escape');
+    const d = (await getDoc(page)) as unknown as { constraints: object; sketch: { curves: object } };
+    return [Object.keys(d.sketch.curves).length, Object.keys(d.constraints).length > 0];
+  };
+  expect(await draw(200)).toEqual([4, false]);
+  await developer(page, 'Dimensions, constraints, fillets');
+  await page.waitForFunction(() => (window as unknown as { billdcam: { solverReady(): boolean } }).billdcam.solverReady());
+  expect(await draw(500)).toEqual([8, true]);
+});

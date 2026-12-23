@@ -6,6 +6,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 interface Doc {
   sketch: { points: Record<string, { x: number; y: number }>; curves: Record<string, { kind: string; r?: number }> };
+  constraints: Record<string, { kind: string; value?: number | null }>;
   fillets: { size: number; points: string[] }[];
   toolpaths: { op: string; cutDepth?: number }[];
 }
@@ -89,6 +90,41 @@ test('Tab goes round the size boxes', async ({ page }) => {
   await page.keyboard.type('5');
   await page.keyboard.press('Enter');
   expect(await corners(page)).toEqual([[1, 1], [6, 1], [6, 4], [1, 4]]);
+});
+
+test('sizes typed while drawing stay as dimensions', async ({ page }) => {
+  const sizes = async () => Object.values((await getDoc(page)).constraints).flatMap((c) => (typeof c.value === 'number' ? [Number((c.value / 25.4).toFixed(6))] : []));
+  // Enter in the box and a click both finish the shape; only what was typed is kept.
+  await page.keyboard.press('r');
+  await click(page, 1, 4);
+  await page.keyboard.type('6');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('0.75');
+  await page.keyboard.press('Enter');
+  expect(await sizes()).toEqual([6, 0.75]);
+  await click(page, 1, 7);
+  await page.keyboard.type('5');
+  await click(page, 3, 9);
+  expect(await sizes()).toEqual([6, 0.75, 5]);
+  await page.keyboard.press('Control+z');
+  expect(await sizes()).toEqual([6, 0.75]);
+  expect(await curves(page)).toBe(4);
+  // Nothing typed, nothing kept.
+  await click(page, 1, 7);
+  await click(page, 3, 9);
+  expect(await sizes()).toEqual([6, 0.75]);
+  await page.keyboard.press('Escape');
+
+  // Dragging an edge moves the dado; the typed height stays.
+  const [x, y] = await at(page, 4, 4.75);
+  const [, to] = await at(page, 4, 5.25);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, to, { steps: 4 });
+  await page.mouse.up();
+  const ys = (await corners(page)).slice(0, 4).map((p) => p[1]!);
+  expect(Math.max(...ys)).toBeCloseTo(5.25, 2);
+  expect(Math.max(...ys) - Math.min(...ys)).toBeCloseTo(0.75, 3);
 });
 
 test('Esc drops a drag, then what is picked', async ({ page }) => {
