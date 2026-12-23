@@ -98,7 +98,7 @@ function depthText(row: PlannedRow, doc: BilldDocument): string {
   return row.through ? `Through (${formatLength(row.depth, doc.units)})` : formatLength(row.depth, doc.units);
 }
 
-const SIDE_NAMES: Record<Side, string> = { top: 'Top', bottom: 'Bottom' };
+export const SIDE_NAMES: Record<Side, string> = { top: 'Top', bottom: 'Bottom' };
 
 export function CamPanel(props: Props) {
   const { doc, plan, open, onToggle, picked, onPick, dispatch, onError, expanded, onExpand: setExpanded } = props;

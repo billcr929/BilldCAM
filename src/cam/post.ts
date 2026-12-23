@@ -123,8 +123,11 @@ function feedOf(m: Move | ArcMove, cut: ResolvedCut, a: { x: number; y: number; 
   return feed < cut.feed ? Math.max(1, Math.floor(feed + 1e-6)) : feed;
 }
 
-/** Write one program. Operations that use different bits get a tool change between them. */
-export function writeProgram(job: PostJob, def: PostDefinition = MACH3): string {
+/**
+ * Write one program. Operations that use different bits get a tool change
+ * between them. `starts` is filled with the line each operation starts on.
+ */
+export function writeProgram(job: PostJob, def: PostDefinition = MACH3, starts: number[] = []): string {
   const inch = job.units === 'in';
   const dp = inch ? def.numberFormat.decimalPlaces.inch : def.numberFormat.decimalPlaces.mm;
   const k = inch ? 1 / MM_PER_INCH : 1;
@@ -177,6 +180,7 @@ export function writeProgram(job: PostJob, def: PostDefinition = MACH3): string 
   const loadFirst = !!change?.loadFirst && job.operations.some((o) => o.tool.id !== job.operations[0]!.tool.id);
 
   job.operations.forEach((op, i) => {
+    starts.push(lines.length + 1);
     const opVars = {
       ...vars,
       operationIndex: i + 1,

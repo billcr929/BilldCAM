@@ -14,7 +14,7 @@ import { DEFAULT_OPTIONS, isDrawTool, type ToolId, type ToolOptions } from '../v
 import { ModelView3D, type Projection, type View3DHandle } from '../views/ModelView3D';
 import { SketchView2D, type ViewHandle } from '../views/SketchView2D';
 import { bitFor, isReliefOp } from '../core/camCommands';
-import { ALL_OPS, CARVE_OPS, CamPanel, OP_NAMES } from './CamPanel';
+import { ALL_OPS, CARVE_OPS, CamPanel, OP_NAMES, SIDE_NAMES } from './CamPanel';
 import { Icon } from './icons';
 import { ParameterTable } from './ParameterTable';
 import { PatternBar, type PickedCenter } from './PatternBar';
@@ -64,14 +64,14 @@ import { NestPanel, TURN_ANGLES, draftBox as nestBox, type NestDraft } from './N
 import { InlayPanel, inlayCommand, newInlay, type InlayDraft } from './InlayPanel';
 import { useNest } from './useNest';
 import { Seg } from './fields';
-import { simulateJob as runSimulation, simulateJobWith, type Simulated } from '../cam/simulateJob';
-import type { SimGrid } from '../cam/sim';
+import { playJob, simulateJobWith, type PlayedFace, type Simulated } from '../cam/simulateJob';
 import { pinCentres, sideBoxes, turnMoves, turnOf, turnXY } from '../cam/turn';
 import { BackgroundCarver, loadStl, simulateInBackground } from '../cam/relief/runner';
 import { cellFor } from '../cam/relief/rough';
 import type { Mesh } from '../cam/relief/drop';
 import { ImportStl } from './ImportStl';
 import { ReliefList } from './ReliefList';
+import { SimBar } from './SimBar';
 import { MM_PER_INCH } from '../core/units';
 import { StockPanel, withSize, zeroName, type StockPick } from './StockPanel';
 import { boxSnaps, type BoardLabel, type CamOverlay, type CamPick, type SheetBox } from '../views/camOverlay';
@@ -175,7 +175,11 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const [openToolpath, setOpenToolpath] = useState<string | null>(null);
   /** The bit library screen, and the toolpath it is picking a bit for. */
   const [bitsOpen, setBitsOpen] = useState<{ toolpath: string | null } | null>(null);
-  const [sim, setSim] = useState<SimGrid | null>(null);
+  /** The cut being shown: each face to play, and the finished part. 3D carving has no faces to play. */
+  const [sim, setSim] = useState<(Simulated & { readonly faces: readonly PlayedFace[] }) | null>(null);
+  /** Which of its faces plays, or the finished part. */
+  const [simShown, setSimShown] = useState<Side | 'done'>('done');
+  const [simSpeed, setSimSpeed] = useState(10);
   /** Nest settings while the panel is open. The last ones used come back next time. */
   const [nestDraft, setNestDraft] = useState<NestDraft | null>(null);
   /** The last inlay's settings start the next one. */
@@ -507,6 +511,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
     });
     return { stock: outline, zero: zero ? [zero.x, zero.y] : null, mirrored, pins, paths, shapeIds: idsOf(shapes), outlines, sheets, labels, art };
   }, [nestOverlay, doc, draft, inlayDraft, inlayJob, openId, boardName, stockDraft, draftBox, plan, pickedRow, tpShapePick, camSide]);
+  const simFace = sim?.faces.find((f) => f.side === simShown) ?? null;
   const cam3d = useMemo((): Cam3D | null => {
     if (!camOverlay) return null;
     const box = stockDraft ? (typeof draftBox === 'string' ? null : draftBox) : plan && typeof plan.stock !== 'string' ? plan.stock : null;
@@ -514,8 +519,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
     // 3D has room for both faces' toolpaths.
     const turn = plan?.two?.turn;
     const all = stockDraft || !plan ? [] : [...plan.rows, ...plan.proposals].filter((r) => !r.toolpath || r.toolpath.enabled);
-    return { stock: box, others, paths: sim ? [] : turn ? all.map((r) => ({ moves: r.side === 'bottom' ? turnMoves(r.moves, turn) : r.moves, on: r.spec.key === pickedRow })) : camOverlay.paths, sim };
-  }, [camOverlay, boards, stockDraft, draftBox, plan, sim, pickedRow]);
+    return { stock: box, others, paths: sim ? [] : turn ? all.map((r) => ({ moves: r.side === 'bottom' ? turnMoves(r.moves, turn) : r.moves, on: r.spec.key === pickedRow })) : camOverlay.paths, sim: simFace?.play ?? sim?.grid ?? null };
+  }, [camOverlay, boards, stockDraft, draftBox, plan, sim, simFace, pickedRow]);
 
   const shownStock = stockDraft ? (typeof draftBox === 'string' ? null : draftBox) : plan && typeof plan.stock !== 'string' ? plan.stock : null;
   const reliefs = doc.reliefs;
@@ -1260,30 +1265,35 @@ export function App({ autosave }: { autosave: Autosaver }) {
     setSuggestedPath(suggested);
     autosave.jobPath = path ?? suggested;
   };
+  /** A two-sided job plays one face at a time. */
+  const simFaces = sim && sim.faces.length > 0 && doc.stock?.twoSided && (
+    <Seg<Side | 'done'> label="Simulated side" value={simShown} options={[...sim.faces.map((f) => [f.side, SIDE_NAMES[f.side]] as const), ['done', 'Finished']]} onChange={setSimShown} />
+  );
   const simulateJob = () => {
     if (sim) return setSim(null);
     const { doc, plan } = planNow();
     if (!plan || typeof plan.stock === 'string') return;
     const st = plan.stock;
-    const done = (res: Simulated | string) => {
+    const done = (res: (Simulated & { faces: readonly PlayedFace[] }) | string) => {
       if (typeof res === 'string') return showError(res);
-      setSim(res.grid);
+      setSim(res);
+      setSimShown(res.faces[0]?.side ?? 'done');
       setSimProblems(res.hits.map((h) => (h.part === 'nut' ? `The collet nut hits the wood. ${h.tool.name} has to stick out ${formatLength(h.need, doc.units)}` : `The shank hits the wood. ${h.tool.name} needs a cutting length of ${formatLength(h.need, doc.units)}`)));
       show('3d');
     };
     if (plan.rows.some((r) => r.toolpath?.enabled && isReliefOp(r.spec.op))) {
-      // 3D carving has finer detail and far more moves.
+      // 3D carving has finer detail and too many moves to play.
       const run = ++simRun.current;
       setSimBusy(true);
       void simulateJobWith(simulateInBackground, doc, plan, jobName(), cellFor(st, 0.15, 1.5e6), machine).then((res) => {
         // The job changed meanwhile: what was simulated no longer counts.
         if (run !== simRun.current) return;
         setSimBusy(false);
-        done(res);
+        done(typeof res === 'string' ? res : { ...res, faces: [] });
       });
       return;
     }
-    done(runSimulation(doc, plan, jobName(), Math.max(0.2, Math.max(st.maxX - st.minX, st.maxY - st.minY) / 700), machine));
+    done(playJob(doc, plan, jobName(), Math.max(0.2, Math.max(st.maxX - st.minX, st.maxY - st.minY) / 700), machine));
   };
   /** What this board's G-code files start with: the job, and the board when there are several. */
   const programName = () => [jobName(), activeBoard(store.getDocument())?.name].filter(Boolean).join(' ');
@@ -1835,6 +1845,12 @@ export function App({ autosave }: { autosave: Autosaver }) {
           {view === '2d' && !offsetOpen && !closeOpen && !nodesOn && !build && !pattern && !nesting && !inlayDraft && !tools.mode && !textDraft && tool === 'select' && selectedCurves.size > 0 && (
             <SelectionBar doc={doc} selection={selectedCurves} count={pickedCount} lock={lockSize} onLock={setLockSize} open={openCount} onCloseShapes={openCloseShapes} hasText={pickedTexts.length > 0} onEditText={pickedTexts.length === 1 && pickedCount === 1 ? () => openText(pickedTexts[0]!.id) : undefined} dispatch={store.dispatch} onError={showError} />
           )}
+          {view === '3d' && simFace && (
+            <SimBar key={simFace.side} play={simFace.play} units={doc.units} zero={simFace.zero} speed={simSpeed} onSpeed={setSimSpeed}>
+              {simFaces}
+            </SimBar>
+          )}
+          {view === '3d' && !simFace && simFaces && <div className="sim-bar">{simFaces}</div>}
           {toast && (
             <div className="toast" role="status">
               {toast}

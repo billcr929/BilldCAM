@@ -5,7 +5,7 @@ import type { BilldDocument, Side } from '../core/model';
 import { openBoard } from '../core/boardCommands';
 import { carveNow, type Carver } from './relief/plan';
 import { boxOf, planCam, type CamPlan } from './plan';
-import { MACH3, gcodeFiles, type GcodeFile, type PostDefinition, type PostJob } from './post';
+import { MACH3, gcodeFiles, writeProgram, type GcodeFile, type PostDefinition, type PostJob } from './post';
 import type { SimProgram } from './sim';
 import type { StockBox } from './stock';
 import { otherSide } from './turn';
@@ -95,13 +95,24 @@ export function exportBoards(doc: BilldDocument, programName: string, mode: 'per
   return out;
 }
 
-/** One program per bit, with the bit's shape, for the simulator. */
+/** One program per bit, with the bit's shape and its toolpaths, for the simulator. */
 export function simPrograms(job: PostJob, machine: PostDefinition = MACH3): SimProgram[] {
   const files = gcodeFiles(job, 'perBit', machine);
-  const runs: string[] = [];
-  for (const op of job.operations) if (runs[runs.length - 1] !== op.tool.id) runs.push(op.tool.id);
-  return files.map((f, i) => {
-    const { tool } = job.operations.find((o) => o.tool.id === runs[i])!;
-    return { gcode: f.text, toolRadius: tool.diameter / 2, tool, ...(tool.type === 'vbit' && tool.angle ? { vAngle: tool.angle } : {}) };
+  let next = 0;
+  return files.map((f) => {
+    // The same run of operations gcodeFiles put in this file.
+    const first = next;
+    const { tool } = job.operations[first]!;
+    while (next < job.operations.length && job.operations[next]!.tool.id === tool.id) next++;
+    const ops = job.operations.slice(first, next);
+    const starts: number[] = [];
+    writeProgram({ ...job, operations: ops }, machine, starts);
+    return {
+      gcode: f.text,
+      toolRadius: tool.diameter / 2,
+      tool,
+      ...(tool.type === 'vbit' && tool.angle ? { vAngle: tool.angle } : {}),
+      operations: ops.map((o, i) => ({ name: o.name, toolName: o.tool.name, line: starts[i]! })),
+    };
   });
 }

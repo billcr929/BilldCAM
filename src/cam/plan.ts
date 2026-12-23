@@ -107,7 +107,7 @@ export function boxOf(plan: CamPlan, side: Side): StockBox | string {
 }
 
 /** Rapid speed used for time estimates, mm/min (about 200 in/min). */
-const RAPID = 5000;
+export const RAPID = 5000;
 
 function perimeters(f: CamFeature): number[] {
   return f.region.map((path) => {

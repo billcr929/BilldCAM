@@ -57,7 +57,8 @@
  */
 
 // Copied from PureCutCNC src/engine/gcode/gcodeMotionParser.ts (see NOTICE).
-// BilldCAM change: ToolpathPoint is declared here instead of imported.
+// BilldCAM changes: ToolpathPoint is declared here instead of imported, and
+// each ordinary move carries the program line it came from.
 export interface ToolpathPoint {
   x: number
   y: number
@@ -97,6 +98,8 @@ export interface ParsedLinearMove {
    * this value. The reader maps it back with the surface's own height.
    */
   touchOffZ?: number
+  /** One-based program line. Not set on expanded canned cycles. */
+  line?: number
 }
 
 export interface ParsedArcMove {
@@ -115,6 +118,8 @@ export interface ParsedArcMove {
   feed?: number
   /** See {@link ParsedLinearMove.touchOffZ}. */
   touchOffZ?: number
+  /** See {@link ParsedLinearMove.line}. */
+  line?: number
 }
 
 export type ParsedGcodeMove = ParsedLinearMove | ParsedArcMove
@@ -847,6 +852,7 @@ export function parseGcodeMotion(
     const angle = angleWord ?? state.pos.a
     if (angle !== undefined) to.a = angle
     const feedFields = {
+      line: lineNumber,
       ...(mode === 'rapid'
         ? (zUnknown ? { workZUnknown: true } : null)
         : inverseTimeFeed !== undefined
