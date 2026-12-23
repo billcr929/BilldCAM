@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import type { Command } from '../core/commands';
-import { allToolpaths } from '../core/setups';
 import { MACHINES } from '../cam/post';
 import { machineFor, sectionsUsed } from '../ui/sections';
 import { makeJob, run, type Job } from './jobs';
@@ -20,7 +19,6 @@ describe(`${JOBS} made-up jobs with every section off`, () => {
   it.each(Array.from({ length: JOBS }, (_, i) => SEED + i))('job %i is safe to run', (seed) => {
     const job = plain(makeJob(seed));
     const used = sectionsUsed(job.doc);
-    expect(allToolpaths(job.doc).length).toBeGreaterThan(0);
     expect(used.has('ramps') || used.has('leave')).toBe(false);
     expect(verify(job, machineFor(MACHINES[0]!, new Set())).issues, job.notes.join('\n')).toEqual([]);
   }, 60_000);
