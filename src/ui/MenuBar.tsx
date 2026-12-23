@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Units } from '../core/units';
 
 export interface MenuItem {
@@ -20,10 +20,12 @@ interface Props {
   fileName: string;
   dirty: boolean;
   units: Units;
+  /** Shown beside the file name. */
+  sign?: ReactNode;
   onUnits(units: Units): void;
 }
 
-export function MenuBar({ menus, fileName, dirty, units, onUnits }: Props) {
+export function MenuBar({ menus, fileName, dirty, units, sign, onUnits }: Props) {
   const [open, setOpen] = useState<number | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
 
@@ -88,6 +90,7 @@ export function MenuBar({ menus, fileName, dirty, units, onUnits }: Props) {
         ))}
       </div>
       <div className="grow" />
+      {sign}
       <div className="file-name">
         {fileName}
         {dirty ? ' •' : ''}

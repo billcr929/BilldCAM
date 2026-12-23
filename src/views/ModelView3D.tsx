@@ -402,6 +402,39 @@ export function twoSidedMesh(g: SimGrid, under: Float32Array): THREE.Mesh {
   return new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: WOOD, roughness: 0.85, side: THREE.DoubleSide }));
 }
 
+function litScene(): THREE.Scene {
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xffffff, 0xb9c2cc, 2.2));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.4);
+  sun.position.set(-300, -500, 800);
+  scene.add(sun);
+  return scene;
+}
+
+/** The built part at an angle, apart from what the 3D view is showing: a PNG as a data URL. */
+export function pictureOfModel(doc: BilldDocument, model: BuiltModel, width: number, height: number): string {
+  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  const camera = new THREE.PerspectiveCamera(FOV, width / height, 1, 100000);
+  camera.up.set(0, 0, 1);
+  const controls = new OrbitControls(camera, renderer.domElement);
+  const scene = litScene();
+  const parts = [buildGrid(doc.units), buildSketch(doc), buildSolid(model)];
+  try {
+    renderer.setSize(width, height, false);
+    renderer.setClearColor(theme.canvas);
+    scene.add(...parts);
+    placeCamera(camera, controls, 'iso', modelBounds(model));
+    renderer.render(scene, camera);
+    return renderer.domElement.toDataURL('image/png');
+  } finally {
+    parts.forEach(disposeGroup);
+    controls.dispose();
+    renderer.dispose();
+    // A page can only have a few of these at a time; let go of it now.
+    renderer.forceContextLoss();
+  }
+}
+
 export function ModelView3D({ doc, model, projection, cam, reliefs, ref }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<Scene | null>(null);
@@ -426,11 +459,7 @@ export function ModelView3D({ doc, model, projection, cam, reliefs, ref }: Props
     renderer.domElement.dataset.testid = 'view-3d';
     host.appendChild(renderer.domElement);
 
-    const scene = new THREE.Scene();
-    scene.add(new THREE.HemisphereLight(0xffffff, 0xb9c2cc, 2.2));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.4);
-    sun.position.set(-300, -500, 800);
-    scene.add(sun);
+    const scene = litScene();
 
     const camera = new THREE.PerspectiveCamera(FOV, 1, 1, 100000);
     camera.up.set(0, 0, 1);

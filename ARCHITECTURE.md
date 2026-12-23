@@ -166,6 +166,19 @@ A step that cleans up the picture first (background removal, say) goes before al
 
 The tests draw shapes of known size and check what comes back.
 
+## AI control
+
+An AI app on the user's own computer can read the open job, draw in it and build in 3D, over [MCP](https://modelcontextprotocol.io). BilldCAM has no AI of its own and sends nothing anywhere: the user brings one, such as Claude Desktop. It is off until the user turns it on (File > AI control), off again at the next start, and the menu bar shows a sign while it is on.
+
+`AI app <-> BilldCAM.exe --mcp <-> the open window <-> src/ai <-> DocumentStore`
+
+- `src/ai/tools.json` is the list of tools, with what they take and what the AI is told about them. The page and the native side both read this one file.
+- `src/ai/tools.ts` turns each tool into the commands the screen uses, so the same rules refuse the same things. A call is tried on the side first and then sent as one batch: it either all happens, as one undo step, or nothing does. `src/ai/describe.ts` is what the AI reads.
+- **There is no tool for stock, toolpaths, bits, files or G-code, and none that runs a command given by name.** What gets cut, and saved, is the user's to decide. A new tool keeps to that.
+- Sizes and amounts have limits, so a wrong number can't freeze the page. An AI can undo only its own last changes, is told when the user has changed something, and has to read the design again after another job is opened.
+- `src-tauri/src/ai.rs` has both halves of the connection. The window listens on this computer only, on a port and with a secret that are new each time, kept in a file in the user's own data folder. `--mcp` speaks MCP to the AI app and passes the calls on. One window at a time can have AI control on.
+- `src/ui/useAi.ts` runs the calls one after another, waits for the user to finish a drag, and shows what was done.
+
 ## Units
 
 The model stores every length in millimetres. Units (`in` / `mm`, default inches) only change how numbers are shown and typed (`src/core/units.ts`).
@@ -179,6 +192,7 @@ The model stores every length in millimetres. Units (`in` / `mm`, default inches
 | `src/safety` | Second, separate check of the G-code, with made-up jobs | Test-only. `interpreter.ts` and `checker.ts` import nothing from `src/cam`. |
 | `src/nest` | Nesting: finding parts, the search, its worker | No React, no DOM (the worker only posts messages). Fully unit-tested. |
 | `src/trace` | Pictures to shapes | No React, no DOM. Fully unit-tested. |
+| `src/ai` | The tools an AI app can use, and the design as text | No React, no DOM: pictures and fonts come from `src/ui/useAi.ts`. Fully unit-tested. |
 | `src/views` | 2D and 3D views and their camera maths | Read the model, send commands. |
 | `src/ui` | Panels, menus, toolbar, theme | Read the model, send commands. |
 | `src/cam/purecut` | G-code parser copied from PureCutCNC (see NOTICE) | Checked by `tsconfig.import.json` with the original code's settings. |

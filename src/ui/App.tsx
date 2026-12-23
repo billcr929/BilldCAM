@@ -78,6 +78,8 @@ import { boxSnaps, type BoardLabel, type CamOverlay, type CamPick, type SheetBox
 import type { Cam3D } from '../views/ModelView3D';
 import { askSavePath, baseName, closeWindow, installFusionAddin, onWindowClose, openBytes, openFile, saveFiles, saveTo, sentFile } from './platform';
 import { FusionDialog } from './FusionDialog';
+import { AiDialog } from './AiDialog';
+import { useAi } from './useAi';
 import { PARTS_EXTENSION, parseParts, type FusionFile } from '../fusion/read';
 import { readImport } from '../fusion/place';
 import { createDocument } from '../core/model';
@@ -215,6 +217,15 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const [leftCopies, setLeftCopies] = useState<readonly LeftCopy[]>([]);
   /** A job with settings this version can't read, waiting for an answer. `suggested` is where Save would put it. */
   const [partJob, setPartJob] = useState<{ doc: BilldDocument; name: string; suggested: string; unread: string[] } | null>(null);
+
+  const [aiOpen, setAiOpen] = useState(false);
+  const ai = useAi({
+    store,
+    jobCount,
+    blocked: () => (bitsOpen || stl || fusionFile || partJob || closing || gcodeMenu || leftCopies.length ? 'A dialog is open in BilldCAM. Ask the user to finish with it first' : null),
+    view: () => view2d.current,
+    onMessage: setToast,
+  });
 
   const show = (v: ViewMode) => {
     setView(v);
@@ -1548,6 +1559,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
         { label: 'Import from Fusion…', onSelect: () => void importFusion() },
         { separator: true, label: '' },
         { label: 'Install Fusion add-in…', onSelect: () => void installAddin() },
+        { label: 'AI control…', onSelect: () => setAiOpen(true) },
       ],
     },
     {
@@ -1646,6 +1658,13 @@ export function App({ autosave }: { autosave: Autosaver }) {
         fileName={baseName(jobPath ?? suggestedPath ?? 'Untitled.billd')}
         dirty={store.isDirty()}
         units={doc.units}
+        sign={
+          ai.on && (
+            <button className="ai-sign" onClick={() => setAiOpen(true)}>
+              AI on
+            </button>
+          )
+        }
         onUnits={(units) => store.dispatch({ type: 'setUnits', units })}
       />
       <Toolbar tool={textDraft ? 'text' : tools.mode ? tools.mode : nesting ? 'nest' : nodesOn ? 'nodes' : offsetOpen ? 'off' : pattern && !pattern.id ? 'pat' : build && !build.stepId ? (build.kind === 'extrude' ? 'ext' : build.kind) : tool} onTool={pickTool} view={view} camOpen={camOpen && !textDraft} onView={show} onToggleCam={toggleCam} />
@@ -2200,6 +2219,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
           </div>
         </div>
       )}
+      {aiOpen && <AiDialog ai={ai} onClose={() => setAiOpen(false)} />}
       {about && (
         <div className="modal-back" onClick={() => setAbout(false)}>
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="about-title" onClick={(e) => e.stopPropagation()}>

@@ -345,3 +345,12 @@ select.fld { padding: 0 4px; }
 .relief-form { padding: 6px 14px 12px; }
 .relief-form .form-label { min-width: 88px; }
 .lib-detail .form-label { flex: none; }
+.ai-sign { height: 24px; padding: 0 10px; border: 1px solid #177274; border-radius: 12px; background: #E3F1F1; color: #0F5153; font-size: 12px; font-weight: 600; cursor: pointer; }
+.ai-head { display: flex; align-items: center; justify-content: space-between; }
+.ai-setup { margin-top: 14px; }
+.ai-setup .lbl { display: flex; align-items: center; justify-content: space-between; }
+.ai-setup pre { margin: 4px 0 0; padding: 8px; border: 1px solid #E1E4E8; border-radius: 5px; background: #F4F5F7; font: 11px/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.ai-log { list-style: none; margin: 6px 0 0; padding: 0; max-height: 160px; overflow: auto; font-size: 12px; }
+.ai-log li { display: flex; gap: 8px; padding: 3px 0; border-top: 1px solid #EEF0F2; }
+.ai-log .when { flex: none; color: #5B6470; font-variant-numeric: tabular-nums; }
+.ai-log .refused { color: #B4532A; }

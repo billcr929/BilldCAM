@@ -153,6 +153,45 @@ export async function installFusionAddin(): Promise<string> {
   return invoke<string>('install_fusion_addin');
 }
 
+/** Takes what an AI asks for and answers it. */
+export type AiHandler = (tool: string, args: unknown) => Promise<unknown>;
+
+/**
+ * Let AI apps on this computer reach this window. Returns this program's path,
+ * for setting them up, and how to stop. In a browser there is no program for
+ * them to start; the browser tests stand in for one with an event.
+ */
+export async function startAi(handle: AiHandler): Promise<{ program: string; stop(): Promise<void> }> {
+  if (!isTauri()) {
+    const onCall = (e: Event) => {
+      const { tool, args, reply } = (e as CustomEvent<{ tool: string; args: unknown; reply(answer: unknown): void }>).detail;
+      void handle(tool, args).then(reply);
+    };
+    window.addEventListener('billdcam-ai-call', onCall);
+    return { program: 'BilldCAM', stop: async () => window.removeEventListener('billdcam-ai-call', onCall) };
+  }
+  const { invoke } = await tauri();
+  const { listen } = await import('@tauri-apps/api/event');
+  const unlisten = await listen<{ id: number; tool: string; args: unknown }>('ai-call', ({ payload: { id, tool, args } }) => {
+    void handle(tool, args).then((answer) => invoke('ai_reply', { id, answer }));
+  });
+  try {
+    // The page may have been loaded again with the last one's connection still open.
+    await invoke('ai_stop');
+    const program = await invoke<string>('ai_start');
+    return {
+      program,
+      stop: async () => {
+        await invoke('ai_stop');
+        unlisten();
+      },
+    };
+  } catch (e) {
+    unlisten();
+    throw e;
+  }
+}
+
 export { baseName };
 
 /** Autosave copies: files in BilldCAM's own folder, or browser storage when it runs in a plain browser. */

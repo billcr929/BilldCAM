@@ -60,7 +60,7 @@ jobs:
       - run: npm ci
       - run: npx tauri build
       # File locks and replacing files work differently on Windows, so test them there.
-      - run: cargo test --release --test autosave
+      - run: cargo test --release --test autosave --test ai
         working-directory: src-tauri
       - uses: actions/upload-artifact@v4
         with:

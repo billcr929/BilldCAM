@@ -56,6 +56,16 @@ export function families(fonts: readonly FontEntry[]): FontEntry[] {
 }
 const plainness = (f: FontEntry) => Math.abs(f.weight - 400) + (f.italic ? 1000 : 0);
 
+/** Tried in order for the very first text. */
+const FIRST_FONTS = ['Arial', 'Segoe UI', 'Helvetica', 'DejaVu Sans'];
+
+/** The font text starts in before any has been picked. There must be at least one. */
+export function firstFont(fonts: readonly FontEntry[]): FontName {
+  const all = families(fonts);
+  const first = FIRST_FONTS.map((n) => all.find((f) => f.family === n)).find((f) => f) ?? all[0]!;
+  return pickStyle(fonts, first.family, 'Regular');
+}
+
 /** The nearest style in another family, for when only the family is changed. */
 export function pickStyle(fonts: readonly FontEntry[], family: string, like: string): FontName {
   const own = fonts.filter((f) => same(f.family, family));
