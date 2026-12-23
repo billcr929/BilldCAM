@@ -40,8 +40,9 @@ export function NumField({ label, value, read, onValue, wide, disabled }: FieldP
   );
 }
 
+/** A length box; empty while the length is NaN (not entered yet). */
 export function LengthField(props: { label: string; mm: number; units: Units; onValue(mm: number): void; disabled?: boolean }) {
-  return <NumField label={props.label} value={formatLength(props.mm, props.units, false)} read={(t) => parseLength(t, props.units)} onValue={props.onValue} disabled={props.disabled} />;
+  return <NumField label={props.label} value={Number.isFinite(props.mm) ? formatLength(props.mm, props.units, false) : ''} read={(t) => parseLength(t, props.units)} onValue={props.onValue} disabled={props.disabled} />;
 }
 
 export function Seg<T extends string>(props: { label: string; value: T; options: readonly (readonly [T, string])[]; onChange(v: T): void }) {

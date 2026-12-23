@@ -29,6 +29,7 @@ Stock and accepted toolpaths are part of the model (`doc.stock`, `doc.toolpaths`
 
 - `recognize.ts` reads the finished 3D model (not the steps that built it) and finds what has to be cut: stock above the model (surface), pockets, through holes and outlines. So a recess cut down into a block and one left by extruding a ring around it give the same toolpaths. Steps are only used to name what it found.
 - `plan.ts` turns those features into toolpaths: accepted ones keep their settings (anything not set follows the stock's material), features with no toolpath yet come back as proposals for the user to OK.
+- Nothing has to be built in 3D: a toolpath with `shapes` cuts closed shapes of the sketch, with its own depths, in stock of a typed thickness. Both routes use the same code from there on, and `vectors.test.ts` checks they write the same G-code.
 - `pocket.ts` and `profile.ts` make the moves. Every move stays inside the area the tool may be in, so walls can't be gouged.
 - `post.ts` writes G-code from a post-processor definition (`post/mach3.json`, PureCutCNC's format).
 - `sim.ts` reads the written G-code back (with PureCutCNC's parser) and cuts a height grid with it. The tests compare that grid with the model, and `golden/` holds the exact G-code for known jobs: a change that alters a toolpath fails there. Update them on purpose with `UPDATE_GOLDEN=1 npx vitest run src/cam/post.test.ts`.
@@ -45,6 +46,23 @@ Stock and accepted toolpaths are part of the model (`doc.stock`, `doc.toolpaths`
 
 `doc.sheets` holds how many sheets there are and which one is active. The parts of all sheets are in the one model, side by side; `src/cam/sheets.ts` picks out the active sheet's parts, and stock, zero, toolpaths and simulation are worked out for that sheet. `exportSheets` writes them all. On a nested job, holes made by the same step are one feature, wherever the parts ended up.
 
+## Boards
+
+A job can hold several stock setups, laid out on the canvas like artboards, all in one `.billd` file. A job with one stock has no `doc.boards`, and its file is as it always was. The app calls each one stock (the word on every label); the code says board, because `doc.stock` is already the open one's setup.
+
+- The open board's setup **is** `doc.stock`, `doc.sheets` and `doc.toolpaths`; the other boards keep theirs in `doc.boards` (`setup: null` marks the open one). So everything written for "the stock" works on the open board without knowing about boards. `src/core/boardCommands.ts` has the commands; opening a board is view state, not an undo step.
+- The sketch and the model are shared. A part belongs to the board it covers most of (`src/cam/boards.ts`), and `planCam` only sees the open board's parts, so each board gets its own thickness and heights. Boards may not overlap: making one bigger, or nesting more sheets on it, pushes the others to the right with everything on them.
+- G-code is always one board per file. `exportBoards` writes them all, or none if one can't be cut.
+- Sheets from one nest stay on one board and share its toolpaths, until Split makes each a board of its own.
+
+### The safety check
+
+`src/safety` checks the G-code a second way. It has its own reading of Mach3 G-code (`interpreter.ts`) and its own block of wood (`checker.ts`), and shares no code with `src/cam`'s toolpaths, writer or simulator, so a mistake in those can't hide itself. `jobs.ts` makes up random jobs from a seed, sends them through the app with the same commands the screen uses, and works out from the shapes themselves what the finished wood should be. `verify.ts` compares the two. `boards.ts` puts two such jobs in one file and checks that each board still cuts like it did alone. It reports rapids into wood, moves made before Z is known, bites over the pass depth, cuts below the stock, plunges that are too fast, wrong feeds, speeds or bits, cuts into the part, wood left standing, and lost tabs.
+
+A normal test run does a couple of dozen jobs. For a long one: `SAFETY_JOBS=2000 SAFETY_SEED=5000 npx vitest run src/safety`. A failure names its seed; `makeJob(seed)` builds the same job again.
+
+What it can't see: slivers thinner than its grid (0.25 mm or more), including tall splinters one grid cell wide that a bit clips on its way past, clamps, bit and holder length, and anything about the machine itself.
+
 ## Units
 
 The model stores every length in millimetres. Units (`in` / `mm`, default inches) only change how numbers are shown and typed (`src/core/units.ts`).
@@ -56,6 +74,7 @@ The model stores every length in millimetres. Units (`in` / `mm`, default inches
 | `src/core` | Model, commands, store, file format, units | No React, no DOM, no three.js. Fully unit-tested. |
 | `src/cam` | Smart CAM, toolpaths, G-code, simulator | No React, no DOM, no three.js. Fully unit-tested, with golden G-code. |
 | `src/nest` | Nesting: finding parts, the search, its worker | No React, no DOM (the worker only posts messages). Fully unit-tested. |
+| `src/safety` | Second, separate check of the G-code, with made-up jobs | Test-only. `interpreter.ts` and `checker.ts` import nothing from `src/cam`. |
 | `src/views` | 2D and 3D views and their camera maths | Read the model, send commands. |
 | `src/ui` | Panels, menus, toolbar, theme | Read the model, send commands. |
 | `src/cam/purecut` | G-code parser copied from PureCutCNC (see NOTICE) | Checked by `tsconfig.import.json` with the original code's settings. |

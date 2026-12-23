@@ -1,0 +1,221 @@
+// Made-up jobs: random parts, pockets, holes, stock, bits and settings, put
+// into the app with the same commands the screen uses. Each job also carries
+// what the finished wood should look like, worked out here from the shapes.
+
+import { applyCommand, type Command } from '../core/commands';
+import { createDocument, type BilldDocument, type Material, type Stock, type Tool, type Toolpath } from '../core/model';
+import { findLoops } from '../core/regions';
+import { planCam } from '../cam/plan';
+import { Rand, randomShape, type Shape } from './shapes';
+
+export interface Cut {
+  /** The step that made it; empty for a part's outline. */
+  readonly stepId: string;
+  /** Loop key of the shape it was drawn with. */
+  readonly key: string;
+  /** mm from the edge of the area: below zero inside. */
+  readonly edge: (x: number, y: number) => number;
+  /** Model height of its floor; -Infinity when it goes through. */
+  readonly floor: number;
+}
+
+export interface Job {
+  readonly seed: number;
+  readonly doc: BilldDocument;
+  readonly mode: 'perBit' | 'single';
+  readonly partTop: number;
+  readonly parts: readonly { readonly key: string; readonly edge: Shape['edge']; readonly outline: Shape['outline'] }[];
+  readonly cuts: readonly Cut[];
+  /** What it is, for reports. */
+  readonly notes: readonly string[];
+}
+
+export function run(doc: BilldDocument, ...cmds: Command[]): BilldDocument {
+  for (const cmd of cmds) {
+    const r = applyCommand(doc, cmd);
+    if (!r.ok) throw new Error(`${cmd.type}: ${r.error}`);
+    doc = r.doc;
+  }
+  return doc;
+}
+
+/** Draw a shape and find the loop it made. */
+export function draw(doc: BilldDocument, s: Shape): { doc: BilldDocument; key: string } {
+  const before = new Set(findLoops(doc, true).map((l) => l.key));
+  const next = run(doc, s.add);
+  const made = findLoops(next, true).filter((l) => !before.has(l.key));
+  if (made.length !== 1) throw new Error(`${s.what} made ${made.length} loops`);
+  return { doc: next, key: made[0]!.key };
+}
+
+/** `inner` sits inside `area` with at least `wall` between their edges. */
+const fits = (inner: Shape, area: (x: number, y: number) => number, wall: number) => inner.outline.every(([x, y]) => area(x, y) < -wall);
+
+function randomBits(r: Rand): Tool[] {
+  const sizes = [1.5875, 3, 3.175, 6, 6.35, 6.35, 9.525, 12.7];
+  return Array.from({ length: 3 }, (_, i) => ({ id: `b${i}`, name: `Bit ${i + 1}`, type: 'flat' as const, diameter: r.pick(sizes), flutes: 2, number: i + 1 }));
+}
+
+export function makeJob(seed: number): Job {
+  const r = new Rand(seed * 7919 + 13);
+  const notes: string[] = [];
+  let doc = createDocument(r.chance(0.6) ? 'in' : 'mm');
+  const height = r.num(4, 30);
+  const bits = randomBits(r);
+
+  // Parts.
+  const size = r.num(35, 130);
+  const shapes = [randomShape(r, 0, 0, size)];
+  if (r.chance(0.25)) {
+    const right = Math.max(...shapes[0]!.outline.map((p) => p[0]));
+    for (let k = 0; k < 20; k++) {
+      const s = randomShape(r, right + r.num(size * 0.3, size * 0.8), 0, size * 0.8);
+      const apart = Math.min(...s.outline.map(([x, y]) => shapes[0]!.edge(x, y)), ...shapes[0]!.outline.map(([x, y]) => s.edge(x, y)));
+      if (apart > (1.5)) {
+        shapes.push(s);
+        notes.push(`two parts ${apart.toFixed(1)} mm apart`);
+        break;
+      }
+    }
+  }
+  const parts: { key: string; edge: Shape['edge']; outline: Shape['outline'] }[] = [];
+  const steps: Command[] = [];
+  const cuts: Cut[] = [];
+  const cutKeys: { key: string; holes: string[]; depth: number | null; edge: Shape['edge']; floor: number }[] = [];
+  for (const s of shapes) {
+    const d = draw(doc, s);
+    doc = d.doc;
+    parts.push({ key: d.key, edge: s.edge, outline: s.outline });
+    steps.push({ type: 'addStep', kind: 'extrude', profiles: [{ kind: 'shape', key: d.key }], start: { kind: 'sketch' }, go: { kind: 'distance', d: height } });
+    notes.push(`part: ${s.what}, ${height.toFixed(1)} thick`);
+    // Pockets and holes in it, none overlapping, some with an island or a deeper pocket inside.
+    const placed: Shape[] = [];
+    for (let k = r.int(0, 3); k > 0; k--) {
+      for (let tries = 0; tries < 25; tries++) {
+        const [px, py] = r.pick(s.outline);
+        const [qx, qy] = r.pick(s.outline);
+        const p = randomShape(r, (px + qx) / 2, (py + qy) / 2, r.num(size * 0.12, size * 0.7));
+        if (!fits(p, s.edge, 1)) continue;
+        if (placed.some((o) => p.outline.some(([x, y]) => o.edge(x, y) < 1) || o.outline.some(([x, y]) => p.edge(x, y) < 1))) continue;
+        placed.push(p);
+        const a = draw(doc, p);
+        doc = a.doc;
+        const through = r.chance(0.3);
+        const depth = through ? null : r.num(0.5, height * 0.6);
+        const floor = depth === null ? -Infinity : height - depth;
+        const inner = r.chance(0.4) ? randomShape(r, (px + qx) / 2, (py + qy) / 2, r.num(size * 0.08, size * 0.35)) : null;
+        const me = { key: a.key, holes: [] as string[], depth, edge: p.edge, floor };
+        cutKeys.push(me);
+        notes.push(`${through ? 'hole' : `pocket ${depth!.toFixed(1)} deep`}: ${p.what}`);
+        if (inner && !through && fits(inner, p.edge, 1)) {
+          const b = draw(doc, inner);
+          doc = b.doc;
+          if (r.chance(0.5)) {
+            me.holes.push(b.key);
+            me.edge = (x, y) => Math.max(p.edge(x, y), -inner.edge(x, y));
+            notes.push(`  island: ${inner.what}`);
+          } else {
+            const more = r.num(0.5, height * 0.3);
+            cutKeys.push({ key: b.key, holes: [], depth: more, edge: inner.edge, floor: floor - more });
+            notes.push(`  ${more.toFixed(1)} deeper inside: ${inner.what}`);
+          }
+        }
+        break;
+      }
+    }
+  }
+  doc = run(doc, ...steps);
+  for (const c of cutKeys) {
+    doc = run(doc, {
+      type: 'addStep',
+      kind: 'cut',
+      profiles: [c.holes.length ? { kind: 'area', key: c.key, holes: c.holes } : { kind: 'shape', key: c.key }],
+      start: { kind: 'top' },
+      go: c.depth === null ? { kind: 'through' } : { kind: 'distance', d: c.depth },
+    });
+    cuts.push({ stepId: doc.steps[doc.steps.length - 1]!.id, key: c.key, edge: c.edge, floor: c.floor });
+  }
+
+  // Stock, bits and numbers.
+  const all = shapes.flatMap((s) => s.outline);
+  // Sometimes room for the bit all round, sometimes a block barely bigger than the part.
+  const m = r.chance(0.7) ? () => r.num(18, 40) : () => r.num(0, 18);
+  const thick = r.chance(0.35) ? height + r.num(0.2, 10) : null;
+  const rate = () => {
+    const feed = r.num(400, 5000);
+    return { rpm: r.int(80, 240) * 100, feed, plunge: r.num(0.1, 1) * feed, stepdown: r.num(0.5, 8), stepover: r.num(0.08, 0.9) };
+  };
+  const material: Material = {
+    id: 'made-up',
+    name: 'Made up',
+    pocketTool: r.pick(bits).id,
+    profileTool: r.pick(bits).id,
+    tools: bits,
+    cuts: bits.map((b) => ({ toolId: b.id, ...rate() })),
+    tabWidth: r.num(2, 12),
+    tabHeight: r.num(0.5, 6),
+  };
+  const anchor = () => r.pick([0, 0.5, 1] as const);
+  const stock: Stock = {
+    size: {
+      kind: 'box',
+      minX: Math.min(...all.map((p) => p[0])) - m(),
+      minY: Math.min(...all.map((p) => p[1])) - m(),
+      maxX: Math.max(...all.map((p) => p[0])) + m(),
+      maxY: Math.max(...all.map((p) => p[1])) + m(),
+    },
+    thickness: thick === null ? { kind: 'model' } : { kind: 'custom', t: thick },
+    modelAt: r.pick(['top', 'bottom'] as const),
+    zZero: r.pick(['top', 'bottom'] as const),
+    xyZero: r.chance(0.8) ? { kind: 'anchor', fx: anchor(), fy: anchor() } : { kind: 'xy', x: r.num(-50, 50), y: r.num(-50, 50) },
+    safeZ: r.num(1.5, 15),
+    material,
+  };
+  doc = run(doc, { type: 'setStock', stock });
+  if (thick !== null) notes.push(`stock ${thick.toFixed(1)} thick, model at the ${stock.modelAt}`);
+
+  // Take what smart CAM suggests, then change things as a user might.
+  doc = run(doc, { type: 'acceptToolpaths', toolpaths: planCam(doc).proposals.map((p) => p.spec) });
+  for (const t of doc.toolpaths) {
+    const patch: Record<string, unknown> = {};
+    if (r.chance(0.3)) patch.toolId = r.pick(bits).id;
+    if (r.chance(0.4)) patch.direction = 'conventional';
+    if (r.chance(0.3)) Object.assign(patch, rate());
+    if (t.op !== 'pocket' && r.chance(0.5)) patch.tabs = r.int(0, 8);
+    if (t.op === 'profileInside' && r.chance(0.3)) Object.assign(patch, { op: 'pocket', tabs: 0 });
+    if (r.chance(0.35)) patch.sideFinish = { passes: r.int(1, 3), step: r.num(0.05, 0.6), reverse: r.chance(0.5), ...(r.chance(0.4) ? { depth: r.num(1, 12) } : {}) };
+    if ((patch.op ?? t.op) === 'pocket' && r.chance(0.35)) patch.bottomFinish = { passes: r.int(1, 3), leave: r.num(0, 1.5), stepover: r.num(0.08, 0.6) };
+    // Ramps and arcs come with PR 12; without it these two are ignored.
+    if (r.chance(0.2)) patch.plungeStraight = true;
+    else if (r.chance(0.4)) patch.rampAngle = r.num(0.5, 45);
+    if (r.chance(0.08)) patch.enabled = false;
+    if (Object.keys(patch).length) doc = run(doc, { type: 'updateToolpath', id: t.id, patch: patch as Partial<Toolpath> });
+  }
+  if (cutKeys.length && r.chance(0.2)) {
+    // One made by hand on a picked shape, cutting no deeper than the pocket there.
+    const c = r.pick(cutKeys);
+    const box = planCam(doc).stock;
+    if (typeof box !== 'string') {
+      const total = c.floor === -Infinity ? box.top - box.bottom : box.top - c.floor;
+      const start = r.chance(0.5) ? 0 : r.num(0, total * 0.6);
+      doc = run(doc, {
+        type: 'addToolpath',
+        toolpath: { name: 'By hand', op: c.holes.length ? 'profileInside' : r.pick(['pocket', 'profileInside'] as const), toolId: r.pick(bits).id, direction: 'climb', tabs: 0, enabled: true, shapes: [c.key, ...c.holes], startDepth: start, cutDepth: total - start },
+      });
+      notes.push(`hand-made toolpath starting ${start.toFixed(1)} down`);
+    }
+  }
+  // Drag some to another place in the cutting order.
+  if (doc.toolpaths.length > 1 && r.chance(0.3)) {
+    const t = r.pick(doc.toolpaths);
+    doc = run(doc, { type: 'moveToolpath', id: t.id, to: r.int(0, doc.toolpaths.length - 1) });
+    notes.push(`moved ${t.name}`);
+  }
+  // A toolpath the app refuses (bit too big, say) can't be saved, so drop it as the user would.
+  for (const row of planCam(doc).rows) {
+    if (!row.error) continue;
+    notes.push(`refused: ${row.spec.name}: ${row.error}`);
+    doc = run(doc, { type: 'deleteToolpath', id: row.toolpath!.id });
+  }
+  return { seed, doc, mode: r.chance(0.4) ? 'single' : 'perBit', partTop: height, parts, cuts, notes };
+}

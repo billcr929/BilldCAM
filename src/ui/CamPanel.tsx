@@ -3,6 +3,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Command } from '../core/commands';
+import type { BoardBox } from '../cam/boards';
 import type { BilldDocument, OpKind, ToolCut, Toolpath } from '../core/model';
 import type { ToolpathPatch } from '../core/camCommands';
 import { OPS_FOR } from '../cam/recognize';
@@ -13,6 +14,9 @@ import { formatLength, parseLength, type Units } from '../core/units';
 import { toolGroups } from '../cam/materials';
 import { Icon } from './icons';
 import { zeroName } from './StockPanel';
+
+/** The operations, in the order menus list them. */
+export const ALL_OPS: readonly OpKind[] = ['pocket', 'profileInside', 'profileOutside'];
 
 export const OP_NAMES: Record<OpKind, string> = {
   pocket: 'Pocket',
@@ -33,6 +37,19 @@ interface Props {
   nestSetup: ReactNode | null;
   onEditBits(): void;
   onSetUpStock(): void;
+  /** Every board with its stock worked out; empty in a job with just the one stock. */
+  boards: readonly BoardBox[];
+  /** Built parts lying on no board. */
+  offBoards: number;
+  onOpenBoard(id: string): void;
+  onAddBoard(): void;
+  /** Make every nested sheet a board of its own. */
+  onSplitSheets(): void;
+  /** Make a toolpath from the selected shapes, or start picking them. */
+  onNewToolpath(op: OpKind): void;
+  /** The toolpath (id) whose settings are open. */
+  expanded: string | null;
+  onExpand(id: string | null): void;
   /** The row picked in the list (feature key), drawn stronger on the canvas. */
   picked: string | null;
   onPick(key: string | null): void;
@@ -53,14 +70,11 @@ function depthText(row: PlannedRow, doc: BilldDocument): string {
   return row.through ? `Through (${formatLength(row.depth, doc.units)})` : formatLength(row.depth, doc.units);
 }
 
-const ALL_OPS: readonly OpKind[] = ['pocket', 'profileInside', 'profileOutside'];
-
 export function CamPanel(props: Props) {
-  const { doc, plan, open, onToggle, picked, onPick, dispatch, onError } = props;
+  const { doc, plan, open, onToggle, picked, onPick, dispatch, onError, expanded, onExpand: setExpanded } = props;
   /** Proposals: the operation picked before OK, and which are left out. */
   const [ops, setOps] = useState<Record<string, OpKind>>({});
   const [skip, setSkip] = useState<Record<string, boolean>>({});
-  const [expanded, setExpanded] = useState<string | null>(null);
   /** Dragging rows to change the cutting order. */
   const [armed, setArmed] = useState<string | null>(null);
   const [drag, setDrag] = useState<string | null>(null);
@@ -104,23 +118,6 @@ export function CamPanel(props: Props) {
       setOps({});
       setSkip({});
       setSuggesting(false);
-    }
-  };
-  const addToolpath = (op: OpKind) => {
-    if (!material) return;
-    const n = doc.toolpaths.filter((t) => t.op === op).length + 1;
-    const before = new Set(doc.toolpaths.map((t) => t.id));
-    const ok = send({
-      type: 'addToolpath',
-      toolpath: { name: `${OP_NAMES[op]} ${n}`, op, toolId: op === 'pocket' ? material.pocketTool : material.profileTool, direction: 'climb', tabs: 0, enabled: true, shapes: [] },
-    });
-    if (!ok) return;
-    // The command's id is the doc's next id; open it and start picking shapes.
-    const id = `T${doc.nextId}`;
-    if (!before.has(id)) {
-      setExpanded(id);
-      onPick(id);
-      props.onShapePick(id);
     }
   };
   const proposals = suggesting ? plan?.proposals ?? [] : [];
@@ -278,7 +275,39 @@ export function CamPanel(props: Props) {
         <>
           <div className="sec-head">
             <span className="lbl">Stock</span>
+            {stock && (
+              <button className="btn small" onClick={props.onAddBoard}>
+                Add stock
+              </button>
+            )}
           </div>
+          {props.boards.length > 0 && (
+            <ul className="tp-list" aria-label="Stock list">
+              {props.boards.map(({ board, setup, stock: s }) => {
+                const on = board.setup === null;
+                const sheets = setup.sheets?.count ?? 1;
+                return (
+                  <li key={board.id} className={'tp-row board-row' + (on ? ' picked' : '') + (typeof s === 'string' ? ' bad' : '')}>
+                    <button className="board-open" aria-pressed={on} onClick={() => props.onOpenBoard(board.id)}>
+                      <span className="tp-name">{board.name}</span>
+                      <span className="tp-sub">
+                        {typeof s === 'string' ? s : [s.maxX - s.minX, s.maxY - s.minY, s.top - s.bottom].map((v) => formatLength(v, u)).join(' × ')}
+                        {sheets > 1 && ` · ${sheets} sheets`}
+                      </span>
+                      <span className="tp-sub">{setup.stock.material.name}</span>
+                    </button>
+                    {on && (
+                      <button className="btn small" onClick={props.onSetUpStock}>
+                        Edit
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {props.offBoards > 0 && <div className="tp-error board-note">{props.offBoards === 1 ? '1 part isn’t on any stock' : `${props.offBoards} parts aren’t on any stock`}</div>}
+          {props.boards.length === 0 && (
           <div className="card stock-card">
             {stock ? (
               <div className="stock-sum" data-testid="stock-summary">
@@ -300,6 +329,7 @@ export function CamPanel(props: Props) {
               {stock ? 'Edit' : 'Set up'}
             </button>
           </div>
+          )}
           {doc.sheets && doc.sheets.count > 1 && (
             <div className="sheet-pick" role="group" aria-label="Sheet">
               <button className="ib" aria-label="Previous sheet" title="Previous sheet" disabled={doc.sheets.active === 0} onClick={() => send({ type: 'setActiveSheet', index: doc.sheets!.active - 1 })}>
@@ -311,6 +341,12 @@ export function CamPanel(props: Props) {
               <button className="ib" aria-label="Next sheet" title="Next sheet" disabled={doc.sheets.active === doc.sheets.count - 1} onClick={() => send({ type: 'setActiveSheet', index: doc.sheets!.active + 1 })}>
                 <Icon name="right" width={2} />
               </button>
+              <span className="grow" />
+              {stock && (
+                <button className="btn small" title="Make each sheet its own stock" onClick={props.onSplitSheets}>
+                  Split
+                </button>
+              )}
             </div>
           )}
           <div className="sec-head">
@@ -335,10 +371,10 @@ export function CamPanel(props: Props) {
                   aria-label="New toolpath"
                   value=""
                   onChange={(e) => {
-                    if (e.target.value) addToolpath(e.target.value as OpKind);
+                    if (e.target.value) props.onNewToolpath(e.target.value as OpKind);
                   }}
                 >
-                  <option value="">New…</option>
+                  <option value="">New toolpath…</option>
                   {ALL_OPS.map((o) => (
                     <option key={o} value={o}>
                       {OP_NAMES[o]}

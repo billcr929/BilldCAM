@@ -6,16 +6,16 @@
 import type { BilldDocument, BuildStep, Material, Tool, ToolCut, Toolpath } from '../core/model';
 import type { ToolpathSpec } from '../core/camCommands';
 import { cuttingOrder } from '../core/camCommands';
-import { FillRule, union, xor, type Paths64 } from 'clipper2-ts';
-import { findLoops } from '../core/regions';
+import { FillRule, xor, type Paths64 } from 'clipper2-ts';
 import { evalLength, type NameLookup } from '../core/expr';
 import type { BuiltModel } from '../core/solid';
-import { SCALE, areaMm2, centre, meet, minus, offset, pieces, sweptByLoops, unite } from './clip';
+import { MIN_AREA, SCALE, areaMm2, centre, meet, minus, offset, pieces, sweptByLoops, unite } from './clip';
 import { MoveList, moveLengths, type Move } from './moves';
 import { pocket } from './pocket';
 import { profile, profileLoops, type TabPlan } from './profile';
 import { OPS_FOR, camModel, recognize, uncutSteps, type CamFeature } from './recognize';
-import { modelOnSheet, piecesOn } from './sheets';
+import { boardSpans, boardUnder, modelOnBoard } from './boards';
+import { modelOnSheet, piecesOn, shapesRegion } from './sheets';
 import { resolveStock, type StockBox } from './stock';
 import { looseParts, type TabStrip } from './tabs';
 
@@ -163,6 +163,14 @@ export function camValues(doc: BilldDocument, model: BuiltModel, stock: StockBox
   return (name) => map.get(name);
 }
 
+/** Is all of an area on the board that is open? Always so in a job with just the one stock. */
+function onOpenBoard(doc: BilldDocument, area: Paths64): boolean {
+  if (!doc.boards) return true;
+  const spans = boardSpans(doc);
+  const open = doc.boards.find((b) => b.setup === null)!.id;
+  return pieces(area).every((p) => boardUnder(spans, p) === open);
+}
+
 /** The area and heights a toolpath cuts, from its feature or picked shapes, with its own depths. */
 function targetOf(doc: BilldDocument, feature: CamFeature | null, spec: ToolpathSpec, stock: StockBox, values: NameLookup): Target | string {
   let region: Paths64;
@@ -172,6 +180,7 @@ function targetOf(doc: BilldDocument, feature: CamFeature | null, spec: Toolpath
     if (spec.shapes.length === 0) return 'Pick the shapes to cut';
     const r = shapesRegion(doc, spec.shapes);
     if (!r) return 'A picked shape is gone from the sketch';
+    if (!onOpenBoard(doc, r)) return 'A picked shape isn’t on this stock';
     region = doc.sheets && doc.sheets.count > 1 ? piecesOn(doc.sheets, stock, r).flat() : r;
     top = stock.top;
     bottom = null;
@@ -229,6 +238,24 @@ function inTurn(areas: readonly Paths64[], list: MoveList, cut: (area: Paths64) 
   return null;
 }
 
+/**
+ * Parts cut out by other toolpaths made from picked shapes. There may be no
+ * model to say what has to stay, so an outside profile must keep off them. A
+ * shape inside another isn't a neighbour: that is a raised part on a board.
+ */
+function neighbours(doc: BilldDocument, t: Toolpath): Paths64 {
+  const cutOut = (x: Toolpath) => x.enabled && x.op === 'profileOutside' && x.shapes !== undefined;
+  const own = cutOut(t) ? shapesRegion(doc, t.shapes!) : null;
+  let out: Paths64 = [];
+  if (!own) return out;
+  for (const o of doc.toolpaths) {
+    if (o === t || !cutOut(o)) continue;
+    const r = shapesRegion(doc, o.shapes!);
+    if (r && areaMm2(meet(own, r)) < MIN_AREA) out = unite(out, r);
+  }
+  return out;
+}
+
 /** Areas earlier toolpaths cleared, and how deep. */
 type Cleared = { area: Paths64; floor: number }[];
 
@@ -241,7 +268,7 @@ interface TabWork {
   readonly mine: readonly TabStrip[][];
 }
 
-function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | null, toolpath: Toolpath | null, spec: ToolpathSpec, m: Material, stock: StockBox, values: NameLookup, cleared: Cleared, work: TabWork): PlannedRow {
+function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | null, toolpath: Toolpath | null, spec: ToolpathSpec, m: Material, stock: StockBox, values: NameLookup, cleared: Cleared, work: TabWork, beside: Paths64 = []): PlannedRow {
   const target = targetOf(doc, feature, spec, stock, values);
   const known = typeof target === 'string' ? { through: false, depth: null } : { through: target.through, depth: target.top - target.bottom };
   const empty = { feature, toolpath, spec, moves: [] as Move[], seconds: 0, ...known };
@@ -320,7 +347,7 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
   if (error) return { ...empty, tool, cut, error };
   // Parts closer together than the bit would be cut around as one, and never come apart.
   if (spec.op === 'profileOutside' && areas.length > 1 && pieces(offset(region, radius + sideLeave)).length < areas.length) return { ...empty, tool, cut, error: 'The bit doesn’t fit between the parts' };
-  if (cutsIntoModel(model, swept, top, bottom)) return { ...empty, tool, cut, error: 'The bit would cut into the part next to it' };
+  if (cutsIntoModel(model, swept, top, bottom) || areaMm2(meet(swept, offset(beside, -0.05))) > 0.05) return { ...empty, tool, cut, error: 'The bit would cut into the part next to it' };
   cleared.push({ area: reached, floor: bottom });
   const len = moveLengths(list.moves);
   const seconds = 60 * (len.cut / cut.feed + len.plunge / cut.plunge + len.rapid / RAPID);
@@ -380,7 +407,7 @@ function boundsOf(paths: Paths64): { minX: number; minY: number; maxX: number; m
 }
 
 export function planCam(doc: BilldDocument): CamPlan {
-  const whole = camModel(doc);
+  const whole = modelOnBoard(doc, camModel(doc));
   const stock = resolveStock(doc, whole);
   const uncut = uncutSteps(doc);
   if (typeof stock === 'string' || !doc.stock) return { stock, features: [], rows: [], proposals: [], uncut, values: camValues(doc, whole, null) };
@@ -403,9 +430,9 @@ export function planCam(doc: BilldDocument): CamPlan {
       if (nested) {
         if (!t.shapes && others.has(t.key)) return idle(t, t, others.get(t.key)!);
         const picked = t.shapes?.length ? shapesRegion(doc, t.shapes) : null;
-        if (picked && piecesOn(doc.sheets!, stock, picked).length === 0) return idle(t, t, null);
+        if (picked && onOpenBoard(doc, picked) && piecesOn(doc.sheets!, stock, picked).length === 0) return idle(t, t, null);
       }
-      return planRow(doc, model, t.shapes ? null : byKey.get(t.key) ?? null, t, t, m, stock, values, c, work);
+      return planRow(doc, model, t.shapes ? null : byKey.get(t.key) ?? null, t, t, m, stock, values, c, work, neighbours(doc, t));
     },
   }));
   const rows = planTogether(jobs, [], stock, m);
@@ -432,17 +459,6 @@ export function formatTime(seconds: number): string {
   const m = Math.floor((s % 3600) / 60);
   const ss = s % 60;
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${String(ss).padStart(2, '0')}` : `${m}:${String(ss).padStart(2, '0')}`;
-}
-
-/** The area of picked shapes: shapes inside other picked shapes become islands. Null if one is gone. */
-export function shapesRegion(doc: BilldDocument, keys: readonly string[]): Paths64 | null {
-  const loops = findLoops(doc, true);
-  const picked = keys.map((k) => loops.find((l) => l.key === k));
-  if (picked.some((l) => !l)) return null;
-  return union(
-    picked.map((l) => l!.polygon.map(([x, y]) => ({ x: Math.round(x * SCALE), y: Math.round(y * SCALE) }))),
-    FillRule.EvenOdd,
-  );
 }
 
 /**

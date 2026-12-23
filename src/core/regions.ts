@@ -213,6 +213,12 @@ export function regionArea(r: Region): number {
   return r.outer.area - r.holes.reduce((s, h) => s + h.area, 0);
 }
 
+/** The loops made only of these curves, leaving out any inside another when `outer`. */
+export function loopsOf(loops: readonly Loop[], curveIds: ReadonlySet<string>, outer = false): Loop[] {
+  const whole = loops.filter((l) => l.curveIds.every((id) => curveIds.has(id)));
+  return outer ? whole.filter((l) => !whole.some((o) => o !== l && encloses(o, l))) : whole;
+}
+
 /**
  * Double-click: the closed shape a curve belongs to, and everything inside it.
  * A curve that is not part of a closed shape brings its connected chain.
