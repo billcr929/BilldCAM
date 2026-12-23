@@ -29,7 +29,8 @@ import type { Material, Stock, XYZero } from '../core/model';
 import { FILE_EXTENSION, parseDocument, serializeDocument } from '../core/file';
 import { depthsForShapes, planCam } from '../cam/plan';
 import { camModel } from '../cam/recognize';
-import { modelHeight, resolveStock } from '../cam/stock';
+import { defaultStockSize, modelHeight, resolveStock } from '../cam/stock';
+import { useLengthText } from './fields';
 import { loadMaterials, saveMaterial } from './library';
 import { BitsPanel } from './BitList';
 import { exportGcode, postJob, simPrograms } from '../cam/export';
@@ -38,7 +39,7 @@ import { MM_PER_INCH } from '../core/units';
 import { StockPanel, zeroName, type StockPick } from './StockPanel';
 import { boxSnaps, type CamOverlay, type CamPick } from '../views/camOverlay';
 import type { Cam3D } from '../views/ModelView3D';
-import { askSavePath, baseName, openFile, saveFiles, saveTo } from './platform';
+import { askSavePath, baseName, closeWindow, onWindowClose, openFile, saveFiles, saveTo } from './platform';
 import { createDocument } from '../core/model';
 import { copyPath, unreadSettings } from '../core/unread';
 
@@ -62,7 +63,7 @@ export function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [offsetOpen, setOffsetOpen] = useState(false);
   const [ghost, setGhost] = useState<AddCurves | null>(null);
-  const [offsetDistance, setOffsetDistance] = useState('');
+  const offsetDistance = useLengthText(doc.units, '');
   const [offsetSide, setOffsetSide] = useState<Side>('out');
   const [build, setBuild] = useState<BuildTarget | null>(null);
   const [buildPreview, setBuildPreview] = useState<Command | null>(null);
@@ -95,6 +96,10 @@ export function App() {
   const [jobPath, setJobPath] = useState<string | null>(null);
   /** Where Save suggests putting a job opened as a copy. It is never written without asking. */
   const [suggestedPath, setSuggestedPath] = useState<string | null>(null);
+  /** The window was asked to close with unsaved work. */
+  const [closing, setClosing] = useState(false);
+  /** Counts jobs opened, so the CAM panel starts afresh with each. */
+  const [jobCount, setJobCount] = useState(0);
   /** A job with settings this version can't read, waiting for an answer. */
   const [partJob, setPartJob] = useState<{ doc: BilldDocument; path: string; unread: string[] } | null>(null);
 
@@ -226,6 +231,9 @@ export function App() {
   }, [toast]);
 
   const pickTool = (id: string) => {
+    // Picks on the canvas would swallow the tool's clicks.
+    setTpShapePick(null);
+    setStockPick(null);
     if (id === 'ext' || id === 'cut' || id === 'carve') {
       if (build && !build.stepId && build.kind === (id === 'ext' ? 'extrude' : id)) return setBuild(null);
       return openBuild(id === 'ext' ? 'extrude' : id);
@@ -261,7 +269,7 @@ export function App() {
     }
     for (const l of loops) if (l.curveIds.every((id) => selectedCurves.has(id)) && pointInPolygon(p, l.polygon)) inside = true;
     if (!isFinite(best) || best <= 0) return;
-    setOffsetDistance(formatLength(best, doc.units, false));
+    offsetDistance.setText(formatLength(best, doc.units, false));
     setOffsetSide(inside ? 'in' : 'out');
   };
   const toolDone = useCallback(() => setTool('select'), []);
@@ -305,10 +313,8 @@ export function App() {
     setSim(null);
     setCamOpen(true);
     if (doc.stock) return setStockDraft(doc.stock);
-    const outline = [...findLoops(doc, true)].sort((a, b) => b.area - a.area)[0];
-    const half = 3 * MM_PER_INCH;
     setStockDraft({
-      size: outline ? { kind: 'shape', key: outline.key, margin: 0.5 * MM_PER_INCH } : { kind: 'box', minX: -half, minY: -half, maxX: half, maxY: half },
+      size: defaultStockSize(doc, camModel(doc)),
       thickness: { kind: 'model' },
       modelAt: 'top',
       zZero: 'top',
@@ -444,26 +450,40 @@ export function App() {
   };
 
   const JOB_FILTER = { name: 'BilldCAM job', extensions: [FILE_EXTENSION] };
-  const saveJob = async (as: boolean) => {
+  /** False when it wasn't saved. */
+  const saveJob = async (as: boolean): Promise<boolean> => {
     try {
       const path = !as && jobPath ? jobPath : await askSavePath(suggestedPath ?? `${jobName()}.${FILE_EXTENSION}`, JOB_FILTER);
-      if (!path) return;
-      await saveTo(path, serializeDocument(doc));
+      if (!path) return false;
+      // Not the document on screen: a box may have sent its number a moment ago.
+      await saveTo(path, serializeDocument(store.getDocument()));
       setJobFile(path);
       store.markSaved();
       setToast(`Saved ${baseName(path)}`);
+      return true;
     } catch (e) {
       showError(String(e));
+      return false;
     }
   };
   const confirmDiscard = () => !store.isDirty() || window.confirm('Discard changes to this job?');
+  /** Close whatever was open or picked in the job before. */
+  const startAfresh = () => {
+    setSelection(new Set());
+    closeStockSetup();
+    setBuild(null);
+    setBitsDraft(null);
+    setTpShapePick(null);
+    setPickedRow(null);
+    setOffsetOpen(false);
+    setTool('select');
+    setJobCount((n) => n + 1);
+  };
   /** Put a job on screen. With no path of its own it counts as unsaved, and Save asks where. */
   const showJob = (next: BilldDocument, path: string | null, suggested: string | null = null) => {
     store.replace(next, path === null);
     setJobFile(path, suggested);
-    setSelection(new Set());
-    closeStockSetup();
-    setBuild(null);
+    startAfresh();
     setTimeout(() => view2d.current?.home(), 50);
   };
   const openJob = async () => {
@@ -483,10 +503,10 @@ export function App() {
     if (!confirmDiscard()) return;
     store.replace(createDocument());
     setJobFile(null);
-    setSelection(new Set());
-    closeStockSetup();
-    setBuild(null);
+    startAfresh();
   };
+  useEffect(() => onWindowClose(store.isDirty, () => setClosing(true)), [store]);
+  const closeNow = () => closeWindow().catch((e) => showError(String(e)));
 
   // Deleting the point X/Y zero was picked on leaves zero where it was (holdZero); say so.
   const lastDoc = useRef(doc);
@@ -504,13 +524,29 @@ export function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (partJob) {
-        if (e.key === 'Escape') setPartJob(null);
-        return;
-      }
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
+      const at = e.target;
+      const typing = at instanceof HTMLTextAreaElement || (at instanceof HTMLInputElement && at.type !== 'checkbox');
+      const file = mod && (key === 's' || key === 'o');
+      if (typing && !file) return;
+      if (partJob || closing) {
+        if (file) e.preventDefault();
+        if (e.key === 'Escape') {
+          setPartJob(null);
+          setClosing(false);
+        }
+        return;
+      }
+      if (typing) {
+        // Leaving the box sends what was typed in it, so it is in the file.
+        at.blur();
+        at.focus();
+      }
+      // Plain keys belong to the dropdown or checkbox they are pressed in; Esc still backs out.
+      if (!mod && e.key !== 'Escape' && (at instanceof HTMLSelectElement || at instanceof HTMLInputElement)) return;
+      // An Esc the build bar has already used.
+      if (e.key === 'Escape' && e.defaultPrevented) return;
       if (mod && key === 'z' && !e.shiftKey) {
         e.preventDefault();
         store.undo();
@@ -534,6 +570,8 @@ export function App() {
         home();
       } else if (!mod && e.key === 'Escape' && stockPick) {
         setStockPick(null);
+      } else if (!mod && e.key === 'Escape' && tpShapePick) {
+        setTpShapePick(null);
       } else if (!mod && e.key === 'Escape' && offsetOpen) {
         setOffsetOpen(false);
       } else if (!mod && e.key === 'Escape' && facePick) {
@@ -694,7 +732,7 @@ export function App() {
               doc={doc}
               distance={offsetDistance}
               side={offsetSide}
-              onDistance={setOffsetDistance}
+              onDistance={offsetDistance.setText}
               onSide={setOffsetSide}
               curveIds={selectedCurves}
               loops={loops}
@@ -782,6 +820,7 @@ export function App() {
           </div>
         </main>
         <CamPanel
+          key={jobCount}
           doc={doc}
           plan={plan}
           open={camOpen}
@@ -881,6 +920,33 @@ export function App() {
               </button>
               <button className="btn pri" autoFocus onClick={() => setPartJob(null)}>
                 Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {closing && (
+        <div className="modal-back">
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="closing-title">
+            <div id="closing-title" className="strong">
+              Save changes to {baseName(jobPath ?? suggestedPath ?? 'Untitled.billd')}?
+            </div>
+            <div className="modal-foot gap">
+              <button className="btn" onClick={() => setClosing(false)}>
+                Cancel
+              </button>
+              <button className="btn" onClick={() => void closeNow()}>
+                Don’t save
+              </button>
+              <button
+                className="btn pri"
+                autoFocus
+                onClick={() => {
+                  setClosing(false);
+                  void saveJob(false).then((saved) => (saved ? closeNow() : undefined));
+                }}
+              >
+                Save
               </button>
             </div>
           </div>

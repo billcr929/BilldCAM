@@ -2,7 +2,8 @@
 // delete build steps. Steps are named by BilldCAM (Extrude1, Pocket1,
 // Cutout 1, Carve 1) until the user renames them.
 
-import type { BilldDocument, BuildStep, Go, Level, Profile, StartFrom, StepKind } from './model';
+import type { BilldDocument, BuildStep, Go, Level, Profile, StartFrom, StepKind, Toolpath } from './model';
+import { NAME, namesIn, ownerOf, plainName, renameIn } from './expr';
 
 export interface StepSpec {
   readonly kind: StepKind;
@@ -38,7 +39,21 @@ function nextName(steps: readonly BuildStep[], prefix: string): string {
   // Names have no space ("Pocket1") so equations can use them; older files had one.
   const re = new RegExp(`^${prefix} ?(\\d+)$`);
   for (const s of steps) n = Math.max(n, Number(re.exec(s.name)?.[1] ?? 0));
-  return `${prefix}${n + 1}`;
+  const taken = new Set(steps.map((s) => plainName(s.name)));
+  do n++;
+  while (taken.has(plainName(`${prefix}${n}`)));
+  return `${prefix}${n}`;
+}
+
+const EXPRS = ['startDepthExpr', 'cutDepthExpr'] as const;
+
+/** Toolpath equations follow a step that is renamed; a step in use can't get a name they can't read. */
+function renameInToolpaths(toolpaths: readonly Toolpath[], from: string, to: string): readonly Toolpath[] | string {
+  const uses = (t: Toolpath, k: (typeof EXPRS)[number]) => t[k] !== undefined && namesIn(t[k]).some((n) => ownerOf(n) === plainName(from));
+  const users = toolpaths.filter((t) => EXPRS.some((k) => uses(t, k)));
+  if (users.length === 0) return toolpaths;
+  if (!NAME.test(to.replace(/\s+/g, ''))) return `${from} is used by ${users.map((t) => t.name).join(', ')}; use only letters, numbers and _`;
+  return toolpaths.map((t) => (users.includes(t) ? { ...t, ...Object.fromEntries(EXPRS.filter((k) => uses(t, k)).map((k) => [k, renameIn(t[k]!, from, to)])) } : t));
 }
 
 /** Ids of the steps whose values this step uses. */
@@ -125,8 +140,12 @@ export function applyStepCommand(doc: BilldDocument, cmd: StepCommand): Result {
     case 'renameStep': {
       const name = cmd.name.trim();
       if (!name) return { ok: false, error: 'Name is empty' };
-      if (doc.steps.some((s) => s.id !== step.id && s.name === name)) return { ok: false, error: `${name} is already used` };
-      return { ok: true, doc: replace({ ...step, name, autoName: false }) };
+      // Equations ignore spaces and capitals, so names that differ only there would be the same one.
+      const plain = plainName(name);
+      if (plain === 'stock' || doc.steps.some((s) => s.id !== step.id && plainName(s.name) === plain)) return { ok: false, error: `${name} is already used` };
+      const toolpaths = plain === plainName(step.name) ? doc.toolpaths : renameInToolpaths(doc.toolpaths, step.name, name);
+      if (typeof toolpaths === 'string') return { ok: false, error: toolpaths };
+      return { ok: true, doc: { ...replace({ ...step, name, autoName: false }), toolpaths } };
     }
     case 'setStepEnabled':
       return { ok: true, doc: replace({ ...step, enabled: cmd.enabled }) };

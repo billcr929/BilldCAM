@@ -1,13 +1,13 @@
 // The permanent CAM side panel: stock summary, the toolpath list with smart CAM
 // proposals waiting for OK, and Simulate / Save G-code.
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { Command } from '../core/commands';
 import type { BilldDocument, OpKind, ToolCut, Toolpath } from '../core/model';
 import type { ToolpathPatch } from '../core/camCommands';
 import { OPS_FOR } from '../cam/recognize';
 import { formatTime, totalSeconds, type CamPlan, type PlannedRow } from '../cam/plan';
-import { ChipLoad, CutFields, NumField, OptLength, OptPercent, Seg, TextField } from './fields';
+import { ChipLoad, CutFields, NumField, OptLength, OptPercent, Seg, TextField, useBoxText } from './fields';
 import { evalLength, type NameLookup } from '../core/expr';
 import { formatLength, parseLength, type Units } from '../core/units';
 import { toolGroups } from '../cam/materials';
@@ -210,7 +210,7 @@ export function CamPanel(props: Props) {
               {r.tool?.name ?? material?.tools.find((t) => t.id === r.spec.toolId)?.name ?? '—'} · {depthText(r, doc)}
               {!r.error && r.seconds > 0 && ` · ${formatTime(r.seconds)}`}
             </div>
-            {r.error && <div className="tp-error">{r.error}</div>}
+            {(r.error ?? r.warning) && <div className="tp-error">{r.error ?? r.warning}</div>}
           </div>
           <select
             className="fld tp-op"
@@ -415,19 +415,20 @@ function DepthField(props: {
 }) {
   const u = props.units;
   const shown = props.expr ?? (props.value !== undefined ? formatLength(props.value, u, false) : props.fallback !== undefined ? formatLength(props.fallback, u, false) : '');
-  const [text, setText] = useState(shown);
-  useEffect(() => setText(shown), [shown]);
+  const [text, setText] = useBoxText(shown);
   const commit = () => {
     const t = text.trim();
     if (t === shown) return;
+    // Back to the depth in use; if this one is taken, it comes back as the new value.
+    setText(shown);
     if (!t) return props.onSet({});
     const n = parseLength(t, u);
     if (n !== null) {
-      if (n < 0 || (n === 0 && !props.zero)) return (setText(shown), props.onError(`${props.label} must be more than zero`));
+      if (n < 0 || (n === 0 && !props.zero)) return props.onError(`${props.label} must be more than zero`);
       return props.onSet({ value: n });
     }
     const v = props.check(t);
-    if (typeof v === 'string') return (setText(shown), props.onError(`${props.label}: ${v}`));
+    if (typeof v === 'string') return props.onError(`${props.label}: ${v}`);
     props.onSet({ expr: t });
   };
   return (

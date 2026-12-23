@@ -5,13 +5,12 @@ import type { BilldDocument } from '../core/model';
 import { offsetSelection, type Corners } from '../core/offset';
 import type { Loop } from '../core/regions';
 import type { AddCurves } from '../core/sketchCommands';
-import { parseLength } from '../core/units';
 
 export type Side = 'out' | 'in';
 
 interface Props {
   doc: BilldDocument;
-  distance: string;
+  distance: { readonly text: string; readonly mm: number | null };
   side: Side;
   onDistance(text: string): void;
   onSide(side: Side): void;
@@ -27,12 +26,12 @@ export function OffsetBar({ doc, distance, side, onDistance: setDistance, onSide
   const [corners, setCorners] = useState<Corners>('round');
 
   const result = useMemo(() => {
-    const d = parseLength(distance, doc.units);
+    const d = distance.mm;
     if (curveIds.size === 0) return 'No shapes selected';
-    if (!distance.trim()) return null;
+    if (!distance.text.trim()) return null;
     if (d === null || d <= 0) return 'Distance must be more than zero';
     return offsetSelection(doc, [...curveIds], loops, side === 'out' ? d : -d, corners);
-  }, [distance, side, corners, doc, curveIds, loops]);
+  }, [distance.text, distance.mm, side, corners, doc, curveIds, loops]);
 
   useEffect(() => {
     onPreview(result && typeof result !== 'string' ? result : null);
@@ -53,7 +52,7 @@ export function OffsetBar({ doc, distance, side, onDistance: setDistance, onSide
           className="fld num"
           aria-label="Distance"
           autoFocus
-          value={distance}
+          value={distance.text}
           onChange={(e) => setDistance(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {

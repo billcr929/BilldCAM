@@ -2,8 +2,46 @@
 // only send a change when what was typed reads as a number (on Enter or leaving
 // the box). Anything else goes back to the last good value.
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { formatLength, parseLength, parseNumber, type Units } from '../core/units';
+
+/**
+ * What is typed in a box that shows `value`. Whenever the value changes, the
+ * box shows it at once, never what was there before.
+ */
+export function useBoxText(value: string): [string, (text: string) => void] {
+  const [held, setHeld] = useState({ text: value, value });
+  let now = held;
+  if (held.value !== value) {
+    now = { text: value, value };
+    setHeld(now);
+  }
+  return [now.text, (text) => setHeld({ text, value })];
+}
+
+/**
+ * What is typed in a length box that isn't sent until OK. It follows the job's
+ * units, and a length that was put in the box stays exact until it is retyped,
+ * though the box shows it rounded.
+ */
+export function useLengthText(units: Units, start: string | { mm: number }) {
+  const [held, setHeld] = useState<{ text: string; mm?: number; units: Units }>(() =>
+    typeof start === 'string' ? { text: start, units } : { text: formatLength(start.mm, units, false), mm: start.mm, units },
+  );
+  let now = held;
+  if (held.units !== units) {
+    const mm = held.mm ?? parseLength(held.text, held.units);
+    now = mm === null ? { text: held.text, units } : { text: formatLength(mm, units, false), mm, units };
+    setHeld(now);
+  }
+  return {
+    text: now.text,
+    /** Null when it doesn't read as a length. */
+    mm: now.mm ?? parseLength(now.text, units),
+    setText: (text: string) => setHeld({ text, units }),
+    setMm: (mm: number) => setHeld({ text: formatLength(mm, units, false), mm, units }),
+  };
+}
 
 interface FieldProps {
   label: string;
@@ -16,12 +54,12 @@ interface FieldProps {
 }
 
 export function NumField({ label, value, read, onValue, wide, disabled }: FieldProps) {
-  const [text, setText] = useState(value);
-  useEffect(() => setText(value), [value]);
+  const [text, setText] = useBoxText(value);
   const commit = () => {
     const v = read(text);
-    if (v === null || !Number.isFinite(v)) setText(value);
-    else if (text !== value) onValue(v);
+    // Back to the number in use; if this one is taken, it comes back as the new value.
+    setText(value);
+    if (v !== null && Number.isFinite(v) && text !== value) onValue(v);
   };
   return (
     <input
@@ -69,14 +107,14 @@ export function OptField(props: {
   disabled?: boolean;
   wide?: boolean;
 }) {
-  const [text, setText] = useState(props.value);
-  useEffect(() => setText(props.value), [props.value]);
+  const [text, setText] = useBoxText(props.value);
   const commit = () => {
     if (text === props.value) return;
+    // Back to the number in use; if this one is taken, it comes back as the new value.
+    setText(props.value);
     if (!text.trim()) return props.onValue(undefined);
     const v = props.read(text);
-    if (v === null || !Number.isFinite(v)) setText(props.value);
-    else props.onValue(v);
+    if (v !== null && Number.isFinite(v)) props.onValue(v);
   };
   return (
     <input
@@ -98,9 +136,11 @@ export function OptField(props: {
 
 /** A plain text box that sends on Enter or leaving it. */
 export function TextField(props: { label: string; value: string; onValue(v: string): void }) {
-  const [text, setText] = useState(props.value);
-  useEffect(() => setText(props.value), [props.value]);
-  const commit = () => (text.trim() && text !== props.value ? props.onValue(text.trim()) : setText(props.value));
+  const [text, setText] = useBoxText(props.value);
+  const commit = () => {
+    setText(props.value);
+    if (text.trim() && text !== props.value) props.onValue(text.trim());
+  };
   return (
     <input
       className="fld grow"

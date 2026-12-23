@@ -84,4 +84,33 @@ export async function openFile(filter: { name: string; extensions: string[] }): 
   return { path, text: await invoke<string>('read_text_file', { path }) };
 }
 
+/**
+ * With unsaved work, stop the window from closing and `ask` what to do. A
+ * browser only allows its own question, so there it asks that instead.
+ * Returns how to stop listening.
+ */
+export function onWindowClose(isUnsaved: () => boolean, ask: () => void): () => void {
+  if (!isTauri()) {
+    const leaving = (e: BeforeUnloadEvent) => {
+      if (isUnsaved()) e.preventDefault();
+    };
+    window.addEventListener('beforeunload', leaving);
+    return () => window.removeEventListener('beforeunload', leaving);
+  }
+  const listening = import('@tauri-apps/api/window').then((w) =>
+    w.getCurrentWindow().onCloseRequested((e) => {
+      if (!isUnsaved()) return;
+      e.preventDefault();
+      ask();
+    }),
+  );
+  return () => void listening.then((stop) => stop());
+}
+
+/** Close the window without asking. */
+export async function closeWindow(): Promise<void> {
+  const { getCurrentWindow } = await import('@tauri-apps/api/window');
+  await getCurrentWindow().destroy();
+}
+
 export { baseName };

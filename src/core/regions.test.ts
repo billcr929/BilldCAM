@@ -32,6 +32,14 @@ describe('areas', () => {
     expect(regionAt(regions, [60, 0])).toBeNull();
   });
 
+  it('rectangles drawn side by side are two areas, whichever way round they are drawn', () => {
+    for (const second of [rect(10, 0, 20, 5), rect(20, 0, 10, 5), rect(0, 5, 10, 12), rect(-8, 0, 0, 5)]) {
+      const loops = findLoops(run(createDocument(), rect(0, 0, 10, 5), second));
+      expect(loops).toHaveLength(2);
+      expect(Math.min(...loops.map((l) => l.area))).toBeGreaterThan(39);
+    }
+  });
+
   it('a rectangle is one area; open chains are none', () => {
     const doc = run(createDocument(), rect(0, 0, 10, 5));
     const loops = findLoops(doc);

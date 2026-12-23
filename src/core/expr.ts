@@ -9,7 +9,18 @@ import { toMm, type Units } from './units';
 /** Looks a name up ("pocket1.depth", already lower-case with no spaces); mm, or undefined if unknown. */
 export type NameLookup = (name: string) => number | undefined;
 
-type Tok = { k: 'num'; v: number; bare: number | null } | { k: 'name'; v: string } | { k: 'op'; v: string };
+/** How names are compared: no spaces, no capitals. */
+export const plainName = (name: string) => name.replace(/\s+/g, '').toLowerCase();
+
+/** A name equations can use as it stands. */
+export const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+type Tok = { k: 'num'; v: number; bare: number | null } | { k: 'name'; v: string; text: string; from: number } | { k: 'op'; v: string };
+
+const UNIT = '\\s*(mm|cm|inches|inch|in|")?';
+// 1 1/2 or 1-1/2 (see parseNumber in units.ts), then plain numbers.
+const MIXED = new RegExp(`^(\\d+)(\\s+|-)(\\d+)\\s*/\\s*(\\d+)(?![\\d.])${UNIT}`, 'i');
+const NUMBER = new RegExp(`^(\\d+\\.?\\d*|\\.\\d+)${UNIT}`, 'i');
 
 function tokens(text: string, units: Units): Tok[] | string {
   const out: Tok[] = [];
@@ -26,21 +37,56 @@ function tokens(text: string, units: Units): Tok[] | string {
       i++;
       continue;
     }
-    const num = /^(\d+\.?\d*|\.\d+)\s*(mm|cm|inches|inch|in|")?/i.exec(s.slice(i));
-    if (num) {
-      const v = Number(num[1]);
-      const u = num[2]?.toLowerCase();
+    const rest = s.slice(i);
+    const number = (v: number, unit: string | undefined, length: number) => {
+      const u = unit?.toLowerCase();
       out.push({ k: 'num', v: u === 'mm' ? v : u === 'cm' ? v * 10 : u ? toMm(v, 'in') : toMm(v, units), bare: u ? null : v });
-      i += num[0].length;
+      i += length;
+    };
+    // After a divide sign the number is the bottom of a fraction: 3/4-1/2 is a sum.
+    const mixed = out[out.length - 1]?.v === '/' ? null : MIXED.exec(rest);
+    if (mixed) {
+      const [all, whole, joint, top, under, unit] = mixed;
+      if (Number(under) > 0 && (joint !== '-' || Number(top) < Number(under))) {
+        number(Number(whole) + Number(top) / Number(under), unit, all.length);
+        continue;
+      }
+    }
+    const num = NUMBER.exec(rest);
+    if (num) {
+      number(Number(num[1]), num[2], num[0].length);
       continue;
     }
-    const name = /^[A-Za-z_][A-Za-z0-9_ ]*(\.[A-Za-z]+)?/.exec(s.slice(i));
+    const name = /^[A-Za-z_][A-Za-z0-9_ ]*(\.[A-Za-z]+)?/.exec(rest);
     if (name) {
-      out.push({ k: 'name', v: name[0].replace(/\s+/g, '').toLowerCase() });
+      const text = name[0].trimEnd();
+      out.push({ k: 'name', v: plainName(text), text, from: i });
       i += name[0].length;
       continue;
     }
     return `Can’t read “${c}”`;
+  }
+  return out;
+}
+
+/** Every name an equation uses, as plainName gives them: pocket1.depth. */
+export function namesIn(text: string): string[] {
+  const toks = tokens(text, 'mm');
+  return typeof toks === 'string' ? [] : toks.flatMap((t) => (t.k === 'name' ? [t.v] : []));
+}
+
+/** The step a name belongs to: pocket1 for pocket1.depth. */
+export const ownerOf = (name: string) => name.split('.')[0]!;
+
+/** The same equation after a step is renamed. */
+export function renameIn(text: string, from: string, to: string): string {
+  const toks = tokens(text, 'mm');
+  if (typeof toks === 'string') return text;
+  let out = text;
+  for (const t of [...toks].reverse()) {
+    if (t.k !== 'name' || ownerOf(t.v) !== plainName(from)) continue;
+    const dot = t.text.indexOf('.');
+    out = out.slice(0, t.from) + to.replace(/\s+/g, '') + (dot < 0 ? '' : t.text.slice(dot)) + out.slice(t.from + t.text.length);
   }
   return out;
 }

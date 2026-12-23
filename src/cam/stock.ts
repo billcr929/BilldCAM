@@ -2,8 +2,10 @@
 // where the machine's zero sits. Heights here are model heights (mm above the
 // sketch); G-code moves them to the machine's zero only when it is written.
 
-import type { BilldDocument, Stock } from '../core/model';
-import type { BuiltModel } from '../core/solid';
+import { getBoundsPaths, type Paths64 } from 'clipper2-ts';
+import type { BilldDocument, Stock, StockSize } from '../core/model';
+import { SCALE, type BuiltModel } from '../core/solid';
+import { MM_PER_INCH } from '../core/units';
 import { findLoops } from '../core/regions';
 
 export interface StockBox {
@@ -24,7 +26,7 @@ export interface StockBox {
 const TOL = 1e-6;
 
 /** The stock's outline from above, or why it can't be found. */
-export function stockRect(doc: BilldDocument, stock: Stock): { minX: number; minY: number; maxX: number; maxY: number } | string {
+export function stockRect(doc: BilldDocument, stock: Pick<Stock, 'size'>): { minX: number; minY: number; maxX: number; maxY: number } | string {
   const s = stock.size;
   if (s.kind === 'box') return { minX: s.minX, minY: s.minY, maxX: s.maxX, maxY: s.maxY };
   const loop = findLoops(doc, true).find((l) => l.key === s.key);
@@ -40,6 +42,27 @@ export function stockRect(doc: BilldDocument, stock: Stock): { minX: number; min
     maxY = Math.max(maxY, y);
   }
   return { minX: minX - s.margin, minY: minY - s.margin, maxX: maxX + s.margin, maxY: maxY + s.margin };
+}
+
+/**
+ * The stock size a new setup starts from: what's built (or, before that,
+ * every closed shape) plus 1/2" all round. One outline that covers it all is
+ * followed when the sketch changes; otherwise it's a rectangle round everything.
+ */
+export function defaultStockSize(doc: BilldDocument, model: BuiltModel): StockSize {
+  const margin = 0.5 * MM_PER_INCH;
+  const loops = [...findLoops(doc, true)].sort((a, b) => b.area - a.area);
+  const built = model.slabs.flatMap((s) => s.paths as Paths64);
+  const all: Paths64 = built.length ? built : loops.map((l) => l.polygon.map(([x, y]) => ({ x: x * SCALE, y: y * SCALE })));
+  if (all.length === 0) return { kind: 'box', minX: -3 * MM_PER_INCH, minY: -3 * MM_PER_INCH, maxX: 3 * MM_PER_INCH, maxY: 3 * MM_PER_INCH };
+  const b = getBoundsPaths(all);
+  const box = { minX: b.left / SCALE, minY: b.top / SCALE, maxX: b.right / SCALE, maxY: b.bottom / SCALE };
+  const near = (p: number, q: number) => Math.abs(p - q) < 0.01;
+  for (const l of loops) {
+    const r = stockRect(doc, { size: { kind: 'shape', key: l.key, margin: 0 } });
+    if (typeof r !== 'string' && near(r.minX, box.minX) && near(r.minY, box.minY) && near(r.maxX, box.maxX) && near(r.maxY, box.maxY)) return { kind: 'shape', key: l.key, margin };
+  }
+  return { kind: 'box', minX: box.minX - margin, minY: box.minY - margin, maxX: box.maxX + margin, maxY: box.maxY + margin };
 }
 
 /** The model's height, or null when nothing is built. */

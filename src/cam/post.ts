@@ -30,7 +30,8 @@ export interface PostDefinition {
   readonly workCoordinates: { readonly selectCommand: string };
   readonly motion: { readonly rapidCommand: string; readonly linearCommand: string };
   readonly feedSpeed: { readonly feedCommand: string; readonly rpmCommand: string; readonly spindleOnCW: string; readonly spindleOff: string };
-  readonly toolChange: { readonly commands: readonly string[] };
+  /** `loadFirst`: a program that changes bits loads its first one the same way. */
+  readonly toolChange: { readonly commands: readonly string[]; readonly loadFirst?: boolean };
   readonly stop: { readonly programEndCommand: string };
 }
 
@@ -97,6 +98,9 @@ export function writeProgram(job: PostJob, def: PostDefinition = MACH3): string 
   let toolId: string | null = null;
   let rpm = NaN;
   const safeZ = job.safe - job.zero.z;
+  const change = def.toolChange;
+  // Every bit gets its number and length offset, or the machine would use whatever was left from before for the first.
+  const loadFirst = !!change.loadFirst && job.operations.some((o) => o.tool.id !== job.operations[0]!.tool.id);
 
   job.operations.forEach((op, i) => {
     const opVars = {
@@ -112,10 +116,10 @@ export function writeProgram(job: PostJob, def: PostDefinition = MACH3): string 
       if (h.includes('{operationDescription}')) continue;
       emit(fill(h, opVars));
     }
-    if (toolId !== null && toolId !== op.tool.id) {
+    if (toolId === null ? loadFirst : toolId !== op.tool.id) {
       // Lift before the bit comes out.
-      emit(`${def.motion.rapidCommand} Z${fmt(safeZ)}`);
-      for (const c of def.toolChange.commands) emit(fill(c, opVars));
+      if (toolId !== null) emit(`${def.motion.rapidCommand} Z${fmt(safeZ)}`);
+      for (const c of change.commands) emit(fill(c, opVars));
       // After a tool change nothing is assumed about where the machine is:
       // the next move lifts to safe Z before going across, and feed is written again.
       g = '';

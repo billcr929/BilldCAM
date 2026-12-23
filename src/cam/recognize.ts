@@ -163,8 +163,14 @@ export function recognize(doc: BilldDocument, model: BuiltModel, stock: StockBox
     const [outer, ...inner] = piece;
     const part: Paths64 = [outer!];
     const ext = stepsAt(zMin, 'bottom', ['extrude'], part, false);
-    outlines.push({
-      key: ext.length ? `outline:${ext.map((s) => s.id).join('+')}` : `outline:${placeKey(part)}`,
+    const key = ext.length ? `outline:${ext.map((s) => s.id).join('+')}` : `outline:${placeKey(part)}`;
+    // Parts extruded by the same step are cut out by one toolpath.
+    const twin = outlines.findIndex((o) => o.key === key);
+    // One standing inside another's outline can't share its toolpath.
+    const apart = twin >= 0 && areaMm2(meet(outlines[twin]!.region, part)) < MIN_AREA;
+    if (apart) outlines[twin] = { ...outlines[twin]!, region: [...outlines[twin]!.region, outer!] };
+    else outlines.push({
+      key: twin >= 0 ? `${key}:${placeKey(part)}` : key,
       name: ext.length ? `${names(ext)} outline` : 'Outline',
       kind: 'outline',
       region: part,
