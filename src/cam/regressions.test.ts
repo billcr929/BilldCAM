@@ -306,6 +306,11 @@ describe('tabs between parts close together', () => {
     expect(rows[middle]!.moves).toEqual([]);
   });
 
+  it('don’t matter for a part that is off the stock', () => {
+    const doc = cutOut(parts([-60, -20, -20, 20], [100, -20, 140, 20]), 160);
+    expect(planCam(doc).rows.map((r) => [r.error, r.warning])).toEqual([[null, 'Part of it is outside the stock']]);
+  });
+
   it('are the same whether suggested or accepted', () => {
     const rects = grid3(D + IN / 8);
     const doc = run(separate(rects), { type: 'setStock', stock: centredStock(200) });

@@ -68,7 +68,8 @@ export interface Finished {
  */
 export function looseParts(parts: readonly Paths64[], cuts: readonly Finished[], stock: StockBox, tabHeight: number): boolean[] {
   const level = stock.bottom + tabHeight - 1e-4;
-  let left = rectPaths(stock.minX, stock.minY, stock.maxX, stock.maxY);
+  const block = rectPaths(stock.minX, stock.minY, stock.maxX, stock.maxY);
+  let left = block;
   const frame = { minX: stock.minX * SCALE, minY: stock.minY * SCALE, maxX: stock.maxX * SCALE, maxY: stock.maxY * SCALE };
   for (const { moves, r } of cuts) {
     const lines: Paths64 = [];
@@ -100,7 +101,10 @@ export function looseParts(parts: readonly Paths64[], cuts: readonly Finished[],
   });
   for (const group of groups) {
     const held = pieces(meet(tied, group.flatMap((i) => offset(parts[i]!, -0.1)))).filter((p) => areaMm2(p) > MIN_AREA);
-    for (const i of group) loose[i] = !held.some((p) => insideArea(parts[i]!, p[0]![0]!.x / SCALE, p[0]![0]!.y / SCALE));
+    for (const i of group) {
+      // A part off the stock has no wood to come loose.
+      loose[i] = !held.some((p) => insideArea(parts[i]!, p[0]![0]!.x / SCALE, p[0]![0]!.y / SCALE)) && areaMm2(meet(block, parts[i]!)) > MIN_AREA;
+    }
   }
   return loose;
 }
