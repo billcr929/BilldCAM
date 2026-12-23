@@ -1,12 +1,14 @@
 // Stock setup, in the CAM side panel (VCarve-like, not a dialog). Changes show
 // on the canvas straight away and go into the job on OK.
 
+import { useContext } from 'react';
 import { stockRect, stockUnfinished } from '../cam/stock';
 import type { BilldDocument, Side, Stock, TwoSided, XYZero } from '../core/model';
 import { formatLength, type Units } from '../core/units';
 import { AnchorGrid, spotName } from './AnchorGrid';
 import { LengthField, Seg, TextField, above, notBelow } from './fields';
 import { switchMaterial, type BitLibrary } from '../cam/bitLibrary';
+import { SectionsContext } from './sections';
 
 export type StockPick = 'rect' | 'shape' | 'zero';
 
@@ -71,6 +73,7 @@ const DEFAULT_PINS = {
 
 export function StockPanel(props: Props) {
   const { doc, draft, box, modelHeight, picking, onPicking, onDraft } = props;
+  const sections = useContext(SectionsContext);
   const u = doc.units;
   const materials = props.library.materials;
   /** Changes the draft, and what the named box follows: an equation, or nothing for a plain number. */
@@ -233,10 +236,14 @@ export function StockPanel(props: Props) {
         </div>
       </div>
 
-      <div className="sec-head">
-        <span className="lbl">Sides</span>
-      </div>
-      <SidesForm draft={draft} units={u} set={set} />
+      {(sections.has('twoSided') || draft.twoSided) && (
+        <>
+          <div className="sec-head">
+            <span className="lbl">Sides</span>
+          </div>
+          <SidesForm draft={draft} units={u} set={set} />
+        </>
+      )}
 
       <div className="sec-head">
         <span className="lbl">Material</span>

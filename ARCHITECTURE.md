@@ -167,6 +167,23 @@ A step that cleans up the picture first (background removal, say) goes before al
 
 The tests draw shapes of known size and check what comes back.
 
+## Sections (Developer menu)
+
+`src/ui/sectionList.ts` lists the parts that can be switched on one at a time
+while they are tested, with what each needs; `sections.ts` works out what is
+available. Three rules:
+
+- A switch shows or hides the way in to a part and sets what *new* toolpaths
+  start with (straight down while Ramps is off). It never edits a job.
+- What a job already uses stays available in it, whatever the switches say
+  (`sectionsUsed`), so nothing in a job is ever hidden or left out.
+- Arcs and the machine are not part of a job. With Arc moves off, G-code has
+  short lines instead; with the other machines off, it is for Mach3.
+
+With everything off, the coaster's G-code is the first release's, byte for
+byte (`src/ui/sections.test.ts`, `e2e/sections.spec.ts`). The switches are kept
+on the computer. Browser tests run with every section on.
+
 ## Units
 
 The model stores every length in millimetres. Units (`in` / `mm`, default inches) only change how numbers are shown and typed (`src/core/units.ts`).

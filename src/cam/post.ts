@@ -94,7 +94,8 @@ export interface PostJob {
 
 /** Comment text can't hold the comment brackets themselves. */
 function safeComment(text: string, def: PostDefinition): string {
-  let t = text.replace(/[\r\n]+/g, ' ');
+  // Every control character and line separator, not just the usual line ends.
+  let t = text.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ');
   for (const ch of [def.program.commentPrefix, def.program.commentSuffix]) if (ch) t = t.split(ch).join(' ');
   if (def.program.plainComments) {
     t = t
