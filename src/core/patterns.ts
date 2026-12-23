@@ -27,7 +27,11 @@ import {
   type Toolpath,
 } from './model';
 import type { NodeCommand } from './nodeCommands';
+import { loopTable } from './areas';
+import { pointsBox } from './intersect';
+import { keyCurves, mapKey } from './keys';
 import { changeSetups, mapSame } from './setups';
+import { trimCurve, type TrimCurve } from './trim';
 import { deleteCurves, pruneOrphans, type DeleteCurves } from './sketchCommands';
 import { boundsOf, resolveCurve } from './sketchQuery';
 
@@ -255,7 +259,6 @@ export function repeatPatterns(doc: BilldDocument): BilldDocument | string {
 
 // ---- Steps and toolpaths follow the pattern ----
 
-const splitKey = (key: string) => key.split(',');
 
 /**
  * Picks widened to the copies of what was picked. An outline that a pattern
@@ -267,8 +270,8 @@ export function withCopies(doc: BilldDocument, profiles: readonly Profile[]): re
   for (const p of doc.patterns) {
     if (!p.cuts) continue;
     const from = new Set(sourceIds(doc, p));
-    const inside = (key: string) => splitKey(key).every((id) => from.has(id));
-    const at = (key: string, place: string) => splitKey(key).map((id) => `${id}~${p.id}.${place}`).sort().join(',');
+    const inside = (key: string) => keyCurves(key).every((id) => from.has(id));
+    const at = (key: string, place: string) => mapKey(key, (id) => `${id}~${p.id}.${place}`)!;
     const spots = livePlaces(p);
     list = list.flatMap((pr): Profile[] => {
       if (inside(pr.key)) {
@@ -304,7 +307,7 @@ export const isRepeated = (doc: BilldDocument, profiles: readonly Profile[]) => 
  * then means "the row", and it can get shorter without a pick going missing.
  */
 function withoutImplied(doc: BilldDocument, profiles: readonly Profile[]): readonly Profile[] {
-  const isCopy = (key: string) => splitKey(key).some((id) => patternOf(doc, id));
+  const isCopy = (key: string) => keyCurves(key).some((id) => patternOf(doc, id));
   const slimHoles = profiles.map((p): Profile => {
     if (p.kind === 'shape' || !p.holes.some(isCopy)) return p;
     const implied = new Set(keysWithCopies(doc, p.holes.filter((h) => !isCopy(h))));
@@ -442,8 +445,9 @@ export function applyPatternCommand(doc: BilldDocument, cmd: PatternCommand): Re
 
 /** Is the middle of a shape within a box? */
 function isOn(doc: BilldDocument, key: string, b: Box): boolean {
-  const at = boundsOf(key.split(',').flatMap((id) => (doc.sketch.curves[id] ? [resolveCurve(doc.sketch, doc.sketch.curves[id]!)] : [])));
-  if (!at) return false;
+  const l = loopTable(doc).get(key);
+  if (!l) return false;
+  const at = pointsBox(l.polygon);
   const [x, y] = [(at.minX + at.maxX) / 2, (at.minY + at.maxY) / 2];
   return x >= b.minX && x <= b.maxX && y >= b.minY && y <= b.maxY;
 }
@@ -578,6 +582,21 @@ export function editAroundPatterns(doc: BilldDocument, cmd: TransformCurves | Mo
   }
   const r = transformCurves(base, { ...cmd, ids: own });
   return r.ok ? { ok: true, doc: { ...r.doc, patterns } } : r;
+}
+
+/**
+ * Trims an original for all its copies. Lines are cut where anything on screen
+ * crosses them, copies included; a copy can't be trimmed by itself.
+ */
+export function trimAroundPatterns(doc: BilldDocument, cmd: TrimCurve): Result {
+  const p = patternOf(doc, cmd.id);
+  if (p) return { ok: false, error: `Part of ${p.name}; edit the original` };
+  const r = trimCurve(doc, cmd);
+  if (!r.ok || doc.patterns.length === 0) return r;
+  // A line cut in two is repeated as both pieces.
+  const added = Object.keys(r.doc.sketch.curves).filter((id) => !doc.sketch.curves[id]);
+  if (added.length === 0) return r;
+  return { ok: true, doc: { ...r.doc, patterns: r.doc.patterns.map((x) => (x.sources.includes(cmd.id) ? { ...x, sources: [...x.sources, ...added] } : x)) } };
 }
 
 /**

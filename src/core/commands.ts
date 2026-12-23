@@ -6,12 +6,13 @@ import { LAYER_COLORS, type BilldDocument, type Layer, findLayer } from './model
 import { type MovePoints, type TransformCurves } from './editCommands';
 import { addCurves, withoutLayerCurves, type AddCurves, type DeleteCurves } from './sketchCommands';
 import { applyNodeCommand, tidyImport, type NodeCommand } from './nodeCommands';
+import type { TrimCurve } from './trim';
 import { applyStepCommand, type StepCommand } from './stepCommands';
 import { applyCamCommand, type CamCommand } from './camCommands';
 import { applyVariableCommand, variableNamed, type VariableCommand } from './variables';
 import { renameEverywhere, settleValues, unitsWritten, whoUses } from './formulas';
 import { NAME, plainName } from './expr';
-import { applyPatternCommand, editAroundPatterns, nodesAroundPatterns, repeatPatterns, slimPicks, type PatternCommand } from './patterns';
+import { applyPatternCommand, editAroundPatterns, trimAroundPatterns, nodesAroundPatterns, repeatPatterns, slimPicks, type PatternCommand } from './patterns';
 import { applyNest, setActiveSheet, type ApplyNest, type SetActiveSheet } from './nestCommand';
 import { activeBoard, applyBoardCommand, shareMaterial, type BoardCommand } from './boardCommands';
 import type { Units } from './units';
@@ -28,6 +29,7 @@ export type Command =
   | { type: 'removeLayer'; id: string }
   | AddCurves
   | DeleteCurves
+  | TrimCurve
   | TransformCurves
   | MovePoints
   | StepCommand
@@ -175,6 +177,11 @@ function run(doc: BilldDocument, cmd: Command): CommandResult {
 
     case 'addCurves': {
       const r = addCurves(doc, cmd);
+      return r.ok ? r : fail(doc, r.error);
+    }
+
+    case 'trimCurve': {
+      const r = trimAroundPatterns(doc, cmd);
       return r.ok ? r : fail(doc, r.error);
     }
 

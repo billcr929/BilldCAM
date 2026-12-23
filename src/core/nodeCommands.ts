@@ -6,6 +6,9 @@ import { fitCurve } from './fitCurve';
 import { add, bezierAt, dist, len, lerp, mul, polar, sub, TAU, type Vec } from './geometry';
 import { curveEnds, findLayer, type BezierCurve, type BilldDocument, type LineCurve, type Pattern, type Profile, type SketchCurve, type SketchPoint } from './model';
 import { curvePointAt, curvesAtPoints, handleAt, leaving, openEnds, planGaps } from './nodes';
+import { isSplit, loopTable, splitLoops } from './areas';
+import { keyCurves, mapKey } from './keys';
+import { insidePoint, pointInPolygon, type Loop } from './regions';
 import { changeSetups, mapSame } from './setups';
 import { MIN_LENGTH, pruneOrphans } from './sketchCommands';
 import { curvePolyline, resolveCurve } from './sketchQuery';
@@ -105,13 +108,29 @@ class Draft {
       const [own, place] = at < 0 ? [id, ''] : [id.slice(0, at), id.slice(at)];
       return this.became.get(own)?.map((x) => x + place) ?? [id];
     };
-    const rename = (key: string) => [...new Set(key.split(',').flatMap(pieces))].sort().join(',');
     const patterns = this.doc.patterns.map((p): Pattern => {
       const sources = new Set(p.sources.flatMap(pieces));
       // A line across a gap in a repeated shape is repeated too.
       for (const [id, ends] of this.bridges) if (ends.every((e) => sources.has(e))) sources.add(id);
       return sources.size === p.sources.length && p.sources.every((id) => sources.has(id)) ? p : { ...p, sources: [...sources] };
     });
+    const table = loopTable(this.doc);
+    let now: Loop[] | null = null;
+    // An area between crossing lines names the crossings, and those change with
+    // the lines: it becomes whatever area is in its place after the edit.
+    const refind = (key: string): string => {
+      const ids = keyCurves(key);
+      const own = (id: string) => id.split('~')[0]!;
+      if (!ids.some((id) => this.became.has(own(id)))) return key;
+      const place = ids[0]!.slice(own(ids[0]!).length);
+      const old = ids.every((id) => id === own(id) + place) ? table.get(mapKey(key, own)!) : undefined;
+      if (!old) return key;
+      now ??= splitLoops({ ...this.doc, sketch: this.sketch() }, true);
+      const p = insidePoint(old);
+      const l = now.filter((x) => pointInPolygon(p, x.polygon)).sort((a, b) => a.area - b.area)[0];
+      return l && Math.abs(l.area - old.area) < 0.1 * old.area ? mapKey(l.key, (id) => id + place)! : key;
+    };
+    const rename = (key: string) => (isSplit(key) ? refind(key) : [...new Set(key.split(',').flatMap(pieces))].sort().join(','));
     const profile = (p: Profile): Profile => (p.kind === 'shape' ? { ...p, key: rename(p.key) } : { ...p, key: rename(p.key), holes: p.holes.map(rename) });
     const steps = this.became.size === 0 ? this.doc.steps : this.doc.steps.map((s) => ({ ...s, profiles: s.profiles.map(profile) }));
     const next = { ...this.doc, sketch: pruneOrphans(this.sketch()), steps, patterns, nextId: this.next };

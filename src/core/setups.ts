@@ -4,7 +4,8 @@
 
 import type { Box } from './geometry';
 import type { BilldDocument, Sheets, Stock, Toolpath } from './model';
-import { boundsOf, resolveCurve } from './sketchQuery';
+import { loopTable } from './areas';
+import { pointsBox } from './intersect';
 
 export interface SetupChange {
   /** `name` is what the user calls the stock. */
@@ -16,9 +17,9 @@ export interface SetupChange {
 function placeOf(doc: BilldDocument, stock: Stock | null, sheets: Sheets | undefined): Box | null {
   const s = stock?.size;
   if (!s) return null;
-  const { curves } = doc.sketch;
-  const box = s.kind === 'box' ? s : boundsOf(s.key.split(',').flatMap((id) => (curves[id] ? [resolveCurve(doc.sketch, curves[id]!)] : [])));
-  if (!box) return null;
+  const loop = s.kind === 'shape' ? loopTable(doc).get(s.key) : undefined;
+  if (s.kind === 'shape' && !loop) return null;
+  const box = s.kind === 'box' ? s : pointsBox(loop!.polygon);
   const m = s.kind === 'shape' ? s.margin : 0;
   return { minX: box.minX - m, minY: box.minY - m, maxX: box.maxX + m + (sheets ? (sheets.count - 1) * sheets.pitch : 0), maxY: box.maxY + m };
 }

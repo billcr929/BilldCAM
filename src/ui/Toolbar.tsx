@@ -27,7 +27,7 @@ export const TOOLS: Tool[] = [
   { id: 'con', label: 'Constrain', icon: 'con' },
   { id: 'off', key: 'O', label: 'Offset', icon: 'off' },
   { id: 'fil', label: 'Fillet', icon: 'fil' },
-  { id: 'trim', label: 'Trim', icon: 'trim' },
+  { id: 'trim', key: 'X', label: 'Trim', icon: 'trim' },
   { id: 'pat', label: 'Pattern', icon: 'pat' },
   { id: 'ext', label: 'Extrude', icon: 'ext', group: true },
   { id: 'cut', label: 'Cut', icon: 'cut' },
@@ -35,7 +35,7 @@ export const TOOLS: Tool[] = [
   { id: 'nest', label: 'Nest', icon: 'nest', group: true },
 ];
 
-export const ENABLED_TOOLS = new Set(['select', 'nodes', 'line', 'arc', 'circle', 'rect', 'poly', 'curve', 'off', 'pat', 'ext', 'cut', 'carve', 'nest']);
+export const ENABLED_TOOLS = new Set(['select', 'nodes', 'line', 'arc', 'circle', 'rect', 'poly', 'curve', 'off', 'trim', 'pat', 'ext', 'cut', 'carve', 'nest']);
 
 interface Props {
   tool: string;

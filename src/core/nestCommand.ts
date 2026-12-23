@@ -6,6 +6,7 @@
 import { apply, type Affine } from './editCommands';
 import type { Vec } from './geometry';
 import { carryPatterns, loosenPatterns } from './patterns';
+import { keyCurves, mapKey } from './keys';
 import { changeSetups } from './setups';
 import { curvePointIds, findLayer, type BilldDocument, type Profile, type Sheets, type SketchCurve, type SketchPoint, type Toolpath } from './model';
 
@@ -138,8 +139,7 @@ export function applyNest(before: BilldDocument, cmd: ApplyNest): Result {
 
   // A shape's key is its curve ids in order; null when the shape isn't (all) in this copy.
   const rename = (key: string, names: ReadonlyMap<string, string>): string | null => {
-    const ids = key.split(',').map((id) => names.get(id));
-    return ids.every((id) => id !== undefined) ? ids.sort().join(',') : null;
+    return mapKey(key, (id) => names.get(id));
   };
   const steps = doc.steps.map((s) => {
     const added: Profile[] = [];
@@ -171,7 +171,7 @@ export function applyNest(before: BilldDocument, cmd: ApplyNest): Result {
   if (stock) {
     const z = stock.size;
     // Stock sized from a shape that isn't a part (the sheet, drawn) keeps following it, if that is still the size.
-    const follows = z.kind === 'shape' && z.margin === 0 && !z.key.split(',').some((id) => moved.has(id)) && sameBox(old, z.key, cmd.sheets.box);
+    const follows = z.kind === 'shape' && z.margin === 0 && !keyCurves(z.key).some((id) => moved.has(id)) && sameBox(old, z.key, cmd.sheets.box);
     if (!follows) stock = { ...stock, size: { kind: 'box', ...cmd.sheets.box } };
     // A zero picked on a part stays where it is on the sheet.
     const xy = stock.xyZero;

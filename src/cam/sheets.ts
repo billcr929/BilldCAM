@@ -3,7 +3,7 @@
 
 import { FillRule, union, type Paths64 } from 'clipper2-ts';
 import type { BilldDocument, Sheets, Toolpath } from '../core/model';
-import { findLoops } from '../core/regions';
+import { loopTable } from '../core/areas';
 import type { BuiltModel } from '../core/solid';
 import type { CamPlan } from './plan';
 import { featureFor, type CamFeature } from './recognize';
@@ -51,7 +51,7 @@ export function rekeyHoles(plan: CamPlan, toolpaths: readonly Toolpath[]): Recor
  * false: shapes inside other picked shapes become islands. Null if one is gone.
  */
 export function shapesRegion(doc: BilldDocument, keys: readonly string[], copies = true): Paths64 | null {
-  const byKey = new Map(findLoops(doc, true).map((l) => [l.key, l]));
+  const byKey = loopTable(doc);
   // Even-odd below: a shape listed twice would cancel itself out, so each comes once.
   const picked = [...new Set(copies ? keysWithCopies(doc, keys) : keys)].map((k) => byKey.get(k));
   if (picked.some((l) => !l)) return null;

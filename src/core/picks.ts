@@ -3,7 +3,7 @@
 // lines takes everything inside it.
 
 import type { OpKind, Profile } from './model';
-import { loopsOf, loopsWithin, type Loop, type Region } from './regions';
+import { encloses, loopsOf, loopsWithin, type Loop, type Region } from './regions';
 
 /** Selection entries for areas are the area's key with this in front; the rest are curve ids. */
 export const AREA = 'area:';
@@ -62,9 +62,10 @@ export function toolpathShapes(selection: ReadonlySet<string>, loops: readonly L
     // A V-carve takes a shape with everything inside it, as clicking one does.
     for (const x of op === 'vcarve' ? loopsWithin(loops, l) : [l]) keys.add(x.key);
   }
-  const picked = loops.filter((l) => keys.has(l.key));
+  // Areas between crossing lines aren't shapes as drawn; they come with the areas.
+  const drawn = new Set(loops.map((l) => l.key));
+  const split = new Map(areas.flatMap((r) => [r.outer, ...r.holes]).filter((l) => !drawn.has(l.key)).map((l) => [l.key, l]));
+  const picked = [...loops, ...split.values()].filter((l) => keys.has(l.key));
   if (op !== 'profileOutside') return picked.map((l) => l.key);
-  return loopsOf(loops, new Set(picked.flatMap((l) => l.curveIds)), true)
-    .filter((l) => keys.has(l.key))
-    .map((l) => l.key);
+  return picked.filter((l) => !picked.some((o) => o !== l && encloses(o, l))).map((l) => l.key);
 }

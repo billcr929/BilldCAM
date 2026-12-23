@@ -5,7 +5,9 @@ import { FillRule, intersect, union, type Paths64 } from 'clipper2-ts';
 import { rotateAbout, type Affine } from '../core/editCommands';
 import { encloses, findLoops, pointInPolygon, type Loop } from '../core/regions';
 import type { Vec } from '../core/geometry';
-import type { BilldDocument, Sheets } from '../core/model';
+import { isSplit } from '../core/areas';
+import { edgeCurves } from '../core/keys';
+import type { BilldDocument, BuildStep, Sheets } from '../core/model';
 import { BOARD_GAP, curvesOnBoard } from '../cam/boards';
 import type { ApplyNest, NestMove } from '../core/nestCommand';
 import { SCALE } from '../core/solid';
@@ -58,11 +60,19 @@ const area = (p: Paths64) => p.reduce((s, q) => s + areaOf(q), 0) / (SCALE * SCA
 export function findParts(doc: BilldDocument, picked: ReadonlySet<string>): Found {
   const loops = findLoops(doc, true).map((l) => ({ l, box: boxOf(l.polygon) }));
   const inside = (o: (typeof loops)[number], i: (typeof loops)[number]) => o !== i && o.l.area > i.l.area && touch(o.box, i.box) && encloses(o.l, i.l);
-  const used = new Set(doc.steps.flatMap((s) => s.profiles.map((p) => p.key)));
-  const extruded = new Set(doc.steps.filter((s) => s.kind === 'extrude').flatMap((s) => s.profiles.map((p) => p.key)));
+  // An area between crossing lines counts for every shape it has an edge of.
+  const picks = (steps: readonly BuildStep[]) => {
+    const keys = steps.flatMap((s) => s.profiles.map((p) => p.key));
+    const edges = new Set(keys.filter(isSplit).flatMap(edgeCurves));
+    const whole = new Set(keys);
+    return { has: (l: Loop) => whole.has(l.key) || l.curveIds.some((id) => edges.has(id)) };
+  };
+  const extrudes = doc.steps.filter((s) => s.kind === 'extrude');
+  const used = picks(doc.steps);
+  const extruded = picks(extrudes);
   const whole = (l: Loop) => l.curveIds.every((id) => picked.has(id));
   const isSheet = (o: (typeof loops)[number]) =>
-    !used.has(o.l.key) && loops.some((i) => (extruded.has(i.l.key) || (whole(i.l) && !whole(o.l))) && inside(o, i));
+    !used.has(o.l) && loops.some((i) => (extruded.has(i.l) || (whole(i.l) && !whole(o.l))) && inside(o, i));
   const shapes = loops.filter((o) => !isSheet(o));
   const drawn = loops.filter((o) => !shapes.includes(o)).sort((a, b) => b.l.area - a.l.area)[0];
   const sheet = drawn ? drawn.box : null;
@@ -71,7 +81,7 @@ export function findParts(doc: BilldDocument, picked: ReadonlySet<string>): Foun
   // Join shapes that make one part.
   const group = top.map((_, i) => i);
   const root = (i: number): number => (group[i] === i ? i : (group[i] = root(group[i]!)));
-  const stepsOf = (l: Loop) => doc.steps.filter((s) => s.kind === 'extrude' && s.profiles.some((p) => p.key === l.key)).map((s) => s.id);
+  const stepsOf = (l: Loop) => extrudes.filter((s) => picks([s]).has(l)).map((s) => s.id);
   top.forEach((a, i) => {
     for (let j = i + 1; j < top.length; j++) {
       const b = top[j]!;
@@ -106,7 +116,7 @@ export function findParts(doc: BilldDocument, picked: ReadonlySet<string>): Foun
         taken.add(c.id);
       }
     }
-    const step = doc.steps.find((s) => s.kind === 'extrude' && s.profiles.some((p) => ms.some((m) => m.l.key === p.key)));
+    const step = extrudes.find((s) => ms.some((m) => picks([s]).has(m.l)));
     return {
       key: ms.map((m) => m.l.key).sort().join('+'),
       step: step?.name ?? null,

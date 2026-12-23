@@ -17,7 +17,7 @@ import { getBoundsPaths, type Paths64, type Rect64 } from 'clipper2-ts';
 import type { BilldDocument, BuildStep, OpKind } from '../core/model';
 import { SCALE, buildModel, stepPaths, type BuiltModel } from '../core/solid';
 import { isRepeated, keysWithCopies } from '../core/patterns';
-import { findLoops } from '../core/regions';
+import { loopTable } from '../core/areas';
 import { formatLength } from '../core/units';
 import type { StockBox } from './stock';
 import { MIN_AREA, areaMm2, centre, meet, minus, offset, pieces, rectPaths, unite } from './clip';
@@ -76,7 +76,7 @@ export function recognize(doc: BilldDocument, model: BuiltModel, stock: StockBox
   if (model.zMin === null || model.zMax === null || model.slabs.length === 0) return out;
   const zMin = model.zMin;
   const zMax = model.zMax;
-  const loops = new Map(findLoops(doc, true).map((l) => [l.key, l]));
+  const loops = loopTable(doc);
   const results = new Map(model.steps.map((r) => [r.id, r]));
   const areas = new Map<string, Paths64 | null>();
   const areaOf = (s: BuildStep) => {

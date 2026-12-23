@@ -30,7 +30,7 @@ import {
 import type { Vec } from './geometry';
 import type { BilldDocument, BuildStep, Level, Profile } from './model';
 import { withCopies } from './patterns';
-import { findLoops, type Loop } from './regions';
+import { loopTable, type LoopTable } from './areas';
 
 /** Clipper units per mm: one micrometre. */
 export const SCALE = 1000;
@@ -76,7 +76,7 @@ const toVec = (p: { x: number; y: number }): Vec => [p.x / SCALE, p.y / SCALE];
 class StepError extends Error {}
 
 /** The flat area a step works on, with the copies patterns make of it, or a StepError saying why it can't be found. */
-function footprint(doc: BilldDocument, picked: readonly Profile[], loops: ReadonlyMap<string, Loop>): Paths64 {
+function footprint(doc: BilldDocument, picked: readonly Profile[], loops: LoopTable): Paths64 {
   if (picked.length === 0) throw new StepError('Nothing picked');
   const profiles = withCopies(doc, picked);
   const all: Paths64 = [];
@@ -163,7 +163,7 @@ class Stack {
 }
 
 export function buildModel(doc: BilldDocument): BuiltModel {
-  const loops = new Map(findLoops(doc, true).map((l) => [l.key, l]));
+  const loops = loopTable(doc);
   const stack = new Stack();
   const results: StepResult[] = [];
   const index = new Map(doc.steps.map((s, i) => [s.id, i]));
@@ -354,7 +354,7 @@ export function depthLayers(model: BuiltModel): { readonly z: number; readonly s
 }
 
 /** The step's flat area in Clipper units (µm), or null when it can't be found. */
-export function stepPaths(doc: BilldDocument, profiles: readonly Profile[], loops = new Map(findLoops(doc, true).map((l) => [l.key, l]))): Paths64 | null {
+export function stepPaths(doc: BilldDocument, profiles: readonly Profile[], loops: LoopTable = loopTable(doc)): Paths64 | null {
   try {
     return footprint(doc, profiles, loops);
   } catch (e) {
@@ -366,7 +366,7 @@ export function stepPaths(doc: BilldDocument, profiles: readonly Profile[], loop
 /** The step's flat area in mm, for drawing it picked or in a preview. */
 export function stepFootprint(doc: BilldDocument, profiles: readonly Profile[]): Shape[] | string {
   try {
-    const f = footprint(doc, profiles, new Map(findLoops(doc, true).map((l) => [l.key, l])));
+    const f = footprint(doc, profiles, loopTable(doc));
     return shapes(ClipType.Union, f, []);
   } catch (e) {
     if (e instanceof StepError) return e.message;
@@ -398,7 +398,7 @@ export function faceAt(doc: BilldDocument, p: Vec, before: number = doc.steps.le
   const model = buildModel(earlier);
   const level = topView(model).find((l) => l.shapes.some((s) => shapeContains(s, p)));
   if (!level) return null;
-  const loops = new Map(findLoops(doc, true).map((l) => [l.key, l]));
+  const loops = loopTable(doc);
   const here: Paths64 = [toPath([[p[0] - 0.001, p[1] - 0.001], [p[0] + 0.001, p[1] - 0.001], [p[0] + 0.001, p[1] + 0.001], [p[0] - 0.001, p[1] + 0.001]])];
   for (let j = earlier.steps.length - 1; j >= 0; j--) {
     const s = earlier.steps[j]!;

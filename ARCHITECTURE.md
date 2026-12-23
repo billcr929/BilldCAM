@@ -17,6 +17,9 @@ Everything drawn lives in `doc.sketch` (`src/core/model.ts`): a table of **point
 
 - Curves are line, arc, circle and cubic Bézier (whose two handles are sketch points too).
 - Areas (`src/core/regions.ts`) are worked out from the sketch whenever it changes and are never saved: closed loops, with the loops directly inside them as holes.
+- Crossing lines (`src/core/areas.ts`): `findAreas` gives the areas you see when lines cross without sharing a point. The sketch is not cut up; each area's key names the pieces round it by the crossings they run between, so a build step keeps its area while lines move or more are drawn, and turns red when the area is gone. `src/core/intersect.ts` finds the crossings.
+- Trim (`src/core/trim.ts`) removes the piece of a curve between its nearest crossings. What stays keeps the curve's id, and cut ends join curve ends already there. The 2D view shows that piece (`trimPreview`) before the click.
+- An area between crossing lines stands for itself on screen, not for the whole lines round it: picking one never picks, moves or deletes those lines. `src/core/areaOffset.ts` offsets its own outline.
 - Offsets (`src/core/offset.ts`) keep arcs as true arcs and refuse results that would fold over themselves.
 - `src/core/nodes.ts` finds nodes, open ends and gaps; `src/core/nodeCommands.ts` changes shapes node by node (close, join, break, add, delete, smooth, convert). When a change swaps one curve for others, it also updates the curve ids that build steps use to name their shapes.
 - `src/views/nodeEdit.ts` is the mouse side of node editing.

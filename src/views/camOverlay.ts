@@ -15,6 +15,8 @@ export interface CamOverlay {
   readonly paths: readonly { readonly moves: readonly Move[]; readonly on: boolean }[];
   /** Curves of the shape the stock is sized from, drawn as picked. */
   readonly shapeIds?: readonly string[];
+  /** Outlines of picked areas that crossing lines bound, drawn as picked. */
+  readonly outlines?: readonly (readonly Vec[])[];
   /** Nested jobs: the sheets that aren't on the machine now, with their numbers. */
   readonly sheets?: readonly SheetBox[];
   /** Names over the boards and sheets; clicking one opens it, dragging one moves its board. */
