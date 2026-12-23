@@ -116,6 +116,17 @@ A cut or carve step can be made from the bottom (`BuildStep.side`), and `doc.sto
 - Each face gets its own G-code files. Bottom features have keys starting `under/`.
 - `src/safety/twoSided.ts` cuts made-up jobs on both faces and puts them back together, with its own turning maths.
 
+### Tiles
+
+A job longer than the machine (`doc.stock.tiling`) is cut one length at a time, with the board slid along in between. `src/cam/tiles.ts` splits the finished toolpaths, not the shapes, so the bit goes everywhere it would have gone in one go.
+
+- `layoutTiles` works out how many tiles, how far the board slides and where the seams go. The machine's zero stays put on the table; each tile's G-code is written from a zero one slide further along the board. Everything the bit does in a tile, the zero and the end position included, has to fit in the travel typed.
+- Seams go where they cross the fewest cuts. A toolpath that crosses an earlier one, or a finish pass (`Move.stage`), stops short of the earlier one's seam by both radii, because up to that seam the wood it relies on being gone is still there on the far side.
+- A path cut at a seam goes on in the next tile where the wood is already gone. Going back into the wood at a seam ramps, as it would anywhere else.
+- Pins stand in the table. The first tile drills two pairs of holes one slide apart, right through and into the table; every tile but the last drills the pair for the next slide.
+- `src/safety/tiles.ts` cuts made-up jobs in tiles, sliding the block, and also checks the travel used, that the pins' holes meet, and that V-carves come out as they do in one go.
+- Not for two-sided boards or 3D carving.
+
 ## Nesting
 
 `src/nest` fits parts onto sheets. It has three layers:

@@ -19,6 +19,8 @@ import { SectionsContext, startToolpath } from './sections';
 import { KIND_NAMES } from './InlayPanel';
 import { sideZeroName, zeroName } from './StockPanel';
 import { SIDES } from '../cam/turn';
+import type { TileLayout } from '../cam/tiles';
+import { tileLines } from './TilingForm';
 
 /** The operations, in the order menus list them. */
 export const ALL_OPS: readonly OpKind[] = ['pocket', 'vcarve', 'profileInside', 'profileOutside'];
@@ -73,6 +75,8 @@ interface Props {
   onPick(key: string | null): void;
   dispatch(cmd: Command): string | null;
   onError(message: string): void;
+  /** How a job longer than the machine is split, or why it can't be. */
+  tiles: TileLayout | string | null;
   simulating: boolean;
   onSimulate(): void;
   onSave(): void;
@@ -142,13 +146,15 @@ export function CamPanel(props: Props) {
   const shown = plan ? plan.rows.filter((r) => !two || r.side === props.side) : [];
   const u = doc.units;
   const material = stock?.material;
-  /** How a two-sided board is turned over and lined up. */
+  /** How a two-sided board is turned over and lined up, or a long one slid along. */
   const turning = stock?.twoSided
     ? [
         `${SIDE_NAMES[stock.twoSided.first]} first · turn ${stock.twoSided.turn === 'leftRight' ? 'left to right' : 'front to back'}`,
         ...(two?.pinLength != null ? [`Pins up to ${formatLength(two.pinLength, u)} long`] : []),
       ]
-    : [];
+    : props.tiles && typeof props.tiles !== 'string'
+      ? tileLines(props.tiles, u)
+      : [];
   const accept = () => {
     if (!plan) return;
     const specs = plan.proposals.filter((p) => !skip[p.spec.key]).map((p) => {
@@ -172,7 +178,7 @@ export function CamPanel(props: Props) {
     onPick(r.spec.key);
   };
   const live = plan?.rows.filter((r) => r.toolpath?.enabled) ?? [];
-  const canSave = live.length > 0 && live.every((r) => !r.error);
+  const canSave = live.length > 0 && live.every((r) => !r.error) && typeof props.tiles !== 'string';
 
   /** 3D toolpaths are worked out one after another: the first one waiting is the one under way. */
   const underWay = plan?.rows.find((r) => r.pending);
@@ -535,6 +541,11 @@ export function CamPanel(props: Props) {
               </ul>
             )}
           </div>
+          {typeof props.tiles === 'string' && (
+            <div className="form-error" role="alert">
+              {props.tiles}
+            </div>
+          )}
           {props.simProblems.map((m) => (
             <div key={m} className="form-error" role="alert">
               {m}

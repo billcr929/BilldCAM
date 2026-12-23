@@ -34,11 +34,10 @@ function runsOf(doc: BilldDocument, plan: CamPlan, name: string, cell: number, m
   return sides.map((side) => {
     const box = boxOf(plan, side) as StockBox;
     const g = createGrid(st, st.bottom, st.top, cell);
-    const job = jobs.find((j) => j.side === side)?.job;
     const turn = side === 'bottom' ? plan.two?.turn : undefined;
     // Cells of the turned grid lie exactly under cells of the top's.
     const grid: SimGrid = !turn ? g : turn.axis === 'x' ? { ...g, x0: turn.sum - (g.x0 + (g.nx - 1) * g.cell) } : { ...g, y0: turn.sum - (g.y0 + (g.ny - 1) * g.cell) };
-    return { side, grid, programs: job ? simPrograms(job, machine) : [], zero: box.zero };
+    return { side, grid, programs: jobs.filter((j) => j.side === side).flatMap((j) => simPrograms(j.job, machine, j.tile)), zero: box.zero };
   });
 }
 

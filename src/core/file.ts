@@ -490,7 +490,15 @@ function parseStock(raw: unknown, doc: BilldDocument): Stock | null {
     if (p !== undefined && (!isObject(p) || !num(p.diameter) || !num(p.near) || !num(p.far) || !num(p.into))) throw bad();
     twoSided = { turn: two.turn, first: two.first, ...(p ? { pins: { diameter: p.diameter as number, near: p.near as number, far: p.far as number, into: p.into as number } } : {}) };
   }
-  const stock: Stock = { ...one, ...(twoSided ? { twoSided } : {}), ...(end ? { endAt: { x: end.x as number, y: end.y as number, z: end.z as number } } : {}) };
+  const slide = raw.tiling;
+  let tiling: Stock['tiling'];
+  if (slide !== undefined) {
+    if (!isObject(slide) || (slide.axis !== 'x' && slide.axis !== 'y') || !num(slide.reach)) throw bad();
+    const p = slide.pins;
+    if (p !== undefined && (!isObject(p) || !num(p.diameter) || !num(p.end) || !num(p.near) || !num(p.far) || !num(p.into))) throw bad();
+    tiling = { axis: slide.axis, reach: slide.reach, ...(p ? { pins: { diameter: p.diameter as number, end: p.end as number, near: p.near as number, far: p.far as number, into: p.into as number } } : {}) };
+  }
+  const stock: Stock = { ...one, ...(twoSided ? { twoSided } : {}), ...(tiling ? { tiling } : {}), ...(end ? { endAt: { x: end.x as number, y: end.y as number, z: end.z as number } } : {}) };
   // Older versions could save a job after its X/Y zero point was deleted. It opens
   // as it is; the plan asks for a new zero and makes no G-code until there is one.
   const zeroGone = xyZero.kind === 'point' && !doc.sketch.points[xyZero.pointId];

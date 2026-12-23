@@ -20,7 +20,7 @@ interface Props {
   children?: ReactNode;
 }
 
-export function SimBar({ play, units, zero, speed, onSpeed, children }: Props) {
+export function SimBar({ play, units, zero: start, speed, onSpeed, children }: Props) {
   const time = useSyncExternalStore((f) => play.subscribe(f), () => play.time);
   const [running, setRunning] = useState(true);
   const speedRef = useRef(speed);
@@ -63,6 +63,7 @@ export function SimBar({ play, units, zero, speed, onSpeed, children }: Props) {
   useEffect(() => bar.current?.focus(), [play]);
 
   const now = play.now();
+  const zero = play.programs[now.program]!.zero ?? start;
   const part = play.parts[now.part];
   const prev = () => {
     // Back to the start of this toolpath, or to the one before when already there.

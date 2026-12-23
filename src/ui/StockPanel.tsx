@@ -10,6 +10,7 @@ import { LengthField, Seg, TextField, above, notBelow } from './fields';
 import { switchMaterial, type BitLibrary } from '../cam/bitLibrary';
 import { loadEndAt } from './library';
 import { SectionsContext } from './sections';
+import { TilingForm } from './TilingForm';
 
 export type StockPick = 'rect' | 'shape' | 'zero';
 
@@ -272,6 +273,14 @@ export function StockPanel(props: Props) {
           <LengthField label="Safe Z" mm={draft.safeZ} units={u} {...linked('safeZ')} accept={above} onValue={(v, e) => set({ safeZ: v }, 'safeZ', e)} />
         </div>
       </div>
+      {(sections.has('tiling') || draft.tiling) && (
+        <>
+          <div className="sec-head">
+            <span className="lbl">Tiling</span>
+          </div>
+          <TilingForm draft={draft} units={u} onDraft={onDraft} />
+        </>
+      )}
       {(sections.has('endAt') || draft.endAt) && (
         <>
           <div className="sec-head">

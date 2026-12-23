@@ -9,6 +9,7 @@ import { boxOf, planCam, type CamPlan } from './plan';
 import { MACH3, gcodeFiles, writeProgram, type GcodeFile, type PostDefinition, type PostJob } from './post';
 import type { SimProgram } from './sim';
 import type { StockBox } from './stock';
+import { cutTiles, layoutTiles } from './tiles';
 import { otherSide } from './turn';
 
 /** mm above the stock. Lower than this and rapid moves can drag the bit across the wood. */
@@ -48,19 +49,34 @@ export function postJob(doc: BilldDocument, plan: CamPlan, programName: string, 
   };
 }
 
+export interface FaceJob {
+  readonly side: Side;
+  /** Which tile it cuts, from 1, when the job is longer than the machine. */
+  readonly tile?: number;
+  readonly job: PostJob;
+}
+
 /**
- * The job for each face that has something to cut, in the order they are cut.
- * The faces never share a file, because the board is turned over between them.
+ * The job for each face, or each tile of a long one, that has something to
+ * cut, in the order they are cut. They never share a file, because the board
+ * is turned over or slid along between them.
  */
-export function postJobs(doc: BilldDocument, plan: CamPlan, programName: string): { side: Side; job: PostJob }[] | string {
+export function postJobs(doc: BilldDocument, plan: CamPlan, programName: string): FaceJob[] | string {
   const sides: Side[] = plan.two ? [plan.two.first, otherSide(plan.two.first)] : ['top'];
-  const out: { side: Side; job: PostJob }[] = [];
+  const out: FaceJob[] = [];
   for (const [i, side] of sides.entries()) {
     const job = postJob(doc, plan, plan.two ? `${programName} side ${i + 1} ${side}` : programName, side);
     if (typeof job === 'string') return job;
     if (job.operations.length) out.push({ side, job });
   }
-  return out;
+  const tiles = layoutTiles(doc, plan);
+  if (typeof tiles === 'string') return tiles;
+  if (!tiles || tiles.count === 1) return out;
+  return out.flatMap(({ side, job }) =>
+    cutTiles(doc, plan, tiles)
+      .filter((t) => t.operations.length > 0)
+      .map((t) => ({ side, tile: t.number, job: { ...job, programName: `${programName} tile ${t.number} of ${tiles.count}`, zero: t.zero, operations: t.operations } })),
+  );
 }
 
 export function exportGcode(doc: BilldDocument, plan: CamPlan, programName: string, mode: 'perBit' | 'single', machine: PostDefinition = MACH3): GcodeFile[] | string {
@@ -105,7 +121,7 @@ export function exportBoards(doc: BilldDocument, programName: string, mode: 'per
 }
 
 /** One program per bit, with the bit's shape and its toolpaths, for the simulator. */
-export function simPrograms(job: PostJob, machine: PostDefinition = MACH3): SimProgram[] {
+export function simPrograms(job: PostJob, machine: PostDefinition = MACH3, tile?: number): SimProgram[] {
   const files = gcodeFiles(job, 'perBit', machine);
   let next = 0;
   return files.map((f) => {
@@ -121,7 +137,8 @@ export function simPrograms(job: PostJob, machine: PostDefinition = MACH3): SimP
       toolRadius: tool.diameter / 2,
       tool,
       ...(tool.type === 'vbit' && tool.angle ? { vAngle: tool.angle } : {}),
-      operations: ops.map((o, i) => ({ name: o.name, toolName: o.tool.name, line: starts[i]! })),
+      ...(tile ? { zero: job.zero } : {}),
+      operations: ops.map((o, i) => ({ name: tile ? `Tile ${tile}: ${o.name}` : o.name, toolName: o.tool.name, line: starts[i]! })),
     };
   });
 }

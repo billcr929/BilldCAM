@@ -49,11 +49,12 @@ import { plugBoard, workBoard } from '../core/inlayCommands';
 import { camModel } from '../cam/recognize';
 import { boardSpan, defaultStockSize, jobBounds, modelHeight, resolveStock, stockRect } from '../cam/stock';
 import { jobMaterial, keepBit, materialFrom, type BitLibrary } from '../cam/bitLibrary';
-import { loadLibrary, loadMachine, saveEndAt, saveLibrary, saveMachine } from './library';
+import { loadLibrary, loadMachine, saveEndAt, saveTravel, saveLibrary, saveMachine } from './library';
 import { ALL_SECTIONS, SECTIONS, SectionsContext, labelsOf, loadSections, machineFor, saveSections, sectionsUsed, startToolpath, toggleSection, withNeeds, type SectionId, type Sections } from './sections';
 import { BitLibraryScreen } from './BitLibraryScreen';
 import { BoxNamesContext, useLengthText, type BoxNames } from './fields';
 import { variableLookup } from '../core/variables';
+import { layoutTiles } from '../cam/tiles';
 import { exportBoards, exportGcode, exportSheets, postJobs } from '../cam/export';
 import { allToolpaths } from '../core/setups';
 import { activeBoard, nextBoardName, setupOf, withNewBoard } from '../core/boardCommands';
@@ -448,6 +449,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
     const [a, b, c, d] = nestView.split(',').map(Number) as [number, number, number, number];
     view2d.current?.fit(a, b, c, d);
   }, [nestView]);
+  /** How a job longer than the machine is split, or why it can't be. */
+  const tiles = useMemo(() => (plan ? layoutTiles(doc, plan) : null), [doc, plan]);
   const camOverlay = useMemo((): CamOverlay | null => {
     if (nestOverlay) return { stock: null, zero: null, paths: [], nest: nestOverlay };
     const box = stockDraft ? (typeof draftBox === 'string' ? null : draftBox) : plan && typeof plan.stock !== 'string' ? plan.stock : null;
@@ -491,7 +494,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
     let mirrored: 'x' | 'y' | null = null;
     // During setup they show even where they can't stay, so it's plain which way to move them.
     const rect = stockDraft ? stockRect(doc, stockDraft) : box;
-    const pins = two?.pins && rect && typeof rect !== 'string' ? { at: pinCentres(stockDraft ?? doc.stock!, rect), diameter: two.pins.diameter } : undefined;
+    const split = stockDraft || !tiles || typeof tiles === 'string' ? null : tiles;
+    const pins = two?.pins && rect && typeof rect !== 'string' ? { at: pinCentres(stockDraft ?? doc.stock!, rect), diameter: two.pins.diameter } : split?.pins ? { at: split.pins.pairs.flat(), diameter: split.pins.diameter } : undefined;
     if (box && two) {
       const side = stockDraft ? two.first : camSide;
       // The plan's stock has the top's zero; work from the one the user set.
@@ -519,8 +523,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
       const l = table.get(k);
       return l ? [l.polygon] : [];
     });
-    return { stock: outline, zero: zero ? [zero.x, zero.y] : null, mirrored, pins, paths, shapeIds: idsOf(shapes), outlines, sheets, labels, art };
-  }, [nestOverlay, doc, draft, inlayDraft, inlayJob, openId, boardName, stockDraft, draftBox, plan, pickedRow, tpShapePick, camSide]);
+    return { stock: outline, zero: zero ? [zero.x, zero.y] : null, mirrored, pins, seams: split ? { axis: split.axis, at: split.seams } : undefined, paths, shapeIds: idsOf(shapes), outlines, sheets, labels, art };
+  }, [nestOverlay, doc, draft, inlayDraft, inlayJob, openId, boardName, stockDraft, draftBox, plan, tiles, pickedRow, tpShapePick, camSide]);
   const simFace = (sections.has('simulator') && sim?.faces.find((f) => f.side === simShown)) || null;
   const cam3d = useMemo((): Cam3D | null => {
     if (!camOverlay) return null;
@@ -2024,6 +2028,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
           onPick={setPickedRow}
           dispatch={store.dispatch}
           onError={showError}
+          tiles={tiles}
           simulating={!!sim}
           carving={carving}
           simProblems={simProblems}
@@ -2117,6 +2122,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
                   const err = store.dispatch(pushes.length ? { type: 'batch', commands: [cmd, ...pushes] } : cmd);
                   if (err) return showError(err);
                   if (stockDraft.endAt) saveEndAt(stockDraft.endAt);
+                  if (stockDraft.tiling) saveTravel(stockDraft.tiling);
                   closeStockSetup();
                   // Nothing drawn yet: show the whole board to draw on.
                   if (Object.keys(doc.sketch.curves).length === 0) setTimeout(() => view2d.current?.home(), 50);

@@ -107,6 +107,17 @@ export function checkStock(doc: BilldDocument, s: Stock): string | null {
       if (!(Number.isFinite(p.into) && p.into >= 0)) return 'Pin depth into the table can’t be less than zero';
     }
   }
+  const tiling = s.tiling;
+  if (tiling) {
+    if (tiling.axis !== 'x' && tiling.axis !== 'y') return 'The board must slide along X or Y';
+    if (!pos(tiling.reach)) return 'Machine travel must be more than zero';
+    const p = tiling.pins;
+    if (p) {
+      if (!pos(p.diameter)) return 'Pin diameter must be more than zero';
+      if (!pos(p.end) || !pos(p.near) || !pos(p.far)) return 'Pin distance from the edge must be more than zero';
+      if (!(Number.isFinite(p.into) && p.into >= 0)) return 'Pin depth into the table can’t be less than zero';
+    }
+  }
   return checkMaterial(s.material);
 }
 
