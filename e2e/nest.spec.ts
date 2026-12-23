@@ -114,15 +114,6 @@ test('one set of toolpaths cuts every sheet, each saved to its own file', async 
   await expect(setup.getByLabel('Width')).toHaveValue('12.000');
   await expect(setup.getByLabel('Length')).toHaveValue('8.000');
   await setup.getByRole('button', { name: 'OK' }).click();
-  await cam(page).getByRole('button', { name: 'Edit bits' }).click();
-  const bits = page.getByRole('group', { name: 'Bits setup' });
-  const bit = '1/4" Flat End Mill';
-  await bits.getByRole('button', { name: bit }).click();
-  for (const [box, v] of [['spindle speed', '18000'], ['feed rate', '60'], ['plunge rate', '20'], ['pass depth', '0.125']]) {
-    await bits.getByLabel(`${bit} ${box}`).fill(v!);
-    await bits.getByLabel(`${bit} ${box}`).press('Enter');
-  }
-  await bits.getByRole('button', { name: 'OK' }).click();
   await cam(page).getByRole('button', { name: 'Suggest' }).click();
   await cam(page).getByRole('button', { name: 'OK' }).click();
   await expect(page.getByTestId('toolpath-0')).toContainText('Extrude1 outline');

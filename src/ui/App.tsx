@@ -30,7 +30,9 @@ import { ENABLED_TOOLS, TOOLS, Toolbar, type ViewMode } from './Toolbar';
 import { useDocument, useStore } from './useStore';
 import type { Stock, XYZero } from '../core/model';
 import { FILE_EXTENSION, parseDocument, serializeDocument } from '../core/file';
-import { depthsForShapes, planCam } from '../cam/plan';
+import { depthsForShapes, inlayProblem, inlayShapes, planCam } from '../cam/plan';
+import { plugArt } from '../cam/inlayPlan';
+import { plugBoard, workBoard } from '../core/inlayCommands';
 import { camModel } from '../cam/recognize';
 import { boardSpan, jobBounds, modelHeight, resolveStock, stockRect } from '../cam/stock';
 import { activeBoard, nextBoardName, setupOf, withNewBoard } from '../core/boardCommands';
@@ -43,6 +45,7 @@ import { rekeyHoles } from '../cam/sheets';
 import { findParts, partsToNest, nestCommand, nestInput, partLines, pitchFor, placementMove } from '../nest/parts';
 import { apply } from '../core/editCommands';
 import { NestPanel, TURN_ANGLES, draftBox as nestBox, type NestDraft } from './NestPanel';
+import { InlayPanel, inlayCommand, newInlay, type InlayDraft } from './InlayPanel';
 import { useNest } from './useNest';
 import { Seg } from './fields';
 import { createGrid, simulate, type SimGrid } from '../cam/sim';
@@ -127,7 +130,12 @@ export function App() {
   const [sim, setSim] = useState<SimGrid | null>(null);
   /** Nest settings while the panel is open. The last ones used come back next time. */
   const [nestDraft, setNestDraft] = useState<NestDraft | null>(null);
+  /** The last inlay's settings start the next one. */
+  const lastInlay = useRef<Pick<InlayDraft, 'kind' | 'pocketDepth' | 'glueGap' | 'sawGap' | 'clearance'> | null>(null);
   const lastNest = useRef<Pick<NestDraft, 'gap' | 'edge' | 'turns'> | null>(null);
+  /** Inlay settings while their panel is open, and whether its shapes are being clicked. */
+  const [inlayDraft, setInlayDraft] = useState<InlayDraft | null>(null);
+  const [inlayPick, setInlayPick] = useState(false);
   const [gcodeMenu, setGcodeMenu] = useState(false);
   /** Save G-code for the open board only, or for every board. */
   const [saveAll, setSaveAll] = useState(false);
@@ -209,11 +217,37 @@ export function App() {
   }, [stockDraft, addingBoard, doc]);
   const draftModel = useMemo(() => (draft ? modelOnBoard(draft.doc, camModel(draft.doc)) : null), [draft]);
   const draftBox = useMemo(() => (draft && draftModel ? resolveStock(draft.doc, draftModel) : null), [draft, draftModel]);
+  /** The job as it would be with the inlay being set up, or why it can't be. */
+  const inlayJob = useMemo(() => {
+    if (!inlayDraft) return null;
+    if (inlayDraft.shapes.length === 0 || !Number.isFinite(inlayDraft.thickness)) return { doc, id: null, error: null };
+    const on = doc.boards ? [...boardsOfShapes(doc, inlayDraft.shapes)] : [];
+    const here = inlayDraft.id === null ? activeBoard(doc) : workBoard(doc, inlayDraft.id);
+    if (on.length > 1 || (on[0] && here && on[0] !== here.id)) return { doc, id: null, error: 'Those shapes are on different stock' };
+    const r = applyCommand(doc, inlayCommand(inlayDraft));
+    return r.ok ? { doc: r.doc, id: inlayDraft.id ?? r.doc.inlays![r.doc.inlays!.length - 1]!.id, error: null } : { doc, id: null, error: r.error };
+  }, [inlayDraft, doc]);
+  // Whether both halves can be cut takes a moment, so it follows behind.
+  const checkedInlay = useDeferredValue(inlayJob);
+  const inlayWarning = useMemo(() => (checkedInlay?.id ? inlayProblem(checkedInlay.doc, checkedInlay.id) : null), [checkedInlay]);
+  const inlayPlug = useMemo(() => {
+    const board = inlayJob?.id ? plugBoard(inlayJob.doc, inlayJob.id) : undefined;
+    const r = board && inlayJob ? stockRect(inlayJob.doc, setupOf(inlayJob.doc, board).stock) : null;
+    return r && typeof r !== 'string' ? { w: r.maxX - r.minX, l: r.maxY - r.minY } : null;
+  }, [inlayJob]);
+  // Bring the plug's stock into view when it first appears.
+  const plugShown = inlayDraft?.id === null && inlayPlug !== null;
+  useEffect(() => {
+    const b = plugShown && inlayJob ? jobBounds(inlayJob.doc) : null;
+    if (b) view2d.current?.fit(b.minX, b.minY, b.maxX, b.maxY);
+    // Only when it appears, so panning isn't undone.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [plugShown]);
   /** Every board of the job as shown now, with its stock worked out. */
   const boards = useMemo(() => {
-    const d = draft?.doc ?? camDoc;
+    const d = draft?.doc ?? inlayJob?.doc ?? camDoc;
     return d.boards ? boardBoxes(d, camModel(d)) : [];
-  }, [draft, camDoc]);
+  }, [draft, inlayJob, camDoc]);
   const offBoards = useMemo(() => partsOffBoards(camDoc, camModel(camDoc)), [camDoc]);
   // Another board opened (from the list, the canvas, or by undo): what was open for the last one closes.
   const openId = activeBoard(doc)?.id ?? null;
@@ -291,7 +325,8 @@ export function App() {
       }
     };
     if (first && typeof first !== 'string' && !openId) label(null, '', first, nest, true);
-    const shown = draft?.doc ?? doc;
+    const shown = draft?.doc ?? inlayJob?.doc ?? doc;
+    const art = plugArt(shown);
     for (const board of shown.boards ?? []) {
       const setup = setupOf(shown, board);
       const r = stockRect(shown, setup.stock);
@@ -299,17 +334,19 @@ export function App() {
       label(board.id, board.setup === null && boardName !== null ? boardName : board.name, r, setup.sheets, board.setup === null);
       if (board.setup) for (let k = 0; k < (setup.sheets?.count ?? 1); k++) sheets.push({ ...r, minX: r.minX + k * (setup.sheets?.pitch ?? 0), maxX: r.maxX + k * (setup.sheets?.pitch ?? 0), name: '', board: board.id });
     }
-    if (!outline && !plan) return sheets.length ? { stock: null, zero: null, paths: [], sheets, labels } : null;
-    const paths = stockDraft || !plan ? [] : [...plan.rows, ...plan.proposals].filter((r) => !r.toolpath || r.toolpath.enabled).map((r) => ({ moves: r.moves, on: r.spec.key === pickedRow }));
+    if (!outline && !plan) return sheets.length ? { stock: null, zero: null, paths: [], sheets, labels, art } : null;
+    const paths = stockDraft || inlayDraft || !plan ? [] : [...plan.rows, ...plan.proposals].filter((r) => !r.toolpath || r.toolpath.enabled).map((r) => ({ moves: r.moves, on: r.spec.key === pickedRow }));
     // While setting up stock from a shape, that shape shows as picked.
     const size = stockDraft?.size;
     const loops = findLoops(doc, true);
     const idsOf = (keys: readonly string[]) => keys.flatMap((k) => loops.find((l) => l.key === k)?.curveIds ?? []);
     // The shapes a hand-made toolpath cuts show as picked while it is picked in the list.
     const tp = stockDraft ? undefined : doc.toolpaths.find((t) => t.shapes && (t.key === pickedRow || t.id === tpShapePick));
-    const shapeIds = size?.kind === 'shape' ? idsOf([size.key]) : tp ? idsOf(tp.shapes!) : [];
-    return { stock: outline, zero: box ? [box.zero.x, box.zero.y] : null, paths, shapeIds, sheets, labels };
-  }, [nestOverlay, doc, draft, openId, boardName, stockDraft, draftBox, plan, pickedRow, tpShapePick]);
+    // An inlay's too, on the stock it is set into.
+    const half = stockDraft || activeBoard(doc)?.inlay ? undefined : doc.toolpaths.find((t) => t.key === pickedRow);
+    const shapeIds = size?.kind === 'shape' ? idsOf([size.key]) : inlayDraft ? idsOf(inlayDraft.shapes) : tp ? idsOf(tp.shapes!) : half ? idsOf(inlayShapes(doc, half) ?? []) : [];
+    return { stock: outline, zero: box ? [box.zero.x, box.zero.y] : null, paths, shapeIds, sheets, labels, art };
+  }, [nestOverlay, doc, draft, inlayDraft, inlayJob, openId, boardName, stockDraft, draftBox, plan, pickedRow, tpShapePick]);
   const cam3d = useMemo((): Cam3D | null => {
     if (!camOverlay) return null;
     const box = stockDraft ? (typeof draftBox === 'string' ? null : draftBox) : plan && typeof plan.stock !== 'string' ? plan.stock : null;
@@ -354,6 +391,7 @@ export function App() {
   /** Close whatever is open over the canvas. */
   const closeBars = () => {
     setNestDraft(null);
+    setInlayDraft(null);
     setOffsetOpen(false);
     setCloseOpen(false);
     setNodesOn(false);
@@ -494,6 +532,7 @@ export function App() {
 
   // Stock setup: start from the job's stock, or from the model's outline plus 1/2" (shown, not saved until OK).
   const openNest = () => {
+    if (activeBoard(doc)?.inlay) return showError('Nothing can be nested on a plug');
     closeBars();
     closeStockSetup();
     setTpShapePick(null);
@@ -587,6 +626,51 @@ export function App() {
     setAddingBoard(true);
     if (view !== '2d') show('2d');
   };
+  /** Inlay settings: for the selected shapes, or for an inlay already in the job. */
+  const openInlay = (id: string | null, picked: ReadonlySet<string> = selection) => {
+    setCamOpen(true);
+    if (!doc.stock) {
+      if (!stockDraft) openStockSetup();
+      return showError('Set up stock first');
+    }
+    if (stockDraft) return showError('Stock setup is still open');
+    let shapes: readonly string[] = [];
+    if (id === null) {
+      const whole = new Set([...picked].flatMap((c) => (c.startsWith(AREA) ? [c] : connectedChain(doc, c))));
+      shapes = toolpathShapes(whole, findLoops(doc, true), regions, 'vcarve');
+      const on = doc.boards ? [...boardsOfShapes(doc, shapes)] : [];
+      if (on.length > 1) return showError('Those shapes are on different stock');
+      if (on[0]) openBoardSheet(on[0], null);
+      if (activeBoard(store.getDocument())?.inlay) return showError('Open the stock to inlay first');
+      if (picked.size > 0 && shapes.length === 0) showError('Nothing closed is selected');
+    }
+    closeBars();
+    setTool('select');
+    setSim(null);
+    setTpShapePick(null);
+    if (view !== '2d') show('2d');
+    const { doc: now, plan } = planNow();
+    if (id === null) {
+      const thickness = plan && typeof plan.stock !== 'string' ? plan.stock.top - plan.stock.bottom : NaN;
+      setInlayDraft({ ...newInlay(now.units, shapes, thickness), ...lastInlay.current });
+    } else {
+      const { name: _, ...inlay } = now.inlays!.find((n) => n.id === id)!;
+      const { thickness } = setupOf(now, plugBoard(now, id)!).stock;
+      setInlayDraft({ ...inlay, name: null, thickness: thickness.kind === 'custom' ? thickness.t : NaN });
+    }
+    setInlayPick(id === null && shapes.length === 0);
+  };
+  const applyInlay = () => {
+    if (!inlayDraft || !inlayJob?.id) return;
+    const err = store.dispatch(inlayCommand(inlayDraft));
+    if (err) return showError(err);
+    if (inlayDraft.id === null) {
+      const { kind, pocketDepth, glueGap, sawGap, clearance } = inlayDraft;
+      lastInlay.current = { kind, pocketDepth, glueGap, sawGap, clearance };
+      setSelection(new Set());
+    }
+    setInlayDraft(null);
+  };
   const openBoardSheet = (board: string | null, sheet: number | null) => {
     if (board && board !== openId) {
       const err = store.dispatch({ type: 'setActiveBoard', id: board });
@@ -621,6 +705,7 @@ export function App() {
     if (on.length > 1) return showError('Those shapes are on different stock');
     if (on[0]) openBoardSheet(on[0], null);
     const { doc: now, plan } = planNow();
+    if (activeBoard(now)?.inlay) return showError('A plug is cut by its inlay');
     const material = now.stock!.material;
     const depths = op !== 'vcarve' && plan ? depthsForShapes(now, plan, shapes) : null;
     const id = `T${now.nextId}`;
@@ -660,6 +745,20 @@ export function App() {
           const depths = auto ? Object.fromEntries(keys.map((k) => [k, after?.[k]])) : {};
           const err = store.dispatch({ type: 'updateToolpath', id: tp.id, patch: { shapes, ...depths } });
           if (err) showError(err);
+        },
+      };
+    }
+    if (inlayDraft && inlayPick) {
+      return {
+        kind: 'shape',
+        onShape: (p, tol) => {
+          const loops = findLoops(doc, true);
+          const hit = loopAt(loops, p, tol);
+          if (!hit) return;
+          // Artwork comes as one piece: a shape with everything inside it.
+          const keys = loopsWithin(loops, hit).map((l) => l.key);
+          const rest = inlayDraft.shapes.filter((k) => !keys.includes(k));
+          setInlayDraft({ ...inlayDraft, shapes: inlayDraft.shapes.includes(hit.key) ? rest : [...rest, ...keys] });
         },
       };
     }
@@ -706,7 +805,7 @@ export function App() {
         setStockPick(null);
       },
     };
-  }, [stockDraft, stockPick, draftBox, doc, showError, tpShapePick, store, plan]);
+  }, [stockDraft, stockPick, draftBox, doc, showError, tpShapePick, store, plan, inlayDraft, inlayPick]);
 
   /** A shape's name for the stock panel: what it is and its size. */
   const shapeName = (key: string): string | null => {
@@ -840,6 +939,9 @@ export function App() {
         home();
       } else if (!mod && e.key === 'Escape' && stockPick) {
         setStockPick(null);
+      } else if (!mod && e.key === 'Escape' && inlayDraft) {
+        if (inlayPick && inlayDraft.shapes.length > 0) setInlayPick(false);
+        else setInlayDraft(null);
       } else if (!mod && e.key === 'Escape' && nesting) {
         setNestDraft(null);
       } else if (!mod && e.key === 'Escape' && nodesOn) {
@@ -931,6 +1033,7 @@ export function App() {
         { label: 'Nest…', checked: nesting, onSelect: () => (nesting ? setNestDraft(null) : openNest()) },
         { separator: true, label: '' },
         ...ALL_OPS.map((op) => ({ label: `${OP_NAMES[op]}…`, onSelect: () => newToolpath(op) })),
+        { label: 'Inlay…', checked: inlayDraft?.id === null, onSelect: () => openInlay(null) },
         { separator: true, label: '' },
         { label: 'Simulate', checked: !!sim, disabled: !plan?.rows.some((r) => r.toolpath?.enabled), onSelect: simulateJob },
         { label: 'Save G-code…', disabled: !plan?.rows.some((r) => r.toolpath?.enabled), onSelect: startSaveGcode },
@@ -1001,11 +1104,11 @@ export function App() {
               markOpen={closeOpen && selectedCurves.size === 0 ? pickableIds : null}
               nodeMode={nodesOn ? { selected: nodes, onSelect: setNodes, run: editNodes } : null}
               boardLabels={
-                stockDraft || nodesOn || closeOpen || nesting || build
+                stockDraft || nodesOn || closeOpen || nesting || inlayDraft || build
                   ? undefined
                   : { onOpen: (l) => openBoardSheet(l.board, l.sheet), move: (id, dx, dy, dropped) => moveBoardCommand(doc, id, dx, dy, dropped) }
               }
-              toolpathItems={ALL_OPS.map((op) => ({ label: `${OP_NAMES[op]} toolpath…`, run: (picked) => newToolpath(op, picked) }))}
+              toolpathItems={[...ALL_OPS.map((op) => ({ label: `${OP_NAMES[op]} toolpath…`, run: (picked: ReadonlySet<string>) => newToolpath(op, picked) })), { label: 'Inlay…', run: (picked) => openInlay(null, picked) }]}
               picking={build !== null || nesting}
               onPickPoint={facePick ? (p) => pickFace(faceAt(doc, p, buildIndex)) : undefined}
               depth={shownDepth === 'off' ? null : { mode: shownDepth, levels: depthLevels, layers: depthPaint }}
@@ -1070,7 +1173,7 @@ export function App() {
           {view === '2d' && (
             <DepthControl mode={shownDepth} onMode={setDepthMode} levels={depthLevels} units={doc.units} />
           )}
-          {view === '2d' && !offsetOpen && !closeOpen && !nodesOn && !build && !nesting && tool === 'select' && selectedCurves.size > 0 && (
+          {view === '2d' && !offsetOpen && !closeOpen && !nodesOn && !build && !nesting && !inlayDraft && tool === 'select' && selectedCurves.size > 0 && (
             <SelectionBar doc={doc} selection={selectedCurves} count={selection.size} lock={lockSize} onLock={setLockSize} open={openCount} onCloseShapes={openCloseShapes} dispatch={store.dispatch} onError={showError} />
           )}
           {toast && (
@@ -1127,6 +1230,7 @@ export function App() {
           open={camOpen}
           onToggle={() => setCamOpen((o) => !o)}
           onSetUpStock={openStockSetup}
+          onInlay={openInlay}
           boards={boards}
           offBoards={offBoards}
           onOpenBoard={(id) => openBoardSheet(id, null)}
@@ -1147,6 +1251,32 @@ export function App() {
           nestSetup={
             nestDraft && nestParts && (
               <NestPanel doc={doc} parts={nestParts.parts} draft={nestDraft} state={nestState} onDraft={setNestDraft} onOK={applyLayout} onCancel={() => setNestDraft(null)} />
+            )
+          }
+          inlaySetup={
+            inlayDraft && (
+              <InlayPanel
+                doc={doc}
+                draft={inlayDraft}
+                name={inlayDraft.name ?? (inlayJob?.id ? inlayJob.doc : doc).inlays?.find((n) => n.id === (inlayDraft.id ?? inlayJob?.id))?.name ?? ''}
+                plug={inlayPlug}
+                error={inlayJob?.error ?? null}
+                warning={inlayWarning}
+                ready={!!inlayJob?.id}
+                picking={inlayPick}
+                onPicking={(on) => {
+                  if (on && view !== '2d') show('2d');
+                  setInlayPick(on);
+                }}
+                onDraft={setInlayDraft}
+                onDelete={() => {
+                  const err = store.dispatch({ type: 'deleteInlay', id: inlayDraft.id! });
+                  if (err) showError(err);
+                  else setInlayDraft(null);
+                }}
+                onOK={applyInlay}
+                onCancel={() => setInlayDraft(null)}
+              />
             )
           }
           shapePick={tpShapePick}

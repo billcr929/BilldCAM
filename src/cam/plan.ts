@@ -17,6 +17,8 @@ import { OPS_FOR, camModel, recognize, uncutSteps, type CamFeature } from './rec
 import { boardSpans, boardUnder, modelOnBoard } from './boards';
 import { modelOnSheet, piecesOn, shapesRegion } from './sheets';
 import { floorStep } from './inlay';
+import { openBoard } from '../core/boardCommands';
+import { plugBoard, workBoard } from '../core/inlayCommands';
 import { inlayTarget, plugOnce, moved, type InlayHalf } from './inlayPlan';
 import { resolveStock, type StockBox } from './stock';
 import { vcarve, wallSlope, type VCarveJob, type VCarveResult } from './vcarve';
@@ -523,9 +525,21 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
 }
 
 /** The shapes an inlay's toolpath, or its clearing, cuts. */
-function inlayShapes(doc: BilldDocument, t: Toolpath): readonly string[] | undefined {
+export function inlayShapes(doc: BilldDocument, t: Toolpath): readonly string[] | undefined {
   const id = t.inlay ?? doc.toolpaths.find((x) => x.id === t.clears)?.inlay;
   return doc.inlays?.find((n) => n.id === id)?.shapes;
+}
+
+/** The first thing that keeps either half of an inlay from being cut, or null. */
+export function inlayProblem(doc: BilldDocument, id: string): string | null {
+  for (const board of [workBoard(doc, id), plugBoard(doc, id)]) {
+    if (!board) continue;
+    const plan = planCam(openBoard(doc, board.id));
+    if (typeof plan.stock === 'string') return `${board.name}: ${plan.stock}`;
+    const bad = plan.rows.find((r) => r.error && r.toolpath?.enabled && (r.toolpath.inlay === id || plan.rows.some((v) => v.toolpath?.inlay === id && v.toolpath.id === r.toolpath!.clears)));
+    if (bad) return `${bad.spec.name}: ${bad.error}`;
+  }
+  return null;
 }
 
 export function planCam(doc: BilldDocument): CamPlan {

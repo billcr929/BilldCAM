@@ -59,6 +59,7 @@ export function StockPanel(props: Props) {
   const rect = draft.size.kind === 'box' ? draft.size : typeof r2 === 'string' ? null : r2;
   const thick = typeof box === 'string' ? null : box.top - box.bottom;
   // Picking a shape shows From shape straight away, before the click.
+  const plug = draft.size.kind === 'inlay';
   const sizeMode = picking === 'shape' ? 'shape' : picking === 'rect' ? 'box' : draft.size.kind;
   const pickBtn = (p: StockPick, text: string) => (
     <button className={'btn small face-pick' + (picking === p ? ' on' : '')} aria-pressed={picking === p} onClick={() => onPicking(picking === p ? null : p)}>
@@ -88,10 +89,10 @@ export function StockPanel(props: Props) {
         <span className="lbl">Stock size</span>
       </div>
       <div className="form">
-        <div className="form-row">
+        {!plug && <div className="form-row">
           <Seg
             label="Stock size from"
-            value={sizeMode}
+            value={sizeMode === 'shape' ? 'shape' : 'box'}
             options={[
               ['box', 'Rectangle'],
               ['shape', 'From shape'],
@@ -105,17 +106,17 @@ export function StockPanel(props: Props) {
             }}
           />
           {sizeMode === 'box' ? pickBtn('rect', 'Draw') : pickBtn('shape', 'Pick shape')}
-        </div>
+        </div>}
         {draft.size.kind === 'shape' && (
           <div className="form-row">
             <span className="form-label">Shape</span>
             <span className="grow">{props.shapeName ?? '—'}</span>
           </div>
         )}
-        {draft.size.kind === 'shape' && (
+        {draft.size.kind !== 'box' && (
           <div className="form-row">
             <span className="form-label">Margin</span>
-            <LengthField label="Margin" mm={draft.size.margin} units={u} onValue={(v) => draft.size.kind === 'shape' && v >= 0 && set({ size: { ...draft.size, margin: v } })} />
+            <LengthField label="Margin" mm={draft.size.margin} units={u} onValue={(v) => draft.size.kind !== 'box' && v >= 0 && set({ size: { ...draft.size, margin: v } })} />
           </div>
         )}
         <div className="form-row">
@@ -204,7 +205,7 @@ export function StockPanel(props: Props) {
           </div>
           <div className="form-col">
             <span>{zeroName(draft.xyZero, u)}</span>
-            {pickBtn('zero', 'Pick point')}
+            {!plug && pickBtn('zero', 'Pick point')}
           </div>
         </div>
       </div>
@@ -239,7 +240,7 @@ export function StockPanel(props: Props) {
       <div className="cam-foot">
         {props.existing && (
           <button className="btn" onClick={props.onRemove}>
-            Remove
+            {plug ? 'Delete inlay' : 'Remove'}
           </button>
         )}
         <span className="grow" />

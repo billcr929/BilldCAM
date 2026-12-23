@@ -13,6 +13,7 @@ import { evalLength, type NameLookup } from '../core/expr';
 import { formatLength, parseLength, parseNumber, type Units } from '../core/units';
 import { toolGroups } from '../cam/materials';
 import { Icon } from './icons';
+import { KIND_NAMES } from './InlayPanel';
 import { zeroName } from './StockPanel';
 
 /** The operations, in the order menus list them. */
@@ -38,6 +39,10 @@ interface Props {
   onOpenBits(toolpath: string | null): void;
   /** Nesting, shown in place of the list while it is open. */
   nestSetup: ReactNode | null;
+  /** Inlay settings, shown in place of the list while they are open. */
+  inlaySetup: ReactNode | null;
+  /** Open the settings of an inlay, or of a new one. */
+  onInlay(id: string | null): void;
   onSetUpStock(): void;
   /** Every board with its stock worked out; empty in a job with just the one stock. */
   boards: readonly BoardBox[];
@@ -212,12 +217,15 @@ export function CamPanel(props: Props) {
             <div className="tp-sub">
               {r.tool?.name ?? material?.tools.find((t) => t.id === r.spec.toolId)?.name ?? '—'} · {depthText(r, doc)}
               {r.elsewhere && ' · Not on this sheet'}
+              {r.nothing && ' · Nothing to clear'}
               {!r.error && r.seconds > 0 && ` · ${formatTime(r.seconds)}`}
             </div>
             {r.error && <div className="tp-error">{r.error}</div>}
           </div>
           {tp?.clears ? (
             <span className="muted">Clearing</span>
+          ) : tp?.inlay ? (
+            <span className="muted">Inlay</span>
           ) : (
             <select
               className="fld tp-op"
@@ -267,6 +275,7 @@ export function CamPanel(props: Props) {
             stockTop={box?.top ?? 0}
             values={plan!.values}
             onError={onError}
+            onInlay={props.onInlay}
           />
         )}
       </li>
@@ -276,12 +285,12 @@ export function CamPanel(props: Props) {
   return (
     <aside className="panel panel-right" aria-label="CAM panel">
       <div className="cam-head">
-        <span className="cam-title">{props.stockSetup ? 'Stock setup' : props.nestSetup ? 'Nest' : 'CAM'}</span>
+        <span className="cam-title">{props.stockSetup ? 'Stock setup' : props.nestSetup ? 'Nest' : props.inlaySetup ? 'Inlay' : 'CAM'}</span>
         <button className="ib" onClick={onToggle} aria-label="Collapse CAM panel" title="Collapse">
           <Icon name="right" width={2} />
         </button>
       </div>
-      {props.stockSetup ?? props.nestSetup ?? (
+      {props.stockSetup ?? props.nestSetup ?? props.inlaySetup ?? (
         <>
           <div className="sec-head">
             <span className="lbl">Stock</span>
@@ -370,6 +379,28 @@ export function CamPanel(props: Props) {
               Library
             </button>
           </div>
+          {doc.inlays && (
+            <>
+              <div className="sec-head">
+                <span className="lbl">Inlays</span>
+              </div>
+              <ul className="tp-list" aria-label="Inlays">
+                {doc.inlays.map((n) => (
+                  <li key={n.id} className="tp-row board-row">
+                    <div className="board-open">
+                      <span className="tp-name">{n.name}</span>
+                      <span className="tp-sub">
+                        {KIND_NAMES[n.kind]} · {formatLength(n.pocketDepth, u)} deep
+                      </span>
+                    </div>
+                    <button className="btn small" aria-label={`Edit ${n.name}`} onClick={() => props.onInlay(n.id)}>
+                      Edit
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           <div className="sec-head">
             <span className="lbl">Toolpaths</span>
             <span className="grow" />
@@ -380,7 +411,8 @@ export function CamPanel(props: Props) {
                   aria-label="New toolpath"
                   value=""
                   onChange={(e) => {
-                    if (e.target.value) props.onNewToolpath(e.target.value as OpKind);
+                    if (e.target.value === 'inlay') props.onInlay(null);
+                    else if (e.target.value) props.onNewToolpath(e.target.value as OpKind);
                   }}
                 >
                   <option value="">New toolpath…</option>
@@ -389,6 +421,7 @@ export function CamPanel(props: Props) {
                       {OP_NAMES[o]}
                     </option>
                   ))}
+                  <option value="inlay">Inlay</option>
                 </select>
                 <button className={'btn small' + (suggesting ? ' on' : '')} aria-pressed={suggesting} onClick={() => setSuggesting(!suggesting)}>
                   Suggest
@@ -519,6 +552,7 @@ function Settings(props: {
   stockTop: number;
   values: NameLookup;
   onError(m: string): void;
+  onInlay(id: string): void;
 }) {
   const { doc, row, tp, send } = props;
   const u = doc.units;
@@ -559,7 +593,7 @@ function Settings(props: {
           </button>
         </div>
       )}
-      {!isClearing && (
+      {!isClearing && !tp.inlay && (
         <>
           <div className="form-row">
             <span className={'form-label' + (tp.startDepth !== undefined || tp.startDepthExpr ? ' changed' : '')}>Start depth</span>
@@ -672,7 +706,7 @@ function Settings(props: {
           <span className="muted">° max</span>
         </div>
       )}
-      {!isCarve && !isClearing && (
+      {!isCarve && !isClearing && !tp.inlay && (
         <>
           <div className="form-row">
             <span className="form-label">Leave on sides</span>
@@ -803,9 +837,15 @@ function Settings(props: {
           </>
         )}
         <span className="grow" />
-        <button className="btn small" onClick={() => send({ type: 'deleteToolpath', id: tp.id })}>
-          Delete
-        </button>
+        {tp.inlay ? (
+          <button className="btn small" onClick={() => props.onInlay(tp.inlay!)}>
+            Edit inlay
+          </button>
+        ) : (
+          <button className="btn small" onClick={() => send({ type: 'deleteToolpath', id: tp.id })}>
+            Delete
+          </button>
+        )}
       </div>
     </div>
   );
