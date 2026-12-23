@@ -36,6 +36,9 @@ export const STOCK_BOXES: Boxes = {
   y: { kind: 'length', label: 'Front Y' },
   thickness: { kind: 'length', label: 'Thickness' },
   safeZ: { kind: 'length', label: 'Safe Z' },
+  endX: { kind: 'length', label: 'End X' },
+  endY: { kind: 'length', label: 'End Y' },
+  endZ: { kind: 'length', label: 'End height' },
 };
 
 export const PATTERN_BOXES: Boxes = {
@@ -218,7 +221,7 @@ function settlePattern(doc: BilldDocument, p: Pattern, lookup: NameLookup): Patt
 function settleStock(doc: BilldDocument, stock: Stock, name: string, lookup: NameLookup): Stock | string {
   if (!stock.exprs) return stock;
   // Equations only stay for the boxes this stock has.
-  const inUse = (k: string) => (k === 'thickness' ? stock.thickness.kind === 'custom' : k === 'safeZ' || (k === 'margin' ? stock.size.kind !== 'box' : stock.size.kind === 'box'));
+  const inUse = (k: string) => (k === 'thickness' ? stock.thickness.kind === 'custom' : k === 'safeZ' || (k.startsWith('end') ? !!stock.endAt : k === 'margin' ? stock.size.kind !== 'box' : stock.size.kind === 'box'));
   const exprs = Object.fromEntries(Object.entries(stock.exprs).filter(([k]) => inUse(k)));
   const n = numbers(exprs, STOCK_BOXES, doc.units, lookup);
   if (typeof n === 'string') return `${name}: ${n}`;
@@ -235,6 +238,7 @@ function settleStock(doc: BilldDocument, stock: Stock, name: string, lookup: Nam
     size,
     thickness: n.thickness !== undefined ? { kind: 'custom', t: n.thickness } : stock.thickness,
     safeZ: n.safeZ ?? stock.safeZ,
+    ...(stock.endAt ? { endAt: { x: n.endX ?? stock.endAt.x, y: n.endY ?? stock.endAt.y, z: n.endZ ?? stock.endAt.z } } : {}),
     ...(Object.keys(exprs).length ? { exprs } : {}),
   };
   const err = checkStock(doc, next);

@@ -2,6 +2,7 @@
 // Each board has to cut exactly like the job it came from.
 
 import { applyCommand } from '../core/commands';
+import { mapHoleKey } from '../core/keys';
 import { openBoard } from '../core/boardCommands';
 import type { BilldDocument, Board } from '../core/model';
 import { moveBoardCommand } from '../cam/boards';
@@ -10,10 +11,11 @@ import { makeJob, type Job } from './jobs';
 /** Give a job new ids, so it can share a file with another. */
 function renumber<T>(value: T, by: number): T {
   const id = (s: string) => s.replace(/^([A-Z])(\d+)$/, (_, k: string, n: string) => `${k}${Number(n) + by}`);
+  const shape = (s: string) => s.split(',').map(id).sort().join(',');
   const text = (s: string): string => {
-    if (/^C\d+(,C\d+)*$/.test(s)) return s.split(',').map(id).sort().join(',');
-    // Feature keys name the steps they came from (pocket:S3+S4:12.5).
-    if (s.includes(':')) return s.replace(/S\d+/g, id);
+    if (/^C\d+(,C\d+)*$/.test(s)) return shape(s);
+    // Feature keys name the steps they came from (pocket:S3+S4:12.5), and a hole's also its shape (hole:S3:C5).
+    if (s.includes(':')) return mapHoleKey(s, shape).replace(/S\d+/g, id);
     return id(s);
   };
   const walk = (v: unknown): unknown => {

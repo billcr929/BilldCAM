@@ -26,9 +26,9 @@ const installed: CutoutModel = {
     return invoke<boolean>('model_download', { onProgress });
   },
   add: async () => {
-    const { invoke, dialog } = await tauri();
-    const path = await dialog.open({ multiple: false, filters: [FILTER] });
-    return typeof path === 'string' && invoke<boolean>('model_add', { path });
+    const { invoke } = await tauri();
+    const [path] = await invoke<string[]>('ask_open', { filters: [FILTER], multiple: false });
+    return path !== undefined && invoke<boolean>('model_add', { path });
   },
   cancel: () => void tauri().then(({ invoke }) => invoke('model_cancel')),
 };

@@ -1,6 +1,8 @@
 // Starts the built Windows program and uses the picture clean-up in it: the
 // download, the file it is kept in, and both models running in WebView2.
 // Usage (Windows, after `npx tauri build`): node e2e-app/clean.mjs
+// As an administrator, WebView2 ignores the environment variable below: set the
+// policy that .github/workflows/ci.yml sets.
 
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -11,14 +13,18 @@ const app = spawn('src-tauri/target/release/billdcam.exe', [], {
   env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` },
   stdio: 'inherit',
 });
-app.on('exit', (code) => code && console.log(`The program ended with ${code}`));
+let ended = false;
+app.on('exit', (code) => {
+  ended = true;
+  if (code) console.log(`The program ended with ${code}`);
+});
 
 async function connect() {
   for (let i = 0; ; i++) {
     try {
       return await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`);
     } catch (e) {
-      if (i > 60) throw e;
+      if (ended || i > 60) throw e;
       await new Promise((r) => setTimeout(r, 1000));
     }
   }

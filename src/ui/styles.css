@@ -44,20 +44,55 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 .seg-group.big { border-radius: 6px; }
 .seg-group.big .seg { padding: 8px 16px; }
 
-/* Toolbar */
-.toolbar { height: 60px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 10px; background: #fff; border-bottom: 1px solid #D9DDE3; overflow: hidden; }
-.tool-slot { display: flex; align-items: center; gap: 4px; }
-.tool-sep { width: 1px; height: 36px; background: #E1E4E8; margin: 0 6px; }
-.tb { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 48px; height: 48px; padding: 0 6px; border: 1px solid transparent; border-radius: 6px; background: none; cursor: pointer; font-size: 11px; color: #3B4450; }
+/* Toolbar: groups of tools, each with a drop-down of all it has */
+.toolbar { height: 84px; flex: none; display: flex; align-items: center; padding: 0 10px; background: #fff; border-bottom: 1px solid #D9DDE3; }
+.tool-group { position: relative; height: 66px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; margin-left: 8px; padding-left: 8px; border-left: 1px solid #E1E4E8; }
+.tool-row { display: flex; gap: 2px; }
+.tool-head { padding: 1px 7px; border: none; border-radius: 4px; background: none; cursor: pointer; font-size: 11px; line-height: 15px; white-space: nowrap; color: #5B6470; }
+.tool-head:hover, .tool-head.open { background: #E6E9ED; }
+.tool-head.on { background: #E3F1F1; color: #0F5153; font-weight: 600; }
+.tool-menu { top: 70px; }
+.tool-menu .menu-item { gap: 10px; padding: 7px 12px; }
+.tool-menu .menu-item.on { background: #E3F1F1; color: #0F5153; }
+.tb { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 44px; height: 46px; padding: 0 5px; border: 1px solid transparent; border-radius: 6px; background: none; cursor: pointer; font-size: 11px; white-space: nowrap; color: #3B4450; }
 .tb:hover:not(:disabled) { background: #EEF1F4; }
 .tb.on { background: #E3F1F1; border-color: #9CCFCF; color: #0F5153; }
 .tb:disabled { color: #B5BBC3; cursor: default; }
-.cam-toggle { margin-left: 10px; display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 6px; font-weight: 600; }
-.toolbar .seg-group, .cam-toggle { flex: none; }
+.toolbar .seg-group { flex: none; }
 /* Narrow windows: closer tools, then icons alone (their names show on hover). */
-@media (max-width: 1420px) { .tb { min-width: 40px; padding: 0 3px; } .tool-slot { gap: 0; } .toolbar { gap: 2px; } .tool-sep { margin: 0 3px; } }
-@media (max-width: 1240px) { .tb { min-width: 34px; } .tb span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; } }
-@media (max-width: 980px) { .tb { min-width: 28px; padding: 0; } .tool-sep { margin: 0 1px; } .toolbar { gap: 1px; padding: 0 6px; } }
+@media (max-width: 1420px) { .tb { min-width: 38px; padding: 0 3px; } .tool-row { gap: 0; } .tool-group { margin-left: 5px; padding-left: 5px; } }
+@media (max-width: 1240px) { .toolbar .tb { min-width: 34px; height: 36px; } .toolbar .tb span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; } .toolbar { height: 72px; } .tool-group { height: 56px; } .tool-menu { top: 60px; } }
+@media (max-width: 980px) { .toolbar .tb { min-width: 28px; padding: 0; } .tool-group { margin-left: 3px; padding-left: 3px; } .tool-head { padding: 1px 3px; } .toolbar { padding: 0 6px; } }
+
+/* Stock setup screen */
+.toolbar.stock-bar { height: 50px; gap: 8px; padding: 0 14px; }
+.stock-bar h1 { margin: 0 6px 0 0; font-size: 15px; font-weight: 700; white-space: nowrap; }
+.stock-tabs { display: flex; align-self: stretch; min-width: 0; overflow-x: auto; }
+.stock-tab { padding: 0 14px; border: none; border-bottom: 2px solid transparent; background: none; cursor: pointer; white-space: nowrap; color: #3B4450; }
+.stock-tab:hover { background: #F1F3F5; }
+.stock-tab.on { border-bottom-color: #177274; color: #0F5153; font-weight: 600; }
+.panel.stock-panel { width: 380px; }
+.stock-body { flex: 1; overflow: auto; padding: 14px 18px; display: flex; flex-direction: column; gap: 8px; }
+.stock-body > * { flex: none; }
+.stock-body h2 { margin: 12px 0 0; }
+.stock-body h2:first-child { margin-top: 0; }
+.stock-body .form-error { margin: 8px 0; }
+.stock-body .form-row > .seg-group:first-child { flex: 1; }
+.stock-body .form-row > .seg-group:first-child .seg { flex: 1; }
+.stock-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.under { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.under.wide { grid-column: span 3; }
+.under .form-label { font-weight: 400; color: #5B6470; }
+.under .fld, .under .fld.num, .under .fld.grow { width: 100%; flex: none; }
+.stock-sides { display: flex; flex-direction: column; gap: 8px; }
+/* Zero on the 3D view: its axes' names, and the spots it can go. */
+.zero-marks { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.zero-marks > * { position: absolute; left: 0; top: 0; }
+.zero-spot { width: 22px; height: 22px; margin: -11px 0 0 -11px; padding: 0; display: flex; align-items: center; justify-content: center; border: none; background: none; cursor: pointer; pointer-events: auto; }
+.zero-spot::before { content: ''; width: 9px; height: 9px; border: 2px solid #177274; border-radius: 50%; background: #fff; }
+.zero-spot:hover::before { width: 12px; height: 12px; }
+.zero-spot.on::before { background: #177274; }
+.zero-axis { margin: -8px 0 0 -5px; font-size: 13px; font-weight: 700; }
 
 /* Buttons */
 .btn { padding: 7px 14px; border: 1px solid #C9CED5; background: #fff; border-radius: 5px; cursor: pointer; font-size: 13px; font-weight: 500; color: #1E2124; }
@@ -66,7 +101,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 .btn.pri:hover:not(:disabled) { background: #0F5153; }
 .btn:disabled { opacity: .45; cursor: default; }
 .btn.small { padding: 4px 10px; font-size: 12px; }
-.btn.icon { padding: 4px 6px; display: flex; align-items: center; }
+.btn.icon { padding: 4px 6px; display: flex; align-items: center; justify-content: center; }
 .ib { width: 26px; height: 26px; flex: none; display: flex; align-items: center; justify-content: center; border: none; background: none; border-radius: 4px; cursor: pointer; color: #3B4450; padding: 0; }
 .ib:hover:not(:disabled) { background: #E6E9ED; }
 .ib:disabled { opacity: .35; cursor: default; }
@@ -162,8 +197,6 @@ select.fld { padding: 0 4px; }
 .tool-opts .seg { padding: 4px 9px; }
 
 /* Stock setup and toolpath list (CAM panel) */
-.stock-panel { flex: 1; display: flex; flex-direction: column; overflow: auto; }
-.stock-panel .cam-foot { margin-top: auto; }
 .form { padding: 0 14px 4px; display: flex; flex-direction: column; gap: 8px; }
 .form-row { display: flex; align-items: center; gap: 8px; min-height: 28px; flex-wrap: wrap; }
 .form-col { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
@@ -349,6 +382,7 @@ select.fld { padding: 0 4px; }
 .relief-form .form-label { min-width: 88px; }
 .lib-detail .form-label { flex: none; }
 /* Simulator controls, over the 3D view */
+/* Simulator controls */
 .sim-bar { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); width: min(720px, calc(100% - 32px)); padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; background: #fff; border: 1px solid #D9DDE3; border-radius: 6px; box-shadow: 0 2px 8px rgba(20,24,30,.08); font-size: 12px; }
 .sim-bar:focus { outline: none; }
 .sim-row { display: flex; align-items: center; gap: 8px; }
@@ -363,3 +397,35 @@ select.fld { padding: 0 4px; }
 .sim-mark.hit { background: #B4532A; }
 .sim-hit { color: #B4532A; font-weight: 600; }
 .sim-bar + .toast { bottom: 120px; }
+
+/* In 3D the bars leave room for the wider view buttons. */
+.canvas-area:has(.view-buttons .seg-group) .tool-opts { max-width: calc(100% - 140px); }
+
+/* The arrow on a picked shape: its size, and pulling it up or down */
+.shape-arrow { position: absolute; left: 0; top: 0; z-index: 9; pointer-events: none; }
+.shape-arrow > * { pointer-events: auto; }
+.shape-arrow .pull { width: 32px; height: 52px; padding: 0; border: none; background: none; cursor: grab; touch-action: none; display: flex; align-items: center; justify-content: center; }
+.shape-arrow .pull:active { cursor: grabbing; }
+.shape-arrow .pull path { fill: #177274; stroke: #fff; stroke-width: 1.5; stroke-linejoin: round; }
+.shape-arrow .pull:hover path { fill: #0F5658; }
+.shape-arrow .pull.cut path { fill: #B4532A; }
+.shape-arrow .pull.cut:hover path { fill: #8F3F1E; }
+.shape-tag { position: absolute; display: flex; flex-direction: column; gap: 6px; padding: 5px 7px; background: #fff; border: 1px solid #D9DDE3; border-radius: 6px; box-shadow: 0 2px 8px rgba(20,24,30,.14); white-space: nowrap; }
+.shape-tag > div { display: flex; align-items: center; gap: 8px; }
+.shape-tag label { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #3B4450; }
+.shape-tag .seg { padding: 4px 8px; }
+
+/* Simulator screen: covers the whole window */
+.sim-screen { position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; background: #F4F5F7; }
+.sim-top { height: 44px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 12px; background: #fff; border-bottom: 1px solid #D9DDE3; }
+.sim-note { position: absolute; left: 50%; top: 45%; transform: translateX(-50%); color: #5B6470; font-size: 14px; }
+.sim-file { margin-bottom: 8px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.sim-bit { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; border-top: 1px solid #EEF0F2; }
+.fld.need, .need .fld { border-color: #B4532A; }
+.sim-problems { list-style: none; margin: 0; padding: 0 14px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
+.sim-problems li { padding-left: 8px; border-left: 3px solid #D9A441; overflow-wrap: anywhere; }
+.sim-problems li.stops { border-color: #B4532A; color: #B4532A; }
+.sim-code { flex: none; padding: 8px 0; border-top: 1px solid #EEF0F2; font: 11px/17px ui-monospace, Consolas, monospace; height: 170px; overflow: hidden; }
+.sim-code div { white-space: pre; overflow: hidden; text-overflow: ellipsis; padding-right: 8px; }
+.sim-code div.on { background: #E3F1F1; color: #0F5153; font-weight: 600; }
+.sim-code span { display: inline-block; width: 52px; padding-right: 10px; text-align: right; color: #8A929C; font-weight: 400; }

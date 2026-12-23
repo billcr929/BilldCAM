@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { openSetup, setup } from './ui';
 
 // Faults found in the 12-22 bug hunt, as they showed on screen.
 
@@ -53,8 +54,8 @@ async function disc(page: Page) {
   await clickAt(page, 2, 0);
   await page.getByRole('button', { name: 'Extrude', exact: true }).click();
   await build(page).getByRole('button', { name: 'OK' }).click();
-  await cam(page).getByRole('button', { name: 'Set up' }).click();
-  await cam(page).getByRole('button', { name: 'OK' }).click();
+  await openSetup(page);
+  await setup(page).getByRole('button', { name: 'OK' }).click();
   await expect(page.getByTestId('stock-summary')).toBeVisible();
 }
 
@@ -157,7 +158,7 @@ test('a new job forgets what was picked in the old one', async ({ page }) => {
 test('a box goes back to the number in use when the one typed is refused', async ({ page }) => {
   await disc(page);
   await cam(page).getByRole('button', { name: 'Edit', exact: true }).click();
-  const box = cam(page).getByLabel('Safe Z');
+  const box = setup(page).getByLabel('Safe Z');
   await box.fill('0');
   await box.press('Enter');
   await expect(box).toHaveValue('0.200');
@@ -188,12 +189,11 @@ test('stock covers both parts, and a toolpath off the stock says so', async ({ p
   await page.keyboard.press('Control+a');
   await page.getByRole('button', { name: 'Extrude', exact: true }).click();
   await build(page).getByRole('button', { name: 'OK' }).click();
-  await cam(page).getByRole('button', { name: 'Set up' }).click();
-  const setup = page.getByRole('group', { name: 'Stock setup' });
-  await expect(setup.getByLabel('Width')).toHaveValue('9.500');
-  await setup.getByLabel('Width').fill('5');
-  await setup.getByLabel('Width').press('Enter');
-  await setup.getByRole('button', { name: 'OK' }).click();
+  await openSetup(page);
+  await expect(setup(page).getByLabel('Width')).toHaveValue('9.500');
+  await setup(page).getByLabel('Width').fill('5');
+  await setup(page).getByLabel('Width').press('Enter');
+  await setup(page).getByRole('button', { name: 'OK' }).click();
   await cam(page).getByRole('button', { name: 'Suggest' }).click();
   await expect(cam(page).getByText('Extrude1 outline')).toHaveCount(1);
   await expect(cam(page).getByText('Part of it is outside the stock')).toBeVisible();

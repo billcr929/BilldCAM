@@ -18,7 +18,7 @@ test('opens on a blank 2D canvas with both panels', async ({ page }) => {
   await expect(page.getByRole('complementary', { name: 'Side panel' })).toBeVisible();
   await expect(page.getByRole('complementary', { name: 'CAM panel' })).toBeVisible();
   await expect(page.getByText('Layer 1')).toBeVisible();
-  await expect(page.getByRole('group', { name: 'Stock setup' })).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Stock setup' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '2D' })).toHaveAttribute('aria-pressed', 'true');
 });
 
@@ -39,7 +39,7 @@ test('collapses and expands both side panels', async ({ page }) => {
 
   await page.getByRole('button', { name: 'Collapse CAM panel' }).click();
   await expect(page.getByRole('complementary', { name: 'CAM panel (collapsed)' })).toBeVisible();
-  await page.getByRole('button', { name: 'CAM', exact: true }).click();
+  await page.getByRole('button', { name: 'Expand CAM panel' }).click();
   await expect(page.getByRole('complementary', { name: 'CAM panel' })).toBeVisible();
 });
 
@@ -84,8 +84,8 @@ test('the toolbar fits a narrow window', async ({ page }) => {
   for (const width of [1440, 1421, 1400, 1241, 1180, 1161, 1100, 900]) {
     await page.setViewportSize({ width, height: 700 });
     const tools = page.getByRole('toolbar', { name: 'Tools' });
-    await expect(tools.getByRole('button', { name: 'Pattern' })).toBeVisible();
-    for (const name of ['3D', 'CAM']) await expect(tools.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(tools.getByRole('button', { name: 'V-carve' })).toBeVisible();
+    for (const name of ['3D', 'Select']) await expect(tools.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 });
     expect(await tools.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
   }
 });
