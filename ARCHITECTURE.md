@@ -117,6 +117,8 @@ A 2D toolpath doesn't know about 3D models: it can cut into one.
 
 `carvings.ts` does the same for 3D carving: made-up models written as STL files, some damaged, brought in and carved. It works out the finished surface from the triangles with its own maths, and `checker.ts` also watches the shank and collet nut. For a long run: `CARVE_JOBS=200 SAFETY_SEED=5000 npx vitest run src/safety/carving`.
 
+`practice.test.ts` opens the practice jobs of the user guide (`guide/practice`), checks every stock, sheet and side the same way, and measures the wood where the guide says what to find. A job added to the guide needs its spots there. When a section or a label changes, change `guide/README.md` too.
+
 A normal test run does a couple of dozen jobs. For a long one: `SAFETY_JOBS=2000 SAFETY_SEED=5000 npx vitest run src/safety`. A failure names its seed; `makeJob(seed)` builds the same job again.
 
 What it can't see: slivers thinner than its grid (0.25 mm or more), including tall splinters one grid cell wide that a bit clips on its way past, clamps, the shank and collet nut of a bit without its sizes, and anything about the machine itself.
