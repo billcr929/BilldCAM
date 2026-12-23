@@ -2,7 +2,7 @@
 // Start and To can be a face of the model, picked by clicking it in the 2D
 // view or in the feature list. The result shows in both views until OK.
 
-import { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import type { Command } from '../core/commands';
 import type { BilldDocument, BuildStep, Go, Level, Profile, Side, StartFrom, StepKind } from '../core/model';
 import { stepFace } from '../core/solid';
@@ -17,6 +17,30 @@ export interface BuildTarget {
   /** The step being changed, or null for a new one. */
   readonly stepId: string | null;
   readonly kind: StepKind;
+  /** The whole shape stands on something built, so a new extrude starts on that instead of the sketch. */
+  readonly onTop?: boolean;
+  /** Opened from the arrow on the shape: the box there gets the typing. */
+  readonly fromShape?: boolean;
+  /** Opened by dragging that arrow: the distance so far, mm. */
+  readonly d?: number;
+}
+
+/** What the arrow on the shape shows of the step being built. */
+export interface BuildState {
+  readonly kind: StepKind;
+  readonly side: Side;
+  /** The distance as typed, or null when it goes to a height or through. */
+  readonly text: string | null;
+  readonly ready: boolean;
+}
+
+/** What the arrow on the shape can change. */
+export interface BuildHandle {
+  setKind(kind: StepKind): void;
+  setText(text: string): void;
+  /** Dragged to this far above (or, below zero, under) where it starts, mm. */
+  dragTo(mm: number): void;
+  apply(): void;
 }
 
 /** Which box a face click fills in. */
@@ -39,9 +63,11 @@ interface Props {
   previewError?: string | null;
   onApply(cmd: Command): void;
   onClose(): void;
+  onState?(state: BuildState | null): void;
+  ref?: Ref<BuildHandle>;
 }
 
-const KINDS: [StepKind, string][] = [
+export const KINDS: [StepKind, string][] = [
   ['extrude', 'Extrude'],
   ['cut', 'Cut'],
   ['carve', 'Carve'],
@@ -54,7 +80,6 @@ const DEFAULT_GO: Record<Units, Record<StepKind, string>> = {
 };
 
 type StartMode = 'sketch' | 'top' | 'height' | 'face';
-const defaultStart = (kind: StepKind): StartMode => (kind === 'extrude' ? 'sketch' : 'top');
 
 export function valueLabel(step: BuildStep, value: 'top' | 'bottom'): string {
   return `${step.name} ${step.kind !== 'extrude' && value === stepFace(step) ? 'floor' : value}`;
@@ -67,7 +92,8 @@ function levelLabel(doc: BilldDocument, l: Level): string {
 }
 
 export function BuildBar(props: Props) {
-  const { doc, target, profiles, picking, onPicking, picked, onSide, onPreview, previewError, onApply, onClose } = props;
+  const { doc, target, profiles, picking, onPicking, picked, onSide, onPreview, previewError, onApply, onClose, onState, ref } = props;
+  const defaultStart = (kind: StepKind): StartMode => (kind === 'extrude' && !target.onTop ? 'sketch' : 'top');
   const sections = useContext(SectionsContext);
   const editing = target.stepId ? doc.steps.find((s) => s.id === target.stepId) : undefined;
   /** The equations it was built with; boxes show those instead of the number. */
@@ -83,7 +109,7 @@ export function BuildBar(props: Props) {
   const startZ = useLengthText(doc.units, was.startZ ?? (editing?.start.kind === 'height' ? { mm: editing.start.z } : '0'), lookup);
   const [startFace, setStartFace] = useState<Level | null>(editing?.start.kind === 'value' ? editing.start : null);
   const [goKind, setGoKind] = useState<Go['kind']>(editing?.go.kind ?? 'distance');
-  const dist = useLengthText(doc.units, was.d ?? (editing?.go.kind === 'distance' ? { mm: editing.go.d } : DEFAULT_GO[doc.units][target.kind]), lookup);
+  const dist = useLengthText(doc.units, was.d ?? (editing?.go.kind === 'distance' ? { mm: editing.go.d } : target.d !== undefined ? { mm: target.d } : DEFAULT_GO[doc.units][target.kind]), lookup);
   const editTo = editing?.go.kind === 'upTo' ? editing.go.level : null;
   const [toMode, setToMode] = useState<'height' | 'face'>(editTo?.kind === 'value' ? 'face' : 'height');
   const toZ = useLengthText(doc.units, was.toZ ?? (editTo?.kind === 'height' ? { mm: editTo.z } : ''), lookup);
@@ -191,6 +217,27 @@ export function BuildBar(props: Props) {
   const apply = () => {
     if (typeof result !== 'string') onApply(result);
   };
+  useImperativeHandle(ref, () => ({
+    setKind: pickKind,
+    setText: (text) => {
+      setGoKind('distance');
+      dist.setText(text);
+    },
+    dragTo: (mm) => {
+      // Up from underneath stays a cut from there; otherwise up builds and down cuts.
+      if (side === 'bottom' && mm < 0) return;
+      const k: StepKind = side === 'bottom' ? kind : mm > 0 ? 'extrude' : kind === 'extrude' ? 'cut' : kind;
+      if (k !== kind) pickKind(k);
+      setGoKind('distance');
+      dist.setMm(Math.abs(mm));
+    },
+    apply,
+  }));
+  const text = goKind === 'distance' ? dist.text : null;
+  const ready = typeof result !== 'string';
+  // Before the next key press, so typing at the shape never sees an old value.
+  useLayoutEffect(() => onState?.({ kind, side, text, ready }), [kind, side, text, ready, onState]);
+  useLayoutEffect(() => () => onState?.(null), [onState]);
   const keys = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -269,7 +316,7 @@ export function BuildBar(props: Props) {
       </label>
       {goKind === 'distance' && (
         <>
-          <input className={boxClass('d')} aria-label="Distance" data-keys="box" autoFocus value={dist.text} onChange={(e) => dist.setText(e.target.value)} onFocus={(e) => e.target.select()} />
+          <input className={boxClass('d')} aria-label="Distance" data-keys="box" autoFocus={!target.fromShape} value={dist.text} onChange={(e) => dist.setText(e.target.value)} onFocus={(e) => e.target.select()} />
           {worth('d', spec?.go?.kind === 'distance' ? spec.go.d : undefined)}
         </>
       )}

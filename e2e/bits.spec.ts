@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openSetup, setup } from './ui';
 
 // The bit library: its own screen, kept between jobs, and picking a bit for a toolpath.
 
@@ -31,15 +32,14 @@ interface Doc {
 }
 const getDoc = (page: Page) => page.evaluate(() => (window as unknown as { billdcam: { getDocument(): unknown } }).billdcam.getDocument()) as Promise<Doc>;
 
-/** Stock setup is open on a new job. */
 async function setUpStock(page: Page) {
-  const setup = page.getByRole('group', { name: 'Stock setup' });
+  await openSetup(page);
   for (const [label, v] of [['Width', '6'], ['Length', '6'], ['Thickness', '0.75']] as const) {
-    const box = setup.getByRole('textbox', { name: label, exact: true });
+    const box = setup(page).getByRole('textbox', { name: label, exact: true });
     await box.fill(v);
     await box.press('Enter');
   }
-  await setup.getByRole('button', { name: 'OK' }).click();
+  await setup(page).getByRole('button', { name: 'OK' }).click();
 }
 
 test('makes, copies, finds and deletes bits, and keeps them after a restart', async ({ page }) => {

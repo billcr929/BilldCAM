@@ -42,8 +42,6 @@ interface Props {
   /** Another panel is in its place; keep what is open in this one. */
   hidden: boolean;
   onToggle(): void;
-  /** The stock setup, shown in place of the list while it is open. */
-  stockSetup: ReactNode | null;
   /** Bits in the library. */
   bitCount: number;
   /** Open the bit library, to pick a toolpath's bit when given one. */
@@ -325,12 +323,12 @@ export function CamPanel(props: Props) {
   return (
     <aside className="panel panel-right" aria-label="CAM panel">
       <div className="cam-head">
-        <span className="cam-title">{props.stockSetup ? 'Stock setup' : props.nestSetup ? 'Nest' : props.inlaySetup ? 'Inlay' : 'CAM'}</span>
+        <span className="cam-title">{props.nestSetup ? 'Nest' : props.inlaySetup ? 'Inlay' : 'CAM'}</span>
         <button className="ib" onClick={onToggle} aria-label="Collapse CAM panel" title="Collapse">
           <Icon name="right" width={2} />
         </button>
       </div>
-      {props.stockSetup ?? props.nestSetup ?? props.inlaySetup ?? (
+      {props.nestSetup ?? props.inlaySetup ?? (
         <>
           <div className="sec-head">
             <span className="lbl">Stock</span>

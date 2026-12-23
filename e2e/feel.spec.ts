@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { openSetup, setup } from './ui';
 
 // The small things that make drawing flow: keys go where a person expects,
 // undo and Esc step back one thing at a time. Clicks are in inches on a
@@ -254,7 +255,8 @@ test('a coaster from blank canvas to toolpaths, sizes typed', async ({ page }) =
     await page.keyboard.press('Enter');
   }
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'From shape' }).click();
+  await openSetup(page);
+  await setup(page).getByRole('button', { name: 'Shape', exact: true }).click();
   await click(page, 7, 5);
   await box(page, 'Thickness').fill('0.75');
   await box(page, 'Thickness').press('Enter');

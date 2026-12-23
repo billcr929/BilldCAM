@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { openSetup, setup } from './ui';
 
 // Where the bit goes when the job is done, from stock setup to the saved G-code.
 
@@ -22,23 +23,23 @@ async function disc(page: Page) {
   await at(page, 2, 0);
   await page.getByRole('button', { name: 'Extrude', exact: true }).click();
   await page.getByRole('group', { name: 'Build' }).getByRole('button', { name: 'OK' }).click();
-  await cam(page).getByRole('button', { name: 'Set up' }).click();
+  await openSetup(page);
 }
 
-const go = (page: Page) => cam(page).getByRole('group', { name: 'End position' }).getByText('Go to');
+const go = (page: Page) => setup(page).getByRole('group', { name: 'End position' }).getByText('Go to');
 
 test('the bit goes where it is told when the job is done', async ({ page }) => {
   page.on('dialog', (d) => void d.accept());
   await page.goto('/');
   await disc(page);
-  await expect(cam(page).getByLabel('End X')).toHaveCount(0);
+  await expect(setup(page).getByLabel('End X')).toHaveCount(0);
   await go(page).click();
-  await expect(cam(page).getByLabel('End height')).toHaveValue('0.200');
+  await expect(setup(page).getByLabel('End height')).toHaveValue('0.200');
   for (const [box, v] of [['End X', '-2'], ['End Y', '30'], ['End height', '3']] as const) {
-    await cam(page).getByLabel(box).fill(v);
-    await cam(page).getByLabel(box).press('Enter');
+    await setup(page).getByLabel(box).fill(v);
+    await setup(page).getByLabel(box).press('Enter');
   }
-  await cam(page).getByRole('button', { name: 'OK' }).click();
+  await setup(page).getByRole('button', { name: 'OK' }).click();
 
   await cam(page).getByLabel('New toolpath').selectOption('profileOutside');
   await at(page, 2, 0);
@@ -51,7 +52,7 @@ test('the bit goes where it is told when the job is done', async ({ page }) => {
   await page.getByRole('menuitem', { name: 'File' }).click();
   await page.getByRole('menuitem', { name: 'New' }).click();
   await disc(page);
-  await expect(cam(page).getByLabel('End X')).toHaveCount(0);
+  await expect(setup(page).getByLabel('End X')).toHaveCount(0);
   await go(page).click();
-  await expect(cam(page).getByLabel('End Y')).toHaveValue('30.000');
+  await expect(setup(page).getByLabel('End Y')).toHaveValue('30.000');
 });
