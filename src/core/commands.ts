@@ -7,6 +7,9 @@ import { trimCurve, type TrimCurve } from './trim';
 import { movePoints, transformCurves, type MovePoints, type TransformCurves } from './editCommands';
 import { addCurves, deleteCurves, withoutLayerCurves, type AddCurves, type DeleteCurves } from './sketchCommands';
 import { applyStepCommand, type StepCommand } from './stepCommands';
+import { applyConstraintCommand, type ConstraintCommand } from './constraintCommands';
+import { applyFilletCommand, type FilletCommand } from './fillets';
+import { settle } from './settle';
 import { applyCamCommand, type CamCommand } from './camCommands';
 import type { Units } from './units';
 
@@ -26,6 +29,8 @@ export type Command =
   | TransformCurves
   | MovePoints
   | StepCommand
+  | ConstraintCommand
+  | FilletCommand
   | CamCommand
   /** Add geometry read from a file on a new layer, as one undo step. */
   | { type: 'importSketch'; layerName: string; points: AddCurves['points']; curves: AddCurves['curves'] };
@@ -61,7 +66,15 @@ function uniqueLayerName(doc: BilldDocument): string {
   }
 }
 
+/** Run a command, then bring the sketch in line with its dimensions and constraints. */
 export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
+  const r = run(doc, cmd);
+  if (!r.ok) return r;
+  const s = settle(doc, r.doc, cmd.type === 'movePoints' ? { dragged: cmd.moves.map((m) => m.id) } : {});
+  return s.ok ? s : fail(doc, s.error);
+}
+
+function run(doc: BilldDocument, cmd: Command): CommandResult {
   switch (cmd.type) {
     case 'setUnits':
       if (cmd.units !== 'in' && cmd.units !== 'mm') return fail(doc, 'Units must be in or mm');
@@ -146,6 +159,23 @@ export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
     case 'moveStep':
     case 'deleteStep': {
       const r = applyStepCommand(doc, cmd);
+      return r.ok ? r : fail(doc, r.error);
+    }
+
+    case 'addConstraint':
+    case 'addDimension':
+    case 'setDimension':
+    case 'setDimensionReference':
+    case 'moveDimension':
+    case 'deleteConstraints': {
+      const r = applyConstraintCommand(doc, cmd);
+      return r.ok ? r : fail(doc, r.error);
+    }
+
+    case 'addFillet':
+    case 'setFillet':
+    case 'deleteFillet': {
+      const r = applyFilletCommand(doc, cmd);
       return r.ok ? r : fail(doc, r.error);
     }
 

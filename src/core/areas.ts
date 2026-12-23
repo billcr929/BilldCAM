@@ -20,6 +20,8 @@ import { dist, distToSegment, inBox, type Vec } from './geometry';
 import { closePairs, contacts, curvePart, curvePoint, curveSpan, JOIN, pointsBox, selfCrossing, type Contact } from './intersect';
 import type { BilldDocument } from './model';
 import { findLoops, insidePoint, pointInPolygon, signedArea, type Loop, type Region } from './regions';
+import { finishedSketch, type FinishedSketch } from './fillets';
+import { curveEnds } from './model';
 import { curvePolyline, resolveCurve, visibleCurves, type ResolvedCurve } from './sketchQuery';
 
 const TOL = 0.005; // mm, outline accuracy, as in regions.ts
@@ -255,13 +257,60 @@ function faces(edges: readonly Edge[]): Face[] {
 
 const curveOfName = (name: string) => name.split('[')[0]!;
 
-function loopOf(names: readonly string[], polygon: readonly Vec[], area: number): Loop {
-  return { key: [...names].sort().join(','), curveIds: [...new Set(names.map(curveOfName))], polygon, area };
+function loopOf({ sketch, corners }: FinishedSketch, names: readonly string[], polygon: readonly Vec[], area: number): Loop {
+  const curveIds = [...new Set(names.map(curveOfName))].filter((id) => sketch.curves[id] && !corners.has(id));
+  return { key: [...names].sort().join(','), curveIds, polygon, area };
+}
+
+/** The curves that make up each finished corner, in no particular order. */
+function cornerCurves({ corners }: FinishedSketch): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const [id, c] of corners) out.set(c.pointId, [...(out.get(c.pointId) ?? []), id]);
+  return out;
+}
+
+/**
+ * Names for the pieces round an outline, given the choices for each in order.
+ * A finished corner goes by the two curves it joins, so rounding a corner, or
+ * taking that off again, keeps the area. It is named itself only where a line
+ * crosses it, or leaves from its end.
+ */
+function cornerNames(finished: FinishedSketch, options: readonly (readonly string[])[]): string[] {
+  const { corners, usedUp } = finished;
+  if (corners.size === 0) return options.map((o) => o[0]!);
+  const n = options.length;
+  const parts = cornerCurves(finished);
+  const names: (string | null)[] = options.map((o) => o.find((x) => !corners.has(curveOfName(x))) ?? o[0]!);
+  const extra = new Set<string>();
+  options.forEach((o, i) => {
+    for (const option of o) {
+      const corner = corners.get(option);
+      if (!corner || names[i] === null || !corners.has(curveOfName(names[i]!))) continue;
+      const mine = parts.get(corner.pointId)!;
+      const at = (k: number) => options[((k % n) + n) % n]!;
+      const has = (k: number) => at(k).some((x) => mine.includes(x));
+      // The whole corner must be here in one run, between the two curves it joins.
+      let from = i;
+      let to = i;
+      while (to - from < n && has(from - 1)) from--;
+      while (to - from < n && has(to + 1)) to++;
+      if (to - from + 1 !== mine.length) continue;
+      const joined = (k: number): string | undefined =>
+        corner.joins.find((j) => at(k).some((x) => curveOfName(x) === j || (usedUp.has(j) && corners.get(x)?.joins.includes(j))));
+      const [a, b] = [joined(from - 1), joined(to + 1)];
+      if (!a || !b || (a === b && n > mine.length + 1)) continue;
+      for (const j of corner.joins) if (usedUp.has(j)) extra.add(j);
+      for (let k = from; k <= to; k++) names[((k % n) + n) % n] = null;
+    }
+  });
+  return [...names.filter((x) => x !== null), ...extra];
 }
 
 /** Every closed space's outline, split where lines cross, in groups of lines that meet. */
 function loopGroups(doc: BilldDocument, all: boolean): Loop[][] {
-  const curves = all ? Object.values(doc.sketch.curves).map((c) => resolveCurve(doc.sketch, c)) : visibleCurves(doc);
+  const finished = finishedSketch(doc);
+  const { sketch } = finished;
+  const curves = all ? Object.values(sketch.curves).map((c) => resolveCurve(sketch, c)) : visibleCurves(doc);
   const cuts: Cut[][] = curves.map(selfCuts);
   for (const [i, j] of closePairs(curves)) {
     const found = contacts(curves[i]!, curves[j]!);
@@ -277,12 +326,13 @@ function loopGroups(doc: BilldDocument, all: boolean): Loop[][] {
   const toLoop = (f: Face): Loop => {
     const options = f.edges.map((i) => edges[i]!.pieces.map((p) => p.name));
     if (options.some((o) => o.length > 1)) {
-      const own = options[0]!
-        .flatMap((n) => drawn.get(n) ?? [])
-        .find((l) => l.curveIds.length === options.length && options.every((o) => o.some((n) => l.curveIds.includes(n))));
+      const sides = options.filter((o) => !o.every((n) => finished.corners.has(curveOfName(n))));
+      const own = sides[0]
+        ?.flatMap((n) => drawn.get(n) ?? [])
+        .find((l) => l.curveIds.length === sides.length && sides.every((o) => o.some((n) => l.curveIds.includes(n))));
       if (own) return { ...own, polygon: f.polygon, area: f.area };
     }
-    return loopOf(options.map((o) => o[0]!), f.polygon, f.area);
+    return loopOf(finished, cornerNames(finished, options), f.polygon, f.area);
   };
 
   // Follow the edges from node to node to tell which spaces belong together.
@@ -337,22 +387,36 @@ interface Outline {
 
 /** The outline a key names, worked out from just the curves in the key, or undefined when it is no longer there. */
 function outlineOf(doc: BilldDocument, key: string, cutsBetween: CutsBetween): Outline | undefined {
+  const finished = finishedSketch(doc);
+  const { sketch, corners, usedUp } = finished;
   const get = (id: string) => {
-    const c = doc.sketch.curves[id];
-    return c && resolveCurve(doc.sketch, c);
+    const c = sketch.curves[id];
+    return c && resolveCurve(sketch, c);
   };
   const names = key.split(',');
-  if (names.some((n) => !doc.sketch.curves[curveOfName(n)])) return undefined;
+  if (names.some((n) => !sketch.curves[curveOfName(n)] && !usedUp.has(n))) return undefined;
+  /** Points of the sketch as drawn that the named curves run up to. */
+  const reached = new Map<string, Set<string>>();
+  const reaches = (id: string, start: boolean, end: boolean) => {
+    const ends = corners.size && !corners.has(id) ? curveEnds(doc.sketch.curves[id]!) : null;
+    if (ends && start) reached.set(ends[0], (reached.get(ends[0]) ?? new Set()).add(id));
+    if (ends && end) reached.set(ends[1], (reached.get(ends[1]) ?? new Set()).add(id));
+  };
   const pieces: Piece[] = [];
   for (const name of names) {
+    if (usedUp.has(name)) {
+      reaches(name, true, true);
+      continue;
+    }
     const m = /^([^[|\]]+)(?:\[([^|\]]*)\|([^|\]]*)\])?$/.exec(name);
     const c = m && get(m[1]!);
     if (!c) return undefined;
     if (m[2] === undefined || m[3] === undefined) {
       // A whole circle in an outline with other lines joins them at the one place it touches them.
-      const touches = c.kind === 'circle' ? tidyCuts(c, names.flatMap((n) => (n === name ? [] : cutsBetween(c, get(curveOfName(n))!)))) : [];
+      const touches = c.kind === 'circle' ? tidyCuts(c, names.flatMap((n) => (n === name || usedUp.has(n) ? [] : cutsBetween(c, get(curveOfName(n))!)))) : [];
       if (touches.length > 1) return undefined;
       pieces.push(...piecesOf(c, touches));
+      reaches(c.id, true, true);
       continue;
     }
     const where = (label: string, atEnd: number): number | undefined => {
@@ -367,14 +431,21 @@ function outlineOf(doc: BilldDocument, key: string, cutsBetween: CutsBetween): O
     if (c.kind === 'circle' && t1 <= t0) t1 += 1;
     if (t1 <= t0) return undefined;
     pieces.push({ name, curve: curvePart(c, t0, t1) });
+    reaches(c.id, m[2] === '', m[3] === '');
+  }
+  // A finished corner between two of the curves goes unnamed.
+  const named = new Set(names.map((n) => corners.get(curveOfName(n))?.pointId));
+  for (const [pointId, ids] of reached.size ? cornerCurves(finished) : []) {
+    if (named.has(pointId) || !corners.get(ids[0]!)!.joins.every((j) => reached.get(pointId)?.has(j))) continue;
+    for (const id of ids) pieces.push({ name: id, curve: get(id)! });
   }
   // It must still be one closed outline that uses every piece.
   const edges = edgesOf(pieces);
-  if (edges.length !== names.length) return undefined;
+  if (edges.length !== pieces.length) return undefined;
   const whole = faces(edges).find((f) => f.edges.length === edges.length);
   return (
     whole && {
-      loop: loopOf(names, whole.polygon, whole.area),
+      loop: loopOf(finished, names, whole.polygon, whole.area),
       parts: whole.edges.map((e, i) => ({ curve: edges[e]!.pieces[0]!.curve, back: whole.back[i]! })),
     }
   );

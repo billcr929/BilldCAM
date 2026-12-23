@@ -29,3 +29,13 @@ Clipper2 polygon clipping (npm package clipper2-ts, used unchanged as a dependen
   https://github.com/PolyClipping/Clipper2
   Copyright Angus Johnson 2010-2025
   Licensed under the Boost Software License 1.0.
+
+planegcs, FreeCAD's 2D constraint solver (npm package @salusoft89/planegcs, used
+unchanged as a dependency and shipped as its own file, planegcs.wasm)
+  https://github.com/Salusoft89/planegcs, a WebAssembly build of
+  https://github.com/FreeCAD/FreeCAD (src/Mod/Sketcher/App/planegcs)
+  Copyright Konstantinos Poulios, Abdullah Tahiri and the FreeCAD contributors;
+  WebAssembly bindings copyright 2023 Miroslav Sery, Salusoft89
+  Licensed under the GNU Lesser General Public License, version 2.1 or later
+  (licenses/planegcs-LGPL-2.1.txt). Only this library is under that license;
+  you may replace it with your own build.

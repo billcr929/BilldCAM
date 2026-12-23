@@ -112,6 +112,73 @@ export interface BuildStep {
   readonly enabled: boolean;
 }
 
+/** Geometry every sketch has: X0 Y0 and the two axes. Constraints can refer to them. */
+export const ORIGIN = 'origin';
+export const X_AXIS = 'xAxis';
+export const Y_AXIS = 'yAxis';
+
+/** Rules about shape and position. */
+export type GeometricKind =
+  | 'coincident'
+  | 'pointOn'
+  | 'midpoint'
+  | 'horizontal'
+  | 'vertical'
+  | 'parallel'
+  | 'perpendicular'
+  | 'collinear'
+  | 'equal'
+  | 'tangent'
+  | 'concentric'
+  | 'symmetric'
+  | 'fix';
+
+/** Sizes with a number. */
+export type DimensionKind = 'distance' | 'distanceX' | 'distanceY' | 'radius' | 'diameter' | 'angle';
+
+export interface GeometricConstraint {
+  readonly id: string;
+  readonly kind: GeometricKind;
+  /** Point and curve ids (or the origin and axes), in the order constraints.ts puts them. */
+  readonly refs: readonly string[];
+}
+
+export interface Dimension {
+  readonly id: string;
+  readonly kind: DimensionKind;
+  readonly refs: readonly string[];
+  /** mm, or degrees for an angle. Null for a reference dimension: it shows the size and never sets it. */
+  readonly value: number | null;
+  /** Angles only: measure from a line's `b` end instead of its `a` end, for each of the two lines. */
+  readonly flip?: readonly [boolean, boolean];
+  /** Where its number is shown, mm from the middle of what it measures (a circle's centre, an angle's corner). */
+  readonly label?: readonly [number, number];
+}
+
+export type Constraint = GeometricConstraint | Dimension;
+
+/**
+ * How a corner is finished. Dog bones and T-bones clear an inside corner so a
+ * square part fits into it: a dog bone goes out through the corner, a T-bone
+ * into one of the two sides.
+ */
+export type CornerKind = 'fillet' | 'chamfer' | 'dogbone' | 'tbone';
+
+/**
+ * One size on many corners. The sketch keeps its sharp corners, so dimensions
+ * still measure to them; the finished outline is worked out in fillets.ts.
+ */
+export interface Fillet {
+  readonly id: string;
+  readonly kind: CornerKind;
+  /** mm: the radius, or how far a chamfer runs along each side. For a dog bone or T-bone, the bit's radius. */
+  readonly size: number;
+  /** T-bones only: which of the corner's two sides is cut into. Left out: the longer. */
+  readonly into?: 'long' | 'short';
+  /** Corner point ids. */
+  readonly points: readonly string[];
+}
+
 /** A cutter in the tool library. */
 /** Kinds of bit, in the order the bit list groups them. */
 export type ToolType = 'flat' | 'ball' | 'vbit';
@@ -265,6 +332,9 @@ export interface BilldDocument {
   readonly layers: readonly Layer[];
   readonly activeLayerId: string;
   readonly sketch: Sketch;
+  /** Dimensions and constraints on the sketch, by id. */
+  readonly constraints: Readonly<Record<string, Constraint>>;
+  readonly fillets: readonly Fillet[];
   /** The feature list, in build order. */
   readonly steps: readonly BuildStep[];
   /** Set up by the user from the CAM panel; there is never a default. */
@@ -294,6 +364,8 @@ export function createDocument(units: Units = 'in'): BilldDocument {
     layers: [{ id: 'L1', name: 'Layer 1', color: LAYER_COLORS[0], visible: true, locked: false }],
     activeLayerId: 'L1',
     sketch: { points: {}, curves: {} },
+    constraints: {},
+    fillets: [],
     steps: [],
     stock: null,
     toolpaths: [],

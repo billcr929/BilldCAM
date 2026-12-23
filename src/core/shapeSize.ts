@@ -5,7 +5,9 @@
 import type { Command } from './commands';
 import { scaleAbout, stretchAbout } from './editCommands';
 import { dist, type Vec } from './geometry';
-import type { BilldDocument, SketchCurve } from './model';
+import { isDimension } from './constraints';
+import { dimensionShape } from './dimensionPlace';
+import type { BilldDocument, Dimension, SketchCurve } from './model';
 import { MIN_LENGTH } from './sketchCommands';
 import { boundsOf, resolveCurve } from './sketchQuery';
 
@@ -46,6 +48,22 @@ export function selectionSize(doc: BilldDocument, ids: Iterable<string>): Select
   return { kind: 'box', width: b.maxX - b.minX, height: b.maxY - b.minY, even: curves.some((c) => c.kind === 'circle' || c.kind === 'arc') };
 }
 
+/** The dimension that already sets this size, if there is one: a typed size changes that instead of fighting it. */
+function sizedBy(doc: BilldDocument, curves: readonly SketchCurve[], field: SizeField): Dimension | undefined {
+  const ids = new Set(curves.map((c) => c.id));
+  const along = field === 'width' ? 0 : 1;
+  return Object.values(doc.constraints).find((d): d is Dimension => {
+    if (!isDimension(d) || d.value === null || d.refs.length !== 1 || !ids.has(d.refs[0]!)) return false;
+    if (field === 'diameter' || field === 'radius') return d.kind === 'diameter' || d.kind === 'radius';
+    if (field === 'length') return d.kind === 'distance';
+    // A box is as wide as a level line that runs its whole width.
+    const shape = dimensionShape(doc.sketch, d);
+    if (shape.kind !== 'linear' || Math.abs(shape.dir[along]) < 1 - 1e-9) return false;
+    const now = selectionSize(doc, ids);
+    return now?.kind === 'box' && Math.abs(now[field] - d.value) < 1e-6;
+  });
+}
+
 /**
  * The command that makes the selection `mm` big in `field`. Circles and arcs
  * keep their centre; a line keeps its first end; anything else keeps the
@@ -56,6 +74,8 @@ export function resizeCommand(doc: BilldDocument, ids: readonly string[], field:
   const size = selectionSize(doc, ids);
   if (!size) return 'Nothing selected';
   const curves = curvesOf(doc, ids);
+  const held = sizedBy(doc, curves, field);
+  if (held) return { type: 'setDimension', id: held.id, value: held.kind === 'diameter' && field === 'radius' ? 2 * mm : held.kind === 'radius' && field === 'diameter' ? mm / 2 : mm };
 
   if (size.kind === 'circle' && field === 'diameter') {
     return { type: 'transformCurves', ids, m: scaleAbout(size.center, mm / size.diameter) };

@@ -18,13 +18,26 @@ Everything drawn lives in `doc.sketch` (`src/core/model.ts`): a table of **point
 - Curves are line, arc, circle and cubic Bézier (whose two handles are sketch points too).
 - Areas (`src/core/regions.ts`) are worked out from the sketch whenever it changes and are never saved: closed loops, with the loops directly inside them as holes.
 - Crossing lines (`src/core/areas.ts`): `findAreas` gives the areas you see when lines cross without sharing a point. The sketch is not cut up; each area's key names the pieces round it by the crossings they run between, so a build step keeps its area while lines move or more are drawn, and turns red when the area is gone. `src/core/intersect.ts` finds the crossings.
-- Trim (`src/core/trim.ts`) removes the piece of a curve between its nearest crossings. What stays keeps the curve's id, and cut ends join curve ends already there. The 2D view shows that piece (`trimPreview`) before the click.
+- Trim (`src/core/trim.ts`) removes the piece of a curve between its nearest crossings. What stays keeps the curve's id, and cut ends join curve ends already there. The 2D view shows that piece (`trimPreview`) before the click. Areas and Trim work on the finished sketch: a corner that loses a side to a trim turns into plain lines and arcs, and a dimension the rest no longer meets is dropped, so nothing that stays moves. In an area's key a finished corner goes unnamed unless a line crosses it.
 - An area between crossing lines stands for itself on screen, not for the whole lines round it: picking one never picks, moves or deletes those lines. `src/core/areaOffset.ts` offsets its own outline.
 - Offsets (`src/core/offset.ts`) keep arcs as true arcs and refuse results that would fold over themselves.
 - Arcs always run counter-clockwise from `start` to `end`; the radius is the centre-to-start distance.
 - Each curve belongs to a layer. Deleting a layer deletes its curves. Points no curve uses are removed automatically.
 - `src/core/sketchQuery.ts` answers questions about the sketch (hit testing, box select, snap points, bounds) for both views.
 - `src/views/tools.ts` turns the user's clicks into an `addCurves` command. Selection, the tool in use and snaps are view state, not saved.
+
+## Dimensions, constraints and fillets
+
+`doc.constraints` holds geometric constraints (horizontal, tangent, equal …) and dimensions. A dimension with a number drives the sketch; one with `null` is a reference dimension that only shows the size. They refer to points and curves by id, or to the origin and the axes.
+
+- `applyCommand` ends every command with `settle()` (`src/core/settle.ts`), which moves the sketch back in line with its constraints or refuses the command. So a new command that edits the sketch doesn't have to know about constraints. Constraints whose geometry is gone are dropped there too.
+- Only geometry tied to a constraint is solved. A sketch without constraints goes through untouched.
+- `constraints.ts` turns each constraint into equations. `nearest.ts` finds the arrangement closest to where things are (what makes a drag feel right), then planegcs, FreeCAD's solver, makes it exact (`solver.ts`, the only file that touches it). Every answer is checked against our own equations before it is used.
+- `freedom.ts` works out which curves are fully defined and whether a new constraint adds anything. One that doesn't is refused, or added as a reference dimension.
+- Finished corners (`doc.fillets`) never change the sketch: it keeps its sharp corners, so dimensions measure to those and a radius can be changed or removed at any time. `finishedSketch()` in `fillets.ts` gives the outline with the corners applied. **Use it for anything that is drawn, built or cut**; use `doc.sketch` for editing. A loop's key ignores fillets, so rounding a corner doesn't lose what was built on the shape.
+- Dog bones and T-bones are the same thing with another shape: the space a bit of that size sweeps as it goes into the corner. They hold the bit's radius; the screen shows its diameter.
+- `infer.ts` adds what a shape was drawn with (level lines, square corners, smooth joins) the first time it gets a dimension or constraint from the screen, so typing a rectangle's width doesn't skew it. Shapes nobody dimensions stay free.
+- On screen: `useSketchTools.ts` holds the picks of the Dimension, Constrain and Fillet tools and sends the commands. While one is open it takes the 2D view's clicks through the `picker` prop. `dimensionPlace.ts` decides which dimension the picks mean, `dimensionLayout.ts` where its lines go, and `SketchMarks.tsx` draws them over the canvas.
 
 ## CAM
 
