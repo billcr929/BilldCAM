@@ -18,6 +18,8 @@ export interface AiAction {
   readonly n: number;
   readonly at: Date;
   readonly text: string;
+  /** What it changed about how the job is cut. */
+  readonly cutting: readonly string[];
   readonly refused: boolean;
 }
 
@@ -103,6 +105,8 @@ export function useAi(options: Options): AiControl {
   const [log, setLog] = useState<readonly AiAction[]>([]);
   const count = useRef(0);
   const live = useRef(false);
+  /** What the call now running did, for the user. */
+  const did = useRef<{ what: string; cutting: readonly string[] } | null>(null);
 
   const held = useRef(false);
   useEffect(() => {
@@ -128,18 +132,21 @@ export function useAi(options: Options): AiControl {
         const off: Answer = { content: [{ type: 'text', text: 'The user turned AI control off.' }], isError: true };
         if (!live.current) return off;
         const before = store.getDocument();
+        did.current = null;
         const answer = await tools.current!.call(tool, args);
         const first = answer.content[0];
         const title = TOOLS.find((t) => t.name === tool)?.title ?? tool;
         const refused = answer.isError === true;
         // The names in a job can be long; one line is enough here.
-        const text = refused && first?.type === 'text' ? `${title}: ${first.text.split('\n')[0]!.slice(0, 160)}` : title;
-        setLog((l) => [{ n: ++count.current, at: new Date(), text, refused }, ...l].slice(0, LOG_LENGTH));
+        const { what, cutting } = did.current ?? { what: '', cutting: [] };
+        const detail = refused && first?.type === 'text' ? first.text.split('\n')[0]!.slice(0, 300) : what;
+        const entry: AiAction = { n: ++count.current, at: new Date(), text: detail ? `${title}: ${detail}` : title, cutting, refused };
+        setLog((l) => [entry, ...l].slice(0, LOG_LENGTH));
         const now = store.getDocument();
         if (now !== before) {
           const b = now.sketch !== before.sketch ? sketchBounds(now) : null;
           if (b) latest.current.view()?.reveal(b);
-          if (!LOOKS.has(tool)) latest.current.onMessage(`AI: ${title}`);
+          if (!LOOKS.has(tool)) latest.current.onMessage(cutting.length ? `AI: ${title}. ${cutting[0]}${cutting.length > 1 ? `, and ${cutting.length - 1} more` : ''}` : `AI: ${title}`);
         }
         return answer;
       };
@@ -160,6 +167,7 @@ export function useAi(options: Options): AiControl {
           blocked: () => latest.current.blocked(),
           picture: (view) => picture(store, view),
           text: writeText,
+          changed: (what, cutting) => (did.current = { what, cutting }),
           newText: () => newText(store.getDocument().units).spec,
         });
         setLog([]);

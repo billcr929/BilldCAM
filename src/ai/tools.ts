@@ -24,6 +24,7 @@ import { wholeTexts } from '../core/textCommands';
 import { variableLookup } from '../core/variables';
 import { buildCommand, curveCommand } from '../views/tools';
 import { checkArgs, type Schema } from './args';
+import { cuttingChange } from './cutting';
 import { describeDesign, describeShape, describeStep, shapeGroups, writer } from './describe';
 import list from './tools.json';
 
@@ -45,6 +46,8 @@ export interface Host {
   text(spec: TextSpec, id?: string): Promise<{ cmd: Command; missing: readonly string[] } | string>;
   /** Text settings a new text starts from. */
   newText(): TextSpec;
+  /** Tells the user what a change did. `cutting` is what it changed about how the job is cut. */
+  changed(what: string, cutting: readonly string[]): void;
 }
 
 /** Said to the AI as it is; nothing was changed. */
@@ -441,8 +444,10 @@ function build(d: Draft, a: BuildArgs): string {
     return r.value;
   };
   const level = (v: Num, key: string, what: string): Level => {
-    const face = typeof v === 'string' ? /^\s*(.+?)\s*\.\s*(top|bottom)\s*$/i.exec(v) : null;
-    if (face) return { kind: 'value', stepId: d.step(face[1]!).id, value: face[2]!.toLowerCase() as 'top' | 'bottom' };
+    const text = String(v).trim();
+    const dot = text.lastIndexOf('.');
+    const face = text.slice(dot + 1).trim().toLowerCase();
+    if (dot > 0 && (face === 'top' || face === 'bottom')) return { kind: 'value', stepId: d.step(text.slice(0, dot)).id, value: face };
     return { kind: 'height', z: box(key, v, 'length', what) };
   };
 
@@ -578,6 +583,17 @@ async function writeText(d: Draft, a: TextArgs, host: Host): Promise<string> {
 const say = (text: string, isError = false): Answer => ({ content: [{ type: 'text', text }], ...(isError ? { isError } : {}) });
 
 /** One AI at work on the job in `store`. */
+const some = (list: readonly string[], most = 10) => (list.length > most ? [...list.slice(0, most), `and ${list.length - most} more`] : list);
+const cuttingLines = (follows: readonly string[]) => (follows.length ? ['This also changed what will be cut. Tell the user:', ...some(follows).map((f) => `- ${f}`)] : []);
+
+/** The first thing an answer names, on one line, for the user's list of what was done. */
+function inShort(text: string): string {
+  const lines = text.split('\n');
+  const named = lines.filter((l) => l.startsWith('- '));
+  const first = (named[0]?.slice(2) ?? lines[0]!).slice(0, 160);
+  return named.length > 1 ? `${first}, and ${named.length - 1} more` : first;
+}
+
 export class AiTools {
   private readonly store: DocumentStore;
   private readonly host: Host;
@@ -637,7 +653,9 @@ export class AiTools {
       this.store.undo();
       this.own--;
       this.after = this.seen = this.store.getDocument();
-      return say('Undone.');
+      const { follows } = cuttingChange(doc, this.after);
+      this.host.changed('', follows);
+      return say(['Undone.', ...cuttingLines(follows)].join('\n'));
     }
 
     const d = new Draft(doc);
@@ -645,6 +663,8 @@ export class AiTools {
     if (d.commands.length === 0) return say(`${text}\nNothing changed.`);
     // Reading a font takes a moment; the user may have done something meanwhile.
     if (this.store.getDocument() !== doc) throw new Refused('The user changed the drawing at the same moment. Try again');
+    const cutting = cuttingChange(doc, d.doc);
+    if (cutting.own.length) throw new Refused(`That would change how the job is cut, which only the user can do. ${some(cutting.own).join('; ')}`);
     const others = this.seen !== null && this.seen !== doc;
     const cmd: Command = d.commands.length === 1 ? d.commands[0]! : { type: 'batch', commands: d.commands };
     const err = this.store.dispatch(cmd);
@@ -652,7 +672,9 @@ export class AiTools {
     // Showing or hiding a layer is no undo step of its own.
     this.own = (doc === this.after ? this.own : 0) + (isUndoable(cmd) ? 1 : 0);
     this.after = this.seen = this.store.getDocument();
-    return say(others ? `${text}\nThe user has also changed the design since you last looked; read_design shows it as it is now.` : text);
+    this.host.changed(inShort(text), cutting.follows);
+    const all = [text, ...cuttingLines(cutting.follows)].join('\n');
+    return say(others ? `${all}\nThe user has also changed the design since you last looked; read_design shows it as it is now.` : all);
   }
 }
 

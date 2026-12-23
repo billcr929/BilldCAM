@@ -14,7 +14,7 @@ use std::net::TcpStream;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::{thread, time::{Duration, Instant}};
 
 fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("billdcam-ai-{name}-{}", std::process::id()));
@@ -103,6 +103,24 @@ fn strangers_get_nothing() {
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(fs::metadata(dir.join("session.json")).unwrap().permissions().mode() & 0o777, 0o600);
     }
+}
+
+#[test]
+fn slow_senders_are_hung_up_on() {
+    let dir = temp_dir("slow");
+    let _link = Link::start(&dir, echo).unwrap();
+    let session: Value = serde_json::from_str(&fs::read_to_string(dir.join("session.json")).unwrap()).unwrap();
+    let port = session["port"].as_u64().unwrap() as u16;
+    let start = Instant::now();
+    // As many as are looked at at once, each sending a byte now and then.
+    let mut slow: Vec<TcpStream> = (0..8).map(|_| TcpStream::connect(("127.0.0.1", port)).unwrap()).collect();
+    while start.elapsed() < Duration::from_secs(6) {
+        for s in &mut slow {
+            let _ = s.write_all(b" ");
+        }
+        thread::sleep(Duration::from_millis(500));
+    }
+    assert_eq!(ask_window(&dir, "draw", &json!({}))["isError"], Value::Null, "still kept out after {:?}", start.elapsed());
 }
 
 #[test]

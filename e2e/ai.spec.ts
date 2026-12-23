@@ -65,7 +65,7 @@ test('off until turned on, off again when turned off or started again', async ({
   await good(page, 'draw', circle);
   expect(await curves(page)).toBe(1);
   await sign(page).click();
-  await expect(page.getByRole('list', { name: 'AI activity' })).toContainText('Draw');
+  await expect(page.getByRole('list', { name: 'AI activity' })).toContainText(/Draw shapes: C\d+: closed, 4 x 4/);
   await dialog(page).getByRole('button', { name: 'Off', exact: true }).click();
   await expect(sign(page)).toBeHidden();
   expect(await call(page, 'draw', circle)).toBeNull();

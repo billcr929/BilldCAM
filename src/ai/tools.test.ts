@@ -7,6 +7,7 @@ import { sketchBounds } from '../core/sketchQuery';
 import { buildModel } from '../core/solid';
 import { loadSolver } from '../core/solver';
 import { DocumentStore } from '../core/store';
+import { planCam } from '../cam/plan';
 import { centredStock, IN } from '../cam/testJobs';
 import { loadTextEngine, openFonts } from '../text/font';
 import { textCommand } from '../ui/textDraft';
@@ -16,6 +17,7 @@ await Promise.all([loadSolver(), loadTextEngine()]);
 const FONT = openFonts(new Uint8Array(readFileSync('node_modules/@expo-google-fonts/roboto-slab/700Bold/RobotoSlab_700Bold.ttf')))[0]!;
 
 const HOST: Host = {
+  changed: () => undefined,
   blocked: () => null,
   picture: (view) => `picture of ${view}`,
   text: async (spec, id) => textCommand({ id, spec }, FONT),
@@ -239,6 +241,91 @@ describe('what it may not do', () => {
     await t.bad('transform', { shapes: [id], action: 'scale', factor: 0 });
     await t.bad('write_text', { text: 'x'.repeat(501) });
     await t.bad('write_text', { text: 'x', height: 1e6 });
+  });
+});
+
+describe('how the job is cut', () => {
+  /** Two stocks, each with a circle to pocket and every kind of box following a variable. */
+  function job() {
+    let doc = createDocument('in');
+    const go = (c: Command) => {
+      const r = applyCommand(doc, c);
+      if (!r.ok) throw new Error(`${c.type}: ${r.error}`);
+      doc = r.doc;
+    };
+    for (const [name, text, kind] of [['clear', '0.5', 'length'], ['speed', '60', 'number'], ['deep', '0.1', 'length'], ['over', '40', 'number'], ['pocket', '0.25', 'length'], ['thick', '0.75', 'length'], ['free', '1', 'length']] as const) go({ type: 'addVariable', name, text, kind });
+    const circle = (x: number): Command => ({ type: 'addCurves', points: [{ x, y: 0 }], curves: [{ kind: 'circle', center: 0, r: IN }] });
+    const stock = (x: number) => ({ ...centredStock(6 * IN), size: { kind: 'box' as const, minX: x - 76.2, minY: -76.2, maxX: x + 76.2, maxY: 76.2 }, thickness: { kind: 'custom' as const, t: 0.75 * IN }, safeZ: 0.5 * IN, exprs: { safeZ: 'clear', thickness: 'thick' } });
+    const pocket = (x: number) => {
+      go(circle(x));
+      const key = findLoops(doc).find((l) => l.polygon[0]![0] > x - 40 && l.polygon[0]![0] < x + 40)!.key;
+      const toolId = doc.stock!.material.tools[0]!.id;
+      go({ type: 'addToolpath', toolpath: { name: `Pocket at ${x}`, op: 'pocket', toolId, direction: 'climb', tabs: 0, enabled: true, shapes: [key], cutDepthExpr: 'pocket', exprs: { feed: 'speed * 1', stepdown: 'deep', stepover: 'over' } } });
+    };
+    go({ type: 'setStock', stock: stock(0) });
+    pocket(0);
+    go({ type: 'addBoard', name: 'Second', stock: stock(300) });
+    pocket(300);
+    return doc;
+  }
+
+  it('refuses a variable that would change safe Z, feeds or passes, on any stock', async () => {
+    const t = start(job());
+    const no = async (name: string, value: string, ...words: string[]) => {
+      const why = await t.bad('set_variable', { name, value });
+      expect(why).toContain('only the user can do');
+      for (const w of words) expect(why).toContain(w);
+    };
+    await no('clear', '0.05', 'Safe Z of Second: 0.5 in to 0.05 in', 'Safe Z of Stock');
+    await no('speed', '250', 'Feed of Pocket at 0', 'Feed of Pocket at 300');
+    await no('deep', '0.2', 'Pass depth of Pocket at 300: 0.1 in to 0.2 in');
+    await no('over', '90', 'Stepover of Pocket at 0');
+    // Through another variable.
+    await t.good('set_variable', { name: 'free', value: 2 });
+  });
+
+  it('refuses a feature change that reaches a pass depth through its name', async () => {
+    const t = start(job());
+    const key = Object.keys(t.doc().sketch.curves)[0]!;
+    await t.good('build', { action: 'extrude', shapes: [key], distance: 0.5, name: 'Body' });
+    const id = t.doc().toolpaths[0]!.id;
+    expect(t.store.dispatch({ type: 'updateToolpath', id, patch: { exprs: { stepdown: 'Body.depth / 4' } } })).toBeNull();
+    expect(await t.bad('build', { feature: 'Body', distance: 1 })).toContain('Pass depth of');
+    await t.bad('delete', { ids: ['Body'] });
+  });
+
+  it('lets depths and stock follow, and says so to the AI and the user, undoing too', async () => {
+    const told: (readonly string[])[] = [];
+    const t = start(job(), { changed: (_what, cutting) => told.push(cutting) });
+    const text = await t.good('set_variable', { name: 'pocket', value: '3/8' });
+    expect(text).toContain('Cut depth of Pocket at 0: 0.25 in to 0.375 in');
+    expect(text).toContain('Cut depth of Pocket at 300: 0.25 in to 0.375 in');
+    expect(await t.good('set_variable', { name: 'thick', value: '1' })).toContain('Thickness of Second: 0.75 in to 1 in');
+    expect(await t.good('undo')).toContain('1 in to 0.75 in');
+    await t.good('set_variable', { name: 'free', value: 3 });
+    expect(told.map((c) => c.length)).toEqual([2, 2, 2, 0]);
+  });
+
+  it('names a toolpath whose pocket was built deeper, or is gone', async () => {
+    const t = start();
+    await t.good('draw', { shapes: [{ kind: 'circle', center: [0, 0], diameter: 4 }, { kind: 'circle', center: [0, 0], diameter: 3 }] });
+    const [outer, inner] = Object.keys(t.doc().sketch.curves);
+    await t.good('build', { action: 'extrude', shapes: [outer], distance: 0.75 });
+    await t.good('build', { action: 'cut', shapes: [inner], distance: 0.25 });
+    expect(t.store.dispatch({ type: 'setStock', stock: centredStock(6 * IN) })).toBeNull();
+    const row = planCam(t.doc()).proposals.find((p) => p.spec.op === 'pocket')!;
+    expect(t.store.dispatch({ type: 'acceptToolpaths', toolpaths: [row.spec] })).toBeNull();
+    expect(await t.good('build', { feature: 'Pocket1', distance: 0.5 })).toMatch(/Cut depth of .*: 0\.25 in to 0\.5 in/);
+    expect(await t.good('delete', { ids: ['Pocket1'] })).toContain('0.5 in to nothing to cut');
+  });
+
+  it('answers at once when a number box is filled with blanks', async () => {
+    const t = start();
+    await t.good('draw', { shapes: [{ kind: 'circle', center: [0, 0], diameter: 4 }] });
+    const shapes = Object.keys(t.doc().sketch.curves);
+    const from = performance.now();
+    for (const n of [199, 4999]) for (const f of ['start', 'up_to', 'distance']) await t.bad('build', { action: 'extrude', shapes, distance: 1, [f]: ' '.repeat(n) });
+    expect(performance.now() - from).toBeLessThan(500);
   });
 });
 

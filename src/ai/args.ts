@@ -14,8 +14,9 @@ export interface Schema {
   readonly maximum?: number;
 }
 
-/** Longest text accepted in any field. */
+/** Longest text accepted in any field, and in one that holds a number or an equation. */
 const MAX_TEXT = 5000;
+const MAX_EQUATION = 200;
 
 const typeOf = (v: unknown): string => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v);
 
@@ -31,7 +32,7 @@ export function checkArgs(v: unknown, s: Schema, path = 'arguments'): string | n
     if (s.maximum !== undefined && v > s.maximum) return `${path} must be ${s.maximum} or less`;
   }
   if (typeof v === 'string') {
-    if (v.length > MAX_TEXT) return `${path} is too long`;
+    if (v.length > (types.includes('number') ? MAX_EQUATION : MAX_TEXT)) return `${path} is too long`;
     if (s.enum && !s.enum.includes(v)) return `${path} must be one of: ${s.enum.join(', ')}`;
   }
   if (Array.isArray(v)) {

@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// In BilldCAM's own data folder.
 pub const FOLDER: &str = "ai";
@@ -33,6 +33,7 @@ const LOCK: &str = "session.lock";
 const MAX_MESSAGE: u64 = 4 << 20;
 /// Connections looked at at once; more are dropped.
 const MAX_OPEN: usize = 8;
+/// For the whole first message, so a slow sender can't keep others out.
 const HELLO_WAIT: Duration = Duration::from_secs(5);
 /// Longer than the window ever takes to answer.
 const ANSWER_WAIT: Duration = Duration::from_secs(150);
@@ -42,6 +43,24 @@ const OFF: &str = "BilldCAM isn't taking instructions. Ask the user to open Bill
 /// A tool's answer that says why nothing was done.
 pub fn refusal(why: &str) -> Value {
     json!({ "content": [{ "type": "text", "text": why }], "isError": true })
+}
+
+/// Reads from a connection until a set moment, however slowly the other end sends.
+struct Until<'a> {
+    stream: &'a TcpStream,
+    end: Instant,
+}
+
+impl Read for Until<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let left = self.end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(left))?;
+        let mut stream = self.stream;
+        stream.read(buf)
+    }
 }
 
 /// One line, or an error if it is too long, cut off or empty.
@@ -144,8 +163,7 @@ impl Drop for Link {
 }
 
 fn serve_one(stream: &TcpStream, token: &str, answer: impl Fn(&str, &Value) -> Value) -> io::Result<()> {
-    stream.set_read_timeout(Some(HELLO_WAIT))?;
-    let call: Value = serde_json::from_str(&read_line(stream)?)?;
+    let call: Value = serde_json::from_str(&read_line(Until { stream, end: Instant::now() + HELLO_WAIT })?)?;
     if !call["token"].as_str().is_some_and(|t| same(t, token)) {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
