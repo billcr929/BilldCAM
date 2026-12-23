@@ -60,16 +60,16 @@ describe('Mach3 program', () => {
 
   it('starts with the Mach3 header and ends with the spindle off and M30', () => {
     expect(lines.slice(0, 10)).toEqual([
-      'N10 %',
-      'N20 O0001 (coaster)',
-      'N30 G90 G94 G17 G40 G49 G80',
-      'N40 G91.1',
-      'N50 G20',
-      'N60 G54',
-      'N70 ( Operation 1: Pocket1 )',
-      'N80 ( Tool 1: 1/4in Flat End Mill )'.replace('1/4in', '1/4"'),
-      'N90 M3 S18000',
-      'N100 G0 Z0.2000',
+      'N10 ( Job: coaster )',
+      'N20 G90 G94 G17 G40 G49 G80',
+      'N30 G91.1',
+      'N40 G20',
+      'N50 G54',
+      'N60 ( Operation 1: Pocket1 )',
+      'N70 ( Tool 1: 1/4in Flat End Mill )'.replace('1/4in', '1/4"'),
+      'N80 M3 S18000',
+      'N90 G0 Z0.2000',
+      'N100 X0.0044 Y-0.0997',
     ]);
     expect(lines.slice(-3)).toEqual([expect.stringMatching(/^N\d+ G0 Z0\.2000$/), expect.stringMatching(/^N\d+ M5$/), expect.stringMatching(/^N\d+ M30$/)]);
   });
@@ -134,7 +134,7 @@ describe('Mach3 program', () => {
   });
 
   it('keeps brackets out of comments', () => {
-    expect(writeProgram({ ...job, programName: 'my (test) job' })).toContain('O0001 (my  test  job)');
+    expect(writeProgram({ ...job, programName: 'my (test) job' })).toContain('( Job: my  test  job )');
   });
 
   it('makes file names from job and bit names', () => {

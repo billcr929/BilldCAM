@@ -20,7 +20,8 @@ const coaster = (sections: Sections, ...first: Command[]) => accepted(run(coaste
 const inch: Command = { type: 'setStock', stock: centredStock(5 * IN) };
 
 describe('everything off', () => {
-  // The files round 1 (PR 7) wrote, byte for byte.
+  // The files round 1 (PR 7) wrote, but for the first line: round 1 had % and a
+  // program number there, which other readers of Mach3 files refuse.
   it('cuts the coaster with the round 1 G-code (inches)', () => {
     const doc = coaster(OFF, inch);
     const [file, ...more] = exportGcode(doc, planCam(doc), 'coaster', 'perBit', machineFor(MACHINES[0]!, OFF)) as { text: string }[];

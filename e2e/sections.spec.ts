@@ -204,5 +204,5 @@ test('with everything off, the coaster made on screen gives the round 1 G-code',
   const wait = page.waitForEvent('download');
   await cam.getByRole('button', { name: 'Save G-code' }).click();
   const text = readFileSync(await (await wait).path(), 'utf8');
-  expect(text.replace('(job ', '(coaster ')).toBe(readFileSync('src/cam/golden/coaster-inch-round1.tap', 'utf8'));
+  expect(text.replace('( Job: job ', '( Job: coaster ')).toBe(readFileSync('src/cam/golden/coaster-inch-round1.tap', 'utf8'));
 });

@@ -53,10 +53,11 @@ const LINUXCNC_LINE = 255;
 /** Things a machine objects to in a line's raw text, before its words are read. */
 function rawProblems(raw: string, dialect: Dialect): string[] {
   const out: string[] = [];
+  if (/^\s*(N\d+\s*)?%/.test(raw)) out.push('% in the program');
+  if (/^\s*(N\d+\s*)?O/i.test(raw)) out.push('O word');
   if (dialect === 'mach3') return out;
   if (/[^\x20-\x7e]/.test(raw)) out.push('Not plain text');
-  if (/%/.test(raw)) out.push('% in the program');
-  if (/^\s*(N\d+\s*)?O/i.test(raw)) out.push('O word');
+  if (/^\s*(N\d+\s*)?[^%\s].*%/.test(raw)) out.push('% in the program');
   if (dialect === 'grbl') {
     // GRBL obeys these as they arrive, even inside a comment.
     if (/[!?~]/.test(raw)) out.push('Holds a GRBL live command (! ? ~)');
