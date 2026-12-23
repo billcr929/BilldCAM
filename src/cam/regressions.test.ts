@@ -307,12 +307,16 @@ describe('tabs between parts close together', () => {
   });
 
   it('hold a part that is cleared to less than a tab’s height', () => {
-    let doc = run(createDocument('mm'), rectCommand(-20, -20, 20, 20), { type: 'setStock', stock: centredStock(160, { thickness: { kind: 'custom', t: 12 } }) });
-    const shapes = keys(doc);
-    doc = handMade(handMade(doc, { shapes, startDepth: 0, cutDepth: 10 }), { op: 'profileOutside', shapes, startDepth: 0, cutDepth: 12, tabs: 4 });
-    const plan = planCam(doc);
-    expect(typeof plan.stock === 'string' ? plan.stock : plan.stock.top - plan.stock.bottom).toBeCloseTo(12, 6);
-    expect(plan.rows.map((r) => r.error)).toEqual([null, null]);
+    const rects: [number, number, number, number][] = [[-20, -20, 20, 20]];
+    // Thin parts at the bottom of a 12 mm board: the whole top is cleared off first.
+    for (const thin of [2, 1.2]) {
+      let doc = run(createDocument('mm'), rectCommand(...rects[0]!));
+      doc = run(doc, { type: 'addStep', kind: 'extrude', profiles: [{ kind: 'shape', key: keys(doc)[0]! }], start: { kind: 'sketch' }, go: { kind: 'distance', d: thin } });
+      doc = acceptAll(run(doc, { type: 'setStock', stock: centredStock(100, { thickness: { kind: 'custom', t: 12 }, modelAt: 'bottom' }) }));
+      expect(doc.toolpaths.map((t) => [t.op, t.tabs > 0])).toEqual([['pocket', false], ['profileOutside', true]]);
+      const { held, errors } = stillHeld(doc, rects);
+      expect({ held, errors }).toEqual({ held: 1, errors: [] });
+    }
   });
 
   it('don’t matter for a part that is off the stock', () => {

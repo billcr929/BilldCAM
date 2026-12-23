@@ -14,6 +14,9 @@ import type { StockBox } from './stock';
 /** How far (mm) a tab reaches past the far side of a neighbour's cut, so scrap thinner than this isn't relied on. */
 const ANCHOR = 3;
 
+/** Wood thinner than this (mm) at the bottom of the stock holds nothing. */
+const SKIN = 0.5;
+
 /** The strip of wood one tab needs: across the cut and on into what it holds on to. */
 export interface TabStrip {
   /** Its middle, on the path that made it. */
@@ -63,12 +66,12 @@ export interface Finished {
 }
 
 /**
- * Which of `parts` have come loose once everything is cut: nothing half a tab
- * high ties them to the edge of the stock any more. Half, as a part cleared to
- * less than a tab's height is still held by its tabs.
+ * Which of `parts` have come loose once everything is cut: nothing near
+ * the bottom ties them to the edge of the stock any more.
  */
 export function looseParts(parts: readonly Paths64[], cuts: readonly Finished[], stock: StockBox, tabHeight: number): boolean[] {
-  const level = stock.bottom + tabHeight / 2;
+  // Low down, so a part cleared thinner than its tabs still counts as held by them.
+  const level = stock.bottom + Math.min(tabHeight / 2, SKIN);
   const block = rectPaths(stock.minX, stock.minY, stock.maxX, stock.maxY);
   let left = block;
   const frame = { minX: stock.minX * SCALE, minY: stock.minY * SCALE, maxX: stock.maxX * SCALE, maxY: stock.maxY * SCALE };
