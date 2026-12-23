@@ -49,6 +49,7 @@ import type { Shape } from '../core/solid';
 import { useNodeEdit, drawOpenEnds, type NodeMode } from './nodeEdit';
 import { openEnds } from '../core/nodes';
 import { depthColor, depthT, type DepthMode } from './depthColors';
+import { drawTrace, type TraceOverlay } from './traceOverlay';
 import { drawCamOverlay, type CamOverlay, type CamPick } from './camOverlay';
 
 /** Selection entries for areas are the area's key with this in front; the rest are curve ids. */
@@ -100,6 +101,8 @@ interface Props {
   camOverlay?: CamOverlay | null;
   /** CAM picking: clicks pick a point or drag out a rectangle instead of selecting. */
   camPick?: CamPick | null;
+  /** A picture being traced and the shapes found so far. */
+  trace?: TraceOverlay | null;
   ref?: Ref<ViewHandle>;
 }
 
@@ -266,7 +269,8 @@ export function SketchView2D(props: Props) {
   useEffect(() => {
     if (cam || size.width === 0 || size.height === 0) return;
     const b = pendingFit.current;
-    setCam(b ? fitBox(size, ...b) : homeCamera(size, doc.units));
+    // Keep a box that was fitted between this render and now.
+    setCam((c) => c ?? (b ? fitBox(size, ...b) : homeCamera(size, doc.units)));
   }, [cam, size, doc.units]);
 
   // Home: fit the drawing, or the empty 12" x 12" area when nothing is drawn.
@@ -375,6 +379,7 @@ export function SketchView2D(props: Props) {
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawScene(ctx, cam, size, shown);
+    if (props.trace) drawTrace(ctx, cam, size, props.trace);
     if (depth && depth.mode !== 'off') drawDepth(ctx, cam, size, depth.mode, depth.levels, depth.layers);
     if (!dragCmd) {
       const hoverArea = tool === 'select' && !hover?.curveId ? hover?.areaKey ?? null : null;
