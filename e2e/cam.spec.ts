@@ -10,6 +10,8 @@ test.beforeEach(async ({ page }) => {
   errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  // Listen from the start: the browser takes a moment to begin reporting file choosers.
+  page.on('filechooser', () => {});
   await page.goto('/');
   await expect(page.getByTestId('view-2d')).toBeVisible();
   await page.evaluate(() => (window as unknown as { billdcam: { fitView(...b: number[]): void } }).billdcam.fitView(-6 * 25.4, -6 * 25.4, 6 * 25.4, 6 * 25.4));
