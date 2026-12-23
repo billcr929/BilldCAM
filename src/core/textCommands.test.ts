@@ -207,7 +207,7 @@ describe('text with the other tools', () => {
   });
   it('follows new wording in toolpaths on stock that isn’t open', () => {
     const doc = withText();
-    const parked = { ...withToolpaths(doc, keys(doc)), toolpaths: [], boards: [{ id: 'B1', name: 'Stock 1', setup: null }, { id: 'B2', name: 'Stock 2', setup: { stock: { size: { kind: 'box', minX: 0, minY: 0, maxX: 50, maxY: 50 } }, toolpaths: withToolpaths(doc, keys(doc)).toolpaths } }] } as unknown as BilldDocument;
+    const parked = { ...withToolpaths(doc, keys(doc)), toolpaths: [], boards: [{ id: 'B1', name: 'Stock 1', setup: null }, { id: 'B2', name: 'Stock 2', setup: { stock: { size: { kind: 'box', minX: 0, minY: 0, maxX: 50, maxY: 50 }, xyZero: { kind: 'anchor', fx: 0, fy: 0 } }, toolpaths: withToolpaths(doc, keys(doc)).toolpaths } }] } as unknown as BilldDocument;
     const next = run(parked, setText('OIO', doc.texts[0]!.id));
     expect([...next.boards![1]!.setup!.toolpaths[0]!.shapes!].sort()).toEqual(keys(next).sort());
   });

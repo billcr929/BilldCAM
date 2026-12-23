@@ -444,7 +444,12 @@ export function CamPanel(props: Props) {
             </div>
           )}
           <div className="cam-body">
-            {!stock && <div className="empty">Set up stock first</div>}
+            {!stock && (
+              <div className="empty">
+                Set up stock first
+                {doc.toolpaths.length > 0 && <div data-testid="kept-toolpaths">{doc.toolpaths.length === 1 ? '1 toolpath kept' : `${doc.toolpaths.length} toolpaths kept`}</div>}
+              </div>
+            )}
             {stock && plan && shown.length === 0 && proposals.length === 0 && <div className="empty">{suggesting ? 'Nothing to suggest' : 'No toolpaths'}</div>}
             {shown.length > 0 && <ul className="tp-list">{shown.map((r, i) => row(r, false, i))}</ul>}
             {proposals.length > 0 && (

@@ -1,6 +1,7 @@
 // Commands for the CAM panel: stock setup and accepted toolpaths.
 
 import { checkBit } from './bits';
+import { changeSetups } from './setups';
 import type { BilldDocument, CutNumbers, Exprs, Material, Stock, Toolpath } from './model';
 
 export type ToolpathSpec = Omit<Toolpath, 'id'>;
@@ -94,6 +95,23 @@ export function checkStock(doc: BilldDocument, s: Stock): string | null {
   return checkMaterial(s.material);
 }
 
+/**
+ * When the sketch point X/Y zero was picked on is deleted, zero stays at the
+ * spot the point had, on every stock setup, so a job never points at something
+ * that isn't there.
+ */
+export function holdZero(before: BilldDocument, after: BilldDocument): BilldDocument {
+  if (before.sketch.points === after.sketch.points) return after;
+  return changeSetups(after, {
+    stock: (s) => {
+      const xy = s.xyZero;
+      if (xy.kind !== 'point' || after.sketch.points[xy.pointId]) return s;
+      const p = before.sketch.points[xy.pointId];
+      return p ? { ...s, xyZero: { kind: 'xy', x: p.x, y: p.y } } : s;
+    },
+  });
+}
+
 /** Steepest slope a ramp may be given, degrees. */
 export const validRampAngle = (v: number) => Number.isFinite(v) && v >= 0.5 && v <= 45;
 
@@ -180,6 +198,7 @@ export function applyCamCommand(doc: BilldDocument, cmd: CamCommand): Result {
       return { ok: true, doc: { ...doc, stock: cmd.stock, toolpaths } };
     }
     case 'clearStock':
+      // Toolpaths stay in the job, uncut, until there is stock again.
       if (!doc.stock) return { ok: true, doc };
       if (doc.boards) return { ok: false, error: 'Remove one from the stock list instead' };
       return { ok: true, doc: { ...doc, stock: null } };

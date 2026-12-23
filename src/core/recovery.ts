@@ -3,6 +3,7 @@
 
 import type { BilldDocument } from './model';
 import { BilldFileError, FILE_EXTENSION, parseDocument, serializeDocument } from './file';
+import { unreadSettings } from './unread';
 
 const FORMAT = 'billdcam-autosave';
 const RECOVERED = ' (recovered)';
@@ -32,6 +33,12 @@ export function parseRecovery(text: string): BilldDocument {
   const r = read(text);
   if (!r) throw new BilldFileError('The autosave copy is damaged');
   return parseDocument(r.job);
+}
+
+/** The settings in an autosave copy that `doc`, read from it, doesn't have (see unreadSettings). */
+export function unreadInRecovery(text: string, doc: BilldDocument): string[] {
+  const r = read(text);
+  return r ? unreadSettings(r.job, doc) : [];
 }
 
 /** Where to suggest saving a recovered job: next to the original, under a different name. */

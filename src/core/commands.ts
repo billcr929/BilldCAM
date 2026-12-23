@@ -11,7 +11,7 @@ import { applyStepCommand, type StepCommand } from './stepCommands';
 import { applyConstraintCommand, type ConstraintCommand } from './constraintCommands';
 import { applyFilletCommand, type FilletCommand } from './fillets';
 import { settleDrawn } from './settleDrawn';
-import { applyCamCommand, type CamCommand } from './camCommands';
+import { applyCamCommand, holdZero, type CamCommand } from './camCommands';
 import { applyVariableCommand, variableNamed, type VariableCommand } from './variables';
 import { drawnValues, renameEverywhere, settleValues, unitsWritten, whoUses } from './formulas';
 import { NAME, plainName } from './expr';
@@ -97,7 +97,7 @@ export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
   const values = drawnValues(settled);
   if (typeof values === 'string') return fail(doc, values);
   const next = settleDrawn(doc, settled, values, cmd.type === 'movePoints' ? { dragged: cmd.moves.map((m) => m.id) } : {});
-  return typeof next === 'string' ? fail(doc, next) : { ok: true, doc: keepTexts(doc, slimPicks(next), cmd) };
+  return typeof next === 'string' ? fail(doc, next) : { ok: true, doc: holdZero(doc, keepTexts(doc, slimPicks(next), cmd)) };
 }
 
 /** Equations follow a variable or step that was renamed; one that is in use can't be deleted or given an unusable name. */

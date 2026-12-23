@@ -31,7 +31,7 @@ import {
 } from './model';
 import { isDimension, orderRefs } from './constraints';
 import { dist } from './geometry';
-import { readBit, readCutNumbers } from './bits';
+import { isBitType, readBit, readCutNumbers } from './bits';
 import { checkText } from './textCommands';
 import { checkStock, validRampAngle } from './camCommands';
 import { depthUnitsWritten, drawnValues, settleValues } from './formulas';
@@ -94,6 +94,9 @@ export function parseDocument(text: string): BilldDocument {
 
   // nextId must stay above every id number already used.
   const allIds = [...ids, ...Object.keys(sketch.points), ...Object.keys(sketch.curves), ...texts.map((t) => t.id), ...steps.map((s) => s.id), ...Object.keys(constraints), ...fillets.map((f) => f.id)];
+  // An X/Y zero point that is gone still holds its number: a new point must never take it and become zero.
+  const setups = [raw, ...(Array.isArray(raw.boards) ? raw.boards.map((b) => (isObject(b) ? b.setup : null)) : [])];
+  for (const s of setups) if (isObject(s) && isObject(s.stock) && isObject(s.stock.xyZero) && typeof s.stock.xyZero.pointId === 'string') allIds.push(s.stock.xyZero.pointId);
   const highest = Math.max(0, ...allIds.map((id) => Number(/^[A-Z](\d+)$/.exec(id)?.[1] ?? 0)));
   const nextId = Math.max(typeof raw.nextId === 'number' ? Math.trunc(raw.nextId) : 0, highest + 1);
 
@@ -391,7 +394,10 @@ function parseStock(raw: unknown, doc: BilldDocument): Stock | null {
   if (!Array.isArray(m.tools) || !Array.isArray(m.cuts) || !num(m.tabWidth) || !num(m.tabHeight)) throw bad();
   const tools = m.tools.map((t): Tool => {
     const bit = readBit(t);
-    if (!bit) throw bad();
+    if (!bit) {
+      if (isObject(t) && typeof t.name === 'string' && typeof t.type === 'string' && !isBitType(t.type)) throw new BilldFileError(`${t.name}: this version doesn’t have the “${t.type}” bit type`);
+      throw bad();
+    }
     return bit;
   });
   const cuts = m.cuts.map((c): ToolCut => {
@@ -418,7 +424,10 @@ function parseStock(raw: unknown, doc: BilldDocument): Stock | null {
     twoSided = { turn: two.turn, first: two.first, ...(p ? { pins: { diameter: p.diameter as number, near: p.near as number, far: p.far as number, into: p.into as number } } : {}) };
   }
   const stock: Stock = twoSided ? { ...one, twoSided } : one;
-  const err = checkStock(doc, stock);
+  // Older versions could save a job after its X/Y zero point was deleted. It opens
+  // as it is; the plan asks for a new zero and makes no G-code until there is one.
+  const zeroGone = xyZero.kind === 'point' && !doc.sketch.points[xyZero.pointId];
+  const err = checkStock(doc, zeroGone ? { ...stock, xyZero: { kind: 'xy', x: 0, y: 0 } } : stock);
   if (err) throw bad(`Stock setup is damaged: ${err}`);
   return stock;
 }
@@ -437,18 +446,23 @@ function parseSheets(raw: unknown): Sheets | null {
 
 const OPS = new Set(['pocket', 'vcarve', 'profileOutside', 'profileInside']);
 
-/** Accepted toolpaths. Files from before stage 5 have none. */
+/**
+ * Accepted toolpaths. Files from before stage 5 have none. A job whose stock was
+ * removed keeps its toolpaths; there is no bit list to check them against then
+ * (setStock gives any bit that is missing a replacement).
+ */
 function parseToolpaths(raw: unknown, stock: Stock | null): Toolpath[] {
   if (raw === undefined) return [];
   if (!Array.isArray(raw)) throw new BilldFileError('Toolpath list is damaged');
-  if (raw.length && !stock) throw new BilldFileError('Toolpaths need a stock setup');
   const ids = new Set<string>();
-  const tools = new Set(stock?.material.tools.map((t) => t.id));
+  const tools = stock && new Set(stock.material.tools.map((t) => t.id));
   return raw.map((t, i) => {
     const bad = () => new BilldFileError(`Toolpath ${i + 1} is damaged`);
     if (!isObject(t) || typeof t.id !== 'string' || ids.has(t.id) || typeof t.key !== 'string' || typeof t.name !== 'string') throw bad();
     ids.add(t.id);
-    if (typeof t.op !== 'string' || !OPS.has(t.op) || typeof t.toolId !== 'string' || !tools.has(t.toolId)) throw bad();
+    if (typeof t.op !== 'string' || typeof t.toolId !== 'string') throw bad();
+    if (!OPS.has(t.op)) throw new BilldFileError(`${t.name}: this version doesn’t have the “${t.op}” operation`);
+    if (tools && !tools.has(t.toolId)) throw bad();
     const opt = (k: string, ok: (v: number) => boolean) => {
       const v = t[k];
       if (v === undefined) return {};

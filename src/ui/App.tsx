@@ -63,14 +63,15 @@ import { simulateJob as runSimulation } from '../cam/simulateJob';
 import type { SimGrid } from '../cam/sim';
 import { pinCentres, sideBoxes, turnMoves, turnOf, turnXY } from '../cam/turn';
 import { MM_PER_INCH } from '../core/units';
-import { StockPanel, withSize, type StockPick } from './StockPanel';
+import { StockPanel, withSize, zeroName, type StockPick } from './StockPanel';
 import { boxSnaps, type BoardLabel, type CamOverlay, type CamPick, type SheetBox } from '../views/camOverlay';
 import type { Cam3D } from '../views/ModelView3D';
 import { askSavePath, baseName, openFile, saveFiles, saveTo } from './platform';
 import { createDocument } from '../core/model';
-import { parseRecovery, recoveredPath, recoveryPath } from '../core/recovery';
+import { parseRecovery, recoveredPath, recoveryPath, unreadInRecovery } from '../core/recovery';
 import type { Autosaver, LeftCopy } from './autosave';
 import { RecoveryDialog } from './RecoveryDialog';
+import { copyPath, unreadSettings } from '../core/unread';
 
 declare const __APP_VERSION__: string;
 
@@ -169,10 +170,12 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const [machine, setMachine] = useState(loadMachine);
   /** Where the job was last saved or opened from. */
   const [jobPath, setJobPath] = useState<string | null>(null);
-  /** Where Save suggests putting a recovered job. It is never written without asking. */
+  /** Where Save suggests putting a recovered job, or one opened as a copy. It is never written without asking. */
   const [suggestedPath, setSuggestedPath] = useState<string | null>(null);
   /** Work left behind by a crash, waiting for an answer. */
   const [leftCopies, setLeftCopies] = useState<readonly LeftCopy[]>([]);
+  /** A job with settings this version can't read, waiting for an answer. `suggested` is where Save would put it. */
+  const [partJob, setPartJob] = useState<{ doc: BilldDocument; name: string; suggested: string; unread: string[] } | null>(null);
 
   const show = (v: ViewMode) => {
     setView(v);
@@ -1023,7 +1026,10 @@ export function App({ autosave }: { autosave: Autosaver }) {
     try {
       const f = await openFile(JOB_FILTER);
       if (!f) return;
-      showJob(parseDocument(f.text), f.path);
+      const next = parseDocument(f.text);
+      const unread = unreadSettings(f.text, next);
+      if (unread.length) setPartJob({ doc: next, name: baseName(f.path), suggested: copyPath(f.path), unread });
+      else showJob(next, f.path);
     } catch (e) {
       showError(e instanceof Error ? e.message : String(e));
     }
@@ -1050,7 +1056,15 @@ export function App({ autosave }: { autosave: Autosaver }) {
     if (!confirmDiscard()) return;
     try {
       // Opened as a new unsaved job, so Save asks where and the saved file stays as it is.
-      showJob(parseRecovery(copy.text), null, recoveredPath(recoveryPath(copy.text) ?? null));
+      const next = parseRecovery(copy.text);
+      const suggested = recoveredPath(recoveryPath(copy.text) ?? null);
+      const unread = unreadInRecovery(copy.text, next);
+      if (unread.length) {
+        // The copy stays where it is, for the version that can read all of it.
+        setLeftCopies([]);
+        return setPartJob({ doc: next, name: baseName(suggested), suggested, unread });
+      }
+      showJob(next, null, suggested);
       setLeftCopies([]);
       // Let go of the old copy only once this session has its own.
       if (await autosave.flush()) await autosave.discard(copy.id);
@@ -1067,6 +1081,18 @@ export function App({ autosave }: { autosave: Autosaver }) {
     }
   };
 
+  // Deleting the point X/Y zero was picked on leaves zero where it was (holdZero); say so.
+  const lastDoc = useRef(doc);
+  useEffect(() => {
+    const before = lastDoc.current;
+    const was = before.stock?.xyZero;
+    const now = doc.stock?.xyZero;
+    lastDoc.current = doc;
+    if (was?.kind !== 'point' || now?.kind !== 'xy' || doc.sketch.points[was.pointId]) return;
+    const p = before.sketch.points[was.pointId];
+    if (p?.x === now.x && p.y === now.y) setToast(`X/Y zero stays at ${zeroName(now, doc.units)}`);
+  }, [doc]);
+
   const home = () => (view === '2d' ? view2d.current?.home() : view3d.current?.home());
 
   useEffect(() => {
@@ -1074,6 +1100,10 @@ export function App({ autosave }: { autosave: Autosaver }) {
       // The bit library covers the app: no drawing, deleting or undoing behind it.
       if (bitsOpen) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || leftCopies.length) return;
+      if (partJob) {
+        if (e.key === 'Escape') setPartJob(null);
+        return;
+      }
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
       if (mod && key === 'z' && !e.shiftKey) {
@@ -1575,6 +1605,36 @@ export function App({ autosave }: { autosave: Autosaver }) {
         />
       )}
       {leftCopies.length > 0 && <RecoveryDialog copies={leftCopies} onOpen={(c) => void openCopy(c)} onDiscard={(c) => void discardCopy(c)} onClose={() => setLeftCopies([])} />}
+      {partJob && (
+        <div className="modal-back">
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="part-title">
+            <div id="part-title" className="strong">
+              {partJob.name} has settings this version can’t read
+            </div>
+            <p>Left out if you open it:</p>
+            <ul className="unread">
+              {partJob.unread.map((u) => (
+                <li key={u}>{u}</li>
+              ))}
+            </ul>
+            <p>Parts can come out different. It opens as a copy; the file stays as it is.</p>
+            <div className="modal-foot gap">
+              <button
+                className="btn"
+                onClick={() => {
+                  showJob(partJob.doc, null, partJob.suggested);
+                  setPartJob(null);
+                }}
+              >
+                Open a copy
+              </button>
+              <button className="btn pri" autoFocus onClick={() => setPartJob(null)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {gcodeMenu && (
         <div className="modal-back" onClick={() => setGcodeMenu(false)}>
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="gcode-title" onClick={(e) => e.stopPropagation()}>

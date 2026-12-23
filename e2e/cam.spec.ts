@@ -349,3 +349,69 @@ test('drags a toolpath to change the cutting order', async ({ page }) => {
   await expect(page.getByTestId('toolpath-0')).toContainText('Extrude1 outline');
   await expect(page.getByTestId('toolpath-1')).toContainText('Pocket1');
 });
+
+test('a job with its stock removed, or its zero shape deleted, saves and opens again', async ({ page }) => {
+  await buildCoaster(page);
+  await cam(page).getByRole('button', { name: 'Set up' }).click();
+  const setup = page.getByRole('group', { name: 'Stock setup' });
+  await setup.getByRole('button', { name: 'Pick point' }).click();
+  await clickAt(page, 0, 0);
+  await expect(setup.getByText('Sketch point')).toBeVisible();
+  await setup.getByRole('button', { name: 'Rectangle' }).click();
+  await setup.getByRole('button', { name: 'OK' }).click();
+  await cam(page).getByRole('button', { name: 'Suggest' }).click();
+  await cam(page).getByRole('button', { name: 'OK' }).click();
+  await expect(page.getByTestId('toolpath-1')).toBeVisible();
+
+  const save = async () => {
+    const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')]);
+    return (await download.path())!;
+  };
+  const open = async (path: string) => {
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Control+o')]);
+    await chooser.setFiles(path);
+  };
+
+  // Both circles share the zero point; deleting them leaves zero where it was.
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Delete');
+  await expect(page.getByRole('status')).toHaveText('X/Y zero stays at 0.000", 0.000"');
+  let path = await save();
+  await open(path);
+  await expect(page.getByTestId('stock-summary')).toContainText('X/Y 0.000", 0.000"');
+
+  await cam(page).getByRole('button', { name: 'Edit', exact: true }).first().click();
+  await setup.getByRole('button', { name: 'Remove' }).click();
+  await expect(page.getByTestId('kept-toolpaths')).toHaveText('2 toolpaths kept');
+  path = await save();
+  await open(path);
+  await expect(page.getByTestId('kept-toolpaths')).toHaveText('2 toolpaths kept');
+});
+
+test('a job with settings this version can’t read opens only as a copy', async ({ page }) => {
+  const job = {
+    format: 'billdcam',
+    version: 1,
+    units: 'in',
+    layers: [{ id: 'L1', name: 'Parts' }],
+    jigs: [{ id: 'A2', name: 'Jig 1' }],
+  };
+  const file = { name: 'cabinet.billd', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(job)) };
+  const open = async () => {
+    await page.getByRole('menuitem', { name: 'File' }).click();
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('menuitem', { name: 'Open…' }).click()]);
+    await chooser.setFiles(file);
+  };
+  const ask = page.getByRole('dialog', { name: 'cabinet.billd has settings this version can’t read' });
+  await open();
+  await expect(ask.getByText('Job: jigs')).toBeVisible();
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+  await expect(ask).toBeHidden();
+  await expect(page.getByText('Untitled.billd')).toBeVisible();
+
+  await open();
+  await ask.getByRole('button', { name: 'Open a copy' }).click();
+  await expect(page.getByText('cabinet (copy).billd')).toBeVisible();
+  const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')]);
+  expect(download.suggestedFilename()).toBe('cabinet (copy).billd');
+});
