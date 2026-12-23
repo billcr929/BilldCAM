@@ -87,7 +87,9 @@ export type CamPick =
   | { readonly kind: 'shape'; onShape(p: Vec, tol: number): void }
   | { readonly kind: 'rect'; onRect(a: Vec, b: Vec): void }
   /** Paint over the picture being traced. `radius` is in mm. */
-  | { readonly kind: 'brush'; readonly radius: number; onStroke(points: readonly Vec[]): void };
+  | { readonly kind: 'brush'; readonly radius: number; onStroke(points: readonly Vec[]): void }
+  /** Click a line; `lineAt` names the one a spot means. */
+  | { readonly kind: 'line'; lineAt(p: Vec): string | null; onLine(id: string): void };
 
 export const STOCK_COLOR = '#B07A3B';
 export const PATH_COLOR = '#177274';

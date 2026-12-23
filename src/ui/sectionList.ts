@@ -14,6 +14,7 @@ export type SectionId =
   | 'patterns'
   | 'nesting'
   | 'boards'
+  | 'sides'
   | 'trim'
   | 'dimensions'
   | 'text'
@@ -50,6 +51,7 @@ export const SECTIONS: readonly Section[] = [
   { id: 'patterns', label: 'Patterns' },
   { id: 'nesting', label: 'Nesting' },
   { id: 'boards', label: 'Several stocks' },
+  { id: 'sides', label: 'Side cuts', needs: ['boards'] },
   { id: 'trim', label: 'Trim' },
   { id: 'dimensions', label: 'Dimensions, constraints, fillets' },
   { id: 'text', label: 'Text' },

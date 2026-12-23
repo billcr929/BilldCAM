@@ -58,6 +58,7 @@ export function sectionsUsed(doc: BilldDocument): Sections {
   mark('patterns', doc.patterns.length > 0);
   mark('nesting', doc.sheets !== undefined || (doc.boards ?? []).some((b) => b.setup?.sheets));
   mark('boards', doc.boards !== undefined);
+  mark('sides', stocks.some((s) => s.size.kind === 'side'));
   mark('dimensions', Object.keys(doc.constraints).length > 0 || doc.fillets.length > 0);
   mark('text', doc.texts.length > 0);
   mark('inlays', (doc.inlays?.length ?? 0) > 0);

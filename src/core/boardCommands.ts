@@ -7,6 +7,8 @@ import { transformCurves, translate } from './editCommands';
 import { withoutInlay } from './inlayCommands';
 import { bitFor, checkStock } from './camCommands';
 import { carryPatterns, loosenPatterns } from './patterns';
+import { partOfEdge } from './sides';
+import { pruneOrphans } from './sketchCommands';
 import { rulesAfterMove } from './trim';
 import type { BilldDocument, Board, BoardSetup, Material, Stock, Toolpath } from './model';
 
@@ -92,6 +94,17 @@ export function nextBoardName(doc: BilldDocument): string {
   for (let n = boards.length + 1; ; n++) if (!checkBoardName(boards, `Stock ${n}`)) return `Stock ${n}`;
 }
 
+/** The name a new side setup gets: the part it is a side of. */
+export function nextSideName(doc: BilldDocument, edge: string): string {
+  const part = partOfEdge(doc, edge);
+  const boards = doc.boards ?? [{ id: '', name: 'Stock 1', setup: null }];
+  if (part) for (let n = 1; n < 100; n++) {
+    const name = `${part} side${n > 1 ? ` ${n}` : ''}`;
+    if (!checkBoardName(boards, name)) return name;
+  }
+  return nextBoardName(doc);
+}
+
 /** The job with one more board, open and with no toolpaths. Nothing is checked, so a setup still being typed can be shown. */
 export function withNewBoard(doc: BilldDocument, stock: Stock, name: string): BilldDocument {
   let next = doc.nextId;
@@ -128,7 +141,7 @@ function moveSetup(doc: BilldDocument, s: BoardSetup, moved: ReadonlySet<string>
   const { x: _x, y: _y, ...exprs } = s.stock.exprs ?? {};
   void [_x, _y];
   return {
-    stock: { ...s.stock, ...(s.stock.exprs ? { exprs } : {}), size: size.kind === 'box' ? shift(size) : size, xyZero },
+    stock: { ...s.stock, ...(s.stock.exprs ? { exprs } : {}), size: size.kind === 'box' ? shift(size) : size.kind === 'side' ? { ...size, x: size.x + dx, y: size.y + dy } : size, xyZero },
     ...(s.sheets ? { sheets: { ...s.sheets, box: shift(s.sheets.box) } } : {}),
     toolpaths: s.toolpaths.map((t) => (rekey[t.id] ? { ...t, key: rekey[t.id]! } : t)),
   };
@@ -172,9 +185,12 @@ export function applyBoardCommand(doc: BilldDocument, cmd: BoardCommand): Result
     if (!doc.stock) return { ok: false, error: 'Set up stock first' };
     const err = cmd.stock.size.kind === 'inlay' ? 'Only an inlay adds a plug' : checkStock(doc, cmd.stock);
     if (err) return { ok: false, error: err };
-    const name = cmd.name?.trim() || nextBoardName(doc);
+    const name = cmd.name?.trim() || (cmd.stock.size.kind === 'side' ? nextSideName(doc, cmd.stock.size.edge) : nextBoardName(doc));
     const taken = checkBoardName(doc.boards ?? [{ id: '', name: 'Stock 1', setup: null }], name);
-    return taken ? { ok: false, error: taken } : { ok: true, doc: withNewBoard(doc, cmd.stock, name) };
+    if (taken) return { ok: false, error: taken };
+    // The lines that show a side are drawn for each setup afresh.
+    const { size } = cmd.stock;
+    return { ok: true, doc: withNewBoard(doc, size.kind === 'side' ? { ...cmd.stock, size: { ...size, curves: [] } } : cmd.stock, name) };
   }
   if (cmd.type === 'splitSheets') return splitSheets(doc, cmd);
   const board = doc.boards?.find((b) => b.id === cmd.id);
@@ -197,7 +213,12 @@ export function applyBoardCommand(doc: BilldDocument, cmd: BoardCommand): Result
       const rest = left.boards!;
       const at = rest.findIndex((b) => b.id === cmd.id);
       const beside = [...rest.slice(at + 1), ...rest.slice(0, at).reverse()].find((b) => !b.inlay)!;
-      const next = rest[at]!.setup === null ? openBoard(left, beside.id) : left;
+      // The lines that showed a part from the side go; what was drawn over them stays.
+      const { size } = setupOf(left, rest[at]!).stock;
+      const lines = new Set(size.kind === 'side' ? size.curves : []);
+      const curves = Object.fromEntries(Object.entries(left.sketch.curves).filter(([id]) => !lines.has(id)));
+      const cleared = lines.size ? { ...left, sketch: pruneOrphans({ points: left.sketch.points, curves }) } : left;
+      const next = rest[at]!.setup === null ? openBoard(cleared, beside.id) : cleared;
       return { ok: true, doc: { ...next, boards: next.boards!.filter((b) => b.id !== cmd.id) } };
     }
     case 'moveBoard': {

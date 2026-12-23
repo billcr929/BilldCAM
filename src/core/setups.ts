@@ -19,6 +19,7 @@ export interface SetupChange {
 function placeOf(doc: BilldDocument, stock: Stock | null, sheets: Sheets | undefined): Box | null {
   const s = stock?.size;
   if (!s) return null;
+  if (s.kind === 'side') return { minX: s.x, minY: s.y, maxX: s.x + s.w + 2 * s.margin, maxY: s.y + s.l + 2 * s.margin };
   const loop = s.kind === 'shape' ? loopTable(doc).get(s.key) : undefined;
   // A plug's stock has no picked shapes of its own.
   if (s.kind === 'inlay' || (s.kind === 'shape' && !loop)) return null;

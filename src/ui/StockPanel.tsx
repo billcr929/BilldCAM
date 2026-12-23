@@ -7,11 +7,13 @@ import type { BilldDocument, Side, Stock, TwoSided, XYZero } from '../core/model
 import { formatLength, type Units } from '../core/units';
 import { AnchorGrid, spotName } from './AnchorGrid';
 import { LengthField, Seg, TextField, above, notBelow } from './fields';
+import { SideFields } from './SideFields';
+import { partOfEdge } from '../core/sides';
 import { switchMaterial, type BitLibrary } from '../cam/bitLibrary';
 import { loadEndAt } from './library';
 import { SectionsContext } from './sections';
 
-export type StockPick = 'rect' | 'shape' | 'zero';
+export type StockPick = 'rect' | 'shape' | 'side' | 'zero';
 
 interface Props {
   doc: BilldDocument;
@@ -31,6 +33,8 @@ interface Props {
   /** The board's name in a job with several; null in a job with just the one stock. */
   boardName: string | null;
   onBoardName(name: string): void;
+  /** A side of a part can be set up: this is one, or it is new stock and something is built. */
+  sides: boolean;
   /** True when the job already has stock (so Remove makes sense). */
   existing: boolean;
   onRemove(): void;
@@ -82,13 +86,15 @@ export function StockPanel(props: Props) {
   const linked = (box: string) => ({ linked: true, expr: draft.exprs?.[box] });
   const linkedSize = (box: string) => (draft.size.kind === 'box' ? linked(box) : {});
   // The size from above doesn't need the thickness: with Model and nothing built yet it still shows.
-  const r2 = stockRect(doc, draft);
+  const side = draft.size.kind === 'side';
+  // A side's size follows the part, so it is known only once the draft is worked out.
+  const r2 = side ? box : stockRect(doc, draft);
   // A rectangle's own numbers, some maybe not entered yet; else the box around the shape.
   const rect = draft.size.kind === 'box' ? draft.size : typeof r2 === 'string' ? null : r2;
   const thick = typeof box === 'string' ? null : box.top - box.bottom;
   // Picking a shape shows From shape straight away, before the click.
   const plug = draft.size.kind === 'inlay';
-  const sizeMode = picking === 'shape' ? 'shape' : picking === 'rect' ? 'box' : draft.size.kind;
+  const sizeMode = side || picking === 'side' ? 'side' : picking === 'shape' ? 'shape' : picking === 'rect' ? 'box' : draft.size.kind;
   const pickBtn = (p: StockPick, text: string) => (
     <button className={'btn small face-pick' + (picking === p ? ' on' : '')} aria-pressed={picking === p} onClick={() => onPicking(picking === p ? null : p)}>
       {text}
@@ -118,10 +124,11 @@ export function StockPanel(props: Props) {
           <div className="form-row">
             <Seg
               label="Stock size from"
-              value={sizeMode === 'shape' ? 'shape' : 'box'}
+              value={sizeMode === 'shape' || sizeMode === 'side' ? sizeMode : 'box'}
               options={[
-                ['box', 'Size'],
-                ['shape', 'Shape'],
+                // A side set up already stays one.
+                ...(side && props.existing ? [] : ([['box', 'Size'], ['shape', 'Shape']] as const)),
+                ...(props.sides ? ([['side', 'Part side']] as const) : []),
               ]}
               onChange={(m) => {
                 if (m === 'box') {
@@ -129,9 +136,10 @@ export function StockPanel(props: Props) {
                   if (rect && draft.size.kind !== 'box') onDraft(withSize(draft, { kind: 'box', minX: rect.minX, minY: rect.minY, maxX: rect.maxX, maxY: rect.maxY }));
                 }
                 if (m === 'shape') onPicking('shape');
+                if (m === 'side') onPicking('side');
               }}
             />
-            {sizeMode === 'box' ? pickBtn('rect', 'Draw') : pickBtn('shape', 'Pick shape')}
+            {sizeMode === 'box' ? pickBtn('rect', 'Draw') : sizeMode === 'side' ? pickBtn('side', 'Pick side') : pickBtn('shape', 'Pick shape')}
           </div>
         )}
         {draft.size.kind === 'shape' && (
@@ -140,6 +148,7 @@ export function StockPanel(props: Props) {
             <span className="grow">{props.shapeName ?? '—'}</span>
           </div>
         )}
+        {draft.size.kind === 'side' && <SideFields size={draft.size} part={partOfEdge(doc, draft.size.edge)} onSize={(size) => set({ size })} />}
         <div className="stock-grid">
           <Under label="Width">
             <LengthField label="Width" mm={rect ? rect.maxX - rect.minX : 0} units={u} disabled={!rect || sizeMode !== 'box'} {...linkedSize('width')} accept={above} onValue={(v, e) => setBox('width', v, e)} />
@@ -248,7 +257,7 @@ export function StockPanel(props: Props) {
           </Under>
         </div>
 
-        {(sections.has('twoSided') || draft.twoSided) && (
+        {!side && (sections.has('twoSided') || draft.twoSided) && (
           <>
             <h2 className="lbl">Sides</h2>
             <SidesForm draft={draft} units={u} set={set} />

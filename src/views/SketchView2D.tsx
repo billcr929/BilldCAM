@@ -517,6 +517,9 @@ export function SketchView2D(props: Props) {
     };
     // Picking a stock shape: the shape under the cursor shows as hovered.
     if (shapeAt && hover) hoverArea(shapeAt(hover.world, (PICK_PX * 1.5) / cam.scale));
+    // Picking a side: its line shows as hovered.
+    const line = camPick?.kind === 'line' && hover ? camPick.lineAt(hover.world) : null;
+    if (line) hoverIds.add(line);
     if (tool === 'select' && !dragCmd && !picker) {
       if (hover?.curveId) for (const id of whole(hover.curveId)) hoverIds.add(id);
       else if (hover?.areaKey) hoverArea(regions.find((r) => r.key === hover.areaKey)?.outer);
@@ -694,6 +697,11 @@ export function SketchView2D(props: Props) {
       e.currentTarget.setPointerCapture(e.pointerId);
       press.current = { kind: 'brush', screen, points: [world], moved: false };
       setHover({ world, screen, snapped: null, curveId: null, areaKey: null });
+      return;
+    }
+    if (camPick?.kind === 'line') {
+      const id = camPick.lineAt(world);
+      if (id) camPick.onLine(id);
       return;
     }
     if (camPick?.kind === 'rect') {

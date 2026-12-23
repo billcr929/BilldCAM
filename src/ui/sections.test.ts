@@ -75,6 +75,13 @@ describe('a job that uses a section', () => {
     expect(write(sections)).toEqual(write(toggleSection(ALL_SECTIONS, 'arcs')));
   });
 
+  it('finds a side setup', () => {
+    let doc = coaster(OFF, inch);
+    doc = run(doc, { type: 'addBoard', stock: { ...centredStock(5 * IN), size: { kind: 'box', minX: 200, minY: 0, maxX: 300, maxY: 100 } } });
+    const stock = { ...doc.stock!, size: { kind: 'side' as const, edge: 'C1', turned: false, margin: 0, x: 200, y: 0, w: 10, l: 10, h: 10, curves: [] } };
+    expect(sectionsUsed({ ...doc, stock })).toEqual(set('sides', 'boards'));
+  });
+
   it('finds what is in use on stock that is not open', () => {
     let doc = coaster(OFF, inch);
     const id = doc.toolpaths[0]!.id;

@@ -154,6 +154,17 @@ A job can hold several stock setups, laid out on the canvas like artboards, all 
 - G-code is always one board per file. `exportBoards` writes them all, or none if one can't be cut.
 - Sheets from one nest stay on one board and share its toolpaths, until Split makes each a board of its own.
 
+### Side setups
+
+A board can hold a part stood on edge, to cut its side. Its `stock.size` is a `'side'`: the user gives a straight sketch line on the outside of a part (`edge`), which way it lies (`turned`) and a `margin`; the rest (`w`, `l`, `h`, `curves`) is worked out.
+
+- `followSides` (`src/core/followSides.ts`) works it out again after every command, so the side follows the part. `w === 0` means the side is gone: the stock shows an error and nothing can be cut.
+- `src/core/sideView.ts` has the geometry, `src/core/sides.ts` finds the side nearest a click. The view's lines are real sketch curves, so drawing can snap to them and areas can be picked, but they can't be edited. They keep their ids where they can.
+- `buildModel` builds the parts as drawn, stands the picked one up on its side stock, then runs the steps drawn there. A step can't be on two setups.
+- CAM uses `camModel`, where a curved or slanted side counts as full wood; the 3D view slices it for looks. So the bit may cut air there, never the reverse.
+- Not covered: curved edges can't be picked, sloped and V cuts aren't seen from the side, and a cut made on a side doesn't show on the part as drawn or on its other sides. Side stock can't be nested or two-sided.
+- `src/safety/sides.ts` makes random side jobs for the safety check.
+
 ## Saving and autosave
 
 - The page can't open or write a file by its path alone. The native side shows the open and save dialogs (`src-tauri/src/dialogs.rs`) and keeps a list of what the user picked (`files.rs`); every other path is refused. An opened job may be saved back, any other opened file is read only, and a picked folder takes G-code files only. A new command that takes a path must check it there first.
@@ -235,7 +246,7 @@ The model stores every length in millimetres. Units (`in` / `mm`, default inches
 
 The toolbar's groups, what each drop-down holds and which tools stand on the bar are one list, `GROUPS` in `src/ui/Toolbar.tsx`; keys and the Sketch menu read the same list. A tool whose section is switched off drops out, and a group with nothing left goes too.
 
-Stock setup is a screen of its own: while `stockDraft` in `App.tsx` is set, `StockBar` takes the toolbar's place, `StockPanel` the CAM panel's, and drawing and building wait. It uses the same 2D and 3D views as everything else. The 3D view gets zero's axes and the nine spots it can be set on from `zeroMarks` in `src/views/camOverlay.ts`. Nothing goes in the job before OK, or a click on another stock's tab.
+Stock setup is a screen of its own: while `stockDraft` in `App.tsx` is set, `StockBar` takes the toolbar's place, `StockPanel` the CAM panel's, and drawing and building wait. It uses the same 2D and 3D views as everything else. The 3D view gets zero's axes and the nine spots it can be set on from `zeroMarks` in `src/views/camOverlay.ts`. Nothing goes in the job before OK, or a click on another stock's tab. A side setup being made (`sideDraft`) is worked out as a draft job, so both views show the part standing up before OK.
 
 ## Folders
 
