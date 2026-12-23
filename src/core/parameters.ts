@@ -54,7 +54,7 @@ function setStep(s: BuildStep, key: string, v: number, expr?: string): Command {
 function stockNumbers(s: Stock): Record<string, number> {
   const z = s.size;
   return {
-    ...(z.kind === 'shape' ? { margin: z.margin } : { width: z.maxX - z.minX, length: z.maxY - z.minY, x: z.minX, y: z.minY }),
+    ...(z.kind !== 'box' ? { margin: z.margin } : { width: z.maxX - z.minX, length: z.maxY - z.minY, x: z.minX, y: z.minY }),
     ...(s.thickness.kind === 'custom' ? { thickness: s.thickness.t } : {}),
     safeZ: s.safeZ,
   };
@@ -65,7 +65,7 @@ function setStock(s: Stock, key: string, v: number, expr?: string): Command {
   let next: Stock = { ...s, exprs: without(s.exprs, key, expr) };
   if (key === 'safeZ') next = { ...next, safeZ: v };
   else if (key === 'thickness') next = { ...next, thickness: { kind: 'custom', t: v } };
-  else if (z.kind === 'shape') next = { ...next, size: { ...z, margin: v } };
+  else if (z.kind !== 'box') next = { ...next, size: { ...z, margin: v } };
   else {
     const n = { ...stockNumbers(s), [key]: v } as Record<'x' | 'y' | 'width' | 'length', number>;
     next = { ...next, size: { kind: 'box', minX: n.x, minY: n.y, maxX: n.x + n.width, maxY: n.y + n.length } };

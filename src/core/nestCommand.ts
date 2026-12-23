@@ -186,6 +186,7 @@ export function applyNest(before: BilldDocument, cmd: ApplyNest): Result {
   }
 
   let stock = doc.stock;
+  if (stock?.size.kind === 'inlay') return { ok: false, error: 'Parts can’t be nested on a plug' };
   if (stock) {
     const z = stock.size;
     // Stock sized from a shape that isn't a part (the sheet, drawn) keeps following it, if that is still the size.
@@ -201,6 +202,11 @@ export function applyNest(before: BilldDocument, cmd: ApplyNest): Result {
   }
   // Other stock whose zero was on a part taken from it keeps the zero where it was.
   const others = changeSetups(doc, {
+    // A copy of a part has its inlays too.
+    inlays: (shapes) => {
+      const added = copies.flatMap((names) => shapes.map((k) => rename(k, names)).filter((k) => k !== null));
+      return added.length ? [...shapes, ...added] : shapes;
+    },
     stock: (s) => {
       if (s.xyZero.kind !== 'point') return s;
       const was = old.points[s.xyZero.pointId];

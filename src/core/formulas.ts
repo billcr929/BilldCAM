@@ -218,12 +218,12 @@ function settlePattern(doc: BilldDocument, p: Pattern, lookup: NameLookup): Patt
 function settleStock(doc: BilldDocument, stock: Stock, name: string, lookup: NameLookup): Stock | string {
   if (!stock.exprs) return stock;
   // Equations only stay for the boxes this stock has.
-  const inUse = (k: string) => (k === 'thickness' ? stock.thickness.kind === 'custom' : k === 'safeZ' || (k === 'margin') === (stock.size.kind === 'shape'));
+  const inUse = (k: string) => (k === 'thickness' ? stock.thickness.kind === 'custom' : k === 'safeZ' || (k === 'margin' ? stock.size.kind !== 'box' : stock.size.kind === 'box'));
   const exprs = Object.fromEntries(Object.entries(stock.exprs).filter(([k]) => inUse(k)));
   const n = numbers(exprs, STOCK_BOXES, doc.units, lookup);
   if (typeof n === 'string') return `${name}: ${n}`;
   let size = stock.size;
-  if (size.kind === 'shape') size = { ...size, margin: n.margin ?? size.margin };
+  if (size.kind !== 'box') size = { ...size, margin: n.margin ?? size.margin };
   else {
     const minX = n.x ?? size.minX;
     const minY = n.y ?? size.minY;

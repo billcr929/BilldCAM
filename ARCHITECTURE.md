@@ -129,6 +129,15 @@ A job can hold several stock setups, laid out on the canvas like artboards, all 
 - A recovered job opens as a new unsaved job called "name (recovered)", so Save asks where to put it. The left-behind copy is deleted only once the new window has written its own.
 - Anything new in the job is covered as long as it is part of the `BilldDocument` and `src/core/file.ts` reads and writes it.
 
+## Inlays
+
+An inlay is stored once in `doc.inlays`: its shapes, how deep the pocket is and the gaps. Everything else follows from it, so there is no copy of the drawing to keep up to date.
+
+- `core/inlayCommands.ts` adds, changes and deletes one. Adding gives the plug a board of its own (`Board.inlay`) and both halves their toolpaths (`Toolpath.inlay`). What the inlay decides can't be changed on those toolpaths; bits, feeds and order can. A V-bit changed on one half changes on the other, because the walls only meet at the same angle.
+- `cam/plugStock.ts` works out where the plug's stock lies and how big it is: the art, plus what the bits need around it, plus a margin, in a row to the right of the other boards. `cam/inlayPlan.ts` works out what each toolpath cuts. A V-carved plug is the mirror image; a straight insert goes in the way up it was cut, so it isn't.
+- The V-bit's tip leaves ridges on a flat floor. Where the other half lands, `floorStep` keeps them under half the gap left there.
+- `src/safety/inlays.ts` makes random inlays, checks both halves' saved G-code, then presses one into the other and measures.
+
 ## Units
 
 The model stores every length in millimetres. Units (`in` / `mm`, default inches) only change how numbers are shown and typed (`src/core/units.ts`).

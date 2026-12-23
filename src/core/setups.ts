@@ -12,13 +12,16 @@ export interface SetupChange {
   readonly stock?: (stock: Stock, name: string) => Stock;
   /** `on` is where the stock lies, with all its sheets; null in a job with only the one, or when that can't be worked out. */
   readonly toolpaths?: (toolpaths: readonly Toolpath[], on: Box | null) => readonly Toolpath[];
+  /** The shapes each inlay is made of: its toolpaths have none of their own. */
+  readonly inlays?: (shapes: readonly string[]) => readonly string[];
 }
 
 function placeOf(doc: BilldDocument, stock: Stock | null, sheets: Sheets | undefined): Box | null {
   const s = stock?.size;
   if (!s) return null;
   const loop = s.kind === 'shape' ? loopTable(doc).get(s.key) : undefined;
-  if (s.kind === 'shape' && !loop) return null;
+  // A plug's stock has no picked shapes of its own.
+  if (s.kind === 'inlay' || (s.kind === 'shape' && !loop)) return null;
   const box = s.kind === 'box' ? s : pointsBox(loop!.polygon);
   const m = s.kind === 'shape' ? s.margin : 0;
   return { minX: box.minX - m, minY: box.minY - m, maxX: box.maxX + m + (sheets ? (sheets.count - 1) * sheets.pitch : 0), maxY: box.maxY + m };
@@ -26,7 +29,7 @@ function placeOf(doc: BilldDocument, stock: Stock | null, sheets: Sheets | undef
 
 /** The job with a change made to every setup in it; the same document when nothing changed. */
 export function changeSetups(doc: BilldDocument, change: SetupChange): BilldDocument {
-  const { stock: onStock = (s) => s, toolpaths: onToolpaths = (t) => t } = change;
+  const { stock: onStock = (s) => s, toolpaths: onToolpaths = (t) => t, inlays: onInlays } = change;
   const stock = doc.stock && onStock(doc.stock, doc.boards?.find((b) => b.setup === null)?.name ?? 'Stock');
   const toolpaths = onToolpaths(doc.toolpaths, doc.boards ? placeOf(doc, doc.stock, doc.sheets) : null);
   const boards = doc.boards?.map((b) => {
@@ -36,8 +39,13 @@ export function changeSetups(doc: BilldDocument, change: SetupChange): BilldDocu
     return s === b.setup.stock && t === b.setup.toolpaths ? b : { ...b, setup: { ...b.setup, stock: s, toolpaths: t } };
   });
   const parked = boards?.some((b, i) => b !== doc.boards![i]) ?? false;
-  if (stock === doc.stock && toolpaths === doc.toolpaths && !parked) return doc;
-  return { ...doc, stock, toolpaths, ...(parked ? { boards: boards! } : {}) };
+  const inlays = onInlays && doc.inlays?.map((n) => {
+    const shapes = onInlays(n.shapes);
+    return shapes === n.shapes ? n : { ...n, shapes };
+  });
+  const inlaid = inlays?.some((n, i) => n !== doc.inlays![i]) ?? false;
+  if (stock === doc.stock && toolpaths === doc.toolpaths && !parked && !inlaid) return doc;
+  return { ...doc, stock, toolpaths, ...(parked ? { boards: boards! } : {}), ...(inlaid ? { inlays: inlays! } : {}) };
 }
 
 /** Every toolpath of the job, on whatever stock. */

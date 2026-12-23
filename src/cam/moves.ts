@@ -63,6 +63,12 @@ export class MoveList {
     this.push('ramp', x, y, z);
   }
 
+  /** Go on with moves worked out on their own, which start and end at safe height. */
+  append(o: MoveList) {
+    this.retract();
+    for (const m of o.moves) this.push(m.kind, m.x, m.y, m.z);
+  }
+
   retract() {
     if (!Number.isNaN(this.z)) this.push('rapid', this.x, this.y, this.safe);
   }

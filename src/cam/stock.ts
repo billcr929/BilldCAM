@@ -4,6 +4,7 @@
 
 import { getBoundsPaths, type Paths64 } from 'clipper2-ts';
 import { setupOf } from '../core/boardCommands';
+import { plugRect } from './plugStock';
 import type { BilldDocument, Board, Stock, StockSize } from '../core/model';
 import { SCALE, type BuiltModel } from '../core/solid';
 import { MM_PER_INCH } from '../core/units';
@@ -45,6 +46,7 @@ export function stockRect(doc: BilldDocument, stock: Pick<Stock, 'size'>): { min
   const s = stock.size;
   if (s.kind === 'box' && ![s.minX, s.minY, s.maxX, s.maxY].every(Number.isFinite)) return 'Enter the stock size';
   if (s.kind === 'box') return { minX: s.minX, minY: s.minY, maxX: s.maxX, maxY: s.maxY };
+  if (s.kind === 'inlay') return plugRect(doc, stock);
   const loop = loopTable(doc).get(s.key);
   if (!loop) return 'The shape the stock was sized from is gone';
   let minX = Infinity;
@@ -59,6 +61,9 @@ export function stockRect(doc: BilldDocument, stock: Pick<Stock, 'size'>): { min
   }
   return { minX: minX - s.margin, minY: minY - s.margin, maxX: maxX + s.margin, maxY: maxY + s.margin };
 }
+
+/** Room left between boards, mm. */
+export const BOARD_GAP = 50.8;
 
 /** Where a board lies, with all the sheets nested on it, or why that can't be found. */
 export function boardSpan(doc: BilldDocument, board: Board): Box | string {

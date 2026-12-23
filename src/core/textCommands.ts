@@ -162,6 +162,7 @@ function repoint(doc: BilldDocument, before: readonly Loop[], after: readonly Lo
     {
       toolpaths: (all) => mapSame(all, (t) => (t.shapes ? { ...t, shapes: list(t.shapes) } : t)),
       stock: (s) => (s.size.kind === 'shape' ? { ...s, size: { ...s.size, key: one(s.size.key) } } : s),
+      inlays: (shapes) => list(shapes),
     },
   );
 }

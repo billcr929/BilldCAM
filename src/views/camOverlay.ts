@@ -23,6 +23,8 @@ export interface CamOverlay {
   readonly outlines?: readonly (readonly Vec[])[];
   /** Nested jobs: the sheets that aren't on the machine now, with their numbers. */
   readonly sheets?: readonly SheetBox[];
+  /** Mirrored art on the plugs' stock. It follows the drawing and can't be picked. */
+  readonly art?: readonly { readonly board: string; readonly lines: readonly (readonly Vec[])[] }[];
   /** Names over the boards and sheets; clicking one opens it, dragging one moves its board. */
   readonly labels?: readonly BoardLabel[];
   /** A layout being tried, drawn over a faded sketch. */
@@ -160,6 +162,22 @@ export function drawCamOverlay(ctx: CanvasRenderingContext2D, cam: Camera2D, siz
     ctx.arc(x, y, Math.max(2, ex - x), 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+  }
+  if (o.art?.length) {
+    ctx.strokeStyle = theme.text;
+    ctx.globalAlpha = 0.6;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([5, 3]);
+    ctx.beginPath();
+    for (const { lines } of o.art)
+      for (const line of lines)
+        line.forEach((p, i) => {
+          const [x, y] = worldToScreen(cam, size, p[0], p[1]);
+          if (i) ctx.lineTo(x, y);
+          else ctx.moveTo(x, y);
+        });
+    ctx.stroke();
+    ctx.setLineDash([]);
   }
   for (const l of o.labels ?? []) {
     const [x, y] = worldToScreen(cam, size, l.at[0], l.at[1]);

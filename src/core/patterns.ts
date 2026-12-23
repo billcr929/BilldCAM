@@ -356,13 +356,17 @@ export function slimPicks(doc: BilldDocument): BilldDocument {
     const profiles = withoutImplied(doc, s.profiles);
     return profiles === s.profiles ? s : { ...s, profiles };
   });
+  const slimKeys = (keys: readonly string[]): readonly string[] => {
+    const left = withoutImplied(doc, keys.map((key) => ({ kind: 'shape', key })));
+    return left.length === keys.length ? keys : left.map((p) => p.key);
+  };
   const slim = (t: Toolpath): Toolpath => {
     if (!t.shapes) return t;
-    const shapes = withoutImplied(doc, t.shapes.map((key) => ({ kind: 'shape', key })));
-    return shapes.length === t.shapes.length ? t : { ...t, shapes: shapes.map((p) => p.key) };
+    const shapes = slimKeys(t.shapes);
+    return shapes === t.shapes ? t : { ...t, shapes };
   };
   const next = steps.every((s, i) => s === doc.steps[i]) ? doc : { ...doc, steps };
-  return changeSetups(next, { toolpaths: (list) => mapSame(list, slim) });
+  return changeSetups(next, { toolpaths: (list) => mapSame(list, slim), inlays: slimKeys });
 }
 
 // ---- Commands ----
@@ -469,7 +473,7 @@ export function applyPatternCommand(doc: BilldDocument, cmd: PatternCommand): Re
   };
   // A toolpath takes the copies on its own stock; those on other stock were never its to cut.
   const shapes = (t: Toolpath, on: Box | null) => (t.shapes ? { ...t, shapes: keysWithCopies(only, t.shapes).filter((k) => t.shapes!.includes(k) || !on || isOn(doc, k, on)) } : t);
-  return { ok: true, doc: changeSetups(next, { toolpaths: (list, on) => list.map((t) => shapes(t, on)) }) };
+  return { ok: true, doc: changeSetups(next, { toolpaths: (list, on) => list.map((t) => shapes(t, on)), inlays: (keys) => keysWithCopies(only, keys) }) };
 }
 
 /** Is the middle of a shape within a box? */

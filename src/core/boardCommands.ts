@@ -4,6 +4,7 @@
 // that is open. The other boards keep theirs in `doc.boards` until opened.
 
 import { transformCurves, translate } from './editCommands';
+import { withoutInlay } from './inlayCommands';
 import { bitFor, checkStock } from './camCommands';
 import { carryPatterns, loosenPatterns } from './patterns';
 import { rulesAfterMove } from './trim';
@@ -134,6 +135,7 @@ function moveSetup(doc: BilldDocument, s: BoardSetup, moved: ReadonlySet<string>
 function splitSheets(doc: BilldDocument, cmd: Extract<BoardCommand, { type: 'splitSheets' }>): Result {
   const { sheets, stock } = doc;
   if (!stock || !sheets || sheets.count < 2) return { ok: false, error: 'There is only one sheet' };
+  if (doc.toolpaths.some((t) => t.inlay)) return { ok: false, error: 'Sheets with an inlay can’t be split' };
   if (cmd.sheets.length !== sheets.count) return { ok: false, error: 'The sheets have changed' };
   let next = doc.nextId;
   let out: BilldDocument = doc;
@@ -166,7 +168,7 @@ function splitSheets(doc: BilldDocument, cmd: Extract<BoardCommand, { type: 'spl
 export function applyBoardCommand(doc: BilldDocument, cmd: BoardCommand): Result {
   if (cmd.type === 'addBoard') {
     if (!doc.stock) return { ok: false, error: 'Set up stock first' };
-    const err = checkStock(doc, cmd.stock);
+    const err = cmd.stock.size.kind === 'inlay' ? 'Only an inlay adds a plug' : checkStock(doc, cmd.stock);
     if (err) return { ok: false, error: err };
     const name = cmd.name?.trim() || nextBoardName(doc);
     const taken = checkBoardName(doc.boards ?? [{ id: '', name: 'Stock 1', setup: null }], name);
@@ -186,12 +188,18 @@ export function applyBoardCommand(doc: BilldDocument, cmd: BoardCommand): Result
       return name === board.name ? { ok: true, doc } : { ok: true, doc: { ...doc, boards: boards.map((b) => (b.id === cmd.id ? { ...b, name } : b)) } };
     }
     case 'removeBoard': {
-      if (boards.length === 1) return { ok: false, error: 'A job keeps at least one stock' };
-      const at = boards.indexOf(board);
-      const next = board.setup === null ? openBoard(doc, (boards[at + 1] ?? boards[at - 1])!.id) : doc;
+      if (board.inlay) return { ok: true, doc: withoutInlay(doc, board.inlay) };
+      if (boards.filter((b) => !b.inlay).length === 1) return { ok: false, error: 'A job keeps at least one stock' };
+      // Its inlays go with it, plugs and all.
+      const left = setupOf(doc, board).toolpaths.reduce((d, t) => (t.inlay ? withoutInlay(d, t.inlay) : d), doc);
+      const rest = left.boards!;
+      const at = rest.findIndex((b) => b.id === cmd.id);
+      const beside = [...rest.slice(at + 1), ...rest.slice(0, at).reverse()].find((b) => !b.inlay)!;
+      const next = rest[at]!.setup === null ? openBoard(left, beside.id) : left;
       return { ok: true, doc: { ...next, boards: next.boards!.filter((b) => b.id !== cmd.id) } };
     }
     case 'moveBoard': {
+      if (board.inlay) return { ok: false, error: 'A plug stays beside the other stock' };
       if (!Number.isFinite(cmd.dx) || !Number.isFinite(cmd.dy)) return { ok: false, error: 'Distance is not a number' };
       // A pattern all on this board moves with it; one that reaches over to another becomes ordinary shapes.
       const loose = loosenPatterns(doc, [{ ids: cmd.ids, copy: false }]);

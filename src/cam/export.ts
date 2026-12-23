@@ -12,7 +12,7 @@ import { otherSide } from './turn';
 /** One face's part of the job as the G-code writer sees it, or why the job can't be written yet. */
 export function postJob(doc: BilldDocument, plan: CamPlan, programName: string, side: Side = 'top'): PostJob | string {
   if (typeof plan.stock === 'string') return plan.stock;
-  const live = plan.rows.filter((r) => r.toolpath?.enabled && !r.elsewhere);
+  const live = plan.rows.filter((r) => r.toolpath?.enabled && !r.elsewhere && !r.nothing);
   if (live.length === 0) return 'No toolpaths to save';
   const bad = live.find((r) => r.error);
   if (bad) return `${bad.spec.name}: ${bad.error}`;

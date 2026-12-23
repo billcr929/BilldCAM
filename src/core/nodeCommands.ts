@@ -141,6 +141,7 @@ class Draft {
     const renamed = changeSetups(next, {
       toolpaths: (list) => mapSame(list, (t) => (t.shapes ? { ...t, shapes: t.shapes.map(rename) } : t)),
       stock: (s) => (s.size.kind === 'shape' ? { ...s, size: { ...s.size, key: rename(s.size.key) } } : s),
+      inlays: (shapes) => mapSame(shapes, rename),
     });
     return { ok: true, doc: renamed };
   }
