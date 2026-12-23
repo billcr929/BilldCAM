@@ -29,7 +29,14 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npx playwright install --with-deps chromium
-      - run: npm run e2e -- --trace off
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: model
+        with:
+          path: ~/cutout.onnx
+          key: cutout-56000243
+      - if: steps.model.outputs.cache-hit != 'true'
+        run: curl -fsSL --retry 3 -o ~/cutout.onnx https://github.com/danielgatis/rembg/releases/download/v0.0.0/BiRefNet-general-bb_swin_v1_tiny-epoch_232.onnx
+      - run: BILLDCAM_CUTOUT_MODEL=~/cutout.onnx npm run e2e -- --trace off
 
   fusion-addin:
     name: Fusion add-in
@@ -61,7 +68,7 @@ jobs:
       - run: npm ci
       - run: npx tauri build
       # Paths, file locks and replacing files work differently on Windows, so test them there.
-      - run: cargo test --release --test autosave --test files
+      - run: cargo test --release --test autosave --test files --test model
         working-directory: src-tauri
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -69,3 +76,6 @@ jobs:
           path: src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error
           retention-days: 30
+      # The real program, downloading its model and cleaning up a picture.
+      - run: node e2e-app/clean.mjs
+        timeout-minutes: 12

@@ -20,6 +20,7 @@ export type SectionId =
   | 'text'
   | 'inlays'
   | 'trace'
+  | 'clean'
   | 'fusion'
   | 'machines'
   | 'autosave'
@@ -55,6 +56,7 @@ export const SECTIONS: readonly Section[] = [
   { id: 'text', label: 'Text' },
   { id: 'inlays', label: 'Inlays', needs: ['clearing', 'boards'] },
   { id: 'trace', label: 'Trace picture' },
+  { id: 'clean', label: 'Clean up pictures', needs: ['trace'] },
   { id: 'fusion', label: 'Fusion import', needs: ['boards'] },
   { id: 'machines', label: 'GRBL, Mach4, LinuxCNC' },
   { id: 'autosave', label: 'Autosave' },

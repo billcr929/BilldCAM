@@ -58,7 +58,7 @@ import { useNodeEdit, drawOpenEnds, type NodeMode } from './nodeEdit';
 import { openEnds } from '../core/nodes';
 import { depthColor, depthT, type DepthMode } from './depthColors';
 import { drawReliefs, onRelief } from './reliefImage';
-import { drawTrace, type TraceOverlay } from './traceOverlay';
+import { drawBrush, drawTrace, type TraceOverlay } from './traceOverlay';
 import { boardMoved, drawCamOverlay, labelAt, type BoardLabel, type CamOverlay, type CamPick } from './camOverlay';
 
 /** Selection entries for areas are the area's key with this in front; the rest are curve ids. */
@@ -219,6 +219,7 @@ type Press =
   | { kind: 'offset'; screen: Vec; world: Vec; moved: boolean }
   | { kind: 'relief'; screen: Vec; world: Vec; grab: Vec; id: string; from: Vec; moved: boolean }
   | { kind: 'camRect'; screen: Vec; world: Vec }
+  | { kind: 'brush'; screen: Vec; points: Vec[]; moved: boolean }
   | { kind: 'board'; screen: Vec; world: Vec; label: BoardLabel; by: Vec; moved: boolean };
 
 export function SketchView2D(props: Props) {
@@ -546,6 +547,10 @@ export function SketchView2D(props: Props) {
     }
     if (fresh.length > 0) drawGhost(ctx, cam, size, fresh, props.ghostSolid === true);
     if (box) drawBox(ctx, cam, size, box.from, box.to);
+    if (camPick?.kind === 'brush' && hover) {
+      const pr = press.current;
+      drawBrush(ctx, (pr?.kind === 'brush' ? pr.points : [hover.world]).map((p) => worldToScreen(cam, size, p[0], p[1])), hover.screen, camPick.radius * cam.scale, pr?.kind === 'brush');
+    }
     if (box && camPick?.kind === 'rect' && hover) {
       drawLabel(ctx, hover.screen, `${formatLength(Math.abs(box.to[0] - box.from[0]), doc.units)} × ${formatLength(Math.abs(box.to[1] - box.from[1]), doc.units)}`);
     }
@@ -669,6 +674,12 @@ export function SketchView2D(props: Props) {
       camPick.onShape(world, (PICK_PX * 1.5) / cam.scale);
       return;
     }
+    if (camPick?.kind === 'brush') {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      press.current = { kind: 'brush', screen, points: [world], moved: false };
+      setHover({ world, screen, snapped: null, curveId: null, areaKey: null });
+      return;
+    }
     if (camPick?.kind === 'rect') {
       e.currentTarget.setPointerCapture(e.pointerId);
       press.current = { kind: 'camRect', screen, world: snapAt(world).p };
@@ -759,6 +770,11 @@ export function SketchView2D(props: Props) {
       const s = snapAt(world);
       setBox({ from: pr.world, to: s.p });
       setHover({ world, screen, snapped: s, curveId: null, areaKey: null });
+      return;
+    }
+    if (camPick?.kind === 'brush') {
+      if (pr?.kind === 'brush' && dist(pr.points[pr.points.length - 1]!, world) * cam.scale >= 2) pr.points.push(world);
+      setHover({ world, screen, snapped: null, curveId: null, areaKey: null });
       return;
     }
     if (camPick) {
@@ -872,6 +888,11 @@ export function SketchView2D(props: Props) {
       const b = box;
       setBox(null);
       if (b && camPick?.kind === 'rect' && Math.abs(b.to[0] - b.from[0]) > 1e-6 && Math.abs(b.to[1] - b.from[1]) > 1e-6) camPick.onRect(b.from, b.to);
+      return;
+    }
+
+    if (pr.kind === 'brush') {
+      if (camPick?.kind === 'brush') camPick.onStroke(pr.points);
       return;
     }
 
