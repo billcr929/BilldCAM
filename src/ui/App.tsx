@@ -1,14 +1,16 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { applyCommand, type Command } from '../core/commands';
 import { profilesFromSelection, selectionFromProfiles, toolpathShapes } from '../core/picks';
-import { buildModel, depthLayers, faceAt, flipModel, stepFace, topView } from '../core/solid';
+import { buildModel, depthLayers, faceAt, flipModel, standsOn, stepFace, topView } from '../core/solid';
 import type { BilldDocument, Level, OpKind, Side, StepKind, TextSpec } from '../core/model';
 import type { DepthMode } from '../views/depthColors';
-import { BuildBar, type BuildTarget, type FaceSlot } from './BuildBar';
+import { BuildBar, type BuildHandle, type BuildState, type BuildTarget, type FaceSlot } from './BuildBar';
+import { ShapeArrow } from './ShapeArrow';
+import { worldToScreen, type Camera2D, type Size } from '../views/camera2d';
 import { DepthControl } from './DepthControl';
 import { findAreas, isSplit, loopTable, shapePicker } from '../core/areas';
 import { connectedChain, findLoops, loopsOf, loopsWithin, pointInPolygon, type Region } from '../core/regions';
-import { pickableCurves } from '../core/sketchQuery';
+import { boundsOf, pickableCurves } from '../core/sketchQuery';
 import { AREA } from '../views/SketchView2D';
 import { DEFAULT_OPTIONS, isDrawTool, type ToolId, type ToolOptions } from '../views/tools';
 import { ModelView3D, type Projection, type View3DHandle } from '../views/ModelView3D';
@@ -30,7 +32,8 @@ import { isPicture, PICTURE_ACCEPT, useTrace } from './useTrace';
 import { distToCurve, resolveCurve } from '../core/sketchQuery';
 import { formatLength } from '../core/units';
 import { distToSegment, type Vec } from '../core/geometry';
-import { SelectionBar } from './SelectionBar';
+import { SelectionBar, sizeFieldsOf, typeSize } from './SelectionBar';
+import { selectionSize } from '../core/shapeSize';
 import { TextPanel } from './TextPanel';
 import { editText, newText, rememberText, type SetText, type TextDraft } from './textDraft';
 import { loopsInText, textOf } from '../core/textCommands';
@@ -143,6 +146,9 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const [offsetSide, setOffsetSide] = useState<OffsetSide>('out');
   const [build, setBuild] = useState<BuildTarget | null>(null);
   const [buildPreview, setBuildPreview] = useState<Command | null>(null);
+  /** What the build bar holds, for the arrow on the shape; and the way to change it from there. */
+  const [buildState, setBuildState] = useState<BuildState | null>(null);
+  const buildBar = useRef<BuildHandle>(null);
   /** The pattern bar: a new pattern (id null) or one being changed. */
   const [pattern, setPattern] = useState<{ id: string | null } | null>(null);
   const [patternCmd, setPatternCmd] = useState<Command | null>(null);
@@ -325,11 +331,15 @@ export function App({ autosave }: { autosave: Autosaver }) {
     return { doc: next, dashed: new Set(Object.keys(next.sketch.curves).filter((c) => copyOf(c)?.pattern === id)) };
   }, [patternResult, pattern]);
   const shownModel = useMemo(() => (previewDoc ? buildModel(previewDoc) : model), [previewDoc, model]);
-  const previewError = useMemo(() => {
+  /** The step being built, with where it starts and ends. */
+  const previewStep = useMemo(() => {
     if (!previewDoc || !buildPreview) return null;
     const id = buildPreview.type === 'updateStep' ? buildPreview.id : previewDoc.steps[previewDoc.steps.length - 1]?.id;
-    return shownModel.steps.find((r) => r.id === id)?.error ?? null;
+    const step = previewDoc.steps.find((s) => s.id === id);
+    const result = shownModel.steps.find((r) => r.id === id);
+    return step && result ? { step, result } : null;
   }, [previewDoc, buildPreview, shownModel]);
+  const previewError = previewStep?.result.error ?? null;
   // CAM: worked out from the document (a frame late, so editing stays smooth).
   const camDoc = useDeferredValue(doc);
   const plan = useMemo(() => (camDoc.stock ? planCam(camDoc, carver) : null), [camDoc, carver, carved]);
@@ -1527,6 +1537,71 @@ export function App({ autosave }: { autosave: Autosaver }) {
   }, [doc]);
 
   // Stock setup in 3D shows the whole board as soon as it has a size, and again for another board.
+  // The arrow on the picked shape, in both views.
+  const arrowShown =
+    sections.has('shapeArrow') && buildProfiles.length > 0 && tool === 'select' && !stockDraft && !offsetOpen && !closeOpen && !nodesOn && !pattern && !nesting && !inlayDraft && !tools.mode && !textDraft && !camPick && !facePick;
+  const arrowBase = useMemo(() => (arrowShown && !build ? standsOn(doc, buildProfiles, model) : null), [arrowShown, build, doc, buildProfiles, model]);
+  const buildFromArrow = (kind: StepKind, d?: number) => {
+    if (settingUp()) return;
+    closeBars();
+    editSelection.current = null;
+    setBuild({ stepId: null, kind, fromShape: true, onTop: arrowBase !== null, ...(d !== undefined ? { d } : {}) });
+  };
+  /** The box around the picked shapes, in the sketch as drawn right now. */
+  const arrowBox = (now: BilldDocument) => {
+    const curves = [...selectedCurves].flatMap((id) => now.sketch.curves[id] ?? []).map((c) => resolveCurve(now.sketch, c));
+    const lines = splitPicks.flatMap((r) => r.outer.polygon.map((a) => ({ id: '', layerId: '', kind: 'line' as const, a, b: a })));
+    return boundsOf([...curves, ...lines]);
+  };
+  const shapeArrow = (now: BilldDocument, at: Vec, up: Vec, view: { w: number; h: number }) => {
+    const go = previewStep?.step.go;
+    const { top, bottom } = previewStep?.result ?? { top: null, bottom: null };
+    const far = go?.kind === 'distance' ? go.d : top !== null && bottom !== null ? top - bottom : 0;
+    const ids = [...selectedCurves];
+    return (
+      <ShapeArrow
+        at={at}
+        up={up}
+        view={view}
+        units={doc.units}
+        sizes={sizeFieldsOf(selectionSize(now, ids))}
+        state={build && buildState}
+        length={previewStep && stepFace(previewStep.step) === 'bottom' ? -far : far}
+        onSize={(field, text) => {
+          const err = typeSize(doc, ids, field, text, lockSize || pickedTexts.length > 0, store.dispatch);
+          if (err) showError(err);
+        }}
+        onKind={(k) => (buildBar.current ? buildBar.current.setKind(k) : buildFromArrow(k))}
+        onText={(text) => buildBar.current?.setText(text)}
+        onDrag={(mm) => (buildBar.current ? buildBar.current.dragTo(mm) : buildFromArrow(mm > 0 ? 'extrude' : 'cut', Math.abs(mm)))}
+        onApply={() => buildBar.current?.apply()}
+        onClose={() => setBuild(null)}
+      />
+    );
+  };
+  const arrow2d = (now: BilldDocument, cam: Camera2D, size: Size) => {
+    const b = arrowBox(now);
+    if (!b) return null;
+    // By the shape's top right corner, clear of its handles and of clicks on what is inside it.
+    const [x, y] = worldToScreen(cam, size, b.maxX, b.maxY);
+    const [left, bottom] = worldToScreen(cam, size, b.minX, b.minY);
+    if (x < 0 || left > size.width || bottom < 0 || y > size.height) return null;
+    return shapeArrow(now, [x + 16, y], [0, -cam.scale], { w: size.width, h: size.height });
+  };
+  const arrow3d = (toScreen: (p: readonly [number, number, number]) => Vec, view: { w: number; h: number }) => {
+    const b = arrowBox(doc);
+    if (!b) return null;
+    const mid = [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2] as const;
+    const z = (previewStep && previewStep.result[stepFace(previewStep.step)]) ?? arrowBase ?? 0;
+    const at = toScreen([...mid, z]);
+    const tip = toScreen([...mid, z + 1]);
+    const side = toScreen([mid[0] + 1, mid[1], z]);
+    let up: Vec = [tip[0] - at[0], tip[1] - at[1]];
+    // Looking straight down there is no up to follow, so it goes up the screen.
+    const flat = Math.hypot(side[0] - at[0], side[1] - at[1]);
+    if (Math.hypot(...up) < 0.2 * flat) up = [0, -flat];
+    return shapeArrow(doc, [at[0] - 16, at[1] - 26], up, view);
+  };
   const setupShown = stockDraft && view === '3d' && cam3d?.stock ? `${openId} ${addingBoard}` : null;
   useEffect(() => {
     if (setupShown) view3d.current?.home();
@@ -1837,6 +1912,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
               trial={tools.preview}
               free={tools.free}
               overlay={(shown, cam, size) => (
+                <>
                 <SketchMarks
                   doc={shown}
                   cam={cam}
@@ -1846,6 +1922,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
                   active={tool === 'select' && !offsetOpen && !build && tools.mode !== 'fil'}
                   onError={showError}
                 />
+                {view === '2d' && arrowShown && arrow2d(shown, cam, size)}
+                </>
               )}
               onOffset={openOffset}
               onBuild={openBuild}
@@ -1885,7 +1963,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
           </div>
           {seen3d && (
             <div className="view" style={{ display: view === '3d' ? 'block' : 'none' }}>
-              <ModelView3D doc={previewDoc ?? doc} model={shownModel} projection={projection} cam={cam3d} reliefs={reliefs3d} onZero={setZeroSpot} ref={view3d} />
+              <ModelView3D doc={previewDoc ?? doc} model={shownModel} projection={projection} cam={cam3d} reliefs={reliefs3d} onZero={setZeroSpot} overlay={view === '3d' && arrowShown && !cam3d?.sim ? arrow3d : undefined} ref={view3d} />
             </div>
           )}
           {view === '2d' && tools.mode === 'con' && <ConstrainBar tools={tools} />}
@@ -1953,6 +2031,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
               picked={pickedFace}
               profiles={buildProfiles}
               onSide={setBuildSide}
+              onState={setBuildState}
+              ref={buildBar}
               onPreview={setBuildPreview}
               previewError={previewError}
               onClose={() => setBuild(null)}

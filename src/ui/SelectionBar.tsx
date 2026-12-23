@@ -7,7 +7,7 @@ import { mirrorAbout, rotateAbout, scaleAbout, translate, type Affine } from '..
 import type { Vec } from '../core/geometry';
 import type { BilldDocument } from '../core/model';
 import { boundsOf, resolveCurve } from '../core/sketchQuery';
-import { resizeCommand, selectionSize, type SizeField } from '../core/shapeSize';
+import { resizeCommand, selectionSize, type SelectionSize, type SizeField } from '../core/shapeSize';
 import { useBoxText, useLengthText } from './fields';
 import { formatLength, type Units } from '../core/units';
 import { readBox, type BoxKind } from '../core/expr';
@@ -81,25 +81,10 @@ export function SelectionBar({ doc, selection, count, lock, onLock, open, onClos
 
   const size = selectionSize(doc, ids);
   const setSize = (field: SizeField, text: string) => {
-    const mm = read(text);
-    if (typeof mm === 'string') return onError(mm);
-    const cmd = resizeCommand(doc, ids, field, mm, lock || hasText);
-    if (typeof cmd === 'string') return onError(cmd);
-    const err = dispatch(cmd);
+    const err = typeSize(doc, ids, field, text, lock || hasText, dispatch);
     if (err) onError(err);
   };
-  const sizeFields: [SizeField, string, number][] = !size
-    ? []
-    : size.kind === 'circle'
-      ? [['diameter', 'Diameter', size.diameter]]
-      : size.kind === 'arc'
-        ? [['radius', 'Radius', size.radius]]
-        : size.kind === 'line'
-          ? [['length', 'Length', size.length]]
-          : [
-              ['width', 'W', size.width],
-              ['height', 'H', size.height],
-            ];
+  const sizeFields = sizeFieldsOf(size);
 
   const enter = (fn: () => void) => (e: React.KeyboardEvent) => {
     if (e.key === 'Enter') {
@@ -164,8 +149,28 @@ export function SelectionBar({ doc, selection, count, lock, onLock, open, onClos
   );
 }
 
+/** The sizes to show for a selection: which one, its label, and how big it is now. */
+export function sizeFieldsOf(size: SelectionSize | null): [SizeField, string, number][] {
+  if (!size) return [];
+  if (size.kind === 'circle') return [['diameter', 'Diameter', size.diameter]];
+  if (size.kind === 'arc') return [['radius', 'Radius', size.radius]];
+  if (size.kind === 'line') return [['length', 'Length', size.length]];
+  return [
+    ['width', 'W', size.width],
+    ['height', 'H', size.height],
+  ];
+}
+
+/** Give what is selected the size typed in a box. Returns why it can't be done, or null. */
+export function typeSize(doc: BilldDocument, ids: readonly string[], field: SizeField, text: string, lock: boolean, dispatch: (cmd: Command) => string | null): string | null {
+  const v = readBox(text, 'length', doc.units, variableLookup(doc.variables));
+  if (typeof v === 'string') return v;
+  const cmd = resizeCommand(doc, ids, field, v.value, lock);
+  return typeof cmd === 'string' ? cmd : dispatch(cmd);
+}
+
 /** A box that shows the current size and sets a new one on Enter or when you leave it. */
-export function SizeBox({ label, mm, units, onSet }: { label: string; mm: number; units: Units; onSet(text: string): void }) {
+export function SizeBox({ label, name = label, mm, units, onSet }: { label: string; /** For screen readers, when the label is short. */ name?: string; mm: number; units: Units; onSet(text: string): void }) {
   const shown = formatLength(mm, units, false);
   const [text, setText] = useBoxText(shown);
   const commit = () => {
@@ -178,7 +183,7 @@ export function SizeBox({ label, mm, units, onSet }: { label: string; mm: number
       {label}
       <input
         className="fld num"
-        aria-label={label}
+        aria-label={name}
         value={text}
         onChange={(e) => setText(e.target.value)}
         onFocus={(e) => e.target.select()}

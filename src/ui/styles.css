@@ -393,3 +393,20 @@ select.fld { padding: 0 4px; }
 .sim-mark.hit { background: #B4532A; }
 .sim-hit { color: #B4532A; font-weight: 600; }
 .sim-bar + .toast { bottom: 120px; }
+
+/* In 3D the bars leave room for the wider view buttons. */
+.canvas-area:has(.view-buttons .seg-group) .tool-opts { max-width: calc(100% - 140px); }
+
+/* The arrow on a picked shape: its size, and pulling it up or down */
+.shape-arrow { position: absolute; left: 0; top: 0; z-index: 9; pointer-events: none; }
+.shape-arrow > * { pointer-events: auto; }
+.shape-arrow .pull { width: 32px; height: 52px; padding: 0; border: none; background: none; cursor: grab; touch-action: none; display: flex; align-items: center; justify-content: center; }
+.shape-arrow .pull:active { cursor: grabbing; }
+.shape-arrow .pull path { fill: #177274; stroke: #fff; stroke-width: 1.5; stroke-linejoin: round; }
+.shape-arrow .pull:hover path { fill: #0F5658; }
+.shape-arrow .pull.cut path { fill: #B4532A; }
+.shape-arrow .pull.cut:hover path { fill: #8F3F1E; }
+.shape-tag { position: absolute; display: flex; flex-direction: column; gap: 6px; padding: 5px 7px; background: #fff; border: 1px solid #D9DDE3; border-radius: 6px; box-shadow: 0 2px 8px rgba(20,24,30,.14); white-space: nowrap; }
+.shape-tag > div { display: flex; align-items: center; gap: 8px; }
+.shape-tag label { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #3B4450; }
+.shape-tag .seg { padding: 4px 8px; }
