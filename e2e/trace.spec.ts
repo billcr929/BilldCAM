@@ -84,6 +84,22 @@ test('the preview follows the settings, and Cancel adds nothing', async ({ page 
   expect(Object.keys((await getDoc(page)).sketch.curves)).toHaveLength(0);
 });
 
+test('merges what is closer than the distance typed, at the size of the picture', async ({ page }) => {
+  // 600 pixels are 6", so the small square is 0.1".
+  await open(page, JSON.stringify([['rect', '#000', 100, 100, 400, 200], ['rect', '#000', 20, 20, 10, 10]]));
+  await expect(count(page)).toHaveText('2 shapes, 8 nodes');
+  const merge = panel(page).getByLabel('Merge closer than');
+  await merge.fill('0.05');
+  await merge.press('Enter');
+  await expect(count(page)).toHaveText('2 shapes, 8 nodes');
+  await merge.fill('0.15');
+  await merge.press('Enter');
+  await expect(count(page)).toHaveText('1 shape, 4 nodes');
+  await panel(page).getByLabel('Width').fill('12');
+  await panel(page).getByLabel('Width').press('Enter');
+  await expect(merge).toHaveValue('0.300');
+});
+
 test('colours come in on their own layers, and can be left out', async ({ page }) => {
   await open(page, JSON.stringify([['disc', '#c02020', 150, 200, 80], ['disc', '#2040a0', 420, 200, 80]]));
   await expect(panel(page).getByRole('group', { name: 'Colours to trace' }).getByRole('button')).toHaveCount(3);

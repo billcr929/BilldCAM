@@ -47,6 +47,8 @@ export interface TraceState {
   /** Size of the (cropped) picture, mm. */
   readonly width: number;
   readonly height: number;
+  /** Size of a traced pixel, mm. */
+  readonly pixel: number;
   readonly fade: number;
   readonly shapeCount: number;
   readonly nodeCount: number;
@@ -193,6 +195,7 @@ export function useTrace(onError: (message: string) => void): { state: TraceStat
     cropped: crop.w < full.width || crop.h < full.height,
     width: crop.w * scale,
     height: crop.h * scale,
+    pixel: overlay.scale,
     fade,
     shapeCount: shapes.length,
     nodeCount: shapes.reduce((n, s) => n + s.pieces.length + (s.closed ? 0 : 1), 0),

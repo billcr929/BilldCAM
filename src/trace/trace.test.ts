@@ -7,6 +7,7 @@ import { dotsPerInch } from './dpi';
 import type { Piece } from './fit';
 import type { Picture } from './image';
 import { but, circle, paint, photograph, polygon, rect, roundRect, sharpen, stroke } from './testPictures';
+import { mergeClose } from './tidy';
 import { shapesToSketch } from './toSketch';
 import { DEFAULT_SETTINGS, suggest, Tracer, type TraceSettings } from './trace';
 
@@ -225,6 +226,56 @@ describe('centrelines', () => {
     expect(Object.keys(done.doc.sketch.points)).toHaveLength(5);
     const centre = Object.values(done.doc.sketch.points).find((q) => Math.hypot(q.x - 50, q.y - 50) < 0.5);
     expect(centre).toBeDefined();
+  });
+});
+
+describe('merge closer than', () => {
+  // A plate with one corner cut off by 5 pixels, a scrap beside it, and a pinhole.
+  const plate = paint(200, 140, [
+    [polygon([[20, 20], [175, 20], [180, 25], [180, 120], [20, 120]]), BLACK],
+    [circle(60, 70, 3), [255, 255, 255]],
+    [rect(188, 60, 194, 66), BLACK],
+  ]);
+
+  it('drops small shapes and fills small holes, and leaves the outline where it is', () => {
+    const before = shapesOf(plate);
+    expect(before).toHaveLength(3);
+    expect(Math.max(...before.map((s) => s.pieces.length))).toBe(5);
+    const [s, ...more] = shapesOf(plate, { merge: 10 });
+    expect(more).toEqual([]);
+    // Cutting the corner square moves the outline too far, so its two nodes stay.
+    expect(s!.pieces).toHaveLength(5);
+    expectNodes(s!.pieces, [[20, 20], [180, 120], [20, 120]], 0.2);
+  });
+
+  it('joins close nodes into the corner they belong to', () => {
+    const line = (a: readonly [number, number], b: readonly [number, number]): Piece => ({ kind: 'line', a, b });
+    const pts = [[0, 0], [98, 0], [99.2, 0.4], [100, 2], [100, 80], [0, 80]] as const;
+    const [s] = mergeClose([{ closed: true, pieces: pts.map((p, i) => line(p, pts[(i + 1) % pts.length]!)) }], 5);
+    expect(s!.pieces).toHaveLength(4);
+    expectNodes(s!.pieces, [[0, 0], [100, 0], [100, 80], [0, 80]], 0.01);
+  });
+
+  it('keeps the width of thin lines', () => {
+    const line = paint(200, 60, [[rect(20, 28, 180, 36), BLACK]]);
+    const [s] = shapesOf(line, { merge: 12 });
+    expect(kinds(s!.pieces)).toEqual(['line', 'line', 'line', 'line']);
+    expectNodes(s!.pieces, [[20, 28], [180, 28], [180, 36], [20, 36]], 0.2);
+  });
+
+  it('gives a small patch of colour to what is around it', () => {
+    const p = paint(200, 100, [[rect(20, 20, 180, 80), [200, 40, 40]], [rect(140, 40, 170, 70), [40, 60, 200]], [circle(60, 50, 4), [40, 60, 200]]]);
+    expect(trace(p).layers.map((l) => l.shapes.length).sort()).toEqual([2, 3]);
+    // Left: the red with one hole, and the blue in it.
+    expect(trace(p, { merge: 12 }).layers.map((l) => l.shapes.length).sort()).toEqual([1, 2]);
+  });
+
+  it('keeps lines that meet joined', () => {
+    const cross = paint(160, 160, [[stroke([[20, 80], [140, 80]], 6), BLACK], [stroke([[80, 20], [80, 140]], 6), BLACK]]);
+    const strokes = shapesOf(cross, { mode: 'centreline', merge: 10 });
+    expect(strokes).toHaveLength(shapesOf(cross, { mode: 'centreline' }).length);
+    const tips = strokes.flatMap((s) => [s.pieces[0]!, s.pieces[s.pieces.length - 1]!]).flatMap((q) => (q.kind === 'circle' ? [] : [q.a, q.b]));
+    expect(tips.filter((t) => Math.hypot(t[0] - 80, t[1] - 80) < 0.5).length).toBeGreaterThanOrEqual(strokes.length > 2 ? 4 : 0);
   });
 });
 

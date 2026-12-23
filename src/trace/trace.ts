@@ -8,6 +8,7 @@ import {
   analyse, blur, evenOut, flatten, fringeOf, isHardEdged, noiseOf, paletteOf, paperColour, sortColours, splitGreys, territories, toGrey,
   type Analysis, type Mix, type Picture, type Swatch,
 } from './image';
+import { absorbPatches, mergeClose } from './tidy';
 
 /** `outline` traces round the ink, `colours` round each colour, `centreline` down the middle of each stroke. */
 export type TraceMode = 'outline' | 'colours' | 'centreline';
@@ -33,6 +34,8 @@ export interface TraceSettings {
   /** Shapes smaller than a square this many pixels wide are left out. */
   readonly specks: number;
   readonly square: boolean;
+  /** Nodes closer than this many pixels become one, and shapes smaller than it go. 0 keeps all. */
+  readonly merge: number;
 }
 
 export const DEFAULT_SETTINGS: TraceSettings = {
@@ -47,6 +50,7 @@ export const DEFAULT_SETTINGS: TraceSettings = {
   corners: 60,
   specks: 3,
   square: true,
+  merge: 0,
 };
 
 export interface TracedShape {
@@ -130,7 +134,7 @@ export class Tracer {
     const hard = soft < edges * 0.06;
     const noise = noiseOf(this.grey, this.width, this.height) / 160;
     const layers: TracedLayer[] = [];
-    for (const field of territories(mix, groups, skipped, softenBy(s, noise, hard))) layers.push({ rgb: palette[groups[layers.length]![0]!]!.rgb, shapes: traceField(field, s, noise, hard) });
+    for (const field of territories(absorbPatches(mix, s.merge), groups, skipped, softenBy(s, noise, hard))) layers.push({ rgb: palette[groups[layers.length]![0]!]!.rgb, shapes: traceField(field, s, noise, hard) });
     return { layers, palette, skipped, threshold: 128 };
   }
 }
@@ -168,11 +172,11 @@ function traceField(field: Field, s: TraceSettings, noise: number, hardEdged: bo
     blur: soft * (0.6 + s.corners / 150),
     square: s.square,
   };
-  if (s.mode === 'centreline') return centrelines(field, s, opt);
+  if (s.mode === 'centreline') return mergeClose(centrelines(field, s, opt), s.merge);
   const shapes: TracedShape[] = [];
   for (const l of found) {
     const pieces = fitPieces(evenSteps(l, 1, true), true, opt);
     if (pieces.length > 0) shapes.push({ closed: true, pieces });
   }
-  return shapes;
+  return mergeClose(shapes, s.merge);
 }

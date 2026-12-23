@@ -154,6 +154,10 @@ export function TracePanel({ units, trace, cropping, onCropping, onOpen, onTrace
           <Slider label="Smooth" min={0} max={100} value={s.smooth} onChange={(smooth) => set({ smooth })} />
           <Slider label="Corners" min={0} max={100} value={s.corners} onChange={(corners) => set({ corners })} />
           <Slider label="Specks" min={0} max={50} value={s.specks} onChange={(specks) => set({ specks })} />
+          <div className="form-row">
+            <span className="form-label">Merge closer than</span>
+            <LengthField label="Merge closer than" mm={s.merge * trace.pixel} units={units} onValue={(mm) => mm >= 0 && set({ merge: mm / trace.pixel })} />
+          </div>
           <Check label="Square up lines" on={s.square} onChange={(square) => set({ square })} />
         </div>
       </div>
