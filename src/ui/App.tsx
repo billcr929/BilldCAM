@@ -2,7 +2,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } f
 import { applyCommand, type Command } from '../core/commands';
 import { profilesFromSelection, selectionFromProfiles, toolpathShapes } from '../core/picks';
 import { buildModel, depthLayers, faceAt, topView } from '../core/solid';
-import type { Level, OpKind, StepKind, TextSpec } from '../core/model';
+import type { BilldDocument, Level, OpKind, StepKind, TextSpec } from '../core/model';
 import type { DepthMode } from '../views/depthColors';
 import { BuildBar, type BuildTarget, type FaceSlot } from './BuildBar';
 import { DepthControl } from './DepthControl';
@@ -66,6 +66,9 @@ import { boxSnaps, type BoardLabel, type CamOverlay, type CamPick, type SheetBox
 import type { Cam3D } from '../views/ModelView3D';
 import { askSavePath, baseName, openFile, saveFiles, saveTo } from './platform';
 import { createDocument } from '../core/model';
+import { parseRecovery, recoveredPath, recoveryPath } from '../core/recovery';
+import type { Autosaver, LeftCopy } from './autosave';
+import { RecoveryDialog } from './RecoveryDialog';
 
 declare const __APP_VERSION__: string;
 
@@ -85,7 +88,7 @@ function emptyStock(library: BitLibrary): Stock {
   };
 }
 
-export function App() {
+export function App({ autosave }: { autosave: Autosaver }) {
   const store = useStore();
   const doc = useDocument();
 
@@ -158,6 +161,10 @@ export function App() {
   const [machine, setMachine] = useState(loadMachine);
   /** Where the job was last saved or opened from. */
   const [jobPath, setJobPath] = useState<string | null>(null);
+  /** Where Save suggests putting a recovered job. It is never written without asking. */
+  const [suggestedPath, setSuggestedPath] = useState<string | null>(null);
+  /** Work left behind by a crash, waiting for an answer. */
+  const [leftCopies, setLeftCopies] = useState<readonly LeftCopy[]>([]);
 
   const show = (v: ViewMode) => {
     setView(v);
@@ -896,7 +903,16 @@ export function App() {
     const what = loop.curveIds.length === 1 && c?.kind === 'circle' ? 'Circle' : 'Shape';
     return `${what} ${formatLength(Math.max(...xs) - Math.min(...xs), doc.units)} × ${formatLength(Math.max(...ys) - Math.min(...ys), doc.units)}`;
   };
-  const jobName = () => (jobPath ? baseName(jobPath).replace(/\.billd$/i, '') : 'job');
+  const jobName = () => {
+    const path = jobPath ?? suggestedPath;
+    return path ? baseName(path).replace(/\.billd$/i, '') : 'job';
+  };
+  /** The job on screen now comes from (or was just saved to) `path`. */
+  const setJobFile = (path: string | null, suggested: string | null = null) => {
+    setJobPath(path);
+    setSuggestedPath(suggested);
+    autosave.jobPath = path ?? suggested;
+  };
   const simulateJob = () => {
     if (sim) return setSim(null);
     const { doc, plan } = planNow();
@@ -944,29 +960,33 @@ export function App() {
   const JOB_FILTER = { name: 'BilldCAM job', extensions: [FILE_EXTENSION] };
   const saveJob = async (as: boolean) => {
     try {
-      const path = !as && jobPath ? jobPath : await askSavePath(`${jobName()}.${FILE_EXTENSION}`, JOB_FILTER);
+      const path = !as && jobPath ? jobPath : await askSavePath(suggestedPath ?? `${jobName()}.${FILE_EXTENSION}`, JOB_FILTER);
       if (!path) return;
-      await saveTo(path, serializeDocument(doc));
-      setJobPath(path);
-      store.markSaved();
+      const now = store.getDocument();
+      await saveTo(path, serializeDocument(now));
+      setJobFile(path);
+      store.markSaved(now);
       setToast(`Saved ${baseName(path)}`);
     } catch (e) {
       showError(String(e));
     }
   };
   const confirmDiscard = () => !store.isDirty() || window.confirm('Discard changes to this job?');
+  /** Put a job read from a file, or a recovered one, on screen. */
+  const showJob = (next: BilldDocument, path: string | null, suggested: string | null = null) => {
+    store.replace(next, path === null);
+    setJobFile(path, suggested);
+    setSelection(new Set());
+    closeStockSetup();
+    closeBars();
+    setTimeout(() => view2d.current?.home(), 50);
+  };
   const openJob = async () => {
     if (!confirmDiscard()) return;
     try {
       const f = await openFile(JOB_FILTER);
       if (!f) return;
-      const next = parseDocument(f.text);
-      store.replace(next);
-      setJobPath(f.path);
-      setSelection(new Set());
-      closeStockSetup();
-      closeBars();
-      setTimeout(() => view2d.current?.home(), 50);
+      showJob(parseDocument(f.text), f.path);
     } catch (e) {
       showError(e instanceof Error ? e.message : String(e));
     }
@@ -974,7 +994,7 @@ export function App() {
   const newJob = () => {
     if (!confirmDiscard()) return;
     store.replace(createDocument());
-    setJobPath(null);
+    setJobFile(null);
     setSelection(new Set());
     const empty = emptyStock(library);
     setUntouchedStock(empty);
@@ -984,13 +1004,39 @@ export function App() {
     closeBars();
   };
 
+  // Work left behind by a crash or a close without saving is offered once, at start.
+  useEffect(() => {
+    autosave.onError = showError;
+    autosave.left().then(setLeftCopies, (e) => showError(`Autosave failed: ${String(e)}`));
+  }, [autosave, showError]);
+  const openCopy = async (copy: LeftCopy) => {
+    if (!confirmDiscard()) return;
+    try {
+      // Opened as a new unsaved job, so Save asks where and the saved file stays as it is.
+      showJob(parseRecovery(copy.text), null, recoveredPath(recoveryPath(copy.text) ?? null));
+      setLeftCopies([]);
+      // Let go of the old copy only once this session has its own.
+      if (await autosave.flush()) await autosave.discard(copy.id);
+    } catch (e) {
+      showError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const discardCopy = async (copy: LeftCopy) => {
+    try {
+      await autosave.discard(copy.id);
+      setLeftCopies((list) => list.filter((c) => c.id !== copy.id));
+    } catch (e) {
+      showError(String(e));
+    }
+  };
+
   const home = () => (view === '2d' ? view2d.current?.home() : view3d.current?.home());
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // The bit library covers the app: no drawing, deleting or undoing behind it.
       if (bitsOpen) return;
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || leftCopies.length) return;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
       if (mod && key === 'z' && !e.shiftKey) {
@@ -1144,7 +1190,7 @@ export function App() {
       />
       <MenuBar
         menus={menus}
-        fileName={jobPath ? baseName(jobPath) : 'Untitled.billd'}
+        fileName={baseName(jobPath ?? suggestedPath ?? 'Untitled.billd')}
         dirty={store.isDirty()}
         units={doc.units}
         onUnits={(units) => store.dispatch({ type: 'setUnits', units })}
@@ -1479,6 +1525,7 @@ export function App() {
           onSave={saveBits}
         />
       )}
+      {leftCopies.length > 0 && <RecoveryDialog copies={leftCopies} onOpen={(c) => void openCopy(c)} onDiscard={(c) => void discardCopy(c)} onClose={() => setLeftCopies([])} />}
       {gcodeMenu && (
         <div className="modal-back" onClick={() => setGcodeMenu(false)}>
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="gcode-title" onClick={(e) => e.stopPropagation()}>

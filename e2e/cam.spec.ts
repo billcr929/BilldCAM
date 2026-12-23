@@ -141,6 +141,9 @@ test('cuts the coaster: stock setup, show and OK, simulate, Mach3 G-code', async
   expect(nc.suggestedFilename()).toBe('job-1-1-4in-flat-end-mill.nc');
   expect(readFileSync((await nc.path())!, 'utf8')).toMatch(/^\( Job: .*\)\nG90 G94 G17\nG91\.1\nG20\nG54\n/);
   await page.reload();
+  // The unsaved coaster is offered back first, and a new job opens on its stock.
+  await page.getByRole('dialog').getByRole('button', { name: 'Not now' }).click();
+  await page.getByRole('group', { name: 'Stock setup' }).getByRole('button', { name: 'Cancel' }).click();
   await expect(cam(page).getByLabel('Machine')).toHaveValue('grbl');
 });
 
