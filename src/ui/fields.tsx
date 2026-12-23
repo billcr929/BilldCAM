@@ -73,6 +73,46 @@ export function useLengthText(units: Units, start: string | { mm: number }, look
   };
 }
 
+/** Why what is typed can't be used, or null. Nothing typed yet is not wrong. */
+export function whyNot(text: string, read: BoxValue | string, accept?: Accept): string | null {
+  if (!text.trim()) return null;
+  if (typeof read === 'string') return read;
+  const v = accept?.(read.value);
+  return typeof v === 'string' ? v : null;
+}
+
+/** An error about several boxes, for the one it names: 'Tip width must be…'. */
+export const errorFor = (label: string, error: string | null | undefined) => (error?.startsWith(label) ? error : undefined);
+
+/** Turns a box red, for any box in the app; the reason shows when you point at it. */
+export const redBox = (why: string | null | undefined) => (why ? { 'aria-invalid': true, title: why } : {});
+
+/**
+ * For boxes that are read on Enter or on leaving them: a box whose `text` was
+ * refused stays red, with the text still in it, until the text changes.
+ */
+export function useRefused(text: string): [string | null, (why: string | null) => void] {
+  const [held, setHeld] = useState<{ text: string; why: string } | null>(null);
+  return [held?.text === text ? held.why : null, (why) => setHeld(why === null ? null : { text, why })];
+}
+
+/** The first red box in the panel or dialog that `el` is in. */
+export const redBoxNear = (el: Element | null) => el?.closest('dialog, [role="dialog"], aside, [role="group"]')?.querySelector<HTMLInputElement>('input[aria-invalid="true"]') ?? null;
+
+/**
+ * Before an OK or Save button takes a click: with a red box in its panel, go to
+ * that box instead. What it would save is not the number that shows.
+ */
+export function stopAtRedBox(e: MouseEvent) {
+  const button = e.target instanceof Element ? e.target.closest('button.pri, button[data-saves]') : null;
+  const box = redBoxNear(button);
+  if (!box) return;
+  e.preventDefault();
+  e.stopPropagation();
+  box.focus();
+  box.select();
+}
+
 /** Enter took what is in the box: give the keys back to the drawing, so the next one picks a tool. */
 export function backToDrawing(box: HTMLElement) {
   box.blur();
@@ -90,28 +130,44 @@ interface BoxProps {
   accept?: Accept;
   disabled?: boolean;
   wide?: boolean;
+  /** Why the value in use is no good itself, such as an equation whose name is gone. */
+  wrong?: string;
 }
 
+/** What a box does with a number. Text or false back means it can't be used, and the box turns red. */
+type Send<V> = (v: V, expr?: string) => string | boolean | null | void;
+
 /** `optional` boxes may be left empty, which sends undefined. */
-function Box(props: BoxProps & { optional?: boolean; placeholder?: string; grow?: boolean; onValue(v: number | undefined, expr?: string): void }) {
+function Box(props: BoxProps & { optional?: boolean; placeholder?: string; grow?: boolean; onValue: Send<number | undefined> }) {
   const { label, value, kind, linked, optional } = props;
   const names = useContext(BoxNamesContext);
   const expr = linked ? props.expr : undefined;
   const shown = expr ?? value;
   const [text, setText] = useBoxText(shown);
-  const refuse = (why: string) => names.onError(`${label}: ${why}`);
-  const commit = () => {
+  const [refused, setRefused] = useRefused(text);
+  const commit = (leaving = false) => {
     const t = text.trim();
     if (t === shown) return;
-    // Back to the value in use; if this one is taken, it comes back as the new value.
-    setText(shown);
-    if (!t) return optional ? props.onValue(undefined) : undefined;
+    const refuse = (why: string) => {
+      setRefused(why);
+      // Enter has said so already.
+      if (!leaving || why !== refused) names.onError(`${label}: ${why}`);
+    };
+    if (!t) {
+      setText(shown);
+      if (optional) props.onValue(undefined);
+      return;
+    }
     // Units of the box itself may be typed too: 40%, 30°.
     const read = readBox(kind === 'number' ? t.replace(/[%°]$/, '') : t, kind, names.units, names.lookup);
     if (typeof read === 'string') return refuse(read);
     const v = props.accept ? props.accept(read.value) : read.value;
     if (typeof v === 'string') return refuse(v);
-    props.onValue(v, linked ? read.expr : undefined);
+    const no = props.onValue(v, linked ? read.expr : undefined);
+    // Whoever refused it has said why.
+    if (typeof no === 'string' || no === false) return setRefused(no || 'Can’t be used');
+    // Back to the value in use; the one just taken comes back as the new value.
+    setText(shown);
   };
   return (
     <input
@@ -121,9 +177,10 @@ function Box(props: BoxProps & { optional?: boolean; placeholder?: string; grow?
       placeholder={props.placeholder}
       disabled={props.disabled}
       title={expr ? `${expr} = ${value}` : undefined}
+      {...redBox(refused ?? (text === shown ? props.wrong : null))}
       onChange={(e) => setText(e.target.value)}
       onFocus={(e) => e.target.select()}
-      onBlur={commit}
+      onBlur={() => commit(true)}
       onKeyDown={(e) => {
         if (e.key === 'Enter') commit();
         if (e.key === 'Escape') setText(shown);
@@ -132,8 +189,8 @@ function Box(props: BoxProps & { optional?: boolean; placeholder?: string; grow?
   );
 }
 
-export function NumField(props: BoxProps & { onValue(v: number, expr?: string): void }) {
-  return <Box {...props} onValue={(v, expr) => v !== undefined && props.onValue(v, expr)} />;
+export function NumField(props: BoxProps & { onValue: Send<number> }) {
+  return <Box {...props} onValue={(v, expr) => (v === undefined ? null : props.onValue(v, expr))} />;
 }
 
 /** A length box; empty while the length is NaN (not entered yet). */
@@ -141,10 +198,11 @@ export function LengthField(props: {
   label: string;
   mm: number;
   units: Units;
-  onValue(mm: number, expr?: string): void;
+  onValue: Send<number>;
   linked?: boolean;
   expr?: string;
   accept?: Accept;
+  wrong?: string;
   disabled?: boolean;
 }) {
   const { mm, units, ...rest } = props;
@@ -167,7 +225,7 @@ export function Seg<T extends string>(props: { label: string; value: T; options:
  * A box that may be left empty. Empty means "not set" (onValue(undefined)),
  * and `placeholder` shows what is used instead.
  */
-export function OptField(props: BoxProps & { placeholder?: string; grow?: boolean; onValue(v: number | undefined, expr?: string): void }) {
+export function OptField(props: BoxProps & { placeholder?: string; grow?: boolean; onValue: Send<number | undefined> }) {
   return <Box {...props} optional />;
 }
 
@@ -204,14 +262,15 @@ export function OptLength(props: {
   grow?: boolean;
   linked?: boolean;
   expr?: string;
-  onValue(mm: number | undefined, expr?: string): void;
+  wrong?: string;
+  onValue: Send<number | undefined>;
 }) {
   const { mm, units, zero, placeholder, ...rest } = props;
   const grey = typeof placeholder === 'number' ? formatLength(placeholder, units, false) : placeholder;
   return <OptField {...rest} placeholder={grey} kind="length" value={mm === undefined ? '' : formatLength(mm, units, false)} accept={zero ? notBelow : above} />;
 }
 
-export function OptPercent(props: { label: string; value: number | undefined; placeholder?: number; linked?: boolean; expr?: string; onValue(v: number | undefined, expr?: string): void }) {
+export function OptPercent(props: { label: string; value: number | undefined; placeholder?: number; linked?: boolean; expr?: string; onValue: Send<number | undefined> }) {
   const shown = (x: number | undefined) => (x === undefined ? '' : String(Math.round(x * 100)));
   return <OptField {...props} placeholder={shown(props.placeholder)} kind="number" value={shown(props.value)} accept={percent} />;
 }

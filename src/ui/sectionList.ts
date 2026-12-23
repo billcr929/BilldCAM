@@ -3,7 +3,6 @@
 
 export type SectionId =
   | 'simulator'
-  | 'shapeArrow'
   | 'vectors'
   | 'leave'
   | 'ramps'
@@ -15,11 +14,13 @@ export type SectionId =
   | 'patterns'
   | 'nesting'
   | 'boards'
+  | 'sides'
   | 'trim'
   | 'dimensions'
   | 'text'
   | 'inlays'
   | 'trace'
+  | 'clean'
   | 'fusion'
   | 'machines'
   | 'autosave'
@@ -27,7 +28,8 @@ export type SectionId =
   | 'twoSided'
   | 'relief'
   | 'endAt'
-  | 'tiling';
+  | 'tiling'
+  | 'ai';
 
 export interface Section {
   readonly id: SectionId;
@@ -39,7 +41,6 @@ export interface Section {
 /** In the order they are to be tested. */
 export const SECTIONS: readonly Section[] = [
   { id: 'simulator', label: 'Simulator' },
-  { id: 'shapeArrow', label: 'Extrude from a shape' },
   { id: 'vectors', label: 'Toolpaths from shapes' },
   { id: 'leave', label: 'Material to leave' },
   { id: 'ramps', label: 'Ramps' },
@@ -51,11 +52,13 @@ export const SECTIONS: readonly Section[] = [
   { id: 'patterns', label: 'Patterns' },
   { id: 'nesting', label: 'Nesting' },
   { id: 'boards', label: 'Several stocks' },
+  { id: 'sides', label: 'Side cuts', needs: ['boards'] },
   { id: 'trim', label: 'Trim' },
   { id: 'dimensions', label: 'Dimensions, constraints, fillets' },
   { id: 'text', label: 'Text' },
   { id: 'inlays', label: 'Inlays', needs: ['clearing', 'boards'] },
   { id: 'trace', label: 'Trace picture' },
+  { id: 'clean', label: 'Clean up pictures', needs: ['trace'] },
   { id: 'fusion', label: 'Fusion import', needs: ['boards'] },
   { id: 'machines', label: 'GRBL, Mach4, LinuxCNC' },
   { id: 'autosave', label: 'Autosave' },
@@ -64,4 +67,5 @@ export const SECTIONS: readonly Section[] = [
   { id: 'relief', label: '3D carving', needs: ['bits'] },
   { id: 'endAt', label: 'End position' },
   { id: 'tiling', label: 'Tiling (jobs longer than the machine)' },
+  { id: 'ai', label: 'AI control' },
 ];

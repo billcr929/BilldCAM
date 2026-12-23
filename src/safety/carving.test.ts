@@ -15,9 +15,10 @@ describe(`${JOBS} made-up 3D carvings`, () => {
   }, 120_000);
 });
 
-// A neighbouring model gouged, and too-deep bites beside steep walls.
+// A neighbouring model gouged, and too-deep bites beside steep walls. The last two shave 0.1 mm off
+// a wall with the steep end of a tapered bit's ball, which the check used to call a deep bite.
 describe('3D carvings that once went wrong', () => {
-  it.each([156, 226])('carving %i', (seed) => expect(verifyCarving(makeCarving(seed)).issues).toEqual([]), 120_000);
+  it.each([156, 226, 5305371, 5305390])('carving %i', (seed) => expect(verifyCarving(makeCarving(seed)).issues).toEqual([]), 120_000);
 });
 
 describe('the 3D check catches', () => {

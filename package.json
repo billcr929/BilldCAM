@@ -21,6 +21,7 @@
     "clipper2-ts": "^3.0.1",
     "delaunator": "^5.1.0",
     "harfbuzzjs": "^1.6.4",
+    "onnxruntime-web": "^1.31.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "three": "^0.187.0"

@@ -39,6 +39,7 @@ export function stockUnfinished(stock: Stock): boolean {
   return (s.kind === 'box' && ![s.minX, s.minY, s.maxX, s.maxY].every(Number.isFinite)) || (stock.thickness.kind === 'custom' && !Number.isFinite(stock.thickness.t)) || (stock.tiling !== undefined && !Number.isFinite(stock.tiling.reach));
 }
 
+const NO_SIDE = 'The side it was made from is gone; pick it again';
 /** Thinner than this (mm) counts as the same thickness. */
 const TOL = 1e-6;
 
@@ -48,6 +49,7 @@ export function stockRect(doc: BilldDocument, stock: Pick<Stock, 'size'>): { min
   if (s.kind === 'box' && ![s.minX, s.minY, s.maxX, s.maxY].every(Number.isFinite)) return 'Enter the stock size';
   if (s.kind === 'box') return { minX: s.minX, minY: s.minY, maxX: s.maxX, maxY: s.maxY };
   if (s.kind === 'inlay') return plugRect(doc, stock);
+  if (s.kind === 'side') return s.w > 0 ? { minX: s.x, minY: s.y, maxX: s.x + s.w + 2 * s.margin, maxY: s.y + s.l + 2 * s.margin } : NO_SIDE;
   const loop = loopTable(doc).get(s.key);
   if (!loop) return 'The shape the stock was sized from is gone';
   let minX = Infinity;

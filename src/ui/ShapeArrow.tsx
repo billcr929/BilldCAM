@@ -9,7 +9,7 @@ import type { StepKind } from '../core/model';
 import type { SizeField } from '../core/shapeSize';
 import { MM_PER_INCH, type Units } from '../core/units';
 import { KINDS, type BuildState } from './BuildBar';
-import { useBoxText } from './fields';
+import { redBox, useBoxText } from './fields';
 import { SizeBox } from './SelectionBar';
 
 interface Props {
@@ -20,11 +20,14 @@ interface Props {
   view: { readonly w: number; readonly h: number };
   units: Units;
   sizes: readonly [SizeField, string, number][];
+  /** What the sizes are of. */
+  of: string;
   /** The step being built, or null before there is one. */
   state: BuildState | null;
   /** How far it goes, up from where it starts (down is below zero), mm. */
   length: number;
-  onSize(field: SizeField, text: string): void;
+  /** Returns why it can't be that size, or null. */
+  onSize(field: SizeField, text: string): string | null;
   onKind(kind: StepKind): void;
   onText(text: string): void;
   onDrag(mm: number): void;
@@ -52,7 +55,7 @@ export function draggedTo(from: number, by: Vec, up: Vec, units: Units): number 
   return Math.round(mm / STEP[units]) * STEP[units];
 }
 
-export function ShapeArrow({ at, up, view, units, sizes, state, length, onSize, onKind, onText, onDrag, onApply, onClose }: Props) {
+export function ShapeArrow({ at, up, view, units, sizes, of, state, length, onSize, onKind, onText, onDrag, onApply, onClose }: Props) {
   const down = state !== null && state.kind !== 'extrude' && state.side === 'top';
   const [text, setText] = useBoxText(state?.text ?? '');
   const x = clamp(at[0], 8, Math.max(8, view.w - ROOM.w));
@@ -115,7 +118,7 @@ export function ShapeArrow({ at, up, view, units, sizes, state, length, onSize, 
         {sizes.length > 0 && (
           <div>
             {sizes.map(([field, label, mm]) => (
-              <SizeBox key={field} label={SHORT[field] ?? label} name={`Shape ${SHORT[field] ?? label}`} mm={mm} units={units} onSet={(text) => onSize(field, text)} />
+              <SizeBox key={field + of} label={SHORT[field] ?? label} name={`Shape ${SHORT[field] ?? label}`} mm={mm} units={units} onSet={(text) => onSize(field, text)} />
             ))}
           </div>
         )}
@@ -132,6 +135,7 @@ export function ShapeArrow({ at, up, view, units, sizes, state, length, onSize, 
               className="fld num"
               aria-label="How far"
               autoFocus
+              {...redBox(state.wrong)}
               value={text}
               onChange={(e) => {
                 setText(e.target.value);

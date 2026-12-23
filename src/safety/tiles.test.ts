@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { makeCarvedJob, makeTiledJob, slideTrouble, unlikeWhole } from './tiles';
 import { MACHINES } from '../cam/post';
+import { sideJob } from './sides';
 import { verify } from './verify';
 
 /** As in safety.test.ts. For a long run: SAFETY_JOBS=1000 SAFETY_SEED=5000 npx vitest run src/safety/tiles */
@@ -10,6 +11,15 @@ const SEED = Number(process.env.SAFETY_SEED ?? 1);
 describe(`${JOBS} made-up jobs longer than the machine`, () => {
   it.each(Array.from({ length: JOBS }, (_, i) => SEED + i))('job %i is safe to run', (seed) => {
     const job = makeTiledJob(seed);
+    if (!job) return;
+    const { issues, files } = verify(job);
+    expect([...issues, ...slideTrouble(job, files)], job.notes.join('\n')).toEqual([]);
+  }, 60_000);
+});
+
+describe('cuts in the side of a part longer than the machine', () => {
+  it.each(Array.from({ length: Math.ceil(JOBS / 4) }, (_, i) => SEED + i))('job %i is safe to run', (seed) => {
+    const job = makeTiledJob(seed, sideJob);
     if (!job) return;
     const { issues, files } = verify(job);
     expect([...issues, ...slideTrouble(job, files)], job.notes.join('\n')).toEqual([]);

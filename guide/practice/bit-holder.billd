@@ -1,0 +1,314 @@
+{
+  "format": "billdcam",
+  "version": 1,
+  "units": "in",
+  "layers": [
+    {
+      "id": "L1",
+      "name": "Layer 1",
+      "color": "#1E2124",
+      "visible": true,
+      "locked": false
+    }
+  ],
+  "activeLayerId": "L1",
+  "sketch": {
+    "points": {
+      "P2": {
+        "id": "P2",
+        "x": 25.4,
+        "y": 25.4
+      },
+      "P2~A4.1.0": {
+        "id": "P2~A4.1.0",
+        "x": 57.15,
+        "y": 25.4
+      },
+      "P2~A4.2.0": {
+        "id": "P2~A4.2.0",
+        "x": 88.9,
+        "y": 25.4
+      },
+      "P2~A4.3.0": {
+        "id": "P2~A4.3.0",
+        "x": 120.65,
+        "y": 25.4
+      },
+      "P2~A4.0.1": {
+        "id": "P2~A4.0.1",
+        "x": 25.4,
+        "y": 76.19999999999999
+      },
+      "P2~A4.1.1": {
+        "id": "P2~A4.1.1",
+        "x": 57.15,
+        "y": 76.19999999999999
+      },
+      "P2~A4.2.1": {
+        "id": "P2~A4.2.1",
+        "x": 88.9,
+        "y": 76.19999999999999
+      },
+      "P2~A4.3.1": {
+        "id": "P2~A4.3.1",
+        "x": 120.65,
+        "y": 76.19999999999999
+      }
+    },
+    "curves": {
+      "C3": {
+        "id": "C3",
+        "layerId": "L1",
+        "kind": "circle",
+        "center": "P2",
+        "r": 6.350000000000001
+      },
+      "C3~A4.1.0": {
+        "id": "C3~A4.1.0",
+        "layerId": "L1",
+        "kind": "circle",
+        "center": "P2~A4.1.0",
+        "r": 6.350000000000001
+      },
+      "C3~A4.2.0": {
+        "id": "C3~A4.2.0",
+        "layerId": "L1",
+        "kind": "circle",
+        "center": "P2~A4.2.0",
+        "r": 6.350000000000001
+      },
+      "C3~A4.3.0": {
+        "id": "C3~A4.3.0",
+        "layerId": "L1",
+        "kind": "circle",
+        "center": "P2~A4.3.0",
+        "r": 6.350000000000001
+      },
+      "C3~A4.0.1": {
+        "id": "C3~A4.0.1",
+        "layerId": "L1",
+        "kind": "circle",
+        "center": "P2~A4.0.1",
+        "r": 6.350000000000001
+      },
+      "C3~A4.1.1": {
+        "id": "C3~A4.1.1",
+        "layerId": "L1",
+        "kind": "circle",
+        "center": "P2~A4.1.1",
+        "r": 6.350000000000001
+      },
+      "C3~A4.2.1": {
+        "id": "C3~A4.2.1",
+        "layerId": "L1",
+        "kind": "circle",
+        "center": "P2~A4.2.1",
+        "r": 6.350000000000001
+      },
+      "C3~A4.3.1": {
+        "id": "C3~A4.3.1",
+        "layerId": "L1",
+        "kind": "circle",
+        "center": "P2~A4.3.1",
+        "r": 6.350000000000001
+      }
+    }
+  },
+  "variables": [],
+  "patterns": [
+    {
+      "id": "A4",
+      "name": "Pattern1",
+      "sources": [
+        "C3"
+      ],
+      "of": [],
+      "layout": {
+        "kind": "grid",
+        "cols": 4,
+        "dx": 31.75,
+        "rows": 2,
+        "dy": 50.8,
+        "angle": 0
+      },
+      "cuts": true,
+      "skip": []
+    }
+  ],
+  "constraints": {},
+  "fillets": [],
+  "texts": [],
+  "steps": [],
+  "stock": {
+    "size": {
+      "kind": "box",
+      "minX": 0,
+      "minY": 0,
+      "maxX": 152.39999999999998,
+      "maxY": 101.6
+    },
+    "thickness": {
+      "kind": "custom",
+      "t": 19.049999999999997
+    },
+    "modelAt": "top",
+    "zZero": "top",
+    "xyZero": {
+      "kind": "anchor",
+      "fx": 0,
+      "fy": 0
+    },
+    "safeZ": 5.08,
+    "material": {
+      "id": "hard-maple",
+      "name": "Hard maple",
+      "pocketTool": "em250",
+      "profileTool": "em250",
+      "cuts": [],
+      "tabWidth": 9.524999999999999,
+      "tabHeight": 3.175,
+      "tools": [
+        {
+          "id": "em250",
+          "name": "1/4\" Flat End Mill",
+          "type": "flat",
+          "diameter": 6.35,
+          "flutes": 2,
+          "number": 1,
+          "start": {
+            "rpm": 14000,
+            "feed": 2032,
+            "plunge": 508,
+            "stepdown": 1.5875,
+            "stepover": 0.4
+          }
+        },
+        {
+          "id": "em125",
+          "name": "1/8\" Flat End Mill",
+          "type": "flat",
+          "diameter": 3.175,
+          "flutes": 2,
+          "number": 2,
+          "start": {
+            "rpm": 14000,
+            "feed": 1016,
+            "plunge": 254,
+            "stepdown": 0.79375,
+            "stepover": 0.4
+          }
+        },
+        {
+          "id": "em063",
+          "name": "1/16\" Flat End Mill",
+          "type": "flat",
+          "diameter": 1.5875,
+          "flutes": 2,
+          "number": 3,
+          "start": {
+            "rpm": 14000,
+            "feed": 508,
+            "plunge": 127,
+            "stepdown": 0.396875,
+            "stepover": 0.4
+          }
+        },
+        {
+          "id": "sf1000",
+          "name": "1\" Surfacing",
+          "type": "flat",
+          "diameter": 25.4,
+          "flutes": 2,
+          "number": 4,
+          "start": {
+            "rpm": 10000,
+            "feed": 1524,
+            "plunge": 381,
+            "stepdown": 1.5875,
+            "stepover": 0.4
+          }
+        },
+        {
+          "id": "bn125",
+          "name": "1/8\" Ball Nose",
+          "type": "ball",
+          "diameter": 3.175,
+          "flutes": 2,
+          "number": 5,
+          "start": {
+            "rpm": 14000,
+            "feed": 1016,
+            "plunge": 254,
+            "stepdown": 0.79375,
+            "stepover": 0.1
+          }
+        },
+        {
+          "id": "bn250",
+          "name": "1/4\" Ball Nose",
+          "type": "ball",
+          "diameter": 6.35,
+          "flutes": 2,
+          "number": 6,
+          "start": {
+            "rpm": 14000,
+            "feed": 2032,
+            "plunge": 508,
+            "stepdown": 1.5875,
+            "stepover": 0.1
+          }
+        },
+        {
+          "id": "vb60",
+          "name": "60° V-bit",
+          "type": "vbit",
+          "diameter": 12.7,
+          "flutes": 2,
+          "number": 7,
+          "angle": 60,
+          "start": {
+            "rpm": 14000,
+            "feed": 2032,
+            "plunge": 508,
+            "stepdown": 1.5875,
+            "stepover": 0.1
+          }
+        },
+        {
+          "id": "vb90",
+          "name": "90° V-bit",
+          "type": "vbit",
+          "diameter": 12.7,
+          "flutes": 2,
+          "number": 8,
+          "angle": 90,
+          "start": {
+            "rpm": 14000,
+            "feed": 2032,
+            "plunge": 508,
+            "stepdown": 1.5875,
+            "stepover": 0.1
+          }
+        }
+      ]
+    }
+  },
+  "toolpaths": [
+    {
+      "name": "Pocket 1",
+      "op": "pocket",
+      "toolId": "em250",
+      "direction": "climb",
+      "tabs": 0,
+      "enabled": true,
+      "shapes": [
+        "C3"
+      ],
+      "plungeStraight": true,
+      "id": "T5",
+      "key": "T5",
+      "cutDepth": 12.7
+    }
+  ],
+  "nextId": 6
+}

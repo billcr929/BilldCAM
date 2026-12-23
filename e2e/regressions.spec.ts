@@ -155,18 +155,6 @@ test('a new job forgets what was picked in the old one', async ({ page }) => {
   await expect(page.getByText('1 selected')).toBeVisible();
 });
 
-test('a box goes back to the number in use when the one typed is refused', async ({ page }) => {
-  await disc(page);
-  await cam(page).getByRole('button', { name: 'Edit', exact: true }).click();
-  const box = setup(page).getByLabel('Safe Z');
-  await box.fill('0');
-  await box.press('Enter');
-  await expect(box).toHaveValue('0.200');
-  await box.fill('0.3');
-  await box.press('Enter');
-  await expect(box).toHaveValue('0.300');
-});
-
 test('Esc or a drawing tool ends picking shapes', async ({ page }) => {
   await disc(page);
   await cam(page).getByLabel('New toolpath').selectOption('pocket');

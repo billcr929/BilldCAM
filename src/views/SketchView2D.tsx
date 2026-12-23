@@ -23,6 +23,7 @@ import {
   pickableCurves,
   pointAt,
   snap,
+  sketchBounds,
   snapTargets,
   visibleCurves,
   type ResolvedCurve,
@@ -30,7 +31,7 @@ import {
 } from '../core/sketchQuery';
 import { formatLength } from '../core/units';
 import { readBox } from '../core/expr';
-import { NumField, whole as wholeNumber } from '../ui/fields';
+import { NumField, whole as wholeNumber, redBox } from '../ui/fields';
 import { variableLookup } from '../core/variables';
 import { patternWith } from '../core/patterns';
 import { chooseGrid, fitBox, homeCamera, pan, screenToWorld, worldToScreen, zoomAt, type Camera2D, type Size } from './camera2d';
@@ -58,7 +59,7 @@ import { useNodeEdit, drawOpenEnds, type NodeMode } from './nodeEdit';
 import { openEnds } from '../core/nodes';
 import { depthColor, depthT, type DepthMode } from './depthColors';
 import { drawReliefs, onRelief } from './reliefImage';
-import { drawTrace, type TraceOverlay } from './traceOverlay';
+import { drawBrush, drawTrace, type TraceOverlay } from './traceOverlay';
 import { boardMoved, drawCamOverlay, labelAt, type BoardLabel, type CamOverlay, type CamPick } from './camOverlay';
 
 /** Selection entries for areas are the area's key with this in front; the rest are curve ids. */
@@ -69,6 +70,8 @@ export interface ViewHandle {
   home(): void;
   /** Show this box (mm), with the same margin as the empty home view. */
   fit(minX: number, minY: number, maxX: number, maxY: number): void;
+  /** Show the whole drawing, if some of it is out of view. */
+  reveal(b: Box): void;
 }
 
 interface Props {
@@ -219,6 +222,7 @@ type Press =
   | { kind: 'offset'; screen: Vec; world: Vec; moved: boolean }
   | { kind: 'relief'; screen: Vec; world: Vec; grab: Vec; id: string; from: Vec; moved: boolean }
   | { kind: 'camRect'; screen: Vec; world: Vec }
+  | { kind: 'brush'; screen: Vec; points: Vec[]; moved: boolean }
   | { kind: 'board'; screen: Vec; world: Vec; label: BoardLabel; by: Vec; moved: boolean };
 
 export function SketchView2D(props: Props) {
@@ -234,6 +238,8 @@ export function SketchView2D(props: Props) {
   const [hover, setHover] = useState<Hover | null>(null);
   const [box, setBox] = useState<{ from: Vec; to: Vec } | null>(null);
   const [fields, setFields] = useState<Record<string, string>>({});
+  /** Size boxes that were refused, with what was in them. */
+  const [refused, setRefused] = useState<Record<string, { text: string; why: string }>>({});
   /** A move or point drag in progress: the command it will send on release. */
   const [dragCmd, setDragCmd] = useState<Command | null>(null);
   /** A pan in progress. A right button that never moves opens the menu instead. */
@@ -358,6 +364,17 @@ export function SketchView2D(props: Props) {
         if (now.width > 0 && now.height > 0) setCam(fitBox(now, minX, minY, maxX, maxY));
         else pendingFit.current = [minX, minY, maxX, maxY];
       },
+      reveal: (b) => {
+        const now = sizeRef.current;
+        if (now.width === 0 || now.height === 0) pendingFit.current = [b.minX, b.minY, b.maxX, b.maxY];
+        else
+          setCam((c) => {
+            if (!c) return c;
+            const [x0, y1] = worldToScreen(c, now, b.minX, b.minY);
+            const [x1, y0] = worldToScreen(c, now, b.maxX, b.maxY);
+            return x0 >= 0 && y0 >= 0 && x1 <= now.width && y1 <= now.height ? c : fitBox(now, b.minX, b.minY, b.maxX, b.maxY, 100);
+          });
+      },
     }),
     [home],
   );
@@ -452,7 +469,9 @@ export function SketchView2D(props: Props) {
   }, []);
 
   /** Typed sizes, in mm and degrees; blank or unreadable boxes are left out. */
-  const typedValues = (onUnread?: (why: string) => void): FieldValues => {
+  const refuse = (key: string, why: string) => setRefused((r) => ({ ...r, [key]: { text: fields[key] ?? '', why } }));
+
+  const typedValues = (onUnread?: (why: string, key: string) => void): FieldValues => {
     const out: FieldValues = {};
     const lookup = variableLookup(doc.variables);
     for (const f of toolFields) {
@@ -460,7 +479,7 @@ export function SketchView2D(props: Props) {
       if (!text) continue;
       const v = readBox(f.kind === 'angle' ? text.replace('°', '') : text, f.kind === 'angle' ? 'number' : 'length', doc.units, lookup);
       if (typeof v !== 'string') out[f.key] = v.value;
-      else onUnread?.(`${f.label}: ${v}`);
+      else onUnread?.(`${f.label}: ${v}`, f.key);
     }
     return out;
   };
@@ -502,6 +521,9 @@ export function SketchView2D(props: Props) {
     };
     // Picking a stock shape: the shape under the cursor shows as hovered.
     if (shapeAt && hover) hoverArea(shapeAt(hover.world, (PICK_PX * 1.5) / cam.scale));
+    // Picking a side: its line shows as hovered.
+    const line = camPick?.kind === 'line' && hover ? camPick.lineAt(hover.world) : null;
+    if (line) hoverIds.add(line);
     if (tool === 'select' && !dragCmd && !picker) {
       if (hover?.curveId) for (const id of whole(hover.curveId)) hoverIds.add(id);
       else if (hover?.areaKey) hoverArea(regions.find((r) => r.key === hover.areaKey)?.outer);
@@ -546,6 +568,10 @@ export function SketchView2D(props: Props) {
     }
     if (fresh.length > 0) drawGhost(ctx, cam, size, fresh, props.ghostSolid === true);
     if (box) drawBox(ctx, cam, size, box.from, box.to);
+    if (camPick?.kind === 'brush' && hover) {
+      const pr = press.current;
+      drawBrush(ctx, (pr?.kind === 'brush' ? pr.points : [hover.world]).map((p) => worldToScreen(cam, size, p[0], p[1])), hover.screen, camPick.radius * cam.scale, pr?.kind === 'brush');
+    }
     if (box && camPick?.kind === 'rect' && hover) {
       drawLabel(ctx, hover.screen, `${formatLength(Math.abs(box.to[0] - box.from[0]), doc.units)} × ${formatLength(Math.abs(box.to[1] - box.from[1]), doc.units)}`);
     }
@@ -554,7 +580,9 @@ export function SketchView2D(props: Props) {
   const toWorld = (e: React.PointerEvent<HTMLCanvasElement>): { world: Vec; screen: Vec } => {
     const r = e.currentTarget.getBoundingClientRect();
     const screen: Vec = [e.clientX - r.left, e.clientY - r.top];
-    return { screen, world: cam ? screenToWorld(cam, size, screen[0], screen[1]) : [0, 0] };
+    // Its size right now: just after the view is shown again, `size` is still the hidden one.
+    const now = { width: e.currentTarget.clientWidth, height: e.currentTarget.clientHeight };
+    return { screen, world: cam ? screenToWorld(cam, now, screen[0], screen[1]) : [0, 0] };
   };
 
   const snapAt = (world: Vec, among: readonly SnapTarget[] = targets): SnapTarget => {
@@ -620,11 +648,16 @@ export function SketchView2D(props: Props) {
     const cursor = picks.length === 0 ? p0 : (hover?.snapped?.p ?? hover?.world ?? [p0[0] + 1, p0[1]]);
     // A box that can't be read stops here, rather than drawing at some other size.
     let unread: string | null = null;
-    const typed = typedValues((why) => (unread ??= why));
+    const typed = typedValues((why, key) => {
+      unread ??= why;
+      refuse(key, why);
+    });
     if (unread) return onError(unread);
     const pick = pickFromValues(tool, p0, cursor, typed);
     if (!pick) {
-      onError('Size must be more than zero');
+      const why = 'Size must be more than zero';
+      for (const f of toolFields) if (f.kind !== 'angle' && !((typed[f.key] ?? 1) > 0)) refuse(f.key, why);
+      onError(why);
       return;
     }
     if (picks.length === 0) chain.current = { picks: [first], at: 0 };
@@ -667,6 +700,17 @@ export function SketchView2D(props: Props) {
     }
     if (camPick?.kind === 'shape') {
       camPick.onShape(world, (PICK_PX * 1.5) / cam.scale);
+      return;
+    }
+    if (camPick?.kind === 'brush') {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      press.current = { kind: 'brush', screen, points: [world], moved: false };
+      setHover({ world, screen, snapped: null, curveId: null, areaKey: null });
+      return;
+    }
+    if (camPick?.kind === 'line') {
+      const id = camPick.lineAt(world);
+      if (id) camPick.onLine(id);
       return;
     }
     if (camPick?.kind === 'rect') {
@@ -759,6 +803,11 @@ export function SketchView2D(props: Props) {
       const s = snapAt(world);
       setBox({ from: pr.world, to: s.p });
       setHover({ world, screen, snapped: s, curveId: null, areaKey: null });
+      return;
+    }
+    if (camPick?.kind === 'brush') {
+      if (pr?.kind === 'brush' && dist(pr.points[pr.points.length - 1]!, world) * cam.scale >= 2) pr.points.push(world);
+      setHover({ world, screen, snapped: null, curveId: null, areaKey: null });
       return;
     }
     if (camPick) {
@@ -872,6 +921,11 @@ export function SketchView2D(props: Props) {
       const b = box;
       setBox(null);
       if (b && camPick?.kind === 'rect' && Math.abs(b.to[0] - b.from[0]) > 1e-6 && Math.abs(b.to[1] - b.from[1]) > 1e-6) camPick.onRect(b.from, b.to);
+      return;
+    }
+
+    if (pr.kind === 'brush') {
+      if (camPick?.kind === 'brush') camPick.onStroke(pr.points);
       return;
     }
 
@@ -1117,7 +1171,10 @@ export function SketchView2D(props: Props) {
                 aria-label={f.label}
                 placeholder={hint(f)}
                 disabled={picks.length > 1}
+                {...redBox(refused[f.key]?.text === fields[f.key] ? refused[f.key]?.why : null)}
                 value={fields[f.key] ?? ''}
+                // A click on the drawing would pass over a box that can't be read.
+                onBlur={() => typedValues((why, key) => key === f.key && refuse(key, why))}
                 onChange={(e) => setFields((v) => ({ ...v, [f.key]: e.target.value }))}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
@@ -1142,6 +1199,24 @@ export function SketchView2D(props: Props) {
       )}
     </>
   );
+}
+
+/** The drawing on its own, all of it, with each shape's id beside it: a PNG as a data URL. */
+export function pictureOfSketch(doc: BilldDocument, size: Size, names: readonly { readonly id: string; readonly at: Vec }[]): string {
+  const canvas = document.createElement('canvas');
+  canvas.width = size.width;
+  canvas.height = size.height;
+  const ctx = canvas.getContext('2d')!;
+  const b = sketchBounds(doc);
+  const cam = b ? fitBox(size, b.minX, b.minY, b.maxX, b.maxY, 60) : homeCamera(size, doc.units);
+  drawScene(ctx, cam, size, doc);
+  drawSketch(ctx, cam, size, doc, new Set(), new Set(), false);
+  for (const n of names) {
+    const [x, y] = worldToScreen(cam, size, n.at[0], n.at[1]);
+    // Above the shape, so it doesn't hide a small one.
+    drawLabel(ctx, [x - 10, y - 34], n.id);
+  }
+  return canvas.toDataURL('image/png');
 }
 
 function drawScene(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, doc: BilldDocument) {

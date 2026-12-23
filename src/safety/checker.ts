@@ -131,7 +131,8 @@ function press(g: Grid, bit: Bit, x: number, y: number, z: number, limit = Infin
   const edge = bit.diameter / 2;
   // A V-bit only touches wood where its slope is below the top of the block.
   const r = bit.type === 'vbit' ? Math.min(edge, Math.max(0, g.top - z) / bitRise(bit, 1) + g.cell) : edge;
-  const side = bit.type === 'taperball' ? (bit.tip! / 2) * Math.cos((bit.taper! * Math.PI) / 180) : edge;
+  // Where a tapered bit is nearly upright: its straight side, and the last of the ball below it (steeper than 60°).
+  const side = bit.type === 'taperball' ? 0.9 * (bit.tip! / 2) * Math.cos((bit.taper! * Math.PI) / 180) : edge;
   const { h, cell, nx, ny, x0, y0 } = g;
   const j0 = Math.max(0, Math.ceil((y - r - y0) / cell));
   const j1 = Math.min(ny - 1, Math.floor((y + r - y0) / cell));
@@ -147,7 +148,7 @@ function press(g: Grid, bit: Bit, x: number, y: number, z: number, limit = Infin
       const surface = z + bitRise(bit, d);
       const over = h[k]! - surface;
       if (d < edge - RIM && over > deepest) deepest = over;
-      // The straight side of a tapered bit is nearly upright: a thin layer against it is tall but no bite.
+      // A thin layer against that is tall but no bite.
       if (d < edge - rim && over > limit && (d < side || h[k]! - z - bitRise(bit, d + rim) > limit)) tall.push(k);
       if (over > 0) h[k] = surface;
     }

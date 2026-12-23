@@ -10,7 +10,7 @@ import { DEFAULT_WALL_ANGLE } from '../core/stepCommands';
 import { formatLength, parseLength, type Units } from '../core/units';
 import { readBox, type BoxValue } from '../core/expr';
 import { variableLookup } from '../core/variables';
-import { useLengthText } from './fields';
+import { above, redBox, useLengthText, whyNot, type Accept } from './fields';
 import { SectionsContext } from './sections';
 
 export interface BuildTarget {
@@ -31,6 +31,8 @@ export interface BuildState {
   readonly side: Side;
   /** The distance as typed, or null when it goes to a height or through. */
   readonly text: string | null;
+  /** Why that distance can't be used, or null. */
+  readonly wrong: string | null;
   readonly ready: boolean;
 }
 
@@ -66,6 +68,8 @@ interface Props {
   onState?(state: BuildState | null): void;
   ref?: Ref<BuildHandle>;
 }
+
+const wallAngleOk: Accept = (a) => (a >= 0 && a < 89 ? a : 'Wall angle must be from 0° to less than 89°');
 
 export const KINDS: [StepKind, string][] = [
   ['extrude', 'Extrude'],
@@ -115,6 +119,8 @@ export function BuildBar(props: Props) {
   const toZ = useLengthText(doc.units, was.toZ ?? (editTo?.kind === 'height' ? { mm: editTo.z } : ''), lookup);
   const [toFace, setToFace] = useState<Level | null>(editTo?.kind === 'value' ? editTo : null);
   const [angle, setAngle] = useState(was.wallAngle ?? String(editing?.wallAngle ?? DEFAULT_WALL_ANGLE));
+
+  const readAngle = readBox(angle.replace('°', ''), 'number', doc.units, lookup);
 
   // A face clicked in the 2D view or the feature list fills the box that was waiting for it.
   const pickCount = picked?.n;
@@ -193,9 +199,10 @@ export function BuildBar(props: Props) {
     } else go = { kind: 'through' };
     let wallAngle: number | undefined;
     if (kind === 'carve') {
-      const a = keep('wallAngle', readBox(angle.replace('°', ''), 'number', doc.units, lookup));
+      const a = keep('wallAngle', readAngle);
       if (typeof a === 'string') return `Wall angle: ${a}`;
-      if (a < 0 || a >= 89) return 'Wall angle must be from 0° to less than 89°';
+      const ok = wallAngleOk(a);
+      if (typeof ok === 'string') return ok;
       wallAngle = a;
     }
     const spec = { kind, profiles, start: s, go, ...(wallAngle !== undefined ? { wallAngle } : {}), side: side === 'bottom' ? ('bottom' as const) : undefined, exprs };
@@ -210,6 +217,7 @@ export function BuildBar(props: Props) {
   const spec = typeof result !== 'string' && (result.type === 'addStep' || result.type === 'updateStep') ? result : null;
   const hasExpr = (box: string) => spec?.exprs?.[box] !== undefined;
   const boxClass = (box: string) => 'fld num' + (hasExpr(box) ? ' expr' : '');
+  const wrongDistance = whyNot(dist.text, dist.read, above);
   /** What a box with an equation works out to, shown after it. */
   const worth = (box: string, v: number | undefined) =>
     hasExpr(box) && v !== undefined ? <span className="muted">= {box === 'wallAngle' ? `${+v.toFixed(2)}°` : formatLength(v, doc.units)}</span> : null;
@@ -236,7 +244,7 @@ export function BuildBar(props: Props) {
   const text = goKind === 'distance' ? dist.text : null;
   const ready = typeof result !== 'string';
   // Before the next key press, so typing at the shape never sees an old value.
-  useLayoutEffect(() => onState?.({ kind, side, text, ready }), [kind, side, text, ready, onState]);
+  useLayoutEffect(() => onState?.({ kind, side, text, wrong: text === null ? null : wrongDistance, ready }), [kind, side, text, wrongDistance, ready, onState]);
   useLayoutEffect(() => () => onState?.(null), [onState]);
   const keys = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter') {
@@ -292,7 +300,7 @@ export function BuildBar(props: Props) {
       </div>
       {start === 'height' && (
         <>
-          <input className={boxClass('startZ')} aria-label="Start height" value={startZ.text} onChange={(e) => startZ.setText(e.target.value)} />
+          <input className={boxClass('startZ')} aria-label="Start height" {...redBox(whyNot(startZ.text, startZ.read))} value={startZ.text} onChange={(e) => startZ.setText(e.target.value)} />
           {worth('startZ', spec?.start?.kind === 'height' ? spec.start.z : undefined)}
         </>
       )}
@@ -316,7 +324,7 @@ export function BuildBar(props: Props) {
       </label>
       {goKind === 'distance' && (
         <>
-          <input className={boxClass('d')} aria-label="Distance" data-keys="box" autoFocus={!target.fromShape} value={dist.text} onChange={(e) => dist.setText(e.target.value)} onFocus={(e) => e.target.select()} />
+          <input className={boxClass('d')} aria-label="Distance" data-keys="box" autoFocus={!target.fromShape} {...redBox(wrongDistance)} value={dist.text} onChange={(e) => dist.setText(e.target.value)} onFocus={(e) => e.target.select()} />
           {worth('d', spec?.go?.kind === 'distance' ? spec.go.d : undefined)}
         </>
       )}
@@ -346,7 +354,7 @@ export function BuildBar(props: Props) {
           </div>
           {toMode === 'height' && (
             <>
-              <input className={boxClass('toZ')} aria-label="To height" data-keys="box" value={toZ.text} onChange={(e) => toZ.setText(e.target.value)} />
+              <input className={boxClass('toZ')} aria-label="To height" data-keys="box" {...redBox(whyNot(toZ.text, toZ.read))} value={toZ.text} onChange={(e) => toZ.setText(e.target.value)} />
               {worth('toZ', spec?.go?.kind === 'upTo' && spec.go.level.kind === 'height' ? spec.go.level.z : undefined)}
             </>
           )}
@@ -356,7 +364,7 @@ export function BuildBar(props: Props) {
       {kind === 'carve' && (
         <label>
           Wall angle
-          <input className={boxClass('wallAngle')} aria-label="Wall angle" value={angle} onChange={(e) => setAngle(e.target.value)} onFocus={(e) => e.target.select()} />
+          <input className={boxClass('wallAngle')} aria-label="Wall angle" {...redBox(whyNot(angle, readAngle, wallAngleOk))} value={angle} onChange={(e) => setAngle(e.target.value)} onFocus={(e) => e.target.select()} />
           °
           {worth('wallAngle', spec?.wallAngle)}
         </label>

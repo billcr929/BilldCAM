@@ -1,10 +1,12 @@
 // The Variables list in the side panel: a name, what it is worth, and whether
 // it is a length or a plain number. Any number box can use the name.
 
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import type { Command } from '../core/commands';
 import type { BilldDocument, Variable } from '../core/model';
 import { fromMm, type Units } from '../core/units';
+import { checkName } from '../core/variables';
+import { redBox, useBoxText, useRefused } from './fields';
 import { Icon } from './icons';
 
 interface Props {
@@ -22,11 +24,11 @@ export function worth(v: Variable, units: Units): string {
 
 export function Variables({ doc, dispatch, onError, tableOpen, onTable }: Props) {
   const [adding, setAdding] = useState(false);
-  /** Returns true when the change went in. */
+  /** Returns why the change can't be made, or null when it went in. */
   const send = (cmd: Command) => {
     const err = dispatch(cmd);
     if (err) onError(err);
-    return !err;
+    return err;
   };
   return (
     <>
@@ -46,25 +48,26 @@ export function Variables({ doc, dispatch, onError, tableOpen, onTable }: Props)
         {doc.variables.map((v) => (
           <VariableRow key={v.id} v={v} units={doc.units} send={send} />
         ))}
-        {adding && <NewVariable send={send} onDone={() => setAdding(false)} />}
+        {adding && <NewVariable doc={doc} send={send} onDone={() => setAdding(false)} />}
       </ul>
     </>
   );
 }
 
-function VariableRow({ v, units, send }: { v: Variable; units: Units; send(cmd: Command): boolean }) {
+function VariableRow({ v, units, send }: { v: Variable; units: Units; send(cmd: Command): string | null }) {
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState(v.name);
   const shown = v.expr ?? worth(v, units);
-  const [text, setText] = useState(shown);
-  useEffect(() => setText(shown), [shown]);
+  const [text, setText] = useBoxText(shown);
+  const [refused, setRefused] = useRefused(text);
   const commitName = () => {
     setNaming(false);
     if (name.trim() && name.trim() !== v.name) send({ type: 'updateVariable', id: v.id, name });
   };
   const commit = () => {
-    if (text.trim() === shown) return;
-    if (!text.trim() || !send({ type: 'updateVariable', id: v.id, text })) setText(shown);
+    const why = text.trim() && text.trim() !== shown ? send({ type: 'updateVariable', id: v.id, text }) : null;
+    if (why) setRefused(why);
+    else setText(shown);
   };
   return (
     <li data-testid={`variable-${v.name}`}>
@@ -102,9 +105,10 @@ function VariableRow({ v, units, send }: { v: Variable; units: Units; send(cmd: 
           aria-label={v.name}
           value={text}
           title={v.expr}
+          {...redBox(refused)}
           onChange={(e) => setText(e.target.value)}
           onFocus={(e) => e.target.select()}
-          onBlur={commit}
+          onBlur={() => !refused && commit()}
           onKeyDown={(e) => {
             if (e.key === 'Enter') commit();
             if (e.key === 'Escape') setText(shown);
@@ -129,9 +133,11 @@ function VariableRow({ v, units, send }: { v: Variable; units: Units; send(cmd: 
 }
 
 /** The row for a new variable: type a name and a value, or "wall = 0.375" in the name box. */
-function NewVariable({ send, onDone }: { send(cmd: Command): boolean; onDone(): void }) {
+function NewVariable({ doc, send, onDone }: { doc: BilldDocument; send(cmd: Command): string | null; onDone(): void }) {
   const [name, setName] = useState('');
   const [text, setText] = useState('');
+  const [refused, setRefused] = useRefused(`${name}\n${text}`);
+  const wrongName = refused !== null && checkName(doc, name.split('=')[0]!.trim()) !== null;
   // Removing the row takes the focus away, which must not add it a second time.
   const closed = useRef(false);
   const close = () => {
@@ -141,7 +147,10 @@ function NewVariable({ send, onDone }: { send(cmd: Command): boolean; onDone(): 
   const add = () => {
     const [left, ...right] = name.split('=');
     const value = right.length ? right.join('=') : text;
-    if (left!.trim() && value.trim() && send({ type: 'addVariable', name: left!, text: value })) close();
+    if (!left!.trim() || !value.trim()) return;
+    const why = send({ type: 'addVariable', name: left!, text: value });
+    if (why) setRefused(why);
+    else close();
   };
   return (
     <li
@@ -149,7 +158,7 @@ function NewVariable({ send, onDone }: { send(cmd: Command): boolean; onDone(): 
         // Leaving the row with both boxes filled adds it; leaving it empty drops it.
         if (closed.current || e.currentTarget.contains(e.relatedTarget)) return;
         if (!name.trim() && !text.trim()) close();
-        else add();
+        else if (!refused) add();
       }}
       onKeyDown={(e) => {
         if (e.key === 'Escape') close();
@@ -160,8 +169,8 @@ function NewVariable({ send, onDone }: { send(cmd: Command): boolean; onDone(): 
       }}
     >
       <div className="row layer-row var-row">
-        <input className="fld layer-name-input" autoFocus aria-label="New variable name" placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} />
-        <input className="fld num" aria-label="New variable value" placeholder="Value" value={text} onChange={(e) => setText(e.target.value)} />
+        <input className="fld layer-name-input" autoFocus aria-label="New variable name" placeholder="Name" {...redBox(wrongName || name.includes('=') ? refused : null)} value={name} onChange={(e) => setName(e.target.value)} />
+        <input className="fld num" aria-label="New variable value" placeholder="Value" {...redBox(wrongName || name.includes('=') ? null : refused)} value={text} onChange={(e) => setText(e.target.value)} />
       </div>
     </li>
   );

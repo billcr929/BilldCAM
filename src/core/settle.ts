@@ -10,6 +10,7 @@ import { dist, dot, sub, type Vec } from './geometry';
 import { freedom } from './freedom';
 import { curvePointIds, findLayer, type BilldDocument, type Constraint, type Fillet, type Sketch, type SketchCurve } from './model';
 import { patternOf } from './patterns';
+import { sideCurves } from './sides';
 import { holds, solve, solverReady } from './solver';
 
 export type SettleResult = { ok: true; doc: BilldDocument } | { ok: false; error: string };
@@ -67,7 +68,8 @@ export function fixedPoints(doc: BilldDocument, group: Group): Set<string> {
 export function lockedPoints(doc: BilldDocument, group: Group): Set<string> {
   // What is drawn from a pattern's copy can't pull the copy along.
   const out = new Set(doc.patterns.length ? group.pointIds.filter((id) => patternOf(doc, id)) : []);
-  for (const c of group.curves) if (findLayer(doc, c.layerId)?.locked) for (const id of curvePointIds(c)) out.add(id);
+  const shown = sideCurves(doc);
+  for (const c of group.curves) if (shown.has(c.id) || findLayer(doc, c.layerId)?.locked) for (const id of curvePointIds(c)) out.add(id);
   return out;
 }
 
