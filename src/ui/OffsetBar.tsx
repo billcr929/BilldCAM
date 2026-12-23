@@ -1,19 +1,18 @@
 // Offset the selected closed shapes. Shows the result dashed until Apply.
 
+import type { BoxValue } from '../core/expr';
 import { useEffect, useMemo, useState } from 'react';
 import { offsetAreas } from '../core/areaOffset';
 import type { BilldDocument } from '../core/model';
 import { mergeAdds, offsetSelection, type Corners } from '../core/offset';
 import type { Loop } from '../core/regions';
 import type { AddCurves } from '../core/sketchCommands';
-import { readBox } from '../core/expr';
-import { variableLookup } from '../core/variables';
 
 export type Side = 'out' | 'in';
 
 interface Props {
   doc: BilldDocument;
-  distance: string;
+  distance: { readonly text: string; readonly read: BoxValue | string; readonly mm?: number };
   side: Side;
   onDistance(text: string): void;
   onSide(side: Side): void;
@@ -32,8 +31,8 @@ export function OffsetBar({ doc, distance, side, onDistance: setDistance, onSide
 
   const result = useMemo(() => {
     if (curveIds.size === 0 && areaKeys.length === 0) return 'No shapes selected';
-    if (!distance.trim()) return null;
-    const d = readBox(distance, 'length', doc.units, variableLookup(doc.variables));
+    if (!distance.text.trim()) return null;
+    const d = distance.read;
     if (typeof d === 'string') return `Distance: ${d}`;
     if (d.value <= 0) return 'Distance must be more than zero';
     const by = side === 'out' ? d.value : -d.value;
@@ -42,7 +41,7 @@ export function OffsetBar({ doc, distance, side, onDistance: setDistance, onSide
     const areas = areaKeys.length > 0 ? offsetAreas(doc, areaKeys, by, corners) : null;
     if (typeof areas === 'string') return areas;
     return mergeAdds([shapes, areas].filter((a) => a !== null));
-  }, [distance, side, corners, doc, curveIds, areaKeys, loops]);
+  }, [distance.text, distance.mm, side, corners, doc, curveIds, areaKeys, loops]);
 
   useEffect(() => {
     onPreview(result && typeof result !== 'string' ? result : null);
@@ -63,7 +62,7 @@ export function OffsetBar({ doc, distance, side, onDistance: setDistance, onSide
           className="fld num"
           aria-label="Distance"
           autoFocus
-          value={distance}
+          value={distance.text}
           onChange={(e) => setDistance(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {

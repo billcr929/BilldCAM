@@ -235,7 +235,7 @@ export function CamPanel(props: Props) {
               {r.elsewhere && ' · Not on this sheet'}
               {!r.error && r.seconds > 0 && ` · ${formatTime(r.seconds)}`}
             </div>
-            {r.error && <div className="tp-error">{r.error}</div>}
+            {(r.error ?? r.warning) && <div className="tp-error">{r.error ?? r.warning}</div>}
           </div>
           <select
             className="fld tp-op"

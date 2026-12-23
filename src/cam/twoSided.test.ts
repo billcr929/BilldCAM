@@ -164,9 +164,10 @@ describe('thickness', () => {
   });
 
   it('surfaces past the edges, so no corner is left for the board to rock on', () => {
+    // Far enough out for the round bit to pass over the corners.
     const r = reach(suggested(block(thick).doc), 'Surface');
-    expect(r.x).toEqual([0, 8]);
-    expect(r.y).toEqual([0, 8]);
+    expect(r.x).toEqual([0.086, 7.914]);
+    expect(r.y).toEqual([0.086, 7.914]);
   });
 });
 

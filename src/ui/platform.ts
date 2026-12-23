@@ -109,6 +109,35 @@ async function pickFile<R>(filter: { name: string; extensions: string[] }, fromB
   return fromDisk(path, invoke);
 }
 
+/**
+ * With unsaved work, stop the window from closing and `ask` what to do. A
+ * browser only allows its own question, so there it asks that instead.
+ * Returns how to stop listening.
+ */
+export function onWindowClose(isUnsaved: () => boolean, ask: () => void): () => void {
+  if (!isTauri()) {
+    const leaving = (e: BeforeUnloadEvent) => {
+      if (isUnsaved()) e.preventDefault();
+    };
+    window.addEventListener('beforeunload', leaving);
+    return () => window.removeEventListener('beforeunload', leaving);
+  }
+  const listening = import('@tauri-apps/api/window').then((w) =>
+    w.getCurrentWindow().onCloseRequested((e) => {
+      if (!isUnsaved()) return;
+      e.preventDefault();
+      ask();
+    }),
+  );
+  return () => void listening.then((stop) => stop());
+}
+
+/** Close the window without asking. */
+export async function closeWindow(): Promise<void> {
+  const { getCurrentWindow } = await import('@tauri-apps/api/window');
+  await getCurrentWindow().destroy();
+}
+
 export { baseName };
 
 /** Autosave copies: files in BilldCAM's own folder, or browser storage when it runs in a plain browser. */

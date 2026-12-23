@@ -48,6 +48,8 @@ export interface PlannedRow {
   /** In a two-sided job, with the board as it lies when this face is cut (see turn.ts). */
   readonly moves: readonly Move[];
   readonly error: string | null;
+  /** Something to look at that doesn't stop it from cutting. */
+  readonly warning?: string;
   /** The area it cuts, or cuts round. Clipper units. */
   readonly region?: Paths64;
   /** Estimated cutting time. */
@@ -448,16 +450,22 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
   if (typeof r === 'string') return { ...empty, tool: null, cut: null, error: r };
   const { tool, cut } = r;
   if (feature && !spec.shapes && !OPS_FOR[feature.kind].includes(spec.op)) return { ...empty, tool, cut, error: 'That operation doesn’t fit this feature' };
+  const block = rectPaths(stock.minX, stock.minY, stock.maxX, stock.maxY);
+  if (areaMm2(meet(target.region, block)) < MIN_AREA) return { ...empty, tool, cut, error: 'It’s outside the stock' };
+  // A hair of slack, so a shape drawn on the edge of the stock is inside it.
+  const over = areaMm2(minus(target.region, offset(block, 0.02))) > 0 ? { warning: 'Part of it is outside the stock' } : {};
   if (spec.op === 'vcarve') {
     // Above the start depth the bit is wider than the area.
     const wide = offset(target.region, (stock.top - target.top) * wallSlope(tool.angle!) + PIN_CLEAR);
     if (two && areaMm2(meet(wide, two.pins)) > 0.01) return { ...empty, tool, cut, error: 'The bit would hit a pin' };
-    return { ...empty, tool, cut, ...planVCarve(target, spec, tool, cut, stock, cleared) };
+    const carve = planVCarve(target, spec, tool, cut, stock, cleared);
+    return { ...empty, tool, cut, ...(carve.error ? {} : over), ...carve };
   }
   const { top, bottom: depthBottom, through } = target;
   const radius = tool.diameter / 2;
-  // A board to be turned over has to lie flat then: surfacing runs off its edges so no corners are left standing.
-  const line = two && feature?.kind === 'surface' ? offset(target.region, radius) : target.region;
+  // Surfacing runs just far enough past the stock for the round bit to clear its corners.
+  const past = radius * (1 - Math.SQRT1_2) + 0.05;
+  const line = feature?.kind === 'surface' && !spec.shapes ? rectPaths(stock.minX - past, stock.minY - past, stock.maxX + past, stock.maxY + past) : target.region;
   if (depthBottom === null) return { ...empty, tool, cut, error: 'Enter the cut depth' };
   const leaveSides = spec.leaveSides ?? 0;
   const leaveBottom = spec.leaveBottom ?? 0;
@@ -566,7 +574,7 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
   // Areas left out still have their wood: a later toolpath must not come down fast into them.
   cleared.push({ area: done.length < areas.length && areas.length > 1 ? done.reduce<Paths64>((all, a) => unite(all, reachedIn(a)), []) : reached, floor: bottom });
   const seconds = moveSeconds(list.moves, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID });
-  return { feature, toolpath, spec, tool, cut, moves: list.moves, region, error: null, seconds, ...known };
+  return { feature, toolpath, spec, tool, cut, moves: list.moves, region, error: null, ...over, seconds, ...known };
 }
 
 /** A toolpath ready to be planned, more than once when its neighbours' tabs matter. */

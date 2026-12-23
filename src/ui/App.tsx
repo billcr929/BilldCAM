@@ -43,11 +43,11 @@ import type { Stock, XYZero } from '../core/model';
 import { FILE_EXTENSION, parseDocument, serializeDocument } from '../core/file';
 import { depthsForShapes, planCam } from '../cam/plan';
 import { camModel } from '../cam/recognize';
-import { boardSpan, jobBounds, modelHeight, resolveStock, stockRect } from '../cam/stock';
+import { boardSpan, defaultStockSize, jobBounds, modelHeight, resolveStock, stockRect } from '../cam/stock';
 import { jobMaterial, keepBit, materialFrom, type BitLibrary } from '../cam/bitLibrary';
 import { loadLibrary, loadMachine, saveLibrary, saveMachine } from './library';
 import { BitLibraryScreen } from './BitLibraryScreen';
-import { BoxNamesContext, type BoxNames } from './fields';
+import { BoxNamesContext, useLengthText, type BoxNames } from './fields';
 import { variableLookup } from '../core/variables';
 import { exportBoards, exportGcode, exportSheets, postJobs } from '../cam/export';
 import { allToolpaths } from '../core/setups';
@@ -66,7 +66,7 @@ import { MM_PER_INCH } from '../core/units';
 import { StockPanel, withSize, zeroName, type StockPick } from './StockPanel';
 import { boxSnaps, type BoardLabel, type CamOverlay, type CamPick, type SheetBox } from '../views/camOverlay';
 import type { Cam3D } from '../views/ModelView3D';
-import { askSavePath, baseName, openFile, saveFiles, saveTo } from './platform';
+import { askSavePath, baseName, closeWindow, onWindowClose, openFile, saveFiles, saveTo } from './platform';
 import { createDocument } from '../core/model';
 import { parseRecovery, recoveredPath, recoveryPath, unreadInRecovery } from '../core/recovery';
 import type { Autosaver, LeftCopy } from './autosave';
@@ -117,7 +117,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const [ghost, setGhost] = useState<AddCurves | null>(null);
   /** The text being typed, in the text panel. */
   const [textDraft, setTextDraft] = useState<TextDraft | null>(null);
-  const [offsetDistance, setOffsetDistance] = useState('');
+  const offsetDistance = useLengthText(doc.units, '', variableLookup(doc.variables));
   const [offsetSide, setOffsetSide] = useState<OffsetSide>('out');
   const [build, setBuild] = useState<BuildTarget | null>(null);
   const [buildPreview, setBuildPreview] = useState<Command | null>(null);
@@ -172,6 +172,10 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const [jobPath, setJobPath] = useState<string | null>(null);
   /** Where Save suggests putting a recovered job, or one opened as a copy. It is never written without asking. */
   const [suggestedPath, setSuggestedPath] = useState<string | null>(null);
+  /** The window was asked to close with unsaved work. */
+  const [closing, setClosing] = useState(false);
+  /** Counts jobs opened, so the CAM panel starts afresh with each. */
+  const [jobCount, setJobCount] = useState(0);
   /** Work left behind by a crash, waiting for an answer. */
   const [leftCopies, setLeftCopies] = useState<readonly LeftCopy[]>([]);
   /** A job with settings this version can't read, waiting for an answer. `suggested` is where Save would put it. */
@@ -569,6 +573,9 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const boxNames = useMemo((): BoxNames => ({ units: doc.units, lookup: variableLookup(doc.variables), onError: showError }), [doc.units, doc.variables, showError]);
 
   const pickTool = (id: string) => {
+    // Picks on the canvas would swallow the tool's clicks.
+    setTpShapePick(null);
+    setStockPick(null);
     if (id === 'ext' || id === 'cut' || id === 'carve') {
       setNestDraft(null);
       if (build && !build.stepId && build.kind === (id === 'ext' ? 'extrude' : id)) return setBuild(null);
@@ -629,7 +636,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
       if (pointInPolygon(p, outer.polygon)) inside = true;
     }
     if (!isFinite(best) || best <= 0) return;
-    setOffsetDistance(formatLength(best, doc.units, false));
+    offsetDistance.setText(formatLength(best, doc.units, false));
     setOffsetSide(inside ? 'in' : 'out');
   };
   const previewText = useCallback((cmd: SetText | null) => setGhost(cmd && { type: 'addCurves', points: cmd.points, curves: cmd.curves }), []);
@@ -730,11 +737,10 @@ export function App({ autosave }: { autosave: Autosaver }) {
     setSim(null);
     setCamOpen(true);
     if (doc.stock) return setStockDraft(doc.stock);
-    const outline = [...findLoops(doc, true)].sort((a, b) => b.area - a.area)[0];
     const empty = emptyStock(library);
     setStockDraft({
       ...empty,
-      size: doc.sheets ? { kind: 'box', ...doc.sheets.box } : outline ? { kind: 'shape', key: outline.key, margin: 0.5 * MM_PER_INCH } : empty.size,
+      size: doc.sheets ? { kind: 'box', ...doc.sheets.box } : defaultStockSize(doc, camModel(doc)) ?? empty.size,
       thickness: modelHeight(camModel(doc)) !== null ? { kind: 'model' } : empty.thickness,
     });
     if (view !== '2d') show('2d');
@@ -998,27 +1004,40 @@ export function App({ autosave }: { autosave: Autosaver }) {
   };
 
   const JOB_FILTER = { name: 'BilldCAM job', extensions: [FILE_EXTENSION] };
-  const saveJob = async (as: boolean) => {
+  /** False when it wasn't saved. */
+  const saveJob = async (as: boolean): Promise<boolean> => {
     try {
       const path = !as && jobPath ? jobPath : await askSavePath(suggestedPath ?? `${jobName()}.${FILE_EXTENSION}`, JOB_FILTER);
-      if (!path) return;
+      if (!path) return false;
+      // Not the document on screen: a box may have sent its number a moment ago.
       const now = store.getDocument();
       await saveTo(path, serializeDocument(now));
       setJobFile(path);
       store.markSaved(now);
       setToast(`Saved ${baseName(path)}`);
+      return true;
     } catch (e) {
       showError(String(e));
+      return false;
     }
   };
   const confirmDiscard = () => !store.isDirty() || window.confirm('Discard changes to this job?');
+  /** Close whatever was open or picked in the job before. */
+  const startAfresh = () => {
+    setSelection(new Set());
+    closeStockSetup();
+    closeBars();
+    setBitsOpen(null);
+    setTpShapePick(null);
+    setPickedRow(null);
+    setTool('select');
+    setJobCount((n) => n + 1);
+  };
   /** Put a job read from a file, or a recovered one, on screen. */
   const showJob = (next: BilldDocument, path: string | null, suggested: string | null = null) => {
     store.replace(next, path === null);
     setJobFile(path, suggested);
-    setSelection(new Set());
-    closeStockSetup();
-    closeBars();
+    startAfresh();
     setTimeout(() => view2d.current?.home(), 50);
   };
   const openJob = async () => {
@@ -1038,13 +1057,11 @@ export function App({ autosave }: { autosave: Autosaver }) {
     if (!confirmDiscard()) return;
     store.replace(createDocument());
     setJobFile(null);
-    setSelection(new Set());
+    startAfresh();
     const empty = emptyStock(library);
     setUntouchedStock(empty);
     setStockDraft(empty);
-    setStockPick(null);
     setCamOpen(true);
-    closeBars();
   };
 
   // Work left behind by a crash or a close without saving is offered once, at start.
@@ -1080,6 +1097,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
       showError(String(e));
     }
   };
+  useEffect(() => onWindowClose(store.isDirty, () => setClosing(true)), [store]);
+  const closeNow = () => closeWindow().catch((e) => showError(String(e)));
 
   // Deleting the point X/Y zero was picked on leaves zero where it was (holdZero); say so.
   const lastDoc = useRef(doc);
@@ -1099,13 +1118,29 @@ export function App({ autosave }: { autosave: Autosaver }) {
     const onKey = (e: KeyboardEvent) => {
       // The bit library covers the app: no drawing, deleting or undoing behind it.
       if (bitsOpen) return;
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || leftCopies.length) return;
-      if (partJob) {
-        if (e.key === 'Escape') setPartJob(null);
-        return;
-      }
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
+      const at = e.target;
+      const typing = at instanceof HTMLTextAreaElement || (at instanceof HTMLInputElement && at.type !== 'checkbox');
+      const file = mod && (key === 's' || key === 'o');
+      if (typing && !file) return;
+      if (partJob || closing || leftCopies.length) {
+        if (file) e.preventDefault();
+        if (e.key === 'Escape') {
+          setPartJob(null);
+          setClosing(false);
+        }
+        return;
+      }
+      if (typing) {
+        // Leaving the box sends what was typed in it, so it is in the file.
+        at.blur();
+        at.focus();
+      }
+      // Plain keys belong to the dropdown or checkbox they are pressed in; Esc still backs out.
+      if (!mod && e.key !== 'Escape' && (at instanceof HTMLSelectElement || at instanceof HTMLInputElement)) return;
+      // An Esc the build bar has already used.
+      if (e.key === 'Escape' && e.defaultPrevented) return;
       if (mod && key === 'z' && !e.shiftKey) {
         e.preventDefault();
         store.undo();
@@ -1140,6 +1175,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
         setNestDraft(null);
       } else if (!mod && e.key === 'Escape' && tools.escape()) {
         e.preventDefault();
+      } else if (!mod && e.key === 'Escape' && tpShapePick) {
+        setTpShapePick(null);
       } else if (!mod && e.key === 'Escape' && offsetOpen) {
         setOffsetOpen(false);
       } else if (!mod && e.key === 'Escape' && centerPick) {
@@ -1350,7 +1387,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
               doc={doc}
               distance={offsetDistance}
               side={offsetSide}
-              onDistance={setOffsetDistance}
+              onDistance={offsetDistance.setText}
               onSide={setOffsetSide}
               curveIds={selectedCurves}
               areaKeys={splitKeys}
@@ -1504,6 +1541,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
           />
         )}
         <CamPanel
+          key={jobCount}
           hidden={textDraft !== null}
           doc={doc}
           plan={plan}
@@ -1630,6 +1668,33 @@ export function App({ autosave }: { autosave: Autosaver }) {
               </button>
               <button className="btn pri" autoFocus onClick={() => setPartJob(null)}>
                 Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {closing && (
+        <div className="modal-back">
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="closing-title">
+            <div id="closing-title" className="strong">
+              Save changes to {baseName(jobPath ?? suggestedPath ?? 'Untitled.billd')}?
+            </div>
+            <div className="modal-foot gap">
+              <button className="btn" onClick={() => setClosing(false)}>
+                Cancel
+              </button>
+              <button className="btn" onClick={() => void closeNow()}>
+                Don’t save
+              </button>
+              <button
+                className="btn pri"
+                autoFocus
+                onClick={() => {
+                  setClosing(false);
+                  void saveJob(false).then((saved) => (saved ? closeNow() : undefined));
+                }}
+              >
+                Save
               </button>
             </div>
           </div>

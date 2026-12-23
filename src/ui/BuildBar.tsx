@@ -7,9 +7,10 @@ import type { Command } from '../core/commands';
 import type { BilldDocument, BuildStep, Go, Level, Profile, Side, StartFrom, StepKind } from '../core/model';
 import { stepFace } from '../core/solid';
 import { DEFAULT_WALL_ANGLE } from '../core/stepCommands';
-import { formatLength, type Units } from '../core/units';
-import { readBox } from '../core/expr';
+import { formatLength, parseLength, type Units } from '../core/units';
+import { readBox, type BoxValue } from '../core/expr';
 import { variableLookup } from '../core/variables';
+import { useLengthText } from './fields';
 
 export interface BuildTarget {
   /** The step being changed, or null for a new one. */
@@ -69,7 +70,7 @@ export function BuildBar(props: Props) {
   const editing = target.stepId ? doc.steps.find((s) => s.id === target.stepId) : undefined;
   /** The equations it was built with; boxes show those instead of the number. */
   const was = editing?.exprs ?? {};
-  const len = (mm: number) => formatLength(mm, doc.units, false);
+  const lookup = variableLookup(doc.variables);
   const startOf = (s: StartFrom | undefined): StartMode => (!s ? defaultStart(target.kind) : s.kind === 'value' ? 'face' : s.kind);
 
   const [kind, setKind] = useState<StepKind>(editing?.kind ?? target.kind);
@@ -77,13 +78,13 @@ export function BuildBar(props: Props) {
   const side: Side = kind === 'extrude' ? 'top' : from;
   useEffect(() => onSide(side), [side, onSide]);
   const [start, setStart] = useState<StartMode>(startOf(editing?.start));
-  const [startZ, setStartZ] = useState(was.startZ ?? (editing?.start.kind === 'height' ? len(editing.start.z) : '0'));
+  const startZ = useLengthText(doc.units, was.startZ ?? (editing?.start.kind === 'height' ? { mm: editing.start.z } : '0'), lookup);
   const [startFace, setStartFace] = useState<Level | null>(editing?.start.kind === 'value' ? editing.start : null);
   const [goKind, setGoKind] = useState<Go['kind']>(editing?.go.kind ?? 'distance');
-  const [dist, setDist] = useState(was.d ?? (editing?.go.kind === 'distance' ? len(editing.go.d) : DEFAULT_GO[doc.units][target.kind]));
+  const dist = useLengthText(doc.units, was.d ?? (editing?.go.kind === 'distance' ? { mm: editing.go.d } : DEFAULT_GO[doc.units][target.kind]), lookup);
   const editTo = editing?.go.kind === 'upTo' ? editing.go.level : null;
   const [toMode, setToMode] = useState<'height' | 'face'>(editTo?.kind === 'value' ? 'face' : 'height');
-  const [toZ, setToZ] = useState(was.toZ ?? (editTo?.kind === 'height' ? len(editTo.z) : ''));
+  const toZ = useLengthText(doc.units, was.toZ ?? (editTo?.kind === 'height' ? { mm: editTo.z } : ''), lookup);
   const [toFace, setToFace] = useState<Level | null>(editTo?.kind === 'value' ? editTo : null);
   const [angle, setAngle] = useState(was.wallAngle ?? String(editing?.wallAngle ?? DEFAULT_WALL_ANGLE));
 
@@ -96,14 +97,14 @@ export function BuildBar(props: Props) {
     if (picked.slot === 'start') {
       if (picked.level.kind === 'height') {
         setStart('height');
-        setStartZ(formatLength(picked.level.z, doc.units, false));
+        startZ.setMm(picked.level.z);
       } else {
         setStart('face');
         setStartFace(picked.level);
       }
     } else if (picked.level.kind === 'height') {
       setToMode('height');
-      setToZ(formatLength(picked.level.z, doc.units, false));
+      toZ.setMm(picked.level.z);
     } else {
       setToMode('face');
       setToFace(picked.level);
@@ -114,7 +115,7 @@ export function BuildBar(props: Props) {
   const pickKind = (k: StepKind) => {
     // A new step's start and distance follow the kind until they are changed.
     if (!editing && start === defaultStart(kind)) setStart(defaultStart(k));
-    if (!editing && dist === DEFAULT_GO[doc.units][kind]) setDist(DEFAULT_GO[doc.units][k]);
+    if (!editing && (['in', 'mm'] as const).some((u) => typeof dist.read !== 'string' && dist.read.value === parseLength(DEFAULT_GO[u][kind], u))) dist.setText(DEFAULT_GO[doc.units][k]);
     if (k === 'extrude' && goKind === 'through') setGoKind('distance');
     setKind(k);
   };
@@ -125,17 +126,15 @@ export function BuildBar(props: Props) {
 
   const result = useMemo((): Command | string => {
     if (profiles.length === 0) return 'No shapes or areas selected';
-    const lookup = variableLookup(doc.variables);
     const exprs: Record<string, string> = {};
     /** Reads a box, keeping its equation if it has one. */
-    const read = (box: string, text: string, kind: 'length' | 'number' = 'length'): number | string => {
-      const v = readBox(text, kind, doc.units, lookup);
+    const keep = (box: string, v: BoxValue | string): number | string => {
       if (typeof v === 'string') return v;
       if (v.expr) exprs[box] = v.expr;
       return v.value;
     };
-    const height = (box: string, text: string): Level | string => {
-      const z = read(box, text);
+    const height = (box: string, v: BoxValue | string): Level | string => {
+      const z = keep(box, v);
       return typeof z === 'string' ? `Height: ${z}` : { kind: 'height', z };
     };
     let s: StartFrom;
@@ -144,13 +143,13 @@ export function BuildBar(props: Props) {
       if (!startFace) return 'Click a face to start from';
       s = startFace;
     } else {
-      const l = height('startZ', startZ);
+      const l = height('startZ', startZ.read);
       if (typeof l === 'string') return l;
       s = l;
     }
     let go: Go;
     if (goKind === 'distance') {
-      const d = read('d', dist);
+      const d = keep('d', dist.read);
       const what = kind === 'extrude' ? 'Height' : 'Depth';
       if (typeof d === 'string') return `${what}: ${d}`;
       if (d <= 0) return `${what} must be more than zero`;
@@ -160,20 +159,20 @@ export function BuildBar(props: Props) {
       if (toMode === 'face') {
         if (!toFace) return 'Click a face to go to';
         l = toFace;
-      } else l = height('toZ', toZ);
+      } else l = height('toZ', toZ.read);
       if (typeof l === 'string') return l;
       go = { kind: 'upTo', level: l };
     } else go = { kind: 'through' };
     let wallAngle: number | undefined;
     if (kind === 'carve') {
-      const a = read('wallAngle', angle.replace('°', ''), 'number');
+      const a = keep('wallAngle', readBox(angle.replace('°', ''), 'number', doc.units, lookup));
       if (typeof a === 'string') return `Wall angle: ${a}`;
       if (a < 0 || a >= 89) return 'Wall angle must be from 0° to less than 89°';
       wallAngle = a;
     }
     const spec = { kind, profiles, start: s, go, ...(wallAngle !== undefined ? { wallAngle } : {}), side: side === 'bottom' ? ('bottom' as const) : undefined, exprs };
     return editing ? { type: 'updateStep', id: editing.id, ...spec } : { type: 'addStep', ...spec };
-  }, [profiles, start, startZ, startFace, goKind, dist, toMode, toZ, toFace, kind, side, angle, editing, doc.units, doc.variables]);
+  }, [profiles, start, startZ.text, startZ.mm, startFace, goKind, dist.text, dist.mm, toMode, toZ.text, toZ.mm, toFace, kind, side, angle, editing, doc.units, doc.variables]);
 
   useEffect(() => {
     onPreview(typeof result === 'string' ? null : result);
@@ -244,7 +243,7 @@ export function BuildBar(props: Props) {
       </div>
       {start === 'height' && (
         <>
-          <input className={boxClass('startZ')} aria-label="Start height" value={startZ} onChange={(e) => setStartZ(e.target.value)} />
+          <input className={boxClass('startZ')} aria-label="Start height" value={startZ.text} onChange={(e) => startZ.setText(e.target.value)} />
           {worth('startZ', spec?.start?.kind === 'height' ? spec.start.z : undefined)}
         </>
       )}
@@ -268,7 +267,7 @@ export function BuildBar(props: Props) {
       </label>
       {goKind === 'distance' && (
         <>
-          <input className={boxClass('d')} aria-label="Distance" autoFocus value={dist} onChange={(e) => setDist(e.target.value)} onFocus={(e) => e.target.select()} />
+          <input className={boxClass('d')} aria-label="Distance" autoFocus value={dist.text} onChange={(e) => dist.setText(e.target.value)} onFocus={(e) => e.target.select()} />
           {worth('d', spec?.go?.kind === 'distance' ? spec.go.d : undefined)}
         </>
       )}
@@ -298,7 +297,7 @@ export function BuildBar(props: Props) {
           </div>
           {toMode === 'height' && (
             <>
-              <input className={boxClass('toZ')} aria-label="To height" value={toZ} onChange={(e) => setToZ(e.target.value)} />
+              <input className={boxClass('toZ')} aria-label="To height" value={toZ.text} onChange={(e) => toZ.setText(e.target.value)} />
               {worth('toZ', spec?.go?.kind === 'upTo' && spec.go.level.kind === 'height' ? spec.go.level.z : undefined)}
             </>
           )}

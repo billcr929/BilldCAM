@@ -93,8 +93,10 @@ export function looseParts(parts: readonly Paths64[], cuts: readonly Finished[],
   }
   const onEdge = (p: Paths64) => p[0]!.some((q) => q.x <= frame.minX + 20 || q.y <= frame.minY + 20 || q.x >= frame.maxX - 20 || q.y >= frame.maxY - 20);
   const tied = pieces(left).filter(onEdge).flat();
+  // Off the stock there is no wood to come loose.
+  const onStock = (p: Paths64) => areaMm2(meet(p, rectPaths(stock.minX, stock.minY, stock.maxX, stock.maxY))) > MIN_AREA;
   // Many parts are checked at once, except any that stand inside another's outline.
-  const loose = parts.map(() => true);
+  const loose = parts.map(onStock);
   const boxes = parts.map((p) => getBoundsPaths(p));
   const groups: number[][] = [];
   boxes.forEach((b, i) => {
@@ -104,7 +106,7 @@ export function looseParts(parts: readonly Paths64[], cuts: readonly Finished[],
   });
   for (const group of groups) {
     const held = pieces(meet(tied, group.flatMap((i) => offset(parts[i]!, -0.1)))).filter((p) => areaMm2(p) > MIN_AREA);
-    for (const i of group) loose[i] = !held.some((p) => insideArea(parts[i]!, p[0]![0]!.x / SCALE, p[0]![0]!.y / SCALE));
+    for (const i of group) loose[i] &&= !held.some((p) => insideArea(parts[i]!, p[0]![0]!.x / SCALE, p[0]![0]!.y / SCALE));
   }
   return loose;
 }

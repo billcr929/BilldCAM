@@ -3,8 +3,8 @@
 // Every box takes an equation with the user's variables: wall * 2. A box that
 // is `linked` keeps the equation and follows it; the others keep the number.
 
-import { createContext, useContext, useEffect, useState } from 'react';
-import { readBox, type BoxKind, type NameLookup } from '../core/expr';
+import { createContext, useContext, useState } from 'react';
+import { readBox, withUnits, type BoxKind, type BoxValue, type NameLookup } from '../core/expr';
 import type { Exprs } from '../core/model';
 import { formatLength, fromMm, type Units } from '../core/units';
 
@@ -31,6 +31,48 @@ export const between =
     v > min && v < max ? v : `Must be between ${min} and ${max}`;
 const percent: Accept = (v) => (v >= 5 && v <= 90 ? v / 100 : 'Must be 5% to 90%');
 
+/**
+ * What is typed in a box that shows `value`. Whenever the value changes, the
+ * box shows it at once, never what was there before.
+ */
+export function useBoxText(value: string): [string, (text: string) => void] {
+  const [held, setHeld] = useState({ text: value, value });
+  let now = held;
+  if (held.value !== value) {
+    now = { text: value, value };
+    setHeld(now);
+  }
+  return [now.text, (text) => setHeld({ text, value })];
+}
+
+/**
+ * What is typed in a length box that isn't sent until OK: a length or an
+ * equation. It follows the job's units, and a length that was put in the box
+ * stays exact until it is retyped, though the box shows it rounded.
+ */
+export function useLengthText(units: Units, start: string | { mm: number }, lookup: NameLookup) {
+  const [held, setHeld] = useState<{ text: string; mm?: number; units: Units }>(() =>
+    typeof start === 'string' ? { text: start, units } : { text: formatLength(start.mm, units, false), mm: start.mm, units },
+  );
+  let now = held;
+  if (held.units !== units) {
+    const was = held.mm ?? readBox(held.text, 'length', held.units, lookup);
+    const mm = typeof was === 'number' ? was : typeof was === 'string' || was.expr ? null : was.value;
+    // An equation keeps its names, with the old units written out.
+    now = mm === null ? { text: withUnits(held.text, 'length', held.units, lookup), units } : { text: formatLength(mm, units, false), mm, units };
+    setHeld(now);
+  }
+  return {
+    text: now.text,
+    /** Set while the box holds a length nobody retyped. */
+    mm: now.mm,
+    /** The length, or why it can't be read. */
+    read: (now.mm !== undefined ? { value: now.mm } : readBox(now.text, 'length', units, lookup)) as BoxValue | string,
+    setText: (text: string) => setHeld({ text, units }),
+    setMm: (mm: number) => setHeld({ text: formatLength(mm, units, false), mm, units }),
+  };
+}
+
 interface BoxProps {
   label: string;
   /** The number, as shown when there is no equation. */
@@ -44,30 +86,26 @@ interface BoxProps {
   wide?: boolean;
 }
 
-/** `optional` boxes may be left empty, which sends undefined. When `onValue` returns false the change was refused, and the box goes back. */
-function Box(props: BoxProps & { optional?: boolean; placeholder?: string; grow?: boolean; onValue(v: number | undefined, expr?: string): boolean | void }) {
+/** `optional` boxes may be left empty, which sends undefined. */
+function Box(props: BoxProps & { optional?: boolean; placeholder?: string; grow?: boolean; onValue(v: number | undefined, expr?: string): void }) {
   const { label, value, kind, linked, optional } = props;
   const names = useContext(BoxNamesContext);
   const expr = linked ? props.expr : undefined;
   const shown = expr ?? value;
-  const [text, setText] = useState(shown);
-  useEffect(() => setText(shown), [shown]);
-  const refuse = (why: string) => {
-    setText(shown);
-    names.onError(`${label}: ${why}`);
-  };
+  const [text, setText] = useBoxText(shown);
+  const refuse = (why: string) => names.onError(`${label}: ${why}`);
   const commit = () => {
     const t = text.trim();
     if (t === shown) return;
-    if (!t) return optional ? props.onValue(undefined) : setText(shown);
+    // Back to the value in use; if this one is taken, it comes back as the new value.
+    setText(shown);
+    if (!t) return optional ? props.onValue(undefined) : undefined;
     // Units of the box itself may be typed too: 40%, 30°.
     const read = readBox(kind === 'number' ? t.replace(/[%°]$/, '') : t, kind, names.units, names.lookup);
     if (typeof read === 'string') return refuse(read);
     const v = props.accept ? props.accept(read.value) : read.value;
     if (typeof v === 'string') return refuse(v);
-    // A box that doesn't follow the equation shows the number it gave.
-    if (read.expr && !linked) setText(shown);
-    if (props.onValue(v, linked ? read.expr : undefined) === false) setText(shown);
+    props.onValue(v, linked ? read.expr : undefined);
   };
   return (
     <input
@@ -129,9 +167,11 @@ export function OptField(props: BoxProps & { placeholder?: string; grow?: boolea
 
 /** A plain text box that sends on Enter or leaving it. */
 export function TextField(props: { label: string; value: string; onValue(v: string): void }) {
-  const [text, setText] = useState(props.value);
-  useEffect(() => setText(props.value), [props.value]);
-  const commit = () => (text.trim() && text !== props.value ? props.onValue(text.trim()) : setText(props.value));
+  const [text, setText] = useBoxText(props.value);
+  const commit = () => {
+    setText(props.value);
+    if (text.trim() && text !== props.value) props.onValue(text.trim());
+  };
   return (
     <input
       className="fld grow"

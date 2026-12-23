@@ -1,13 +1,14 @@
 // Exact moves for the current selection: move by X/Y, rotate, scale, flip.
 // Turns, scales and flips go about the centre of the selection's box.
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { Command } from '../core/commands';
 import { mirrorAbout, rotateAbout, scaleAbout, translate, type Affine } from '../core/editCommands';
 import type { Vec } from '../core/geometry';
 import type { BilldDocument } from '../core/model';
 import { boundsOf, resolveCurve } from '../core/sketchQuery';
 import { resizeCommand, selectionSize, type SizeField } from '../core/shapeSize';
+import { useBoxText, useLengthText } from './fields';
 import { formatLength, type Units } from '../core/units';
 import { readBox, type BoxKind } from '../core/expr';
 import { variableLookup } from '../core/variables';
@@ -32,8 +33,9 @@ interface Props {
 }
 
 export function SelectionBar({ doc, selection, count, lock, onLock, open, onCloseShapes, hasText, onEditText, dispatch, onError }: Props) {
-  const [dx, setDx] = useState('');
-  const [dy, setDy] = useState('');
+  const names = variableLookup(doc.variables);
+  const dx = useLengthText(doc.units, '', names);
+  const dy = useLengthText(doc.units, '', names);
   const [angle, setAngle] = useState('');
   const [scale, setScale] = useState('');
 
@@ -51,18 +53,18 @@ export function SelectionBar({ doc, selection, count, lock, onLock, open, onClos
 
   /** What is typed in a box; variables and equations work, and the drawing gets the number. */
   const read = (text: string, kind: BoxKind = 'length'): number | string => {
-    const v = readBox(text, kind, doc.units, variableLookup(doc.variables));
+    const v = readBox(text, kind, doc.units, names);
     return typeof v === 'string' ? v : v.value;
   };
   const move = () => {
-    const x = dx.trim() ? read(dx) : 0;
-    const y = dy.trim() ? read(dy) : 0;
+    const x = dx.text.trim() ? dx.read : { value: 0 };
+    const y = dy.text.trim() ? dy.read : { value: 0 };
     if (typeof x === 'string') return onError(`Move X: ${x}`);
     if (typeof y === 'string') return onError(`Move Y: ${y}`);
-    if (x === 0 && y === 0) return;
-    if (send(translate(x, y))) {
-      setDx('');
-      setDy('');
+    if (x.value === 0 && y.value === 0) return;
+    if (send(translate(x.value, y.value))) {
+      dx.setText('');
+      dy.setText('');
     }
   };
   const rotate = () => {
@@ -127,11 +129,11 @@ export function SelectionBar({ doc, selection, count, lock, onLock, open, onClos
       {sizeFields.length > 0 && <span className="opts-sep" />}
       <label>
         Move X
-        <input className="fld num" aria-label="Move X" value={dx} onChange={(e) => setDx(e.target.value)} onKeyDown={enter(move)} />
+        <input className="fld num" aria-label="Move X" value={dx.text} onChange={(e) => dx.setText(e.target.value)} onKeyDown={enter(move)} />
       </label>
       <label>
         Y
-        <input className="fld num" aria-label="Move Y" value={dy} onChange={(e) => setDy(e.target.value)} onKeyDown={enter(move)} />
+        <input className="fld num" aria-label="Move Y" value={dy.text} onChange={(e) => dy.setText(e.target.value)} onKeyDown={enter(move)} />
       </label>
       <span className="opts-sep" />
       <label>
@@ -165,12 +167,11 @@ export function SelectionBar({ doc, selection, count, lock, onLock, open, onClos
 /** A box that shows the current size and sets a new one on Enter or when you leave it. */
 export function SizeBox({ label, mm, units, onSet }: { label: string; mm: number; units: Units; onSet(text: string): void }) {
   const shown = formatLength(mm, units, false);
-  const [text, setText] = useState(shown);
-  useEffect(() => setText(shown), [shown]);
+  const [text, setText] = useBoxText(shown);
   const commit = () => {
-    if (text.trim() && text.trim() !== shown) onSet(text);
-    // The box shows the size again; if it changed, the new one follows.
+    // Back to the size in use; if this one is taken, it comes back as the new size.
     setText(shown);
+    if (text.trim() && text.trim() !== shown) onSet(text);
   };
   return (
     <label>

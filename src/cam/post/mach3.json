@@ -65,6 +65,7 @@
   },
   "toolChange": {
     "commands": ["M5", "M6 T{toolNumber}", "G43 H{toolNumber}"],
+    "loadFirst": true,
     "stopSpindleFirst": true,
     "pauseAfterChange": false,
     "pauseCommand": "M1"
