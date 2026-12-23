@@ -239,7 +239,7 @@ Stock setup is a screen of its own: while `stockDraft` in `App.tsx` is set, `Sto
 | `src/fusion` | Turns what the Fusion add-in sends into flat parts, and lays them out in the job | Reads a `.billdparts` file. No React. |
 | `fusion-addin` | The add-in that runs inside Autodesk Fusion (Python), and its tests | Only reads the design and writes the file; everything worked out from it happens in `src/fusion`. The app carries a copy and installs it. |
 | `e2e` | Browser smoke tests of the whole app | |
-| `e2e-app` | Checks that need the real Windows app | Run in CI against the built program. |
+| `e2e-app` | Checks that need the real Windows app | Run in CI against the installed program. |
 | `tools` | Scripts that made files kept in the repository | Not part of the app or its build. |
 | `src-tauri` | The native Windows window and installer | Kept thin; logic stays in TypeScript. |
 

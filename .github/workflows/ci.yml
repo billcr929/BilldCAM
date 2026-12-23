@@ -79,6 +79,9 @@ jobs:
       # The runner is an administrator, and WebView2 then takes extra arguments
       # only from this machine-wide policy, not from the environment.
       - run: reg add HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments /v billdcam.exe /d --remote-debugging-port=9333 /f
-      # The real program, downloading its model and cleaning up a picture.
-      - run: node e2e-app/clean.mjs
+      # The installed program, downloading its model and cleaning up a picture. Not
+      # the one in target/release: cargo test has built that again, without the page.
+      - run: |
+          Start-Process -Wait (Get-Item src-tauri/target/release/bundle/nsis/*.exe).FullName /S
+          node e2e-app/clean.mjs "$env:LOCALAPPDATA/BilldCAM/billdcam.exe"
         timeout-minutes: 12

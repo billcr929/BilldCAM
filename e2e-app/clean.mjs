@@ -1,6 +1,7 @@
-// Starts the built Windows program and uses the picture clean-up in it: the
+// Starts the Windows program and uses the picture clean-up in it: the
 // download, the file it is kept in, and both models running in WebView2.
-// Usage (Windows, after `npx tauri build`): node e2e-app/clean.mjs
+// Usage (Windows): node e2e-app/clean.mjs [path to billdcam.exe]
+// Without a path it takes the one `npx tauri build` made.
 // As an administrator, WebView2 ignores the environment variable below: set the
 // policy that .github/workflows/ci.yml sets.
 
@@ -9,7 +10,7 @@ import { spawn } from 'node:child_process';
 import { chromium } from '@playwright/test';
 
 const PORT = 9333;
-const app = spawn('src-tauri/target/release/billdcam.exe', [], {
+const app = spawn(process.argv[2] ?? 'src-tauri/target/release/billdcam.exe', [], {
   env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` },
   stdio: 'inherit',
 });
