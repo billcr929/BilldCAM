@@ -29,6 +29,10 @@ Everything drawn lives in `doc.sketch` (`src/core/model.ts`): a table of **point
 - `src/views/tools.ts` turns the user's clicks into an `addCurves` command. Selection, the tool in use and snaps are view state, not saved.
 - Keys: Esc backs out one step at a time (menu or drag, shape, tool or bar, then the selection). While a bar is open, a number or Enter typed with the drawing in focus goes to the bar's `data-keys="box"` input and `data-keys="ok"` button; a new bar with a main size box should mark them too.
 
+## The arrow on a shape
+
+A picked closed shape has an arrow beside it in both views (`src/ui/ShapeArrow.tsx`): its size, a click for up or down, or a drag. It is a second handle on the build bar, not a second way to build: `BuildBar` owns the step, reports it with `onState` and takes changes through its `ref`. `standsOn` in `solid.ts` decides whether a new extrude starts on what is built (all of the shape stands on one height) or on the sketch. The 3D view places it with its `overlay` prop.
+
 ## Variables and equations
 
 `doc.variables` holds the user's named values (`wall = 0.375`). Each is a length, or a plain number with no unit.

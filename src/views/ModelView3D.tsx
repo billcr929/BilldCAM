@@ -2,7 +2,7 @@
 // Orbit: left drag. Pan: middle or right drag. Zoom: mouse wheel.
 // Z is up, like the machine.
 
-import { useEffect, useImperativeHandle, useMemo, useRef, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { BilldDocument } from '../core/model';
@@ -58,6 +58,8 @@ interface Props {
   reliefs?: readonly PlacedRelief[];
   /** A spot for X/Y zero was clicked. */
   onZero?(fx: 0 | 0.5 | 1, fy: 0 | 0.5 | 1): void;
+  /** Drawn over the picture, and again whenever the view turns. `toScreen` takes mm to pixels. */
+  overlay?(toScreen: (p: readonly [number, number, number]) => Vec, size: { readonly w: number; readonly h: number }): ReactNode;
   ref?: Ref<View3DHandle>;
 }
 
@@ -389,7 +391,21 @@ export function twoSidedMesh(g: SimGrid, under: Float32Array): THREE.Mesh {
   return new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: WOOD, roughness: 0.85, side: THREE.DoubleSide }));
 }
 
-export function ModelView3D({ doc, model, projection, cam, reliefs, onZero, ref }: Props) {
+/** Redraws only itself as the view turns, not the whole 3D view. */
+function Overlay3D({ draw, onRender }: { draw(): ReactNode; onRender: { current: (() => void) | null } }) {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    onRender.current = () => setTick((n) => n + 1);
+    onRender.current();
+    return () => {
+      onRender.current = null;
+    };
+  }, [onRender]);
+  return draw();
+}
+
+export function ModelView3D({ doc, model, projection, cam, reliefs, onZero, overlay, ref }: Props) {
+  const onRender = useRef<(() => void) | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<Scene | null>(null);
   const meshes = useMemo(() => (reliefs ?? []).flatMap(({ relief, top }) => {
@@ -450,6 +466,7 @@ export function ModelView3D({ doc, model, projection, cam, reliefs, onZero, ref 
         const origin = s.grid.getObjectByName('origin');
         if (origin) origin.visible = !s.originHidden;
         renderer.render(scene, s.camera);
+        onRender.current?.();
         const { clientWidth: w, clientHeight: h } = host;
         for (const el of marksRef.current?.children ?? []) {
           const [x, y, z] = (el as HTMLElement).dataset.at!.split(',').map(Number) as [number, number, number];
@@ -600,6 +617,21 @@ export function ModelView3D({ doc, model, projection, cam, reliefs, onZero, ref 
         style={{ width: '100%', height: '100%', overflow: 'hidden' }}
         onContextMenu={(e) => e.preventDefault()}
       />
+      {overlay && (
+        <Overlay3D
+          onRender={onRender}
+          draw={() => {
+            const s = sceneRef.current;
+            const host = hostRef.current;
+            if (!s || !host || host.clientWidth === 0) return null;
+            const size = { w: host.clientWidth, h: host.clientHeight };
+            return overlay((p) => {
+              const v = new THREE.Vector3(...p).project(s.camera);
+              return [((v.x + 1) / 2) * size.w, ((1 - v.y) / 2) * size.h];
+            }, size);
+          }}
+        />
+      )}
       {setup && (
         <div className="zero-marks" ref={marksRef}>
           {zero &&
