@@ -127,7 +127,8 @@ export function verify(job: Job, machine: PostDefinition = MACH3): Verdict {
       // Tabs another through-cut runs over (one made by hand, or a part right beside) are its doing.
       const crossed = live.some((o) => o !== row && o.through && (o.spec.shapes || (outside && o.spec.op === 'profileOutside' && nearest(job) < 2 * reach)));
       if (!room || crossed) continue;
-      if (tabs.length !== row.spec.tabs) add(row.spec.sideFinish ? 'tabs-cut' : 'fewer-tabs', `Asked for ${row.spec.tabs} tabs, ${tabs.length} left standing`, row.spec.name);
+      // More is fine: a part also keeps the tabs of the parts beside it.
+      if (tabs.length < row.spec.tabs) add(row.spec.sideFinish ? 'tabs-cut' : 'fewer-tabs', `Asked for ${row.spec.tabs} tabs, ${tabs.length} left standing`, row.spec.name);
     }
   }
   return { issues, moves, toolpaths: live.length, files: saved };

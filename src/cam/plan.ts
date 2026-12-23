@@ -23,8 +23,9 @@ import { boardSpans, boardUnder, modelOnBoard } from './boards';
 import { modelOnSheet, piecesOn, shapesRegion } from './sheets';
 import { resolveStock, type StockBox } from './stock';
 import { vcarve, wallSlope, type VCarveJob, type VCarveResult } from './vcarve';
-import { discs, otherSide, pinCentres, sideBoxes, turnModel, turnOf, turnPaths, type Turn } from './turn';
+import { discs, otherSide, pinCentres, sideBoxes, turnModel, turnMoves, turnOf, turnPaths, type Turn } from './turn';
 import { twoSidedFeatures } from './sides';
+import { looseParts, type Finished, type TabStrip } from './tabs';
 
 /** Settings a toolpath actually cuts with: its own, or the material's for the bit. */
 export interface ResolvedCut {
@@ -47,6 +48,8 @@ export interface PlannedRow {
   /** In a two-sided job, with the board as it lies when this face is cut (see turn.ts). */
   readonly moves: readonly Move[];
   readonly error: string | null;
+  /** The area it cuts, or cuts round. Clipper units. */
+  readonly region?: Paths64;
   /** Estimated cutting time. */
   readonly seconds: number;
   /** Goes all the way through the stock, so tabs make sense. */
@@ -426,7 +429,16 @@ function tabsHold(s: Setup, centres: readonly (readonly [number, number])[], r: 
   });
 }
 
-function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, toolpath: Toolpath | null, spec: ToolpathSpec, m: Material, values: NameLookup, beside: Paths64 = []): PlannedRow {
+/** Tabs of the toolpaths around one, and where to put its own. */
+interface TabWork {
+  readonly others: readonly TabStrip[];
+  /** By the pieces of its area, filled in as they are placed. */
+  readonly own: TabStrip[][];
+  /** Where the first plan put them. */
+  readonly mine: readonly TabStrip[][];
+}
+
+function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, toolpath: Toolpath | null, spec: ToolpathSpec, m: Material, values: NameLookup, beside: Paths64, work: TabWork): PlannedRow {
   const { model, stock, cleared, two, side: face } = setup;
   const target = targetOf(doc, feature, spec, setup, values);
   const known = { side: face, ...(typeof target === 'string' ? { through: false, depth: null } : { through: target.through, depth: target.bottom === null ? null : target.top - target.bottom }) };
@@ -511,7 +523,10 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
   const tabCentres: TabPlan['centres'] = [];
   // Separate areas are finished one at a time, nearest next, instead of hopping between them on every pass.
   const cutPiece = (region: Paths64): string | null => {
-    const tabPlan: TabPlan = { centres: [], starts: [], span: 0 };
+    const k = Math.max(0, areas.indexOf(region));
+    // Pieces of one toolpath lift over each other's tabs, like separate toolpaths do.
+    const others = [...work.others, ...work.mine.filter((_, i) => i !== k).flat()];
+    const tabPlan: TabPlan = { centres: [], starts: [], span: 0, strips: (work.own[k] ??= []) };
     let error: string | null;
     // Roughing leaves the finish allowances on the walls and floor.
     if (spec.op === 'pocket') {
@@ -522,12 +537,12 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
       // Floor passes share the allowance; with none left they run again at the floor.
       const levels = Array.from({ length: bf?.passes ?? 0 }, (_, i) => bottom + (floorLeave * (bf!.passes - 1 - i)) / bf!.passes);
       if (!error && bf) error = pocket(rough, bottom + floorLeave, bottom, { ...p, stepover: bf.stepover! * tool.diameter, clear: roughs ? bottom + floorLeave : stock.top }, list, levels);
-    } else error = profile(region, from, bottom, side, { ...p, r: radius + sideLeave }, tabs, list, tabPlan);
+    } else error = profile(region, from, bottom, side, { ...p, r: radius + sideLeave }, tabs, list, tabPlan, others);
     // Then the walls, one step at a time, ending exactly on the line.
     for (let k = 1; !error && sf && k <= sf.passes; k++) {
       const left = sideLeave - k * sf.step!;
       const fp = { ...p, r: radius + Math.max(0, left), climb: sf.reverse ? !climb : climb, stepdown: sf.depth ?? p.stepdown };
-      error = profile(region, from, bottom, side, fp, tabs, list, tabPlan);
+      error = profile(region, from, bottom, side, fp, tabs, list, tabPlan, others);
     }
     tabCentres.push(...tabPlan.centres);
     return error;
@@ -551,7 +566,73 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
   // Areas left out still have their wood: a later toolpath must not come down fast into them.
   cleared.push({ area: done.length < areas.length && areas.length > 1 ? done.reduce<Paths64>((all, a) => unite(all, reachedIn(a)), []) : reached, floor: bottom });
   const seconds = moveSeconds(list.moves, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID });
-  return { feature, toolpath, spec, tool, cut, moves: list.moves, error: null, seconds, ...known };
+  return { feature, toolpath, spec, tool, cut, moves: list.moves, region, error: null, seconds, ...known };
+}
+
+/** A toolpath ready to be planned, more than once when its neighbours' tabs matter. */
+interface Planned {
+  readonly spec: ToolpathSpec;
+  readonly plan: (work: TabWork, cleared: Cleared) => PlannedRow;
+}
+
+/**
+ * Plan toolpaths that are cut in one job: each lifts over the others' tabs,
+ * and a part whose tabs hold on to nothing is refused.
+ */
+function planTogether(
+  list: readonly Planned[],
+  cleared: Cleared,
+  stock: StockBox,
+  m: Material,
+  /** What the board's other face has lost, for the second face of a two-sided job. */
+  under: readonly Finished[] = [],
+): PlannedRow[] {
+  const strips: TabStrip[][][] = list.map(() => []);
+  const seen: Cleared[] = [];
+  const rows = list.map((x, i) => {
+    seen.push([...cleared]);
+    return x.plan({ others: [], own: strips[i]!, mine: [] }, cleared);
+  });
+  // Where every tab stands is known only now: plan the cuts beside them again.
+  list.forEach((x, i) => {
+    const { error, region, tool } = rows[i]!;
+    if (x.spec.op === 'pocket' || error || !region || !tool) return;
+    const near = boundsOf(region);
+    const others = strips
+      .filter((_, j) => j !== i && !rows[j]!.error)
+      .flat(2)
+      .filter((s) => {
+        const far = s.half + s.back + s.reach + 2 * tool.diameter;
+        return s.c[0] > near.minX - far && s.c[0] < near.maxX + far && s.c[1] > near.minY - far && s.c[1] < near.maxY + far;
+      });
+    if (others.length || strips[i]!.length > 1) rows[i] = x.plan({ others, own: [], mine: strips[i]! }, [...seen[i]!]);
+  });
+  const held = rows.filter((r) => r.spec.op === 'profileOutside' && r.spec.tabs > 0 && r.through && !r.error && r.region && (r.spec.leaveBottom ?? 0) <= 0);
+  if (held.length === 0) return rows;
+  const cuts = [...under, ...rows.filter((r) => r.tool && r.moves.length > 0).map((r) => ({ moves: r.moves, r: reachLow(r, m) }))];
+  const parts = held.flatMap((r) => pieces(r.region!).map((area) => ({ r, area })));
+  const loose = looseParts(parts.map((p) => p.area), cuts, stock, m.tabHeight);
+  const bad = new Set(parts.filter((_, i) => loose[i]).map((p) => p.r));
+  return rows.map((r) => (bad.has(r) ? { ...r, moves: [], seconds: 0, error: 'The tabs have nothing to hold on to: use more tabs or move the parts apart' } : r));
+}
+
+/** Half the width a bit cuts at tab height when it goes right down to the bottom. */
+function reachLow(r: PlannedRow, m: Material): number {
+  const wide = r.tool!.diameter / 2;
+  return r.spec.op === 'vcarve' ? Math.min(wide, m.tabHeight * wallSlope(r.tool!.angle!)) : wide;
+}
+
+function boundsOf(paths: Paths64): { minX: number; minY: number; maxX: number; maxY: number } {
+  const b = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+  for (const path of paths) {
+    for (const q of path) {
+      b.minX = Math.min(b.minX, q.x / SCALE);
+      b.minY = Math.min(b.minY, q.y / SCALE);
+      b.maxX = Math.max(b.maxX, q.x / SCALE);
+      b.maxY = Math.max(b.maxY, q.y / SCALE);
+    }
+  }
+  return b;
 }
 
 /** The highest wood left on a face once `cleared` is gone: what the board lies on when it is turned over. */
@@ -618,23 +699,44 @@ function planTwoSided(doc: BilldDocument, model: BuiltModel, full: StockBox, unc
     two: { second: side === second, pins: pinArea, more },
   });
 
+  const ready = doc.toolpaths.map((t) => ({ t, f: claim(byKey, taken, t), spec: resolveToolpath(doc, t, values) }));
+  const jobsOn = (setup: Setup) =>
+    ready
+      .filter(({ t }) => sideOf(t) === setup.side)
+      .map(({ t, f: found, spec }): Planned => {
+        const f = found && on(found, setup.side, setup.stock);
+        const as = (row: PlannedRow): Planned => ({ spec: row.spec, plan: () => row });
+        if (!t.enabled || typeof spec === 'string') return as(unplanned(f, t, spec, setup.side));
+        if (f && f.side !== setup.side) return as(unplanned(f, t, spec, setup.side, `It is cut from the ${f.side}`));
+        const next = neighbours(doc, t);
+        const beside = setup.turn ? turnPaths(next, setup.turn) : next;
+        return { spec, plan: (work, cleared) => planRow(doc, { ...setup, cleared }, f, t, spec, m, values, beside, work) };
+      });
   const rows = new Map<string, PlannedRow>();
-  const rowsOn = (setup: Setup) => {
-    for (const t of doc.toolpaths) {
-      if (sideOf(t) !== setup.side) continue;
-      const found = claim(byKey, taken, t);
-      const f = found && on(found, setup.side, setup.stock);
-      const spec = resolveToolpath(doc, t, values);
-      if (!t.enabled || typeof spec === 'string') rows.set(t.id, unplanned(f, t, spec, setup.side));
-      else if (f && f.side !== setup.side) rows.set(t.id, unplanned(f, t, spec, setup.side, `It is cut from the ${f.side}`));
-      else rows.set(t.id, planRow(doc, setup, f, t, spec, m, values, setup.turn ? turnPaths(neighbours(doc, t), setup.turn) : neighbours(doc, t)));
-    }
+  const rowsOn = (setup: Setup, under: readonly Finished[] = []) => {
+    for (const r of planTogether(jobsOn(setup), setup.cleared, setup.stock, m, under)) rows.set(r.toolpath!.id, r);
   };
-  const proposalsOn = (setup: Setup) =>
-    cuttingOrder([...own, ...through].filter((f) => f.side === setup.side && !taken.has(f.key)).map((f, i) => ({ ...proposalFor(f, m), id: String(i) }))).map(({ id: _id, ...spec }) => {
+  /** Suggestions for a face, planned as they will be cut: along with the toolpaths already there. Fills in what that clears. */
+  const proposalsOn = (setup: Setup, under: readonly Finished[] = []) => {
+    const jobs = jobsOn(setup);
+    const suggested = cuttingOrder([...own, ...through].filter((f) => f.side === setup.side && !taken.has(f.key)).map((f, i) => ({ ...proposalFor(f, m), id: String(i) }))).map(({ id: _id, ...spec }): Planned => {
       void _id;
-      return planRow(doc, setup, on(byKey.get(spec.key)!, setup.side, setup.stock), null, spec, m, values);
+      const f = on(byKey.get(spec.key)!, setup.side, setup.stock);
+      return { spec, plan: (work, cleared) => planRow(doc, { ...setup, cleared }, f, null, spec, m, values, [], work) };
     });
+    return planTogether([...jobs, ...suggested], setup.cleared, setup.stock, m, under).slice(jobs.length);
+  };
+  /**
+   * The first face's cuts as the second face has them: from the table up. One
+   * that reaches past the tabs there has taken the wood they would hold on to.
+   */
+  const takenUnder = (done: Iterable<PlannedRow>, box: StockBox): Finished[] =>
+    [...done]
+      .filter((r) => r.side === first && r.tool && r.moves.length > 0)
+      .map((r) => ({
+        r: reachLow(r, m),
+        moves: turnMoves(r.moves, turn).map((v) => ({ ...v, z: v.z >= box.bottom + m.tabHeight - 1e-4 ? box.bottom : box.top })),
+      }));
 
   const more = doc.toolpaths.some((t) => t.enabled && sideOf(t) === second);
   const one = setupFor(first, sideBoxes(stock, full, turn)[first], more, []);
@@ -642,12 +744,12 @@ function planTwoSided(doc: BilldDocument, model: BuiltModel, full: StockBox, unc
   // The second face is planned on what the first one leaves: the board lies lower if all of it was cut down.
   const boxes = sideBoxes(stock, full, turn, restHeight(one.stock, one.cleared));
   const next = setupFor(second, boxes[second], false, []);
-  rowsOn(next);
+  rowsOn(next, takenUnder(rows.values(), next.stock));
   // Suggestions are worked out as if they were all accepted.
-  const oneAfter = { ...one, cleared: [...one.cleared] };
+  const oneAfter = { ...one, cleared: [] };
   const proposals = proposalsOn(oneAfter);
   const after = sideBoxes(stock, full, turn, restHeight(one.stock, oneAfter.cleared));
-  proposals.push(...proposalsOn({ ...next, stock: after[second], cleared: [...next.cleared] }));
+  proposals.push(...proposalsOn({ ...next, stock: after[second], cleared: [] }, takenUnder([...rows.values(), ...proposals], after[second])));
 
   let pinLength: number | null = null;
   if (two.pins) {
@@ -687,30 +789,33 @@ export function planCam(doc: BilldDocument): CamPlan {
   // Picked-shape toolpaths have no feature.
   const taken = new Set(doc.toolpaths.map((t) => t.key));
   const setup: Setup = { side: 'top', model, stock, turn: null, cleared: [], two: null };
-  const rows = doc.toolpaths.map((t) => {
+  const jobs = doc.toolpaths.map((t): Planned => {
     const f = claim(byKey, taken, t);
     const spec = resolveToolpath(doc, t, values);
-    if (!t.enabled || typeof spec === 'string') return unplanned(f, t, spec, 'top');
-    if (t.side === 'bottom') return unplanned(f, t, spec, 'bottom', 'It cuts the bottom, but the stock is set to one side');
+    const as = (row: PlannedRow): Planned => ({ spec: row.spec, plan: () => row });
+    if (!t.enabled || typeof spec === 'string') return as(unplanned(f, t, spec, 'top'));
+    if (t.side === 'bottom') return as(unplanned(f, t, spec, 'bottom', 'It cuts the bottom, but the stock is set to one side'));
     if (nested) {
       const away = f || t.shapes ? undefined : featureFor(others, t.key);
-      if (away && (away.key === t.key || !taken.has(away.key))) return idle(t, spec, away);
+      if (away && (away.key === t.key || !taken.has(away.key))) return as(idle(t, spec, away));
       const picked = t.shapes?.length ? pickedRegion(doc, t.shapes) : 'none';
-      if (typeof picked !== 'string' && piecesOn(doc.sheets!, stock, picked).length === 0) return idle(t, spec, null);
+      if (typeof picked !== 'string' && piecesOn(doc.sheets!, stock, picked).length === 0) return as(idle(t, spec, null));
     }
-    return planRow(doc, setup, f, t, spec, m, values, neighbours(doc, t));
+    const beside = neighbours(doc, t);
+    return { spec, plan: (work, cleared) => planRow(doc, { ...setup, cleared }, f, t, spec, m, values, beside, work) };
   });
-  const suggested: Setup = { ...setup, cleared: [...setup.cleared] };
+  const rows = planTogether(jobs, setup.cleared, stock, m);
   // Suggestions cover every sheet, so one OK sets up them all.
-  const proposals = cuttingOrder(
-    [...features, ...others.values()].filter((f) => !taken.has(f.key)).map((f, i) => ({ ...proposalFor(f, m), id: String(i) })),
-  ).map((spec) => {
-    const { id: _id, ...rest } = spec;
+  const specs = cuttingOrder([...features, ...others.values()].filter((f) => !taken.has(f.key)).map((f, i) => ({ ...proposalFor(f, m), id: String(i) }))).map(({ id: _id, ...rest }) => {
     void _id;
-    const f = byKey.get(rest.key);
-    if (!f) return idle(null, rest, others.get(rest.key)!);
-    return planRow(doc, suggested, f, null, rest, m, values);
+    return rest;
   });
+  // Suggestions are planned as they will be cut: along with the toolpaths already there.
+  const suggested = specs.map((spec): Planned => {
+    const f = byKey.get(spec.key);
+    return { spec, plan: (work, cleared) => (f ? planRow(doc, { ...setup, cleared }, f, null, spec, m, values, [], work) : idle(null, spec, others.get(spec.key)!)) };
+  });
+  const proposals = suggested.length ? planTogether([...jobs, ...suggested], [], stock, m).slice(jobs.length) : [];
   return { stock, features, rows, proposals, uncut, values, two: null };
 }
 

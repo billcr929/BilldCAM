@@ -652,7 +652,7 @@ describe('safe to run, round 2', () => {
       });
       return best;
     };
-    const shared: TabPlan = { centres: [], starts: [], span: 0 };
+    const shared: TabPlan = { centres: [], starts: [], span: 0, strips: [] };
     const rough = new MoveList(30);
     expect(profile(region(0), 18, 0, 'inside', { ...p, r: 3.675 }, tabs, rough, shared)).toBeNull();
     expect(shared.centres).toHaveLength(2);

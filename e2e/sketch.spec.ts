@@ -89,7 +89,7 @@ test('draws an arc and a polygon', async ({ page }) => {
   await clickAt(page, 6, 2);
   await clickAt(page, 4, 4);
   await page.getByRole('button', { name: 'Polygon' }).click();
-  await page.getByLabel('Sides').fill('8');
+  await page.getByRole('textbox', { name: 'Sides' }).fill('8');
   await clickAt(page, 9, 9);
   await clickAt(page, 10, 9);
   const doc = await getDoc(page);
