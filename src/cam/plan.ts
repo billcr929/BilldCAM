@@ -4,9 +4,9 @@
 // document every time, so it never drifts from the model.
 
 import type { BilldDocument, BuildStep, Material, Tool, ToolCut, Toolpath } from '../core/model';
-import { needsEndMill } from '../core/bits';
+import { needsEndMill, wrongFor3d } from '../core/bits';
 import type { ToolpathSpec } from '../core/camCommands';
-import { cuttingOrder } from '../core/camCommands';
+import { cuttingOrder, isReliefOp } from '../core/camCommands';
 import { FillRule, union, xor, type Paths64 } from 'clipper2-ts';
 import { findLoops } from '../core/regions';
 import { evalLength, type NameLookup } from '../core/expr';
@@ -17,6 +17,7 @@ import { pocket } from './pocket';
 import { profile, profileLoops, type TabPlan } from './profile';
 import { OPS_FOR, camModel, recognize, uncutSteps, type CamFeature } from './recognize';
 import { resolveStock, type StockBox } from './stock';
+import { PENDING, carveNow, planCarving, type Carver } from './relief/plan';
 
 /** Settings a toolpath actually cuts with: its own, or the material's for the bit. */
 export interface ResolvedCut {
@@ -37,6 +38,8 @@ export interface PlannedRow {
   readonly cut: ResolvedCut | null;
   readonly moves: readonly Move[];
   readonly error: string | null;
+  /** A 3D toolpath still being worked out in the background. */
+  readonly pending?: boolean;
   /** Estimated cutting time. */
   readonly seconds: number;
   /** Goes all the way through the stock, so tabs make sense. */
@@ -96,7 +99,7 @@ export function proposalFor(f: CamFeature, m: Material): ToolpathSpec {
 export function resolveCut(spec: ToolpathSpec, m: Material): { tool: Tool; cut: ResolvedCut } | string {
   const tool = m.tools.find((t) => t.id === spec.toolId);
   if (!tool) return 'Its bit is not in the material’s list';
-  const wrongBit = needsEndMill(tool);
+  const wrongBit = isReliefOp(spec.op) ? wrongFor3d(tool, spec.op) : needsEndMill(tool);
   if (wrongBit) return wrongBit;
   const base: ToolCut | undefined = m.cuts.find((c) => c.toolId === tool.id);
   const pick = (k: keyof ResolvedCut): number | undefined => spec[k] ?? base?.[k] ?? tool.start?.[k];
@@ -113,7 +116,7 @@ export function resolveCut(spec: ToolpathSpec, m: Material): { tool: Tool; cut: 
     [stepdown, 'pass depth'],
     [stepover, 'stepover'],
   ]
-    .filter(([v, name]) => v === undefined && (name !== 'stepover' || spec.op === 'pocket'))
+    .filter(([v, name]) => v === undefined && (name !== 'stepover' || spec.op === 'pocket' || isReliefOp(spec.op)))
     .map(([, name]) => name as string);
   if (missing.length) return `Enter ${missing.join(', ')} for ${tool.name}`;
   return { tool, cut: { rpm: rpm!, feed: feed!, plunge: plunge!, stepdown: stepdown!, stepover: stepover ?? 0.4 } };
@@ -294,7 +297,8 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
   return { feature, toolpath, spec, tool, cut, moves: list.moves, error: null, seconds, ...known };
 }
 
-export function planCam(doc: BilldDocument): CamPlan {
+/** `carver` works out 3D toolpaths; the app passes one that does it in the background. */
+export function planCam(doc: BilldDocument, carver: Carver = carveNow): CamPlan {
   const model = camModel(doc);
   const stock = resolveStock(doc, model);
   const uncut = uncutSteps(doc);
@@ -305,7 +309,14 @@ export function planCam(doc: BilldDocument): CamPlan {
   const byKey = new Map(features.map((f) => [f.key, f]));
   // Picked-shape toolpaths have no feature.
   const cleared: Cleared = [];
-  const rows = doc.toolpaths.map((t) => {
+  const carved = planCarving(doc, stock, m, values, (t) => resolveCut(t, m), carver);
+  const rows = doc.toolpaths.map((t): PlannedRow => {
+    const c = carved.get(t.id);
+    if (c) {
+      const moves = c.error || !c.result ? [] : c.result.moves;
+      const seconds = c.cut ? moveSeconds(moves, { feed: c.cut.feed, plunge: c.cut.plunge, rapid: RAPID }) : 0;
+      return { feature: null, toolpath: t, spec: t, tool: c.tool, cut: c.cut, moves, error: c.error, pending: c.error === PENDING, seconds, through: false, depth: c.depth };
+    }
     const f = t.shapes ? null : byKey.get(t.key) ?? null;
     if (!t.enabled) return { feature: f, toolpath: t, spec: t, tool: null, cut: null, moves: [], error: null, seconds: 0, through: false, depth: null };
     return planRow(doc, model, f, t, t, m, stock, values, cleared, neighbours(doc, t));

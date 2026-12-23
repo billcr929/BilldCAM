@@ -32,6 +32,8 @@ export interface CutParams {
    * last finished pass.
    */
   readonly clear?: number;
+  /** Where the bit's centre may go, when that isn't just the region shrunk by its radius (3D roughing). */
+  readonly centres?: Paths64;
 }
 
 interface Loop {
@@ -90,7 +92,7 @@ function rotateTo(pts: Pt[], p: Pt): Pt[] {
 
 /** The rings of one pass, in cutting order, or why the area can't be pocketed. */
 export function pocketRings(region: Paths64, p: CutParams): { loops: Pt[][]; allowed: Paths64 } | string {
-  const allowed = offset(region, -p.r);
+  const allowed = p.centres ?? offset(region, -p.r);
   if (areaMm2(allowed) < MIN_AREA) return 'The bit is too big to fit';
   const loops: Loop[] = [];
   for (let k = 0; ; k++) {

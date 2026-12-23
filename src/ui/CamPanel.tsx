@@ -21,6 +21,8 @@ export const OP_NAMES: Record<OpKind, string> = {
   pocket: 'Pocket',
   profileOutside: 'Profile outside',
   profileInside: 'Profile inside',
+  relief3dRough: '3D rough',
+  relief3dFinish: '3D finish',
 };
 
 interface Props {

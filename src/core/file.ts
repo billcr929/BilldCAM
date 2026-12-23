@@ -11,6 +11,7 @@ import {
   type Layer,
   type Level,
   type Profile,
+  type Relief,
   type Sketch,
   type SketchCurve,
   type SketchPoint,
@@ -21,8 +22,9 @@ import {
   type Toolpath,
 } from './model';
 import { dist } from './geometry';
+import { checkRelief } from './reliefCommands';
 import { readBit, readCutNumbers } from './bits';
-import { checkStock, validRampAngle } from './camCommands';
+import { checkCarve, checkStock, isReliefOp, validRampAngle } from './camCommands';
 
 export const FILE_EXTENSION = 'billd';
 const FORMAT = 'billdcam';
@@ -82,7 +84,41 @@ export function parseDocument(text: string): BilldDocument {
   const stock = parseStock(raw.stock, base);
   const toolpaths = parseToolpaths(raw.toolpaths, stock);
   const tpHighest = Math.max(0, ...toolpaths.map((t) => Number(/^[A-Z](\d+)$/.exec(t.id)?.[1] ?? 0)));
-  return { ...base, stock, toolpaths, nextId: Math.max(nextId, tpHighest + 1) };
+  const reliefs = parseReliefs(raw.reliefs);
+  const rHighest = Math.max(0, ...reliefs.map((r) => Number(/^[A-Z](\d+)$/.exec(r.id)?.[1] ?? 0)));
+  return { ...base, stock, toolpaths, ...(reliefs.length ? { reliefs } : {}), nextId: Math.max(nextId, tpHighest + 1, rHighest + 1) };
+}
+
+/** 3D models. Jobs from before 3D carving have none. */
+function parseReliefs(raw: unknown): Relief[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) throw new BilldFileError('3D model list is damaged');
+  const ids = new Set<string>();
+  return raw.map((r, i) => {
+    const bad = () => new BilldFileError(`3D model ${i + 1} is damaged`);
+    const three = (v: unknown): v is [number, number, number] => Array.isArray(v) && v.length === 3 && v.every(num);
+    if (!isObject(r) || typeof r.id !== 'string' || ids.has(r.id) || typeof r.name !== 'string' || !isObject(r.mesh)) throw bad();
+    ids.add(r.id);
+    const { verts, tris } = r.mesh;
+    if (typeof verts !== 'string' || typeof tris !== 'string' || !verts || !tris) throw bad();
+    if (!num(r.triangles) || !three(r.natural) || !three(r.size) || !num(r.angle) || !num(r.x) || !num(r.y) || !num(r.depth)) throw bad();
+    const relief: Relief = {
+      id: r.id,
+      name: r.name,
+      mesh: { verts, tris },
+      triangles: r.triangles,
+      natural: [r.natural[0], r.natural[1], r.natural[2]],
+      up: r.up as Relief['up'],
+      size: [r.size[0], r.size[1], r.size[2]],
+      angle: r.angle,
+      x: r.x,
+      y: r.y,
+      depth: r.depth,
+      visible: r.visible !== false,
+    };
+    if (checkRelief(relief) || !r.natural.every((v) => (v as number) >= 0)) throw bad();
+    return relief;
+  });
 }
 
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -217,7 +253,7 @@ function parseStock(raw: unknown, doc: BilldDocument): Stock | null {
   return stock;
 }
 
-const OPS = new Set(['pocket', 'profileOutside', 'profileInside']);
+const OPS = new Set(['pocket', 'profileOutside', 'profileInside', 'relief3dRough', 'relief3dFinish']);
 
 /** Accepted toolpaths. Files from before stage 5 have none. */
 function parseToolpaths(raw: unknown, stock: Stock | null): Toolpath[] {
@@ -266,6 +302,19 @@ function parseToolpaths(raw: unknown, stock: Stock | null): Toolpath[] {
       Object.assign(extra, {
         sideFinish: { passes: sf.passes, reverse: sf.reverse === true, ...(num(sf.step) ? { step: sf.step } : {}), ...(num(sf.depth) ? { depth: sf.depth } : {}) },
       });
+    }
+    if (isReliefOp(t.op as Toolpath['op'])) {
+      const c = t.carve;
+      if (!isObject(c) || typeof c.relief !== 'string') throw bad();
+      const carve = {
+        relief: c.relief,
+        area: c.area === 'box' ? 'box' : 'outline',
+        ...(num(c.leave) ? { leave: c.leave } : {}),
+        ...(num(c.angle) ? { angle: c.angle } : {}),
+        ...(c.cross === true ? { cross: true } : {}),
+      } as const;
+      if (checkCarve(carve)) throw bad();
+      Object.assign(extra, { carve });
     }
     return {
       id: t.id,

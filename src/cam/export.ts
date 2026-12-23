@@ -1,6 +1,7 @@
 // From the plan to G-code files: the accepted, turned-on toolpaths in cutting order.
 
-import { needsEndMill } from '../core/bits';
+import { needsEndMill, wrongFor3d } from '../core/bits';
+import { isReliefOp } from '../core/camCommands';
 import type { BilldDocument } from '../core/model';
 import type { CamPlan } from './plan';
 import { gcodeFiles, type GcodeFile, type PostJob } from './post';
@@ -18,7 +19,7 @@ export function postJob(doc: BilldDocument, plan: CamPlan, programName: string):
   for (const r of live) {
     const t = r.tool!;
     // The plan refuses these already; G-code is never written for one, whatever happens there.
-    const wrongBit = needsEndMill(t);
+    const wrongBit = isReliefOp(r.spec.op) ? wrongFor3d(t, r.spec.op) : needsEndMill(t);
     if (wrongBit) return `${r.spec.name}: ${wrongBit}`;
     const other = byNumber.get(t.number);
     if (other && other.id !== t.id) return `${other.name} and ${t.name} have the same tool number (T${t.number})`;
@@ -43,5 +44,8 @@ export function simPrograms(job: PostJob): SimProgram[] {
   const files = gcodeFiles(job, 'perBit');
   const runs: string[] = [];
   for (const op of job.operations) if (runs[runs.length - 1] !== op.tool.id) runs.push(op.tool.id);
-  return files.map((f, i) => ({ gcode: f.text, toolRadius: job.operations.find((o) => o.tool.id === runs[i])!.tool.diameter / 2 }));
+  return files.map((f, i) => {
+    const { tool } = job.operations.find((o) => o.tool.id === runs[i])!;
+    return { gcode: f.text, toolRadius: tool.diameter / 2, tool };
+  });
 }

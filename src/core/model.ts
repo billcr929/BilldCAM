@@ -144,6 +144,16 @@ export interface Tool {
   readonly flutes: number;
   /** The number used in tool-change G-code (T1, T2 …). */
   readonly number: number;
+  /**
+   * mm. How the bit sits in the machine: how far up it cuts, how thick its
+   * shank is, how far it sticks out, and how wide the collet nut is. Only what
+   * the user measured; 3D toolpaths ask for them so nothing but the cutting
+   * edge can reach the wood.
+   */
+  readonly cutLength?: number;
+  readonly shank?: number;
+  readonly stickOut?: number;
+  readonly nut?: number;
   /** The user's own notes: maker, part number, what it is good for. */
   readonly notes?: string;
   /** The bit's starting values: used in any material the user hasn't entered numbers for. */
@@ -221,7 +231,24 @@ export interface Stock {
 }
 
 /** What a toolpath does. */
-export type OpKind = 'pocket' | 'profileOutside' | 'profileInside';
+export type OpKind = 'pocket' | 'profileOutside' | 'profileInside' | ReliefOp;
+
+/** Toolpaths that carve a 3D model: clear most of the wood away, then follow its surface. */
+export type ReliefOp = 'relief3dRough' | 'relief3dFinish';
+
+/** What a 3D toolpath needs besides its bit and cutting numbers. */
+export interface ReliefCut {
+  /** The 3D model it carves (Relief.id). */
+  readonly relief: string;
+  /** Carve just past the model's outline, or the whole box around it. */
+  readonly area: 'outline' | 'box';
+  /** mm of wood roughing leaves all over the model for the finish. */
+  readonly leave?: number;
+  /** Finish: which way the lines run, degrees counter-clockwise from X. */
+  readonly angle?: number;
+  /** Finish: go over it again with lines the other way. */
+  readonly cross?: boolean;
+}
 
 /** A last pass on the floor of a pocket with a closer stepover. */
 export interface BottomFinish {
@@ -280,10 +307,37 @@ export interface Toolpath {
   readonly cutDepthUnits?: Units;
   readonly bottomFinish?: BottomFinish;
   readonly sideFinish?: SideFinish;
+  /** 3D toolpaths only. */
+  readonly carve?: ReliefCut;
   /** Go straight down into the material instead of ramping. */
   readonly plungeStraight?: boolean;
   /** Steepest ramp, degrees. Unset: each pass ramps down over a whole lap. */
   readonly rampAngle?: number;
+}
+
+/** Which side of an imported model faces up. */
+export type ReliefUp = 'z' | '-z' | 'x' | '-x' | 'y' | '-y';
+
+/** A 3D model brought in from an STL file, and where it sits on the stock. */
+export interface Relief {
+  readonly id: string;
+  readonly name: string;
+  /** Its triangles as text (see cam/relief/stl.ts), in mm, with the middle of its box at 0, 0, 0. */
+  readonly mesh: { readonly verts: string; readonly tris: string };
+  readonly triangles: number;
+  /** mm: the size of the mesh as stored, along its own x, y and z. */
+  readonly natural: readonly [number, number, number];
+  readonly up: ReliefUp;
+  /** mm, more than 0: width, length and height as it lies on the stock, before `angle` turns it. */
+  readonly size: readonly [number, number, number];
+  /** Degrees counter-clockwise, seen from above. */
+  readonly angle: number;
+  /** Where the middle of its box sits, mm. */
+  readonly x: number;
+  readonly y: number;
+  /** mm from the stock top down to the model's highest point. */
+  readonly depth: number;
+  readonly visible: boolean;
 }
 
 export interface BilldDocument {
@@ -300,6 +354,8 @@ export interface BilldDocument {
   readonly stock: Stock | null;
   /** Accepted toolpaths, in cutting order. */
   readonly toolpaths: readonly Toolpath[];
+  /** 3D models; absent until one is imported. */
+  readonly reliefs?: readonly Relief[];
   /** Next number used to make ids, so commands stay repeatable. */
   readonly nextId: number;
 }
