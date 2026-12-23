@@ -53,7 +53,7 @@ import { plugBoard, workBoard } from '../core/inlayCommands';
 import { camModel } from '../cam/recognize';
 import { boardSpan, defaultStockSize, jobBounds, modelHeight, resolveStock, stockRect } from '../cam/stock';
 import { jobMaterial, keepBit, materialFrom, type BitLibrary } from '../cam/bitLibrary';
-import { loadLibrary, loadMachine, saveLibrary, saveMachine } from './library';
+import { loadLibrary, loadMachine, saveEndAt, saveLibrary, saveMachine } from './library';
 import { ALL_SECTIONS, SECTIONS, SectionsContext, labelsOf, loadSections, machineFor, saveSections, sectionsUsed, startToolpath, toggleSection, withNeeds, type SectionId, type Sections } from './sections';
 import { BitLibraryScreen } from './BitLibraryScreen';
 import { BoxNamesContext, useLengthText, type BoxNames } from './fields';
@@ -217,7 +217,9 @@ export function App({ autosave }: { autosave: Autosaver }) {
   /** Save G-code for the open board only, or for every board. */
   const [saveAll, setSaveAll] = useState(false);
   /** Stock setup is for a new board, not the open one. */
-  const [addingBoard, setAddingBoard] = useState(false);
+  const [adding, setAddingBoard] = useState(false);
+  // Undo can take the only stock away meanwhile; then the one being set up is the first.
+  const addingBoard = adding && doc.stock !== null;
   /** The board name being typed in stock setup; null while it is unchanged. */
   const [boardName, setBoardName] = useState<string | null>(null);
   const [pickedMachine, setMachine] = useState(loadMachine);
@@ -1031,7 +1033,9 @@ export function App({ autosave }: { autosave: Autosaver }) {
     const cmd: Command = addingBoard
       ? { type: 'addBoard', stock: stockDraft!, ...(boardName !== null ? { name: boardName } : {}) }
       : { type: 'setStock', stock: stockDraft!, ...(boardName !== null ? { boardName } : {}) };
-    return store.dispatch(pushes.length ? { type: 'batch', commands: [cmd, ...pushes] } : cmd);
+    const err = store.dispatch(pushes.length ? { type: 'batch', commands: [cmd, ...pushes] } : cmd);
+    if (!err && stockDraft!.endAt) saveEndAt(stockDraft!.endAt);
+    return err;
   };
   /** Another of the job's stocks, from the tabs of the setup screen. */
   const setUpBoard = (id: string) => {
@@ -1082,15 +1086,15 @@ export function App({ autosave }: { autosave: Autosaver }) {
     if (next !== library) keepLibrary(next);
     setBitsOpen(null);
   };
-  /** Stock setup for one more board: its size is empty; zero, safe Z and material start as the open board's. */
+  /** Stock setup for one more board: its size is empty; zero, safe Z, end position and material start as the open board's. */
   const addBoard = () => {
     if (!keepStockSetup()) return;
     const now = store.getDocument();
     if (!now.stock) return openStockSetup();
     const empty = emptyStock(library);
     const { x, y } = nextBoardSpot(now);
-    const { zZero, xyZero, safeZ, material } = now.stock;
-    startStockSetup({ ...empty, size: { kind: 'box', minX: x, minY: y, maxX: NaN, maxY: NaN }, zZero, xyZero: xyZero.kind === 'anchor' ? xyZero : empty.xyZero, safeZ, material }, true);
+    const { zZero, xyZero, safeZ, endAt, material } = now.stock;
+    startStockSetup({ ...empty, size: { kind: 'box', minX: x, minY: y, maxX: NaN, maxY: NaN }, zZero, xyZero: xyZero.kind === 'anchor' ? xyZero : empty.xyZero, safeZ, ...(endAt ? { endAt } : {}), material }, true);
   };
   /** Inlay settings: for the selected shapes, or for an inlay already in the job. */
   const openInlay = (id: string | null, picked: ReadonlySet<string> = selection) => {

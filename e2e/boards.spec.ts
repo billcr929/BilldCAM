@@ -199,3 +199,16 @@ test('nesting more sheets on a board pushes the next one along; Split makes each
   await page.keyboard.press('Control+z');
   expect((await getDoc(page)).boards!.find((b) => b.name === 'Bottom')!.setup?.stock.size.minX).toBeCloseTo(254, 6);
 });
+
+test('undoing the only stock while adding another leaves a first stock to set up', async ({ page }) => {
+  await openSetup(page);
+  await size(page, '8', '6', '0.75');
+  await cam(page).getByRole('button', { name: 'Add stock' }).click();
+  await expect(setup(page).getByRole('textbox', { name: 'Stock name' })).toHaveValue('Stock 2');
+  await page.keyboard.press('Control+z');
+  await expect.poll(async () => (await getDoc(page)).stock).toBeNull();
+  await size(page, '6', '6', '0.25');
+  const doc = await getDoc(page);
+  expect(doc.stock).not.toBeNull();
+  expect(doc.boards ?? []).toHaveLength(0);
+});

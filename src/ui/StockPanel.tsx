@@ -8,6 +8,7 @@ import { formatLength, type Units } from '../core/units';
 import { AnchorGrid, spotName } from './AnchorGrid';
 import { LengthField, Seg, TextField, above, notBelow } from './fields';
 import { switchMaterial, type BitLibrary } from '../cam/bitLibrary';
+import { loadEndAt } from './library';
 import { SectionsContext } from './sections';
 
 export type StockPick = 'rect' | 'shape' | 'zero';
@@ -253,6 +254,12 @@ export function StockPanel(props: Props) {
             <SidesForm draft={draft} units={u} set={set} />
           </>
         )}
+        {(sections.has('endAt') || draft.endAt) && (
+          <>
+            <h2 className="lbl">End position</h2>
+            <EndForm draft={draft} units={u} onDraft={onDraft} />
+          </>
+        )}
         {typeof box === 'string' && !stockUnfinished(draft) && <div className="form-error">{box}</div>}
       </div>
       <div className="cam-foot">
@@ -280,6 +287,45 @@ function Under({ label, wide, children }: { label: string; wide?: boolean; child
       <span className="form-label">{label}</span>
       {children}
     </div>
+  );
+}
+
+/** Where the bit goes when a program is done: nowhere, or to a spot measured from X/Y zero. */
+function EndForm({ draft, units, onDraft }: { draft: Stock; units: Units; onDraft(s: Stock): void }) {
+  const end = draft.endAt;
+  const turn = (on: boolean) => {
+    if (on === !!end) return;
+    const { endAt: _at, ...rest } = draft;
+    const { endX: _x, endY: _y, endZ: _z, ...exprs } = draft.exprs ?? {};
+    onDraft({ ...rest, exprs, ...(on ? { endAt: loadEndAt() ?? { x: 0, y: 0, z: draft.safeZ } } : {}) });
+  };
+  const field = (name: string, label: string, k: 'x' | 'y' | 'z', box: string) =>
+    end && (
+      <Under label={name}>
+        <LengthField label={label} mm={end[k]} units={units} linked expr={draft.exprs?.[box]} {...(k === 'z' ? { accept: above } : {})} onValue={(v, e) => onDraft(withExpr({ ...draft, endAt: { ...end, [k]: v } }, box, e))} />
+      </Under>
+    );
+  return (
+    <>
+      <div className="form-row">
+        <Seg
+          label="End position"
+          value={end ? 'go' : 'stay'}
+          options={[
+            ['stay', 'Above last cut'],
+            ['go', 'Go to'],
+          ]}
+          onChange={(v) => turn(v === 'go')}
+        />
+      </div>
+      {end && (
+        <div className="stock-grid">
+          {field('X', 'End X', 'x', 'endX')}
+          {field('Y', 'End Y', 'y', 'endY')}
+          {field('Height', 'End height', 'z', 'endZ')}
+        </div>
+      )}
+    </>
   );
 }
 

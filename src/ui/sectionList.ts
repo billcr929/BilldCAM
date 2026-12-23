@@ -25,7 +25,8 @@ export type SectionId =
   | 'autosave'
   | 'bits'
   | 'twoSided'
-  | 'relief';
+  | 'relief'
+  | 'endAt';
 
 export interface Section {
   readonly id: SectionId;
@@ -60,4 +61,5 @@ export const SECTIONS: readonly Section[] = [
   { id: 'bits', label: 'More bit types, import, export' },
   { id: 'twoSided', label: 'Two-sided parts' },
   { id: 'relief', label: '3D carving', needs: ['bits'] },
+  { id: 'endAt', label: 'End position' },
 ];
