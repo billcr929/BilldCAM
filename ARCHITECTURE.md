@@ -65,6 +65,8 @@ Everything drawn lives in `doc.sketch` (`src/core/model.ts`): a table of **point
 
 ## CAM
 
+Text is ordinary sketch curves plus a note of the wording they came from (`doc.texts`), so everything that works on shapes works on it. `textCommands.ts` keeps the two in step: retyping replaces the curves and points features, toolpaths and stock at the new letters; moving, turning or evenly scaling the whole text updates the note; any other change to the letters drops it and leaves plain shapes.
+
 Stock and accepted toolpaths are part of the model (`doc.stock`, `doc.toolpaths`), set by commands in `src/core/camCommands.ts`. Everything else about cutting is worked out from the model each time, in `src/cam`, and never stored:
 
 - `recognize.ts` reads the finished 3D model (not the steps that built it) and finds what has to be cut: stock above the model (surface), pockets, through holes and outlines. So a recess cut down into a block and one left by extruding a ring around it give the same toolpaths. Steps are only used to name what it found.
@@ -123,6 +125,7 @@ The model stores every length in millimetres. Units (`in` / `mm`, default inches
 | `src/ui` | Panels, menus, toolbar, theme | Read the model, send commands. |
 | `src/cam/purecut` | G-code parser copied from PureCutCNC (see NOTICE) | Checked by `tsconfig.import.json` with the original code's settings. |
 | `src/import` | SVG and DXF readers (copied from PureCutCNC, see NOTICE) and `toSketch.ts`, which turns their shapes into sketch curves | Checked by `tsconfig.import.json` with the original code's settings. Doesn't import from the rest of the app. |
+| `src/text` | Text to outlines. `font.ts` is the only file that talks to HarfBuzz (kerning, ligatures, script fonts); `outline.ts` joins overlapping letters into clean curves; `text.ts` lays out lines and hands the result to the sketch | Works from font file bytes, offline. No React, no DOM. `src/ui/fonts.ts` finds the files: installed ones through `src-tauri/src/fonts.rs`, opened ones from the app's storage. |
 | `e2e` | Browser smoke tests of the whole app | |
 | `src-tauri` | The native Windows window and installer | Kept thin; logic stays in TypeScript. |
 

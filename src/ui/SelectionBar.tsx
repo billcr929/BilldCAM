@@ -23,11 +23,15 @@ interface Props {
   /** Picked shapes with a gap in their outline. */
   open: number;
   onCloseShapes(): void;
+  /** Text is among what is picked: it only sizes in proportion. */
+  hasText: boolean;
+  /** Given when one text is all that is picked. */
+  onEditText?(): void;
   dispatch(cmd: Command): string | null;
   onError(message: string): void;
 }
 
-export function SelectionBar({ doc, selection, count, lock, onLock, open, onCloseShapes, dispatch, onError }: Props) {
+export function SelectionBar({ doc, selection, count, lock, onLock, open, onCloseShapes, hasText, onEditText, dispatch, onError }: Props) {
   const [dx, setDx] = useState('');
   const [dy, setDy] = useState('');
   const [angle, setAngle] = useState('');
@@ -77,7 +81,7 @@ export function SelectionBar({ doc, selection, count, lock, onLock, open, onClos
   const setSize = (field: SizeField, text: string) => {
     const mm = read(text);
     if (typeof mm === 'string') return onError(mm);
-    const cmd = resizeCommand(doc, ids, field, mm, lock);
+    const cmd = resizeCommand(doc, ids, field, mm, lock || hasText);
     if (typeof cmd === 'string') return onError(cmd);
     const err = dispatch(cmd);
     if (err) onError(err);
@@ -104,12 +108,18 @@ export function SelectionBar({ doc, selection, count, lock, onLock, open, onClos
 
   return (
     <div className="tool-opts" role="group" aria-label="Selection">
-      <span className="strong">{count} selected</span>
+      {onEditText ? (
+        <button className="btn small" onClick={onEditText}>
+          Edit text
+        </button>
+      ) : (
+        <span className="strong">{count} selected</span>
+      )}
       <span className="opts-sep" />
       {sizeFields.map(([field, label, mm]) => (
         <SizeBox key={field} label={label} mm={mm} units={doc.units} onSet={(text) => setSize(field, text)} />
       ))}
-      {size?.kind === 'box' && !size.even && (
+      {size?.kind === 'box' && !size.even && !hasText && (
         <button className={'btn small' + (lock ? ' on' : '')} aria-pressed={lock} title="Keep proportions" onClick={() => onLock(!lock)}>
           Lock
         </button>

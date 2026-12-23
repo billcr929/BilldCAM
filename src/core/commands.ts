@@ -18,6 +18,7 @@ import { NAME, plainName } from './expr';
 import { applyPatternCommand, drawnOnly, editAroundPatterns, originalOf, patternOf, trimAroundPatterns, nodesAroundPatterns, slimPicks, type PatternCommand } from './patterns';
 import { applyNest, setActiveSheet, type ApplyNest, type SetActiveSheet } from './nestCommand';
 import { activeBoard, applyBoardCommand, shareMaterial, type BoardCommand } from './boardCommands';
+import { applyTextCommand, keepTexts, lettersIn, type TextCommand } from './textCommands';
 import type { Units } from './units';
 
 export type Command =
@@ -47,6 +48,7 @@ export type Command =
   | BoardCommand
   /** Several commands as one undo step; all of them or none. */
   | { type: 'batch'; commands: readonly Command[] }
+  | TextCommand
   /** Add geometry read from a file on a new layer, as one undo step. */
   | { type: 'importSketch'; layerName: string; points: AddCurves['points']; curves: AddCurves['curves'] };
 
@@ -81,6 +83,8 @@ function uniqueLayerName(doc: BilldDocument): string {
   }
 }
 
+const LETTERS = 'Part of text; convert it to shapes first';
+
 /** Run a command, then bring every number that comes from an equation up to date, and the sketch in line with its dimensions and constraints. */
 export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
   const r = run(doc, cmd);
@@ -93,7 +97,7 @@ export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
   const values = drawnValues(settled);
   if (typeof values === 'string') return fail(doc, values);
   const next = settleDrawn(doc, settled, values, cmd.type === 'movePoints' ? { dragged: cmd.moves.map((m) => m.id) } : {});
-  return typeof next === 'string' ? fail(doc, next) : { ok: true, doc: slimPicks(next) };
+  return typeof next === 'string' ? fail(doc, next) : { ok: true, doc: keepTexts(doc, slimPicks(next), cmd) };
 }
 
 /** Equations follow a variable or step that was renamed; one that is in use can't be deleted or given an unusable name. */
@@ -230,6 +234,7 @@ function run(doc: BilldDocument, cmd: Command): CommandResult {
     case 'deleteConstraints': {
       const copy = 'refs' in cmd ? cmd.refs.map((id) => patternOf(doc, id)).find((p) => p) : undefined;
       if (copy) return fail(doc, `Part of ${copy.name}; edit the original`);
+      if ('refs' in cmd && lettersIn(doc, cmd.refs)) return fail(doc, LETTERS);
       const base = drawnOnly(doc);
       const r = applyConstraintCommand(base, cmd);
       return r.ok ? { ok: true, doc: r.doc === base ? doc : r.doc } : fail(doc, r.error);
@@ -240,7 +245,14 @@ function run(doc: BilldDocument, cmd: Command): CommandResult {
     case 'deleteFillet': {
       // A corner of a copy stands for the one it was made from, and all its copies.
       const own = 'points' in cmd && cmd.points ? { ...cmd, points: cmd.points.map((id) => originalOf(doc, id)) } : cmd;
+      if ('points' in own && own.points && lettersIn(doc, own.points)) return fail(doc, LETTERS);
       const r = applyFilletCommand(drawnOnly(doc), own);
+      return r.ok ? r : fail(doc, r.error);
+    }
+
+    case 'setText':
+    case 'textToShapes': {
+      const r = applyTextCommand(doc, cmd);
       return r.ok ? r : fail(doc, r.error);
     }
 

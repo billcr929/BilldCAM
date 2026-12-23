@@ -1,14 +1,16 @@
 // Turning what is selected in the sketch into what a build step works on, and back.
 // A picked area keeps the holes it had when picked; a closed shape picked by its
-// lines takes everything inside it.
+// lines takes everything inside it. Text picked whole gives its letters, open
+// where the letters are open.
 
-import type { OpKind, Profile } from './model';
+import type { OpKind, Profile, TextItem } from './model';
 import { encloses, loopsOf, loopsWithin, type Loop, type Region } from './regions';
+import { letterAreas, loopsInText } from './textCommands';
 
 /** Selection entries for areas are the area's key with this in front; the rest are curve ids. */
 export const AREA = 'area:';
 
-export function profilesFromSelection(selection: Iterable<string>, loops: readonly Loop[], regions: readonly Region[]): Profile[] {
+export function profilesFromSelection(selection: Iterable<string>, loops: readonly Loop[], regions: readonly Region[], texts: readonly TextItem[] = []): Profile[] {
   const out: Profile[] = [];
   const seen = new Set<string>();
   const curves = new Set<string>();
@@ -20,6 +22,12 @@ export function profilesFromSelection(selection: Iterable<string>, loops: readon
       seen.add('a' + r.key);
       out.push({ kind: 'area', key: r.key, holes: r.holes.map((h) => h.key) });
     } else curves.add(id);
+  }
+  for (const t of texts) {
+    if (!t.curves.every((id) => curves.has(id))) continue;
+    const own = loopsInText(loops, t);
+    for (const l of own) seen.add('s' + l.key);
+    for (const a of letterAreas(own)) if (!seen.has('a' + a.key)) out.push(a);
   }
   for (const l of loops) {
     if (!l.curveIds.every((id) => curves.has(id)) || seen.has('s' + l.key)) continue;
