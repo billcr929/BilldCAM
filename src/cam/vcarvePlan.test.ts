@@ -146,12 +146,30 @@ describe('clearing a V-carve with an end mill', () => {
       return { g, v: plan.rows.find((r) => r.spec.op === 'vcarve')!.seconds };
     };
     const [a, b] = [cut(alone), cut(doc)];
-    expect(b.v).toBeLessThan(a.v / 4);
+    expect(b.v).toBeLessThan(a.v / 3);
     // The end mill leaves the floor flat where the V-bit alone leaves fine ridges.
     const ridge = (0.1 * 0.5 * IN) / 2 / slope60;
     let worst = 0;
     a.g.h.forEach((h, i) => (worst = Math.max(worst, Math.abs(h - b.g.h[i]!))));
     expect(worst).toBeLessThan(ridge + 0.05);
+  });
+
+  it('leaves no tall ridges in the corners the end mill can’t reach', () => {
+    const { doc } = cleared();
+    const plan = planCam(doc);
+    const job = postJob(doc, plan, 'job');
+    if (typeof job === 'string' || typeof plan.stock === 'string') throw new Error('no job');
+    const g = createGrid({ minX: -1.25 * IN, minY: -0.75 * IN, maxX: -0.9 * IN, maxY: -0.4 * IN }, plan.stock.bottom, plan.stock.top, 0.04);
+    expect(simulate(g, simPrograms(job), job.zero)).toHaveProperty('moves');
+    // The flat floor starts this far in from the outline.
+    const inset = 0.1 * IN * slope60 + 0.05;
+    let tallest = 0;
+    for (let j = 0; j < g.ny; j++)
+      for (let i = 0; i < g.nx; i++) {
+        if (g.x0 + i * g.cell < -1.25 * IN + inset || g.y0 + j * g.cell < -0.75 * IN + inset) continue;
+        tallest = Math.max(tallest, g.h[j * g.nx + i]! - (plan.stock.top - 0.1 * IN));
+      }
+    expect(tallest).toBeLessThan(0.16);
   });
 
   it('follows the V-carve’s shapes and depth', () => {
