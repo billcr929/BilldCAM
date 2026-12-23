@@ -56,6 +56,18 @@ describe('which dimension the picks mean', () => {
     expect(canPick(sketch, ['C6', 'C7'], 'P2')).toBe(false);
   });
 
+  it('any two picks measure the same, whichever comes first', () => {
+    const ids = ['C6', 'C7', 'C8', 'C9', 'P2', 'P5', 'origin', 'xAxis', 'yAxis'];
+    for (const a of ids)
+      for (const b of ids) {
+        if (!canPick(sketch, [a], b)) continue;
+        const [ab, ba] = [dimensionFor(sketch, [a, b], [60, 50])!, dimensionFor(sketch, [b, a], [60, 50])!];
+        expect(measure(sketch, ab), `${a} ${b}`).toBeCloseTo(measure(sketch, ba), 6);
+        expect(() => dimensionShape(sketch, ab)).not.toThrow();
+      }
+    expect(measure(sketch, dimensionFor(sketch, ['C7', 'C8'], [60, 50])!)).toBeCloseTo(70);
+  });
+
   it('a click takes the point before the line, and the axes only near the origin', () => {
     const points = Object.values(sketch.points).map((p) => ({ p: [p.x, p.y] as const, pointId: p.id }));
     const any = () => true;

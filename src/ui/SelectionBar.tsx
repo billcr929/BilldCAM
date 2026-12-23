@@ -1,14 +1,14 @@
 // Exact moves for the current selection: move by X/Y, rotate, scale, flip.
 // Turns, scales and flips go about the centre of the selection's box.
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { Command } from '../core/commands';
 import { mirrorAbout, rotateAbout, scaleAbout, translate, type Affine } from '../core/editCommands';
 import type { Vec } from '../core/geometry';
 import type { BilldDocument } from '../core/model';
 import { boundsOf, resolveCurve } from '../core/sketchQuery';
-import { resizeCommand, selectionSize, type SizeField } from '../core/shapeSize';
-import { useBoxText, useLengthText } from './fields';
+import { resizeCommand, selectionSize, type SelectionSize, type SizeField } from '../core/shapeSize';
+import { backToDrawing, useBoxText, useLengthText } from './fields';
 import { formatLength, type Units } from '../core/units';
 import { readBox, type BoxKind } from '../core/expr';
 import { variableLookup } from '../core/variables';
@@ -44,11 +44,14 @@ export function SelectionBar({ doc, selection, count, lock, onLock, open, onClos
   const b = boundsOf(curves.map((c) => resolveCurve(doc.sketch, c)));
   const center: Vec = b ? [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2] : [0, 0];
 
-  const send = (m: Affine | string) => {
-    if (typeof m === 'string') return onError(m);
+  /** These say whether what was typed was taken. */
+  const refuse = (message: string): false => {
+    onError(message);
+    return false;
+  };
+  const send = (m: Affine): boolean => {
     const err = dispatch({ type: 'transformCurves', ids, m });
-    if (err) onError(err);
-    return err === null;
+    return err ? refuse(err) : true;
   };
 
   /** What is typed in a box; variables and equations work, and the drawing gets the number. */
@@ -56,55 +59,47 @@ export function SelectionBar({ doc, selection, count, lock, onLock, open, onClos
     const v = readBox(text, kind, doc.units, names);
     return typeof v === 'string' ? v : v.value;
   };
-  const move = () => {
+  const move = (): boolean => {
     const x = dx.text.trim() ? dx.read : { value: 0 };
     const y = dy.text.trim() ? dy.read : { value: 0 };
-    if (typeof x === 'string') return onError(`Move X: ${x}`);
-    if (typeof y === 'string') return onError(`Move Y: ${y}`);
-    if (x.value === 0 && y.value === 0) return;
-    if (send(translate(x.value, y.value))) {
-      dx.setText('');
-      dy.setText('');
-    }
+    if (typeof x === 'string') return refuse(`Move X: ${x}`);
+    if (typeof y === 'string') return refuse(`Move Y: ${y}`);
+    if (x.value === 0 && y.value === 0) return true;
+    if (!send(translate(x.value, y.value))) return false;
+    dx.setText('');
+    dy.setText('');
+    return true;
   };
-  const rotate = () => {
+  const rotate = (): boolean => {
     const a = read(angle.replace('°', ''), 'number');
-    if (typeof a === 'string') return onError(`Rotate: ${a}`);
-    if (send(rotateAbout(center, a))) setAngle('');
+    if (typeof a === 'string') return refuse(`Rotate: ${a}`);
+    if (!send(rotateAbout(center, a))) return false;
+    setAngle('');
+    return true;
   };
-  const resize = () => {
+  const resize = (): boolean => {
     const k = read(scale.replace('%', ''), 'number');
-    if (typeof k === 'string') return onError(`Scale: ${k}`);
-    if (k <= 0) return onError('Scale must be more than 0%');
-    if (send(scaleAbout(center, k / 100))) setScale('');
+    if (typeof k === 'string') return refuse(`Scale: ${k}`);
+    if (k <= 0) return refuse('Scale must be more than 0%');
+    if (!send(scaleAbout(center, k / 100))) return false;
+    setScale('');
+    return true;
   };
 
   const size = selectionSize(doc, ids);
   const setSize = (field: SizeField, text: string) => {
-    const mm = read(text);
-    if (typeof mm === 'string') return onError(mm);
-    const cmd = resizeCommand(doc, ids, field, mm, lock || hasText);
-    if (typeof cmd === 'string') return onError(cmd);
-    const err = dispatch(cmd);
+    const err = typeSize(doc, ids, field, text, lock || hasText, dispatch);
     if (err) onError(err);
   };
-  const sizeFields: [SizeField, string, number][] = !size
-    ? []
-    : size.kind === 'circle'
-      ? [['diameter', 'Diameter', size.diameter]]
-      : size.kind === 'arc'
-        ? [['radius', 'Radius', size.radius]]
-        : size.kind === 'line'
-          ? [['length', 'Length', size.length]]
-          : [
-              ['width', 'W', size.width],
-              ['height', 'H', size.height],
-            ];
+  const sizeFields = sizeFieldsOf(size);
 
-  const enter = (fn: () => void) => (e: React.KeyboardEvent) => {
+  const enter = (fn: () => boolean) => (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      fn();
+      if (fn()) backToDrawing(e.currentTarget);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      backToDrawing(e.currentTarget);
     }
   };
 
@@ -164,11 +159,33 @@ export function SelectionBar({ doc, selection, count, lock, onLock, open, onClos
   );
 }
 
+/** The sizes to show for a selection: which one, its label, and how big it is now. */
+export function sizeFieldsOf(size: SelectionSize | null): [SizeField, string, number][] {
+  if (!size) return [];
+  if (size.kind === 'circle') return [['diameter', 'Diameter', size.diameter]];
+  if (size.kind === 'arc') return [['radius', 'Radius', size.radius]];
+  if (size.kind === 'line') return [['length', 'Length', size.length]];
+  return [
+    ['width', 'W', size.width],
+    ['height', 'H', size.height],
+  ];
+}
+
+/** Give what is selected the size typed in a box. Returns why it can't be done, or null. */
+export function typeSize(doc: BilldDocument, ids: readonly string[], field: SizeField, text: string, lock: boolean, dispatch: (cmd: Command) => string | null): string | null {
+  const v = readBox(text, 'length', doc.units, variableLookup(doc.variables));
+  if (typeof v === 'string') return v;
+  const cmd = resizeCommand(doc, ids, field, v.value, lock);
+  return typeof cmd === 'string' ? cmd : dispatch(cmd);
+}
+
 /** A box that shows the current size and sets a new one on Enter or when you leave it. */
-export function SizeBox({ label, mm, units, onSet }: { label: string; mm: number; units: Units; onSet(text: string): void }) {
+export function SizeBox({ label, name = label, mm, units, onSet }: { label: string; /** For screen readers, when the label is short. */ name?: string; mm: number; units: Units; onSet(text: string): void }) {
   const shown = formatLength(mm, units, false);
   const [text, setText] = useBoxText(shown);
+  const dropped = useRef(false);
   const commit = () => {
+    if (dropped.current) return;
     // Back to the size in use; if this one is taken, it comes back as the new size.
     setText(shown);
     if (text.trim() && text.trim() !== shown) onSet(text);
@@ -178,7 +195,7 @@ export function SizeBox({ label, mm, units, onSet }: { label: string; mm: number
       {label}
       <input
         className="fld num"
-        aria-label={label}
+        aria-label={name}
         value={text}
         onChange={(e) => setText(e.target.value)}
         onFocus={(e) => e.target.select()}
@@ -186,10 +203,14 @@ export function SizeBox({ label, mm, units, onSet }: { label: string; mm: number
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
             e.preventDefault();
-            commit();
+            // Leaving the box sets the size.
+            backToDrawing(e.currentTarget);
           } else if (e.key === 'Escape') {
             e.preventDefault();
+            dropped.current = true;
             setText(shown);
+            backToDrawing(e.currentTarget);
+            dropped.current = false;
           }
         }}
       />

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyCommand, type Command } from './commands';
 import { createDocument, type BilldDocument } from './model';
-import { connectedChain, findLoops, findRegions, regionArea, regionAt, shapeAndInside } from './regions';
+import { connectedChain, findLoops, findRegions, regionArea, regionAt, shapeAndInside, wholeShapes } from './regions';
 
 function run(doc: BilldDocument, ...cmds: Command[]): BilldDocument {
   for (const cmd of cmds) {
@@ -168,5 +168,24 @@ describe('areas with curves', () => {
     expect(connectedChain(linked, o[2]!).sort()).toEqual([...o].sort());
     expect(connectedChain(linked, ii[0]!).sort()).toEqual([...ii].sort());
     expect(connectedChain(linked, link[0]!)).toEqual(link);
+  });
+});
+
+describe('wholeShapes', () => {
+  const doc = run(createDocument(), rect(0, 0, 10, 10), circle(30, 0, 5));
+  const loops = findLoops(doc);
+  const square = loops.find((l) => l.curveIds.length === 4)!.curveIds;
+  const round = loops.find((l) => l.curveIds.length === 1)!.curveIds;
+  const set = (...ids: readonly string[]) => new Set(ids);
+
+  it('one line picks its shape, and taking one away takes the shape', () => {
+    expect(wholeShapes(loops, set(), set(square[0]!))).toEqual(set(...square));
+    expect(wholeShapes(loops, set(...square, ...round), set(...square.slice(1), ...round))).toEqual(set(...round));
+  });
+  it('a line two shapes share stays on its own', () => {
+    const [a, b] = [set('C1', 'C2', 'C3'), set('C3', 'C4', 'C5')];
+    const two = [{ ...loops[0]!, curveIds: [...a] }, { ...loops[0]!, curveIds: [...b] }];
+    expect(wholeShapes(two, set(), set('C3'))).toEqual(set('C3'));
+    expect(wholeShapes(two, set(), set('C1'))).toEqual(a);
   });
 });

@@ -158,7 +158,8 @@ export function dimensionFor(sketch: Sketch, picks: readonly string[], at: Vec):
     // The cursor as so much along one line and so much along the other says which of the four corners it is in.
     return { kind: 'angle', refs, flip: [cross(w, v) / turn < 0, cross(u, w) / turn < 0] };
   }
-  if (la || lb) return { kind: 'distance', refs };
+  // Kept point first, whichever was clicked first.
+  if (la || lb) return { kind: 'distance', refs: la ? [b, a] : refs };
   return spread(refs, xy(sketch, a), xy(sketch, b), at);
 }
 

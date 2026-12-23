@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { openSetup, rightPanel, setup } from './ui';
 
 // Straight from the drawing: set up stock, draw, make toolpaths, save G-code. Nothing is extruded.
 
@@ -20,7 +21,6 @@ test.afterEach(() => {
 
 const fit = (page: Page) => page.evaluate(() => (window as unknown as { billdcam: { fitView(...b: number[]): void } }).billdcam.fitView(-6 * 25.4, -6 * 25.4, 6 * 25.4, 6 * 25.4));
 const cam = (page: Page) => page.getByRole('complementary', { name: 'CAM panel' });
-const setup = (page: Page) => page.getByRole('group', { name: 'Stock setup' });
 type Doc = { steps: unknown[]; stock: unknown; toolpaths: { op: string; shapes: string[] }[] };
 const getDoc = (page: Page) => page.evaluate(() => (window as unknown as { billdcam: { getDocument(): unknown } }).billdcam.getDocument()) as Promise<Doc>;
 
@@ -32,7 +32,7 @@ async function clickAt(page: Page, xIn: number, yIn: number, button: 'left' | 'r
   await page.mouse.click(x, y, { button });
 }
 async function type(page: Page, label: string, v: string) {
-  const box = cam(page).getByRole('textbox', { name: label, exact: true });
+  const box = rightPanel(page).getByRole('textbox', { name: label, exact: true });
   await box.fill(v);
   await box.press('Enter');
 }
@@ -41,6 +41,7 @@ async function numbers(page: Page) {
 }
 /** A 5" board, 1/2" thick, round 0,0. */
 async function board(page: Page) {
+  await openSetup(page);
   await type(page, 'Width', '5');
   await type(page, 'Length', '5');
   await type(page, 'Thickness', '0.5');
@@ -60,7 +61,9 @@ async function circle(page: Page, diameter: string) {
   await page.keyboard.press('Escape');
 }
 
-test('a new job opens on stock setup with empty sizes', async ({ page }) => {
+test('a new job opens on the drawing; stock setup then starts with empty sizes', async ({ page }) => {
+  await expect(setup(page)).toHaveCount(0);
+  await openSetup(page);
   for (const l of ['Width', 'Length', 'Thickness']) await expect(setup(page).getByRole('textbox', { name: l })).toHaveValue('');
   await expect(setup(page).getByRole('button', { name: 'OK' })).toBeDisabled();
   await expect(setup(page).locator('.form-error')).toHaveCount(0);
@@ -120,14 +123,11 @@ test('one side of a rectangle stands for the whole shape; a ring keeps its middl
   expect(doc.toolpaths.map((t) => [t.op, t.shapes.length])).toEqual([['pocket', 2], ['profileOutside', 1]]);
 });
 
-test('building instead: Extrude puts the empty stock setup away', async ({ page }) => {
+test('with something built, stock setup starts from the model', async ({ page }) => {
   await circle(page, '4');
-  await expect(setup(page)).toBeVisible();
   await clickAt(page, 2, 0);
   await page.getByRole('button', { name: 'Extrude', exact: true }).click();
-  await expect(setup(page)).toHaveCount(0);
   await page.getByRole('group', { name: 'Build' }).getByRole('button', { name: 'OK' }).click();
-  // Stock then comes from the model, as before.
   await cam(page).getByRole('button', { name: 'Set up' }).click();
   await expect(setup(page).getByText('Circle 4.000" × 4.000"')).toBeVisible();
   await expect(setup(page).getByRole('button', { name: 'Model' })).toHaveAttribute('aria-pressed', 'true');
@@ -135,7 +135,6 @@ test('building instead: Extrude puts the empty stock setup away', async ({ page 
 
 test('a toolpath with no stock asks for the stock', async ({ page }) => {
   await circle(page, '4');
-  await setup(page).getByRole('button', { name: 'Cancel' }).click();
   await clickAt(page, 2, 0, 'right');
   await page.getByRole('menuitem', { name: 'Pocket toolpath…' }).click();
   await expect(page.getByRole('status')).toHaveText('Set up stock first');

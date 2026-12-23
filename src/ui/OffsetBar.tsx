@@ -62,6 +62,7 @@ export function OffsetBar({ doc, distance, side, onDistance: setDistance, onSide
           className="fld num"
           aria-label="Distance"
           autoFocus
+          data-keys="box"
           value={distance.text}
           onChange={(e) => setDistance(e.target.value)}
           onKeyDown={(e) => {
@@ -93,7 +94,7 @@ export function OffsetBar({ doc, distance, side, onDistance: setDistance, onSide
       </div>
       {typeof result === 'string' && <span className="opts-error">{result}</span>}
       <span className="opts-sep" />
-      <button className="btn small pri" disabled={!result || typeof result === 'string'} onClick={apply}>
+      <button className="btn small pri" data-keys="ok" disabled={!result || typeof result === 'string'} onClick={apply}>
         Apply
       </button>
       <button className="btn small" onClick={onClose}>

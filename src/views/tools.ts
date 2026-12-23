@@ -3,6 +3,7 @@
 // Pure functions, so every tool is unit-tested without a browser.
 
 import { arcThrough, dist, polygonCorners, type Vec } from '../core/geometry';
+import type { Sketch } from '../core/model';
 import type { AddCurves, CurveInput, PointInput } from '../core/sketchCommands';
 import { formatLength, type Units } from '../core/units';
 
@@ -275,6 +276,25 @@ export function pickFromValues(tool: DrawTool, p0: Vec, cursor: Vec, values: Fie
     case 'arc':
       return null;
   }
+}
+
+/**
+ * How far along a chain of lines the sketch goes: the last of `pts` still
+ * reached by lines drawn from the first one. Undo and redo move it.
+ */
+export function chainReach(sketch: Sketch, pts: readonly Vec[]): number {
+  const near = (id: string, p: Vec) => {
+    const q = sketch.points[id];
+    return q !== undefined && dist([q.x, q.y], p) < 1e-3;
+  };
+  const lines = Object.values(sketch.curves).filter((c) => c.kind === 'line');
+  let i = 0;
+  while (i + 1 < pts.length) {
+    const [a, b] = [pts[i]!, pts[i + 1]!];
+    if (!lines.some((c) => (near(c.a, a) && near(c.b, b)) || (near(c.a, b) && near(c.b, a)))) break;
+    i++;
+  }
+  return i;
 }
 
 const d2r = (deg: number) => (deg * Math.PI) / 180;

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { binaryStl, reliefMesh } from '../src/cam/relief/testMeshes';
+import { openSetup, rightPanel, setup } from './ui';
 
 // 3D carving: import an STL, place it on the stock, rough it, finish it, simulate, save G-code.
 
@@ -8,6 +9,8 @@ let errors: string[] = [];
 
 test.beforeEach(async ({ page }) => {
   errors = [];
+  // Listen from the start: the browser takes a moment to begin reporting file choosers.
+  page.on('filechooser', () => {});
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   await page.goto('/');
@@ -28,13 +31,14 @@ const shot = async (page: Page, name: string) => {
 };
 
 async function type(page: Page, label: string, v: string) {
-  const box = cam(page).getByRole('textbox', { name: label, exact: true });
+  const box = rightPanel(page).getByRole('textbox', { name: label, exact: true });
   await box.fill(v);
   await box.press('Enter');
 }
 async function board(page: Page, thickness = '0.75') {
+  await openSetup(page);
   for (const [l, v] of [['Width', '4'], ['Length', '4'], ['Thickness', thickness]] as const) await type(page, l, v);
-  await cam(page).getByRole('button', { name: 'OK' }).click();
+  await setup(page).getByRole('button', { name: 'OK' }).click();
   await expect(page.getByTestId('stock-summary')).toBeVisible();
 }
 /** A flower 3" across and 0.4" high, in mm. */

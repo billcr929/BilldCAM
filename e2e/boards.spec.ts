@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { openSetup, pickTool, rightPanel, setup } from './ui';
 
 // Several boards in one job: add one, cut each from its own setup, drag one, save them all.
 
@@ -23,10 +24,9 @@ interface Doc {
 }
 const getDoc = (page: Page) => page.evaluate(() => (window as unknown as { billdcam: { getDocument(): unknown } }).billdcam.getDocument()) as Promise<Doc>;
 const cam = (page: Page) => page.getByRole('complementary', { name: 'CAM panel' });
-const setup = (page: Page) => page.getByRole('group', { name: 'Stock setup' });
 const boards = (page: Page) => cam(page).getByRole('list', { name: 'Stock list' });
 async function type(page: Page, label: string, v: string) {
-  const box = cam(page).getByRole('textbox', { name: label, exact: true });
+  const box = rightPanel(page).getByRole('textbox', { name: label, exact: true });
   await box.fill(v);
   await box.press('Enter');
 }
@@ -59,6 +59,7 @@ async function size(page: Page, w: string, l: string, t: string) {
 }
 /** Stock 1: 8 x 6 x 3/4. Stock 2: 6 x 6 x 1/4, beside it. */
 async function twoBoards(page: Page) {
+  await openSetup(page);
   await size(page, '8', '6', '0.75');
   await cam(page).getByRole('button', { name: 'Add stock' }).click();
   // The next board's size is the user's to enter too.
@@ -179,7 +180,7 @@ test('nesting more sheets on a board pushes the next one along; Split makes each
   await cutOut(page, 1, 2);
   // Nothing picked: only Stock 1's part is nested.
   await click(page, 4, 9);
-  await page.getByRole('button', { name: 'Nest', exact: true }).click();
+  await pickTool(page, 'Nest');
   const nest = page.getByRole('group', { name: 'Nest' });
   await expect(page.getByTestId('nest-part-1')).toBeHidden();
   await nest.getByLabel('Quantity of Shape', { exact: true }).fill('5');
@@ -200,9 +201,10 @@ test('nesting more sheets on a board pushes the next one along; Split makes each
 });
 
 test('undoing the only stock while adding another leaves a first stock to set up', async ({ page }) => {
+  await openSetup(page);
   await size(page, '8', '6', '0.75');
   await cam(page).getByRole('button', { name: 'Add stock' }).click();
-  await click(page, 15, 12);
+  await expect(setup(page).getByRole('textbox', { name: 'Stock name' })).toHaveValue('Stock 2');
   await page.keyboard.press('Control+z');
   await expect.poll(async () => (await getDoc(page)).stock).toBeNull();
   await size(page, '6', '6', '0.25');
