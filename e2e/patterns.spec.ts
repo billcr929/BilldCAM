@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { pickTool } from './ui';
 
 // Patterns and the parameter table, used the way a person would: repeat a
 // hole, cut it, change the numbers and see everything follow.
@@ -47,11 +48,10 @@ async function circleAt(page: Page, x: number, y: number, dia: string) {
   await page.getByLabel('Diameter').press('Enter');
   await page.keyboard.press('Escape');
 }
-const patternTool = (page: Page) => page.getByRole('toolbar', { name: 'Tools' }).getByRole('button', { name: 'Pattern' });
 
 test('repeats a hole in rows, and edits it later', async ({ page }) => {
   await circleAt(page, -4, -2, '0.5');
-  await patternTool(page).click();
+  await pickTool(page, 'Pattern');
   await expect(bar(page)).toContainText('No shapes selected');
   await clickAt(page, -4, -2);
   await expect(bar(page).getByLabel('Column spacing')).toHaveValue('1.000');
@@ -92,7 +92,7 @@ test('repeats around a clicked centre, which it follows', async ({ page }) => {
   await circleAt(page, 1, 1, '6');
   await circleAt(page, 3, 1, '0.5');
   await clickAt(page, 3, 1);
-  await patternTool(page).click();
+  await pickTool(page, 'Pattern');
   await bar(page).getByRole('button', { name: 'Circle' }).click();
   await bar(page).getByLabel('Count').fill('8');
   await bar(page).getByRole('button', { name: 'Pick center' }).click();
@@ -122,7 +122,7 @@ test('the table drives a pattern, its pockets and their toolpath', async ({ page
   await expect(page.getByTestId('param-width')).toContainText('gap');
   await page.evaluate(() => (window as unknown as { billdcam: { fitView(...b: number[]): void } }).billdcam.fitView(-6 * 25.4, -6 * 25.4, 6 * 25.4, 6 * 25.4));
 
-  await page.getByRole('toolbar', { name: 'Tools' }).getByRole('button', { name: 'Rectangle', exact: true }).click();
+  await pickTool(page, 'Rectangle');
   await clickAt(page, -5, -3);
   await page.getByRole('group', { name: 'Sizes' }).getByLabel('Width', { exact: true }).fill('10');
   await page.getByLabel('Height', { exact: true }).fill('4');
@@ -137,7 +137,7 @@ test('the table drives a pattern, its pockets and their toolpath', async ({ page
   await page.getByRole('button', { name: 'Cut', exact: true }).click();
   await page.keyboard.press('Enter');
   await clickAt(page, -4, -2);
-  await patternTool(page).click();
+  await pickTool(page, 'Pattern');
   await bar(page).getByLabel('Columns').fill('width / gap');
   await bar(page).getByLabel('Column spacing').fill('gap');
   await expect(bar(page)).toContainText('= 4');

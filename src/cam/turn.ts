@@ -91,3 +91,14 @@ export function sideBoxes(stock: Stock, box: StockBox, t: Turn, rest: number = b
     [second]: { ...box, bottom, zero: { ...secondZero, z: zeroZ(bottom) } },
   } as Record<Side, StockBox>;
 }
+
+/**
+ * Where the machine's zero is on the board as it is drawn, right way up, when
+ * `side` is cut. `turned` is set when the board lies turned over then.
+ */
+export function zeroOnBoard(stock: Stock, box: StockBox, side: Side): { readonly at: StockBox['zero']; readonly turned: Turn | null } {
+  if (!stock.twoSided) return { at: box.zero, turned: null };
+  const turn = turnOf(stock.twoSided.turn, box);
+  const { zero } = sideBoxes(stock, box, turn)[side];
+  return side === 'top' ? { at: zero, turned: null } : { at: { ...turnXY(zero, turn), z: turn.zSum - zero.z }, turned: turn };
+}

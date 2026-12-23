@@ -10,7 +10,10 @@ async function type(page: Page, box: string, v: string) {
   await setup(page).getByLabel(box, { exact: true }).press('Enter');
 }
 /** Opens the job in coat-rack.billd: a groove, five peg holes and the outline. */
-async function openRack(page: Page) {
+async function openRack(page: Page, url = '/') {
+  // Listen from the start: the browser takes a moment to begin reporting file choosers.
+  page.on('filechooser', () => {});
+  await page.goto(url);
   await expect(page.getByText('Untitled.billd')).toBeVisible();
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Control+o')]);
   await chooser.setFiles('e2e/coat-rack.billd');
@@ -19,7 +22,6 @@ async function openRack(page: Page) {
 test('a long board is cut in tiles', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/');
   await openRack(page);
   await expect(cam(page).getByTestId('stock-summary')).toContainText('60.000" × 9.000"');
 
@@ -70,8 +72,7 @@ test('a long board is cut in tiles', async ({ page }) => {
 
 test('without the section there is no sign of tiling', async ({ browser }) => {
   const page = await (await browser.newContext({ storageState: { cookies: [], origins: [] } })).newPage();
-  await page.goto('http://localhost:4173/');
-  await openRack(page);
+  await openRack(page, 'http://localhost:4173/');
   await cam(page).getByRole('button', { name: 'Edit' }).click();
   await expect(setup(page).getByText('Safe Z')).toBeVisible();
   await expect(setup(page).getByText('Tiling')).toHaveCount(0);

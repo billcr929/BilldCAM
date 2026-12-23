@@ -145,8 +145,7 @@ test('artwork to G-code: size it, cut it out, and edit its nodes without losing 
   await bar(page, 'Selection').getByLabel('W').press('Enter');
 
   const cam = page.getByRole('complementary', { name: 'CAM panel' });
-  // A new job opens on an empty stock setup; opened again, it starts from the artwork.
-  await page.getByRole('group', { name: 'Stock setup' }).getByRole('button', { name: 'Cancel' }).click();
+  // Stock setup starts from the artwork.
   await cam.getByRole('button', { name: 'Set up' }).click();
   const setup = page.getByRole('group', { name: 'Stock setup' });
   await setup.getByRole('textbox', { name: 'Thickness' }).fill('19/32');
@@ -182,12 +181,11 @@ test('carves imported artwork and cuts it out inside its outline', async ({ page
   // A 6" x 4" badge: a 1/4" wide black border with a black square in the middle.
   await load(page, '<path fill="black" stroke="none" fill-rule="evenodd" d="M2 4H8V8H2ZM2.25 4.25V7.75H7.75V4.25ZM4.5 5.5H5.5V6.5H4.5Z"/>');
   const cam = page.getByRole('complementary', { name: 'CAM panel' });
-  // A new job opens on an empty stock setup; opened again, it starts from the artwork.
-  await page.getByRole('group', { name: 'Stock setup' }).getByRole('button', { name: 'Cancel' }).click();
+  // Stock setup starts from the artwork.
   await cam.getByRole('button', { name: 'Set up' }).click();
   // The size can be set before the thickness.
   const stock = page.getByRole('group', { name: 'Stock setup' });
-  await stock.getByRole('button', { name: 'Rectangle' }).click();
+  await stock.getByRole('button', { name: 'Size' }).click();
   await stock.getByLabel('Width', { exact: true }).fill('7');
   await stock.getByLabel('Width', { exact: true }).press('Enter');
   await stock.getByRole('textbox', { name: 'Thickness' }).fill('19/32');
@@ -195,11 +193,11 @@ test('carves imported artwork and cuts it out inside its outline', async ({ page
   await stock.getByRole('button', { name: 'OK' }).click();
   await expect(cam.getByTestId('stock-summary')).toContainText('7.000" × 5.000" × 0.594"');
 
-  // One click on the outline takes everything inside it too.
+  // With nothing picked, one click on the outline takes everything inside it too.
   await page.keyboard.press('Escape');
   await cam.getByLabel('New toolpath').selectOption('vcarve');
   const carve = cam.getByTestId('toolpath-0');
-  if ((await getDoc(page)).toolpaths[0]!.shapes!.length === 0) await clickAt(page, 2, 6);
+  await clickAt(page, 0, 2);
   await expect(carve).toContainText('3 shapes');
   await expect(carve).toContainText('60° V-bit');
   await expect(carve.getByLabel('Flat depth')).toHaveAttribute('placeholder', 'Full');

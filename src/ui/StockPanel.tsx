@@ -1,7 +1,7 @@
-// Stock setup, in the CAM side panel (VCarve-like, not a dialog). Changes show
-// on the canvas straight away and go into the job on OK.
+// The numbers of the stock setup screen, beside the canvas. Changes show there
+// straight away and go into the job on OK.
 
-import { useContext } from 'react';
+import { useContext, type ReactNode } from 'react';
 import { stockRect, stockUnfinished } from '../cam/stock';
 import type { BilldDocument, Side, Stock, TwoSided, XYZero } from '../core/model';
 import { formatLength, type Units } from '../core/units';
@@ -104,73 +104,71 @@ export function StockPanel(props: Props) {
     if (k === 'y') [b.minY, b.maxY] = [v, v + (rect.maxY - rect.minY)];
     set({ size: { kind: 'box', ...b } }, k, expr);
   };
+  const custom = draft.thickness.kind === 'custom' ? draft.thickness.t : null;
   return (
-    <div className="stock-panel" role="group" aria-label="Stock setup">
-      {props.boardName !== null && (
-        <div className="form board-name">
-          <div className="form-row">
-            <span className="form-label">Name</span>
+    <aside className="panel panel-right stock-panel" role="group" aria-label="Stock setup">
+      <div className="stock-body">
+        {props.boardName !== null && (
+          <Under label="Name">
             <TextField label="Stock name" value={props.boardName} onValue={props.onBoardName} />
+          </Under>
+        )}
+
+        <h2 className="lbl">Size from</h2>
+        {!plug && (
+          <div className="form-row">
+            <Seg
+              label="Stock size from"
+              value={sizeMode === 'shape' ? 'shape' : 'box'}
+              options={[
+                ['box', 'Size'],
+                ['shape', 'Shape'],
+              ]}
+              onChange={(m) => {
+                if (m === 'box') {
+                  onPicking(null);
+                  if (rect && draft.size.kind !== 'box') onDraft(withSize(draft, { kind: 'box', minX: rect.minX, minY: rect.minY, maxX: rect.maxX, maxY: rect.maxY }));
+                }
+                if (m === 'shape') onPicking('shape');
+              }}
+            />
+            {sizeMode === 'box' ? pickBtn('rect', 'Draw') : pickBtn('shape', 'Pick shape')}
           </div>
-        </div>
-      )}
-      <div className="sec-head">
-        <span className="lbl">Stock size</span>
-      </div>
-      <div className="form">
-        {!plug && <div className="form-row">
-          <Seg
-            label="Stock size from"
-            value={sizeMode === 'shape' ? 'shape' : 'box'}
-            options={[
-              ['box', 'Rectangle'],
-              ['shape', 'From shape'],
-            ]}
-            onChange={(m) => {
-              if (m === 'box') {
-                onPicking(null);
-                if (rect && draft.size.kind !== 'box') onDraft(withSize(draft, { kind: 'box', minX: rect.minX, minY: rect.minY, maxX: rect.maxX, maxY: rect.maxY }));
-              }
-              if (m === 'shape') onPicking('shape');
-            }}
-          />
-          {sizeMode === 'box' ? pickBtn('rect', 'Draw') : pickBtn('shape', 'Pick shape')}
-        </div>}
+        )}
         {draft.size.kind === 'shape' && (
           <div className="form-row">
             <span className="form-label">Shape</span>
             <span className="grow">{props.shapeName ?? '—'}</span>
           </div>
         )}
-        {draft.size.kind !== 'box' && (
-          <div className="form-row">
-            <span className="form-label">Margin</span>
-            <LengthField label="Margin" mm={draft.size.margin} units={u} {...linked('margin')} accept={notBelow} onValue={(v, e) => draft.size.kind !== 'box' && set({ size: { ...draft.size, margin: v } }, 'margin', e)} />
-          </div>
-        )}
-        <div className="form-row">
-          <span className="form-label">Width</span>
-          <LengthField label="Width" mm={rect ? rect.maxX - rect.minX : 0} units={u} disabled={!rect || sizeMode !== 'box'} {...linkedSize('width')} accept={above} onValue={(v, e) => setBox('width', v, e)} />
-          <span className="form-label">Length</span>
-          <LengthField label="Length" mm={rect ? rect.maxY - rect.minY : 0} units={u} disabled={!rect || sizeMode !== 'box'} {...linkedSize('length')} accept={above} onValue={(v, e) => setBox('length', v, e)} />
+        <div className="stock-grid">
+          <Under label="Width">
+            <LengthField label="Width" mm={rect ? rect.maxX - rect.minX : 0} units={u} disabled={!rect || sizeMode !== 'box'} {...linkedSize('width')} accept={above} onValue={(v, e) => setBox('width', v, e)} />
+          </Under>
+          <Under label="Length">
+            <LengthField label="Length" mm={rect ? rect.maxY - rect.minY : 0} units={u} disabled={!rect || sizeMode !== 'box'} {...linkedSize('length')} accept={above} onValue={(v, e) => setBox('length', v, e)} />
+          </Under>
+          {sizeMode === 'box' && (
+            <>
+              <Under label="Left X">
+                <LengthField label="Left X" mm={rect?.minX ?? 0} units={u} disabled={!rect} {...linkedSize('x')} onValue={(v, e) => setBox('x', v, e)} />
+              </Under>
+              <Under label="Front Y">
+                <LengthField label="Front Y" mm={rect?.minY ?? 0} units={u} disabled={!rect} {...linkedSize('y')} onValue={(v, e) => setBox('y', v, e)} />
+              </Under>
+            </>
+          )}
+          {draft.size.kind !== 'box' && (
+            <Under label="Margin">
+              <LengthField label="Margin" mm={draft.size.margin} units={u} {...linked('margin')} accept={notBelow} onValue={(v, e) => draft.size.kind !== 'box' && set({ size: { ...draft.size, margin: v } }, 'margin', e)} />
+            </Under>
+          )}
         </div>
-        {sizeMode === 'box' && (
-          <div className="form-row">
-            <span className="form-label">Left X</span>
-            <LengthField label="Left X" mm={rect?.minX ?? 0} units={u} disabled={!rect} {...linkedSize('x')} onValue={(v, e) => setBox('x', v, e)} />
-            <span className="form-label">Front Y</span>
-            <LengthField label="Front Y" mm={rect?.minY ?? 0} units={u} disabled={!rect} {...linkedSize('y')} onValue={(v, e) => setBox('y', v, e)} />
-          </div>
-        )}
-      </div>
 
-      <div className="sec-head">
-        <span className="lbl">Thickness</span>
-      </div>
-      <div className="form">
+        <h2 className="lbl">Thickness</h2>
         <div className="form-row">
           {/* With nothing built there is no model to take the thickness from. */}
-          {(modelHeight !== null || draft.thickness.kind === 'model') && (
+          {(modelHeight !== null || custom === null) && (
             <Seg
               label="Thickness"
               value={draft.thickness.kind}
@@ -181,15 +179,15 @@ export function StockPanel(props: Props) {
               onChange={(k) => set({ thickness: k === 'model' ? { kind: 'model' } : { kind: 'custom', t: thick ?? modelHeight ?? NaN } }, 'thickness')}
             />
           )}
-          {draft.thickness.kind === 'custom' ? (
-            <LengthField label="Thickness" mm={draft.thickness.t} units={u} {...linked('thickness')} accept={above} onValue={(v, e) => set({ thickness: { kind: 'custom', t: v } }, 'thickness', e)} />
+          {custom !== null ? (
+            <LengthField label="Thickness" mm={custom} units={u} {...linked('thickness')} accept={above} onValue={(v, e) => set({ thickness: { kind: 'custom', t: v } }, 'thickness', e)} />
           ) : (
             <span className="muted">{modelHeight === null ? '—' : formatLength(modelHeight, u)}</span>
           )}
         </div>
-        {draft.thickness.kind === 'custom' && modelHeight !== null && draft.thickness.t > modelHeight + 1e-6 && (
+        {custom !== null && modelHeight !== null && custom > modelHeight + 1e-6 && (
           <div className="form-row">
-            <span className="form-label">Model at</span>
+            <span className="grow">Model at</span>
             <Seg
               label="Model position"
               value={draft.modelAt}
@@ -201,13 +199,23 @@ export function StockPanel(props: Props) {
             />
           </div>
         )}
-      </div>
 
-      <div className="sec-head">
-        <span className="lbl">Z zero</span>
-      </div>
-      <div className="form">
+        <h2 className="lbl">Zero</h2>
         <div className="form-row">
+          <AnchorGrid
+            label="X/Y zero"
+            fx={draft.xyZero.kind === 'anchor' ? draft.xyZero.fx : undefined}
+            fy={draft.xyZero.kind === 'anchor' ? draft.xyZero.fy : undefined}
+            onPick={(fx, fy) => set({ xyZero: { kind: 'anchor', fx, fy } })}
+          />
+          <div className="form-col">
+            <span className="form-label">X/Y zero</span>
+            <span>{zeroName(draft.xyZero, u)}</span>
+            {!plug && pickBtn('zero', 'Pick point')}
+          </div>
+        </div>
+        <div className="form-row">
+          <span className="grow">Z zero</span>
           <Seg
             label="Z zero"
             value={draft.zZero}
@@ -218,78 +226,49 @@ export function StockPanel(props: Props) {
             onChange={(v) => set({ zZero: v })}
           />
         </div>
-      </div>
 
-      <div className="sec-head">
-        <span className="lbl">X/Y zero</span>
-      </div>
-      <div className="form">
-        <div className="form-row">
-          <AnchorGrid
-            label="X/Y zero"
-            fx={draft.xyZero.kind === 'anchor' ? draft.xyZero.fx : undefined}
-            fy={draft.xyZero.kind === 'anchor' ? draft.xyZero.fy : undefined}
-            onPick={(fx, fy) => set({ xyZero: { kind: 'anchor', fx, fy } })}
-          />
-          <div className="form-col">
-            <span>{zeroName(draft.xyZero, u)}</span>
-            {!plug && pickBtn('zero', 'Pick point')}
-          </div>
+        <h2 className="lbl">Material</h2>
+        <div className="stock-grid">
+          <Under label="Material" wide>
+            <select
+              className="fld"
+              aria-label="Material"
+              value={draft.material.id}
+              onChange={(e) => set({ material: switchMaterial(props.library, draft.material, e.target.value, new Set(doc.toolpaths.map((t) => t.toolId))) })}
+            >
+              {!materials.some((m) => m.id === draft.material.id) && <option value={draft.material.id}>{draft.material.name}</option>}
+              {materials.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+          </Under>
+          <Under label="Safe Z">
+            <LengthField label="Safe Z" mm={draft.safeZ} units={u} {...linked('safeZ')} accept={above} onValue={(v, e) => set({ safeZ: v }, 'safeZ', e)} />
+          </Under>
         </div>
-      </div>
 
-      {(sections.has('twoSided') || draft.twoSided) && (
-        <>
-          <div className="sec-head">
-            <span className="lbl">Sides</span>
-          </div>
-          <SidesForm draft={draft} units={u} set={set} />
-        </>
-      )}
-
-      <div className="sec-head">
-        <span className="lbl">Material</span>
+        {(sections.has('twoSided') || draft.twoSided) && (
+          <>
+            <h2 className="lbl">Sides</h2>
+            <SidesForm draft={draft} units={u} set={set} />
+          </>
+        )}
+        {(sections.has('tiling') || draft.tiling) && (
+          <>
+            <h2 className="lbl">Tiling</h2>
+            <TilingForm draft={draft} units={u} onDraft={onDraft} />
+          </>
+        )}
+        {(sections.has('endAt') || draft.endAt) && (
+          <>
+            <h2 className="lbl">End position</h2>
+            <EndForm draft={draft} units={u} onDraft={onDraft} />
+          </>
+        )}
+        {typeof box === 'string' && !stockUnfinished(draft) && <div className="form-error">{box}</div>}
       </div>
-      <div className="form">
-        <div className="form-row">
-          <select
-            className="fld grow"
-            aria-label="Material"
-            value={draft.material.id}
-            onChange={(e) => set({ material: switchMaterial(props.library, draft.material, e.target.value, new Set(doc.toolpaths.map((t) => t.toolId))) })}
-          >
-            {!materials.some((m) => m.id === draft.material.id) && <option value={draft.material.id}>{draft.material.name}</option>}
-            {materials.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-      <div className="form">
-        <div className="form-row">
-          <span className="form-label">Safe Z</span>
-          <LengthField label="Safe Z" mm={draft.safeZ} units={u} {...linked('safeZ')} accept={above} onValue={(v, e) => set({ safeZ: v }, 'safeZ', e)} />
-        </div>
-      </div>
-      {(sections.has('tiling') || draft.tiling) && (
-        <>
-          <div className="sec-head">
-            <span className="lbl">Tiling</span>
-          </div>
-          <TilingForm draft={draft} units={u} onDraft={onDraft} />
-        </>
-      )}
-      {(sections.has('endAt') || draft.endAt) && (
-        <>
-          <div className="sec-head">
-            <span className="lbl">End position</span>
-          </div>
-          <EndForm draft={draft} units={u} onDraft={onDraft} />
-        </>
-      )}
-      {typeof box === 'string' && !stockUnfinished(draft) && <div className="form-error">{box}</div>}
       <div className="cam-foot">
         {props.existing && (
           <button className="btn" onClick={props.onRemove}>
@@ -304,6 +283,16 @@ export function StockPanel(props: Props) {
           OK
         </button>
       </div>
+    </aside>
+  );
+}
+
+/** A box under its name. */
+function Under({ label, wide, children }: { label: string; wide?: boolean; children: ReactNode }) {
+  return (
+    <div className={'under' + (wide ? ' wide' : '')}>
+      <span className="form-label">{label}</span>
+      {children}
     </div>
   );
 }
@@ -317,10 +306,14 @@ function EndForm({ draft, units, onDraft }: { draft: Stock; units: Units; onDraf
     const { endX: _x, endY: _y, endZ: _z, ...exprs } = draft.exprs ?? {};
     onDraft({ ...rest, exprs, ...(on ? { endAt: loadEndAt() ?? { x: 0, y: 0, z: draft.safeZ } } : {}) });
   };
-  const field = (label: string, k: 'x' | 'y' | 'z', box: string) =>
-    end && <LengthField label={label} mm={end[k]} units={units} linked expr={draft.exprs?.[box]} {...(k === 'z' ? { accept: above } : {})} onValue={(v, e) => onDraft(withExpr({ ...draft, endAt: { ...end, [k]: v } }, box, e))} />;
+  const field = (name: string, label: string, k: 'x' | 'y' | 'z', box: string) =>
+    end && (
+      <Under label={name}>
+        <LengthField label={label} mm={end[k]} units={units} linked expr={draft.exprs?.[box]} {...(k === 'z' ? { accept: above } : {})} onValue={(v, e) => onDraft(withExpr({ ...draft, endAt: { ...end, [k]: v } }, box, e))} />
+      </Under>
+    );
   return (
-    <div className="form">
+    <>
       <div className="form-row">
         <Seg
           label="End position"
@@ -333,20 +326,13 @@ function EndForm({ draft, units, onDraft }: { draft: Stock; units: Units; onDraf
         />
       </div>
       {end && (
-        <>
-          <div className="form-row">
-            <span className="form-label">X</span>
-            {field('End X', 'x', 'endX')}
-            <span className="form-label">Y</span>
-            {field('End Y', 'y', 'endY')}
-          </div>
-          <div className="form-row">
-            <span className="form-label">Height</span>
-            {field('End height', 'z', 'endZ')}
-          </div>
-        </>
+        <div className="stock-grid">
+          {field('X', 'End X', 'x', 'endX')}
+          {field('Y', 'End Y', 'y', 'endY')}
+          {field('Height', 'End height', 'z', 'endZ')}
+        </div>
       )}
-    </div>
+    </>
   );
 }
 
@@ -363,7 +349,7 @@ function SidesForm({ draft, units, set }: { draft: Stock; units: Units; set(patc
     );
   const leftRight = two?.turn === 'leftRight';
   return (
-    <div className="form">
+    <div className="stock-sides">
       <div className="form-row">
         <Seg
           label="Sides"

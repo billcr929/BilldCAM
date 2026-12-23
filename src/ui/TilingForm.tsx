@@ -30,7 +30,7 @@ export function TilingForm({ draft, units, onDraft }: { draft: Stock; units: Uni
       </div>
     );
   return (
-    <div className="form">
+    <div className="stock-sides">
       <div className="form-row">
         <Seg
           label="Tiling"

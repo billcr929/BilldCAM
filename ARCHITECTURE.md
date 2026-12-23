@@ -27,6 +27,11 @@ Everything drawn lives in `doc.sketch` (`src/core/model.ts`): a table of **point
 - Each curve belongs to a layer. Deleting a layer deletes its curves. Points no curve uses are removed automatically.
 - `src/core/sketchQuery.ts` answers questions about the sketch (hit testing, box select, snap points, bounds) for both views.
 - `src/views/tools.ts` turns the user's clicks into an `addCurves` command. Selection, the tool in use and snaps are view state, not saved.
+- Keys: Esc backs out one step at a time (menu or drag, shape, tool or bar, then the selection). While a bar is open, a number or Enter typed with the drawing in focus goes to the bar's `data-keys="box"` input and `data-keys="ok"` button; a new bar with a main size box should mark them too.
+
+## The arrow on a shape
+
+A picked closed shape has an arrow beside it in both views (`src/ui/ShapeArrow.tsx`): its size, a click for up or down, or a drag. It is a second handle on the build bar, not a second way to build: `BuildBar` owns the step, reports it with `onState` and takes changes through its `ref`. `standsOn` in `solid.ts` decides whether a new extrude starts on what is built (all of the shape stands on one height) or on the sketch. The 3D view places it with its `overlay` prop.
 
 ## Variables and equations
 
@@ -150,6 +155,7 @@ A job can hold several stock setups, laid out on the canvas like artboards, all 
 
 ## Saving and autosave
 
+- The page can't open or write a file by its path alone. The native side shows the open and save dialogs (`src-tauri/src/dialogs.rs`) and keeps a list of what the user picked (`files.rs`); every other path is refused. An opened job may be saved back, any other opened file is read only, and a picked folder takes G-code files only. A new command that takes a path must check it there first.
 - Only Save writes the user's `.billd` file. It is written to a temporary file next to it and then swapped in, so a crash part way leaves the old file whole.
 - `src/ui/autosave.ts` keeps one copy of unsaved work per running window, a second after the last edit (every five seconds while editing never pauses). Saving, New and Open remove it.
 - `src-tauri/src/autosave.rs` keeps those copies in BilldCAM's own data folder (`%LOCALAPPDATA%\com.billdcam.app\autosave`) and a lock per window. The system drops the lock however the program ends, so a copy with a free lock was left behind and is offered at the next start.
@@ -198,6 +204,12 @@ on the computer. Browser tests run with every section on.
 ## Units
 
 The model stores every length in millimetres. Units (`in` / `mm`, default inches) only change how numbers are shown and typed (`src/core/units.ts`).
+
+## Screen layout
+
+The toolbar's groups, what each drop-down holds and which tools stand on the bar are one list, `GROUPS` in `src/ui/Toolbar.tsx`; keys and the Sketch menu read the same list. A tool whose section is switched off drops out, and a group with nothing left goes too.
+
+Stock setup is a screen of its own: while `stockDraft` in `App.tsx` is set, `StockBar` takes the toolbar's place, `StockPanel` the CAM panel's, and drawing and building wait. It uses the same 2D and 3D views as everything else. The 3D view gets zero's axes and the nine spots it can be set on from `zeroMarks` in `src/views/camOverlay.ts`. Nothing goes in the job before OK, or a click on another stock's tab.
 
 ## Folders
 
