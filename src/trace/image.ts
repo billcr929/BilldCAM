@@ -265,22 +265,41 @@ export interface Swatch {
 const SAME = 13;
 const MOST_COLOURS = 16;
 
+/** How far past a colour a fringe may go, as a part of the way to the colour across the edge. */
+const FRINGE_PAST = 0.4;
+
+/** Is this colour a blend of two of the sure colours, or a little past one of them, and not itself one of them? */
+function isFringe(rgb: Rgb, sure: readonly Swatch[], blends = true): boolean {
+  const lab = toLab(rgb);
+  if (sure.some((s) => apart(toLab(s.rgb), lab) < 5)) return false;
+  for (const { rgb: a } of sure)
+    for (const { rgb: b } of sure) {
+      if (a === b) continue;
+      for (let k = blends ? -0.5 : 0.05; k <= FRINGE_PAST + 0.001; k += 0.05) if (Math.hypot(...[0, 1, 2].map((c) => rgb[c]! - Math.min(255, Math.max(0, a[c]! + k * (a[c]! - b[c]!))))) < 30) return true;
+    }
+  return false;
+}
+
 /**
  * The picture's main colours, most common first. `count` asks for that many;
  * null picks as many as are clearly different.
  */
-export function paletteOf(rgb: Uint8Array, w: number, h: number, count: number | null): Swatch[] {
+export function paletteOf(rgb: Uint8Array, w: number, h: number, count: number | null, sharpened = false, reach = 1): Swatch[] {
+  // In a sharpened picture, colours of wide areas are sure; what is only seen in thin parts may be a fringe on them.
+  const sure = sharpened && reach === 1 ? paletteOf(rgb, w, h, null, true, 4) : [];
   // Count colours in flat places only, so blends along edges don't become colours of their own.
   const bins = new Map<number, { n: number; r: number; g: number; b: number }>();
   let flat = 0;
   const skip = Math.max(1, Math.floor(Math.sqrt((w * h) / 600000)));
-  const gather = (reach: number) => {
-    for (let y = 1; y < h - 1; y += skip)
-      for (let x = 1; x < w - 1; x += skip) {
+  const gather = (most: number, by: number) => {
+    // Fringes are flat along their length and a few pixels wide, so a sharpened picture is checked further out.
+    const near = [by, -by, by * w, -by * w, ...(by > 1 ? [1, -1, w, -w, by * w + by, by * w - by, -by * w + by, -by * w - by] : [])].map((o) => o * 3);
+    for (let y = by; y < h - by; y += skip)
+      for (let x = by; x < w - by; x += skip) {
         const i = (y * w + x) * 3;
         let range = 0;
-        for (const j of [i - 3, i + 3, i - w * 3, i + w * 3]) for (let c = 0; c < 3; c++) range = Math.max(range, Math.abs(rgb[j + c]! - rgb[i + c]!));
-        if (range > reach) continue;
+        for (const o of near) for (let c = 0; c < 3; c++) range = Math.max(range, Math.abs(rgb[i + o + c]! - rgb[i + c]!));
+        if (range > most) continue;
         const [r, g, b] = [rgb[i]!, rgb[i + 1]!, rgb[i + 2]!];
         const key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
         const bin = bins.get(key) ?? { n: 0, r: 0, g: 0, b: 0 };
@@ -292,9 +311,15 @@ export function paletteOf(rgb: Uint8Array, w: number, h: number, count: number |
         flat++;
       }
   };
-  gather(24);
-  if (flat === 0) gather(255);
+  gather(24, reach);
+  if (flat === 0) gather(255, 1);
   if (flat === 0) return [];
+
+  for (const [key, b] of sure.length > 1 ? bins : []) {
+    if (!isFringe([b.r / b.n, b.g / b.n, b.b / b.n], sure)) continue;
+    bins.delete(key);
+    flat -= b.n;
+  }
 
   interface Group {
     n: number;
@@ -314,7 +339,7 @@ export function paletteOf(rgb: Uint8Array, w: number, h: number, count: number |
   const seeds: Group[] = [];
   for (const g of groups) {
     let near = -1;
-    let gap = 7;
+    let gap = 4;
     seeds.forEach((s, i) => {
       const d = apart(s.lab, g.lab);
       if (d < gap) [near, gap] = [i, d];
@@ -338,7 +363,45 @@ export function paletteOf(rgb: Uint8Array, w: number, h: number, count: number |
     groups = groups.filter((_, i) => i !== pair[0] && i !== pair[1]);
     groups.push(joined);
   }
-  return groups.sort((a, b) => b.n - a.n).map((g) => ({ rgb: g.rgb.map(Math.round) as unknown as Rgb, share: g.n / flat }));
+  const found: Swatch[] = groups.sort((a, b) => b.n - a.n).map((g) => ({ rgb: g.rgb.map(Math.round) as unknown as Rgb, share: g.n / flat }));
+  // Thin parts cast fringes too, which only shows once their own colour is known.
+  const isSure = (s: Swatch) => sure.some((o) => apart(toLab(o.rgb), toLab(s.rgb)) < SAME);
+  return sure.length > 1 && count === null ? found.filter((s) => isSure(s) || !isFringe(s.rgb, found.filter((o) => o !== s), false)) : found;
+}
+
+/**
+ * How far colours shoot past their own level beside an edge, as a part of the
+ * edge's height: 0 for plain artwork, 0.1 to 0.3 for a picture that has been
+ * sharpened, which leaves a thin bright or dark fringe along every edge.
+ */
+export function fringeOf(rgb: Uint8Array, w: number, h: number): number {
+  const found: number[] = [];
+  const STEP = 60;
+  const look = (at: number, by: number) => {
+    // An edge between `at` and three pixels before it, then a fringe, then a flat part.
+    const flat = [7, 8, 9].map((k) => rgb[at + by * k * 3]!);
+    const level = (flat[0]! + flat[1]! + flat[2]!) / 3;
+    if (Math.max(...flat) - Math.min(...flat) > 5) return;
+    const rise = level - rgb[at - by * 9]!;
+    // Next to black or white there is no room for a fringe to show.
+    if (Math.abs(rise) < STEP || (rise > 0 ? level > 225 : level < 30)) return;
+    let past = 0;
+    for (let k = 0; k <= 4; k++) past = Math.max(past, (rgb[at + by * k * 3]! - level) * Math.sign(rise));
+    found.push(past / Math.abs(rise));
+  };
+  const skip = Math.max(1, Math.floor(h / 400));
+  // Each of red, green and blue on its own: two colours can be equally bright.
+  for (let y = 0; y < h; y += skip)
+    for (let x = 10; x < w - 10; x++)
+      for (let c = 0; c < 3; c++) {
+        const i = (y * w + x) * 3 + c;
+        if (Math.abs(rgb[i]! - rgb[i - 3]!) < STEP / 2) continue;
+        look(i, 1);
+        look(i - 3, -1);
+      }
+  if (found.length < 40) return 0;
+  found.sort((a, b) => a - b);
+  return found[Math.floor(found.length / 2)]!;
 }
 
 /** For each pixel, the one or two palette colours it is made of and how much of the first. */
@@ -354,9 +417,11 @@ export interface Mix {
 /**
  * Sort every pixel into the palette. A pixel on an edge is a blend of the
  * colours either side, not a colour of its own: black on white gives no thin
- * grey outline even when grey is in the palette.
+ * grey outline even when grey is in the palette. With `sharpened`, a pixel may
+ * also lie past one of the two colours: the bright fringe where skin meets
+ * black is skin, not a thin line of white.
  */
-export function sortColours(rgb: Uint8Array, w: number, h: number, palette: readonly Swatch[]): Mix {
+export function sortColours(rgb: Uint8Array, w: number, h: number, palette: readonly Swatch[], sharpened = false): Mix {
   const n = w * h;
   const labs = palette.map((s) => toLab(s.rgb));
   const nearest = new Int16Array(32768).fill(-1);
@@ -378,7 +443,9 @@ export function sortColours(rgb: Uint8Array, w: number, h: number, palette: read
   const first = Uint8Array.from(near);
   const second = Uint8Array.from(near);
   const part = new Float32Array(n).fill(1);
-  const REACH = 3;
+  /** How far to look for the colours a pixel is made of. Fringes push solid colour further away. */
+  const REACH = sharpened ? 6 : 3;
+  const PAST = sharpened ? FRINGE_PAST : 0;
   // A pixel whose neighbours are all its own colour is surely that colour.
   const solid = new Uint8Array(n);
   for (let y = 1; y < h - 1; y++)
@@ -387,49 +454,140 @@ export function sortColours(rgb: Uint8Array, w: number, h: number, palette: read
       const k = near[i];
       if (near[i - 1] === k && near[i + 1] === k && near[i - w] === k && near[i + w] === k && near[i - w - 1] === k && near[i - w + 1] === k && near[i + w - 1] === k && near[i + w + 1] === k) solid[i] = 1;
     }
+  if (sharpened) {
+    // Two fringes meeting in a tight corner can look solid. A solid place has to be wider than that to count.
+    for (let again = 0; again < 2; again++) {
+      const was = solid.slice();
+      for (let y = 1; y < h - 1; y++)
+        for (let x = 1; x < w - 1; x++) {
+          const i = y * w + x;
+          if (!(was[i - 1] && was[i + 1] && was[i - w] && was[i + w] && was[i - w - 1] && was[i - w + 1] && was[i + w - 1] && was[i + w + 1])) solid[i] = 0;
+        }
+    }
+  }
   // 3: seen as a solid pixel nearby; 2: as an edge pixel of just that colour; 1: only as the nearest match.
   const seen = new Uint8Array(palette.length);
   const DOUBT = [0, 75, 25, 0] as const;
+  /** How much agreeing with the pixels around it counts, and how much worse a fringe may fit its new colours. */
+  const AGREE = 40;
+  const FRINGE = 45;
+  const banned = new Uint8Array(n);
   const matches = (j: number, k: number) => {
     const c = palette[k]!.rgb;
     return Math.abs(rgb[j * 3]! - c[0]) + Math.abs(rgb[j * 3 + 1]! - c[1]) + Math.abs(rgb[j * 3 + 2]! - c[2]) < 45;
   };
-  for (let y = 0; y < h; y++)
-    for (let x = 0; x < w; x++) {
-      const i = y * w + x;
-      if (solid[i]) continue;
-      const about: number[] = [];
-      seen.fill(0);
-      for (let yy = Math.max(0, y - REACH); yy <= Math.min(h - 1, y + REACH); yy++)
-        for (let xx = Math.max(0, x - REACH); xx <= Math.min(w - 1, x + REACH); xx++) {
-          const j = yy * w + xx;
-          const k = near[j]!;
-          if (!seen[k]) about.push(k);
-          if (seen[k]! < 3) seen[k] = Math.max(seen[k]!, solid[j] ? 3 : matches(j, k) ? 2 : 1);
-        }
-      const px = [rgb[i * 3]!, rgb[i * 3 + 1]!, rgb[i * 3 + 2]!] as const;
-      let best = Infinity;
-      for (let a = 0; a < about.length; a++)
-        for (let b = a + 1; b < about.length; b++) {
-          const ca = palette[about[a]!]!.rgb;
-          const cb = palette[about[b]!]!.rgb;
-          const d = [ca[0] - cb[0], ca[1] - cb[1], ca[2] - cb[2]] as const;
-          const l2 = d[0] ** 2 + d[1] ** 2 + d[2] ** 2;
-          const t = Math.min(1, Math.max(0, ((px[0] - cb[0]) * d[0] + (px[1] - cb[1]) * d[1] + (px[2] - cb[2]) * d[2]) / l2));
-          const off = Math.hypot(px[0] - cb[0] - d[0] * t, px[1] - cb[1] - d[1] * t, px[2] - cb[2] - d[2] * t);
-          // Close calls go to the pair furthest apart: a grey between black and white is a blend of them.
-          // Colours seen nearby only as edge pixels may just be blends too, so they have to fit clearly better.
-          const doubt = DOUBT[seen[about[a]!]!]! + DOUBT[seen[about[b]!]!]!;
-          const score = off - Math.sqrt(l2) * 0.06 + doubt;
-          if (score < best) {
-            best = score;
-            first[i] = about[a]!;
-            second[i] = about[b]!;
-            part[i] = t;
+  /** Find the blend that explains pixel `i` best, and how badly it fits. `not` is a colour it may not use. */
+  const explain = (i: number, not: number, around: Float32Array | null): number => {
+    const x = i % w;
+    const y = (i - x) / w;
+    const about: number[] = [];
+    seen.fill(0);
+    for (let yy = Math.max(0, y - REACH); yy <= Math.min(h - 1, y + REACH); yy++)
+      for (let xx = Math.max(0, x - REACH); xx <= Math.min(w - 1, x + REACH); xx++) {
+        const j = yy * w + xx;
+        const k = near[j]!;
+        if (k === not) continue;
+        if (!seen[k]) about.push(k);
+        if (seen[k]! < 3) seen[k] = Math.max(seen[k]!, solid[j] ? 3 : matches(j, k) ? 2 : 1);
+      }
+    const px = [rgb[i * 3]!, rgb[i * 3 + 1]!, rgb[i * 3 + 2]!] as const;
+    let best = Infinity;
+    for (let a = 0; a < about.length; a++)
+      for (let b = a + 1; b < about.length; b++) {
+        const ca = palette[about[a]!]!.rgb;
+        const cb = palette[about[b]!]!.rgb;
+        const d = [ca[0] - cb[0], ca[1] - cb[1], ca[2] - cb[2]] as const;
+        const l2 = d[0] ** 2 + d[1] ** 2 + d[2] ** 2;
+        const t = Math.min(1, Math.max(0, ((px[0] - cb[0]) * d[0] + (px[1] - cb[1]) * d[1] + (px[2] - cb[2]) * d[2]) / l2));
+        let off = Math.hypot(px[0] - cb[0] - d[0] * t, px[1] - cb[1] - d[1] * t, px[2] - cb[2] - d[2] * t);
+        if (PAST > 0 && (t === 0 || t === 1)) {
+          // Try further along the same line, stopping where a colour channel runs out of room.
+          const from = t === 1 ? ca : cb;
+          const way = t === 1 ? 1 : -1;
+          for (let k = 0.05; k <= PAST + 0.001; k += 0.05) {
+            let sum = 0;
+            for (let c = 0; c < 3; c++) sum += (px[c]! - Math.min(255, Math.max(0, from[c]! + way * k * d[c]!))) ** 2;
+            off = Math.min(off, Math.sqrt(sum) + k * 20);
           }
         }
-    }
+        // Close calls go to the pair furthest apart: a grey between black and white is a blend of them.
+        // Colours seen nearby only as edge pixels may just be blends too, so they have to fit clearly better.
+        const doubt = DOUBT[seen[about[a]!]!]! + DOUBT[seen[about[b]!]!]!;
+        // And to the colours the pixels around it came out as.
+        const alone = around ? AGREE * (1 - t * around[about[a]!]! - (1 - t) * around[about[b]!]!) : 0;
+        const score = off - Math.sqrt(l2) * 0.06 + doubt + alone;
+        if (score < best) {
+          best = score;
+          first[i] = about[a]!;
+          second[i] = about[b]!;
+          part[i] = t;
+        }
+      }
+    return best;
+  };
+  const cost = new Float32Array(n);
+  for (let i = 0; i < n; i++) if (!solid[i]) cost[i] = explain(i, -1, null);
+  if (sharpened) {
+    settle();
+    dropFringes();
+    settle();
+  }
   return { width: w, height: h, first, second, part };
+
+  /** Look again at each unsure pixel, leaning towards what the pixels around it came out as. */
+  function settle() {
+    const was = { first: first.slice(), second: second.slice(), part: part.slice() };
+    const share = new Float32Array(palette.length);
+    for (let i = 0; i < n; i++) {
+      if (solid[i] || banned[i]) continue;
+      const x = i % w;
+      const y = (i - x) / w;
+      share.fill(0);
+      let count = 0;
+      for (let yy = Math.max(0, y - 2); yy <= Math.min(h - 1, y + 2); yy++)
+        for (let xx = Math.max(0, x - 2); xx <= Math.min(w - 1, x + 2); xx++) {
+          const j = yy * w + xx;
+          share[was.first[j]!]! += was.part[j]!;
+          share[was.second[j]!]! += 1 - was.part[j]!;
+          count++;
+        }
+      for (let k = 0; k < share.length; k++) share[k]! /= count;
+      cost[i] = explain(i, -1, share);
+    }
+  }
+
+  /** Patches with no solid middle, that the colours around them explain nearly as well, are fringes. */
+  function dropFringes() {
+    const main = new Uint8Array(n);
+    for (let i = 0; i < n; i++) main[i] = part[i]! >= 0.5 ? first[i]! : second[i]!;
+    const done = new Uint8Array(n);
+    for (let start = 0; start < n; start++) {
+      if (done[start] || solid[start]) continue;
+      const k = main[start]!;
+      const patch = [start];
+      done[start] = 1;
+      let real = false;
+      for (let at = 0; at < patch.length; at++) {
+        const i = patch[at]!;
+        if (solid[i]) real = true;
+        const x = i % w;
+        for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) {
+          if (j < 0 || j >= n || done[j] || main[j] !== k) continue;
+          done[j] = 1;
+          patch.push(j);
+        }
+      }
+      if (real) continue;
+      const old = patch.map((i) => [first[i]!, second[i]!, part[i]!] as const);
+      let more = 0;
+      for (const i of patch) more += Math.min(200, explain(i, k, null)) - cost[i]!;
+      if (more / patch.length < FRINGE) for (const i of patch) banned[i] = 1;
+      else
+        patch.forEach((i, at) => {
+          [first[i], second[i], part[i]] = old[at]!;
+        });
+    }
+  }
 }
 
 /** The colour round the picture's rim, when one colour takes up most of it: the paper. */
@@ -450,6 +608,35 @@ export function coverageOf(mix: Mix, picked: ReadonlySet<number>): Field {
     data[i] = a + b;
   }
   return { width: mix.width, height: mix.height, data };
+}
+
+/**
+ * One field per colour (or group of colours) that share their boundaries: each
+ * is above 0.5 where that colour outweighs every other, so neighbours meet
+ * along one line with no gap or overlap. `rest` are the colours left out.
+ */
+export function* territories(mix: Mix, groups: readonly (readonly number[])[], rest: readonly number[], sigma: number): Generator<Field> {
+  const { width, height } = mix;
+  const n = width * height;
+  const share = (g: readonly number[]) => blur(coverageOf(mix, new Set(g)).data, width, height, sigma);
+  const top = new Float32Array(n);
+  const next = new Float32Array(n);
+  const owner = new Int16Array(n).fill(-1);
+  [...groups, ...rest.map((k) => [k])].forEach((g, k) => {
+    const v = share(g);
+    for (let i = 0; i < n; i++) {
+      if (v[i]! > top[i]!) {
+        next[i] = top[i]!;
+        top[i] = v[i]!;
+        owner[i] = k;
+      } else if (v[i]! > next[i]!) next[i] = v[i]!;
+    }
+  });
+  for (let k = 0; k < groups.length; k++) {
+    const data = share(groups[k]!);
+    for (let i = 0; i < n; i++) data[i] = 0.5 + (data[i]! - (owner[i] === k ? next[i]! : top[i]!)) / 2;
+    yield { width, height, data };
+  }
 }
 
 /** Look the picture over and say which settings suit it. */

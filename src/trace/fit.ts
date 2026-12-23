@@ -549,6 +549,47 @@ function joint(a: Shape, b: Shape, spot: Pt, most: number): Pt {
   return p && dist(p, spot) <= most ? p : spot;
 }
 
+/**
+ * Farthest that points from..to of an outline get from a piece meant to follow them. Points are matched
+ * to about the same way along the piece, so the far side of a thin stroke can't stand in for this one.
+ */
+function strayOf(pts: readonly Pt[], from: number, to: number, piece: Piece): number {
+  const on = piece.kind === 'line' ? [] : pointsOn(piece, 0.7);
+  let worst = 0;
+  for (let k = from + 1; k < to; k++) {
+    const p = pts[k]!;
+    let near = Infinity;
+    if (piece.kind === 'line') {
+      const d = sub(piece.b, piece.a);
+      const l2 = dot(d, d);
+      near = dist(p, l2 > 0 ? along(piece.a, d, Math.min(1, Math.max(0, dot(sub(p, piece.a), d) / l2))) : piece.a);
+    } else {
+      const mid = ((k - from) / (to - from)) * (on.length - 1);
+      const reach = 4 + on.length * 0.1;
+      for (let j = Math.max(0, Math.floor(mid - reach)); j <= Math.min(on.length - 1, mid + reach); j++) near = Math.min(near, dist(p, on[j]!));
+    }
+    worst = Math.max(worst, near);
+  }
+  return worst;
+}
+
+/** Follow points from..to with as few lines and curves as stay within `most` of them, from a to b. */
+function follow(pts: readonly Pt[], from: number, to: number, a: Pt, b: Pt, most: number): Piece[] {
+  const line: Piece = { kind: 'line', a, b };
+  if (dist(a, b) < 1e-6) return [];
+  if (to - from < 3 || strayOf(pts, from, to, line) <= most) return [line];
+  if (to - from >= 6) {
+    const step = Math.min(4, Math.floor((to - from) / 3));
+    const h = curveOf(pts, from, to, a, b, unit(sub(pts[from + step]!, a)), unit(sub(b, pts[to - step]!)), 60);
+    const curve: Piece = { kind: 'bezier', a, c1: h.c1, c2: h.c2, b };
+    if (strayOf(pts, from, to, curve) <= most) return [curve];
+  }
+  const d = unit(sub(b, a));
+  let at = from + 1;
+  for (let k = from + 1; k < to; k++) if (Math.abs(cross(sub(pts[k]!, a), d)) > Math.abs(cross(sub(pts[at]!, a), d))) at = k;
+  return [...follow(pts, from, at, a, pts[at]!, most), ...follow(pts, at, to, pts[at]!, b, most)];
+}
+
 /** Join the chosen shapes end to end and write them out as pieces. */
 function assemble(shapes: Shape[], closed: boolean, hard: (i: number) => boolean, opt: FitOptions): Piece[] {
   settleArcs(shapes, closed, hard, opt.tolerance);
@@ -572,11 +613,26 @@ function assemble(shapes: Shape[], closed: boolean, hard: (i: number) => boolean
     }
   }
   const pieces: Piece[] = [];
+  // Joining moves the ends of pieces, which can tilt a line or swell a short arc. One that no longer follows
+  // its outline is fitted again.
+  const most = 0.35 + 1.5 * opt.tolerance;
+  const add = (s: Shape, p: Exclude<Piece, { kind: 'circle' }>) => {
+    // Smooth joints slide along the outline, so start from the points the piece's ends are now next to.
+    const { pts } = s.run;
+    const beside = (at: number, q: Pt) => {
+      for (const by of [1, -1]) while (pts[at + by] && dist(pts[at + by]!, q) < dist(pts[at]!, q)) at += by;
+      return at;
+    };
+    const from = beside(s.from, p.a);
+    const to = beside(s.to, p.b);
+    if (from >= to || strayOf(pts, from, to, p) <= most) pieces.push(p);
+    else pieces.push(...follow(pts, from, to, p.a, p.b, most));
+  };
   shapes.forEach((s, i) => {
     const a = starts[i]!;
     const b = starts[i + 1]!;
     if (s.kind === 'line') {
-      if (dist(a, b) > 1e-6) pieces.push({ kind: 'line', a, b });
+      if (dist(a, b) > 1e-6) add(s, { kind: 'line', a, b });
       return;
     }
     if (s.circle && s.turn && dist(a, b) > 1e-6) {
@@ -585,7 +641,7 @@ function assemble(shapes: Shape[], closed: boolean, hard: (i: number) => boolean
       const d = unit(sub(b, a));
       const normal: Pt = [-d[1], d[0]];
       const center = along(mid, normal, dot(sub(s.circle.c, mid), normal));
-      pieces.push({ kind: 'arc', a, b, center, turn: s.turn });
+      add(s, { kind: 'arc', a, b, center, turn: s.turn });
       return;
     }
     if (dist(a, b) < 1e-6 && n > 1) return;
@@ -597,7 +653,7 @@ function assemble(shapes: Shape[], closed: boolean, hard: (i: number) => boolean
       return dot(own, theirs) > Math.cos(25 * DEG) ? theirs : own;
     };
     const h = curveOf(s.run.pts, s.from, s.to, a, b, headingFor(i, 'from', a), headingFor(i + 1, 'to', b), 60);
-    pieces.push({ kind: 'bezier', a, c1: h.c1, c2: h.c2, b });
+    add(s, { kind: 'bezier', a, c1: h.c1, c2: h.c2, b });
   });
   return pieces;
 }

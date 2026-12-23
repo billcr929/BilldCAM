@@ -5,7 +5,7 @@ import { areaOf, evenSteps, outlines, type Field, type Polyline } from './contou
 import { centrelines } from './centreline';
 import { fitPieces, type FitOptions, type Piece } from './fit';
 import {
-  analyse, blur, coverageOf, evenOut, flatten, isHardEdged, noiseOf, paletteOf, paperColour, sortColours, splitGreys, toGrey,
+  analyse, blur, evenOut, flatten, fringeOf, isHardEdged, noiseOf, paletteOf, paperColour, sortColours, splitGreys, territories, toGrey,
   type Analysis, type Mix, type Picture, type Swatch,
 } from './image';
 
@@ -67,6 +67,9 @@ export interface TraceResult {
   readonly threshold: number;
 }
 
+/** Edges that overshoot by more than this part of their height come from sharpening. */
+const SHARPENED = 0.1;
+
 /** Settings that suit a picture, from a look at it. */
 export function suggest(a: Analysis): Partial<TraceSettings> {
   return { mode: a.colourful ? 'colours' : 'outline', evenLight: a.uneven, invert: a.lightInk, specks: a.uneven ? 6 : DEFAULT_SETTINGS.specks };
@@ -101,14 +104,16 @@ export class Tracer {
     const data = new Float32Array(grey.length);
     for (let i = 0; i < data.length; i++) data[i] = 0.5 + (sign * (grey[i]! - threshold)) / span;
     const noise = noiseOf(grey, this.width, this.height) / span;
-    const layer = traceField({ width: this.width, height: this.height, data }, s, noise, isHardEdged(grey, split));
+    const hard = isHardEdged(grey, split);
+    const layer = traceField({ width: this.width, height: this.height, data: blur(data, this.width, this.height, softenBy(s, noise, hard)) }, s, noise, hard);
     return { layers: [{ rgb: null, shapes: layer }], palette: [], skipped: [], threshold };
   }
 
   private traceColours(s: TraceSettings): TraceResult {
     if (!this.colours || this.colours.count !== s.colours) {
-      const palette = paletteOf(this.rgb, this.width, this.height, s.colours);
-      const mix = sortColours(this.rgb, this.width, this.height, palette);
+      const sharpened = fringeOf(this.rgb, this.width, this.height) > SHARPENED;
+      const palette = paletteOf(this.rgb, this.width, this.height, s.colours, sharpened);
+      const mix = sortColours(this.rgb, this.width, this.height, palette, sharpened);
       this.colours = { count: s.colours, palette, mix, paper: paperColour(mix, palette.length) };
     }
     const { palette, mix, paper } = this.colours;
@@ -124,7 +129,8 @@ export class Tracer {
     }
     const hard = soft < edges * 0.06;
     const noise = noiseOf(this.grey, this.width, this.height) / 160;
-    const layers = groups.map((g) => ({ rgb: palette[g[0]!]!.rgb, shapes: traceField(coverageOf(mix, new Set(g)), s, noise, hard) }));
+    const layers: TracedLayer[] = [];
+    for (const field of territories(mix, groups, skipped, softenBy(s, noise, hard))) layers.push({ rgb: palette[groups[layers.length]![0]!]!.rgb, shapes: traceField(field, s, noise, hard) });
     return { layers, palette, skipped, threshold: 128 };
   }
 }
@@ -150,11 +156,10 @@ function softness({ width: w, data }: Field, lines: readonly Polyline[]): number
   return Math.min(4, Math.max(0.3, 0.4 / Math.max(0.05, steep) - 0.35));
 }
 
-function traceField(raw: Field, s: TraceSettings, noise: number, hardEdged: boolean): TracedShape[] {
-  const { width, height } = raw;
-  // Rough pictures are softened first; pictures with no soft edges need it to lose their stair steps.
-  const sigma = Math.max(hardEdged ? 0.85 : 0.35, Math.min(1.6, noise * 14)) * (0.6 + s.smooth / 125);
-  const field: Field = { width, height, data: blur(raw.data, width, height, sigma) };
+/** Rough pictures are softened first; pictures with no soft edges need it to lose their stair steps. */
+const softenBy = (s: TraceSettings, noise: number, hardEdged: boolean) => Math.max(hardEdged ? 0.85 : 0.35, Math.min(1.6, noise * 14)) * (0.6 + s.smooth / 125);
+
+function traceField(field: Field, s: TraceSettings, noise: number, hardEdged: boolean): TracedShape[] {
   const found = outlines(field).filter((l) => Math.abs(areaOf(l)) >= Math.max(1.5, s.specks * s.specks));
   const soft = softness(field, found);
   const opt: FitOptions = {

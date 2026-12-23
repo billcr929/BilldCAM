@@ -39,9 +39,9 @@ Stock and accepted toolpaths are part of the model (`doc.stock`, `doc.toolpaths`
 
 `src/trace` turns a picture into sketch shapes. It is our own code (no tracing library: the usual one, Potrace, is GPL) and works on plain arrays, in a worker (`worker.ts`), so the app stays smooth and nothing leaves the computer.
 
-1. `image.ts` gets the picture ready: light and shade out of photos, ink from paper, colours into a palette. The result is a field: how much ink is in each pixel.
+1. `image.ts` gets the picture ready: light and shade out of photos, ink from paper, colours into a palette. The result is a field: how much ink is in each pixel. Many pictures from the web have been sharpened, which leaves a bright or dark fringe along every edge; when it finds that, fringe pixels count as the colour they sit on. Colours share their boundaries, so neighbours meet along one line.
 2. `contour.ts` finds outlines between pixels, using soft edges to place them to a small part of a pixel. `centreline.ts` finds the middle of each stroke instead.
-3. `fit.ts` turns those points into the fewest lines, arcs, circles and curves, with sharp corners put back and arcs tangent to the lines beside them.
+3. `fit.ts` turns those points into the fewest lines, arcs, circles and curves, with sharp corners put back and arcs tangent to the lines beside them. Each piece is then measured against the outline and fitted again if it strays.
 4. `toSketch.ts` makes the command that adds them (`importLayers`), as one undo step.
 
 A step that cleans up the picture first (background removal, say) goes before all this: it takes a `Picture` and gives back a `Picture`, with what it removes made clear. The settings and preview are view state (`src/ui/useTrace.ts`); the picture isn't saved in the job.

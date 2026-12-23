@@ -1,6 +1,6 @@
 // Pictures drawn from shapes whose true size is known, for the tests.
 
-import type { Picture } from './image';
+import { blur, type Picture } from './image';
 
 type Rgb = readonly [number, number, number];
 
@@ -62,6 +62,18 @@ export function photograph(p: Picture): Picture {
     const light = 1 - 0.5 * ((i % p.width) / p.width);
     const g = (grain() + grain()) * 14;
     for (const k of [0, 1, 2]) data[i * 4 + k] = (45 + p.data[i * 4 + k]! * 0.75) * light + g;
+  }
+  return { ...p, data };
+}
+
+/** Sharpened as photo editors do it: every edge overshoots, leaving a thin bright or dark fringe. */
+export function sharpen(p: Picture, amount = 1.5): Picture {
+  const { width: w, height: h } = p;
+  const data = p.data.slice();
+  for (const c of [0, 1, 2]) {
+    const plain = Float32Array.from({ length: w * h }, (_, i) => p.data[i * 4 + c]!);
+    const soft = blur(plain, w, h, 1.5);
+    for (let i = 0; i < w * h; i++) data[i * 4 + c] = plain[i]! + amount * (plain[i]! - soft[i]!);
   }
   return { ...p, data };
 }

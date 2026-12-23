@@ -6,7 +6,7 @@ import { createDocument } from '../core/model';
 import { dotsPerInch } from './dpi';
 import type { Piece } from './fit';
 import type { Picture } from './image';
-import { but, circle, paint, photograph, polygon, rect, roundRect, stroke } from './testPictures';
+import { but, circle, paint, photograph, polygon, rect, roundRect, sharpen, stroke } from './testPictures';
 import { shapesToSketch } from './toSketch';
 import { DEFAULT_SETTINGS, suggest, Tracer, type TraceSettings } from './trace';
 
@@ -147,6 +147,47 @@ describe('colours', () => {
     expect(layer!.shapes).toHaveLength(1);
     expectNodes(layer!.shapes[0]!.pieces, [[20, 20], [180, 20], [180, 100], [20, 100]], 0.2);
     expect(layer!.shapes[0]!.pieces).toHaveLength(4);
+  });
+
+  describe('in a sharpened picture', () => {
+    const [SKY, SKIN, SHIRT] = [[94, 205, 254], [224, 205, 197], [240, 242, 254]] as const;
+    // Skin and white both next to black, and a thin black line across the skin.
+    const plain = paint(300, 200, [
+      [rect(30, 20, 270, 180), BLACK],
+      [polygon([[50, 40], [150, 30], [140, 165], [60, 150]]), SKIN],
+      [polygon([[175, 40], [250, 45], [240, 160], [180, 150]]), SHIRT],
+      [stroke([[70, 90], [130, 110]], 3), BLACK],
+    ], { paper: SKY });
+    const layerOf = (r: ReturnType<typeof trace>, rgb: readonly number[]) => r.layers.find((l) => Math.hypot(...rgb.map((v, i) => v - l.rgb![i]!)) < 20)!;
+
+    it('traces no fringes: the same colours and shapes as before sharpening', () => {
+      const before = trace(plain);
+      const after = trace(sharpen(plain));
+      expect(after.palette).toHaveLength(before.palette.length);
+      for (const c of [BLACK, SKIN, SHIRT]) expect(layerOf(after, c).shapes, `${c}`).toHaveLength(layerOf(before, c).shapes.length);
+      const shirt = layerOf(after, SHIRT).shapes;
+      expect(shirt).toHaveLength(1);
+      expectNodes(shirt[0]!.pieces, [[175, 40], [250, 45], [240, 160], [180, 150]], 1);
+    });
+
+    it('still finds a colour that is only in thin parts', () => {
+      const RED = [200, 30, 40] as const;
+      const r = trace(sharpen(paint(300, 200, [[rect(30, 20, 270, 180), SKIN], [stroke([[60, 100], [240, 110]], 6), RED]], { paper: SKY })));
+      // Sharpening makes a thin line's own colour stronger, so only roughly red.
+      expect(r.palette).toHaveLength(3);
+      expect(r.palette.some((s) => Math.hypot(...RED.map((v, i) => v - s.rgb[i]!)) < 45)).toBe(true);
+    });
+  });
+
+  it('meets along one line where colours touch, with no gap', () => {
+    const r = trace(paint(200, 100, [[rect(20, 20, 90, 80), [200, 40, 40]], [rect(90, 20, 180, 80), [40, 60, 200]]]));
+    expect(r.layers).toHaveLength(2);
+    for (const l of r.layers) expectNodes(l.shapes[0]!.pieces, [[90, 20], [90, 80]], 0.3);
+  });
+
+  it('tells near-black from black when asked for one more colour', () => {
+    const r = trace(paint(200, 100, [[rect(20, 20, 90, 80), [20, 20, 20]], [rect(110, 20, 180, 80), BLACK], [circle(100, 50, 8), [200, 40, 40]]]), { colours: 4 });
+    expect(r.palette.map((s) => s.rgb.join())).toEqual(expect.arrayContaining(['20,20,20', '0,0,0']));
   });
 
   it('keeps the number of colours asked for', () => {
