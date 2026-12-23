@@ -5,6 +5,8 @@ import { expect, test, type Page } from '@playwright/test';
 let errors: string[] = [];
 test.beforeEach(async ({ page }) => {
   errors = [];
+  // Listen from the start: the browser takes a moment to begin reporting file choosers.
+  page.on('filechooser', () => {});
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   await page.goto('/');
