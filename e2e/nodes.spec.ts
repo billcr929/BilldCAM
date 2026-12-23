@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { noProblems, simulate } from './ui';
 
 // Import artwork, close its shapes and edit it node by node.
 
@@ -238,7 +239,6 @@ test('carves imported artwork and cuts it out inside its outline', async ({ page
   await cut.getByText('Tabs', { exact: true }).click();
   await expect(cut).toContainText('Through (0.594")');
   await expect(cam.getByRole('button', { name: 'Save G-code' })).toBeEnabled();
-  await cam.getByRole('button', { name: 'Simulate' }).click();
-  await expect(cam.getByRole('button', { name: 'Stop' })).toBeVisible();
+  await simulate(page).then(noProblems);
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/simulated.png` });
 });

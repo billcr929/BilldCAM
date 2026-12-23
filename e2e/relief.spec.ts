@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { binaryStl, reliefMesh } from '../src/cam/relief/testMeshes';
-import { openSetup, rightPanel, setup } from './ui';
+import { closeSim, noProblems, openSetup, rightPanel, setup, simulate } from './ui';
 
 // 3D carving: import an STL, place it on the stock, rough it, finish it, simulate, save G-code.
 
@@ -100,11 +100,11 @@ test('imports, places, roughs, finishes, simulates and saves a 3D carving', asyn
   await page.waitForTimeout(200);
   await shot(page, 'paths3d');
 
-  await cam(page).getByRole('button', { name: 'Simulate' }).click();
-  await expect(cam(page).getByRole('button', { name: 'Stop' })).toBeVisible({ timeout: 60_000 });
+  await simulate(page).then(noProblems);
   await expect(cam(page).getByRole('alert')).toHaveCount(0);
   await page.waitForTimeout(300);
   await shot(page, 'simulated');
+  await closeSim(page);
 
   await cam(page).getByRole('button', { name: 'Save G-code' }).click();
   const download = page.waitForEvent('download');
