@@ -135,7 +135,9 @@ export function verify(job: Job, machine: PostDefinition = MACH3): Verdict {
     if (row.spec.op === 'pocket') {
       const c = row.feature ? job.cuts.find((k) => row.feature!.stepIds.includes(k.stepId)) : job.cuts.find((k) => k.key === row.spec.shapes?.[0]);
       if (!c || (row.feature && row.feature.stepIds.length !== 1)) continue;
-      const left = worstLeft(grid, r, (x, y) => c.edge(x + zx, y + zy), Math.max(c.floor, stock.bottom) - zz);
+      // A drilled hole may be drawn a hair wider than its bit; what that leaves between hole and pocket is thinner than paper.
+      const skin = (x: number, y: number) => job.cuts.some((k) => k.bit && Math.abs(k.edge(x + zx, y + zy)) < 0.02);
+      const left = worstLeft(grid, r, (x, y) => c.edge(x + zx, y + zy), Math.max(c.floor, stock.bottom) - zz, skin);
       if (left.by > Z_TOL) add('not-cleared', `${left.by.toFixed(2)} mm left standing where the bit fits at ${left.at} (${left.cells} spots)`, row.spec.name);
     } else if (row.feature) {
       const outside = row.spec.op === 'profileOutside';
@@ -169,7 +171,7 @@ function nearest(job: Job): number {
 }
 
 /** The most wood left above `floor` anywhere a bit of radius r can get inside an area. */
-function worstLeft(g: Grid, r: number, edge: (x: number, y: number) => number, floor: number): { by: number; at: string; cells: number } {
+function worstLeft(g: Grid, r: number, edge: (x: number, y: number) => number, floor: number, skip: (x: number, y: number) => boolean): { by: number; at: string; cells: number } {
   const out = { by: 0, at: '', cells: 0 };
   const ok = new Uint8Array(g.nx * g.ny);
   const n = Math.ceil(r / g.cell);
@@ -187,7 +189,8 @@ function worstLeft(g: Grid, r: number, edge: (x: number, y: number) => number, f
         if (p < 0 || q < 0 || p >= g.nx || q >= g.ny || ok[q * g.nx + p]) continue;
         ok[q * g.nx + p] = 1;
         const by = g.h[q * g.nx + p]! - floor;
-        if (by > Z_TOL) out.cells++;
+        if (by <= Z_TOL || skip(g.x0 + p * g.cell, g.y0 + q * g.cell)) continue;
+        out.cells++;
         if (by > out.by) {
           out.by = by;
           out.at = `X${(g.x0 + p * g.cell).toFixed(2)} Y${(g.y0 + q * g.cell).toFixed(2)}`;
