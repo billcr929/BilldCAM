@@ -3,6 +3,7 @@
 import type { BilldDocument } from '../core/model';
 import type { CamPlan } from './plan';
 import { gcodeFiles, type GcodeFile, type PostJob } from './post';
+import type { SimBit } from './bitCut';
 import type { SimProgram } from './sim';
 
 /** The job as the G-code writer sees it, or why it can't be written yet. */
@@ -34,7 +35,16 @@ export function exportGcode(doc: BilldDocument, plan: CamPlan, programName: stri
   return typeof job === 'string' ? job : gcodeFiles(job, mode);
 }
 
-/** One program per bit, with the bit's radius, for the simulator. */
+/** One file per bit, with the bit it runs, for the simulator screen. */
+export function simFiles(job: PostJob): { name: string; text: string; bit: SimBit }[] {
+  const runs = job.operations.filter((op, i) => i === 0 || job.operations[i - 1]!.tool.id !== op.tool.id);
+  return gcodeFiles(job, 'perBit').map((f, i) => {
+    const { name, type, diameter, angle } = runs[i]!.tool;
+    return { ...f, bit: { name, type, diameter, ...(angle ? { angle } : {}) } };
+  });
+}
+
+/** One program per bit, with the bit's radius, to check a job with. */
 export function simPrograms(job: PostJob): SimProgram[] {
   const files = gcodeFiles(job, 'perBit');
   const runs: string[] = [];

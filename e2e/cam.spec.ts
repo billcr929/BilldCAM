@@ -53,6 +53,7 @@ async function buildCoaster(page: Page) {
 }
 
 test('cuts the coaster: stock setup, show and OK, simulate, Mach3 G-code', async ({ page }) => {
+  test.setTimeout(90_000);
   await buildCoaster(page);
   await expect(cam(page).getByText('Set up stock first')).toBeVisible();
   await expect(cam(page).getByRole('button', { name: 'Save G-code' })).toBeDisabled();
@@ -103,11 +104,44 @@ test('cuts the coaster: stock setup, show and OK, simulate, Mach3 G-code', async
   await expect(cam(page).getByLabel('Feed rate')).toHaveValue('60.0');
   await expect(cam(page).getByLabel('Cut depth')).toHaveValue('0.500');
 
-  // Simulate shows the cut in 3D.
+  // Simulate opens the simulator with this job's G-code. It plays by itself; pause, scrub, step, play to the end.
   await cam(page).getByRole('button', { name: 'Simulate' }).click();
-  await expect(page.getByTestId('view-3d')).toBeVisible();
-  await expect(cam(page).getByRole('button', { name: 'Stop' })).toBeVisible();
-  await cam(page).getByRole('button', { name: 'Stop' }).click();
+  const screen = page.getByRole('region', { name: 'Simulator' });
+  const sim = screen.getByRole('group', { name: 'Simulation' });
+  await expect(screen.getByTestId('sim-view')).toBeVisible();
+  const time = sim.getByRole('slider', { name: 'Time' });
+  const now = async () => Number(await time.inputValue());
+  await expect(sim.getByText('Pocket1')).toBeVisible();
+  const length = Number(await time.getAttribute('max'));
+  await expect.poll(now).toBeGreaterThan(0);
+  await sim.getByRole('button', { name: 'Pause' }).click();
+  const paused = await now();
+  await page.waitForTimeout(200);
+  expect(await now()).toBe(paused);
+  await sim.getByRole('button', { name: 'Next toolpath' }).click();
+  await expect(sim.getByText('Extrude1 outline')).toBeVisible();
+  const outline = await now();
+  expect(outline).toBeGreaterThan(paused);
+  // Space plays and pauses.
+  await page.keyboard.press(' ');
+  await expect.poll(now).toBeGreaterThan(outline);
+  await page.keyboard.press(' ');
+  await expect(sim.getByRole('button', { name: 'Play' })).toBeVisible();
+  await time.fill(String(Math.round(length * 0.25)));
+  await expect(sim.getByText('Pocket1')).toBeVisible();
+  await expect(sim.getByTestId('sim-position')).toContainText('Z -0.1');
+  await expect(screen.getByRole('group', { name: 'G-code' }).locator('.on')).toHaveCount(1);
+  await sim.getByLabel('Speed').selectOption('100');
+  await time.fill(String(Math.round(length * 0.98)));
+  await sim.getByRole('button', { name: 'Play' }).click();
+  await expect.poll(now).toBeCloseTo(length, 3);
+  await expect(screen.getByRole('alert')).toHaveCount(0);
+  await expect(screen.getByRole('list', { name: 'Problems' })).toHaveCount(0);
+  await expect(screen.locator('.form-error')).toHaveCount(0);
+  // Its keys don't reach the drawing behind it.
+  await page.keyboard.press('Control+z');
+  await screen.getByRole('button', { name: 'Close' }).click();
+  await expect(cam(page).getByLabel('Operation for Pocket1')).toBeVisible();
 
   // Save G-code: one bit, so one Mach3 file. It matches the golden file the unit tests check.
   const [download] = await Promise.all([page.waitForEvent('download'), cam(page).getByRole('button', { name: 'Save G-code' }).click()]);

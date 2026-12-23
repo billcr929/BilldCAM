@@ -28,6 +28,10 @@ export const ICONS = {
   vars: 'M8 4c-3 4-3 12 0 16M16 4c3 4 3 12 0 16M10 9l4 6M14 9l-4 6',
   feats: 'M4 6h16M4 12h16M4 18h16',
   cam: 'M3 4h18v16H3zM15 4v16',
+  play: 'M7 4l13 8-13 8z',
+  pause: 'M8 5v14M16 5v14',
+  prev: 'M6 5v14M19 5L9 12l10 7z',
+  next: 'M18 5v14M5 5l10 7-10 7z',
   home: 'M3 11l9-7 9 7M6 9v11h12V9',
 } as const;
 

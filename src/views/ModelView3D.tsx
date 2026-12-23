@@ -12,15 +12,12 @@ import type { Vec } from '../core/geometry';
 import { MM_PER_INCH } from '../core/units';
 import { theme } from '../ui/theme';
 import type { Move } from '../cam/moves';
-import type { SimGrid } from '../cam/sim';
 import { PATH_COLOR, STOCK_COLOR } from './camOverlay';
 
-/** What CAM adds to the 3D view: the stock block, toolpaths, and a simulated cut. */
+/** What CAM adds to the 3D view: the stock block and toolpaths. */
 export interface Cam3D {
   readonly stock: { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number; readonly bottom: number; readonly top: number } | null;
   readonly paths: readonly { readonly moves: readonly Move[]; readonly on: boolean }[];
-  /** When set, the simulated stock is shown in place of the model. */
-  readonly sim: SimGrid | null;
 }
 
 export type ViewPreset = 'top' | 'front' | 'iso';
@@ -242,11 +239,11 @@ export function switchCamera(
   to.lookAt(target);
 }
 
-/** The stock as an outlined box, toolpath lines, and the simulated cut. */
+/** The stock as an outlined box, and toolpath lines. */
 export function buildCam(cam: Cam3D): THREE.Group {
   const group = new THREE.Group();
   const st = cam.stock;
-  if (st && !cam.sim) {
+  if (st) {
     const box = new THREE.BoxGeometry(st.maxX - st.minX, st.maxY - st.minY, st.top - st.bottom);
     box.translate((st.minX + st.maxX) / 2, (st.minY + st.maxY) / 2, (st.bottom + st.top) / 2);
     group.add(new THREE.LineSegments(new THREE.EdgesGeometry(box), new THREE.LineBasicMaterial({ color: STOCK_COLOR })));
@@ -268,49 +265,9 @@ export function buildCam(cam: Cam3D): THREE.Group {
       return line;
     };
     group.add(seg(cut, PATH_COLOR, p.on ? 1 : 0.6));
-    if (p.on && !cam.sim) group.add(seg(rapid, theme.axisX, 0.5));
+    if (p.on) group.add(seg(rapid, theme.axisX, 0.5));
   }
-  if (cam.sim) group.add(simMesh(cam.sim));
   return group;
-}
-
-/** The simulated stock: its cut top surface and its four sides. */
-export function simMesh(g: SimGrid): THREE.Mesh {
-  const { nx, ny } = g;
-  const pos = new Float32Array((nx * ny + 2 * (nx + ny) * 2) * 3);
-  const idx: number[] = [];
-  let v = 0;
-  const put = (x: number, y: number, z: number) => {
-    pos[v * 3] = x;
-    pos[v * 3 + 1] = y;
-    pos[v * 3 + 2] = z;
-    return v++;
-  };
-  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) put(g.x0 + i * g.cell, g.y0 + j * g.cell, g.h[j * nx + i]!);
-  for (let j = 0; j < ny - 1; j++)
-    for (let i = 0; i < nx - 1; i++) {
-      const a = j * nx + i;
-      idx.push(a, a + 1, a + nx + 1, a, a + nx + 1, a + nx);
-    }
-  // Sides: each edge row of the top joined down to the bottom.
-  const side = (cells: number[], outward: boolean) => {
-    const top = cells.map((k) => k);
-    const bottom = cells.map((k) => put(pos[k * 3]!, pos[k * 3 + 1]!, g.bottom));
-    for (let t = 0; t < cells.length - 1; t++) {
-      const [a, b, c, d] = [top[t]!, top[t + 1]!, bottom[t + 1]!, bottom[t]!];
-      if (outward) idx.push(a, d, c, a, c, b);
-      else idx.push(a, b, c, a, c, d);
-    }
-  };
-  side(Array.from({ length: nx }, (_, i) => i), false);
-  side(Array.from({ length: nx }, (_, i) => (ny - 1) * nx + i), true);
-  side(Array.from({ length: ny }, (_, j) => j * nx), true);
-  side(Array.from({ length: ny }, (_, j) => j * nx + nx - 1), false);
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos.subarray(0, v * 3), 3));
-  geo.setIndex(idx);
-  geo.computeVertexNormals();
-  return new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: WOOD, roughness: 0.85, side: THREE.DoubleSide }));
 }
 
 export function ModelView3D({ doc, model, projection, cam, ref }: Props) {
@@ -412,7 +369,6 @@ export function ModelView3D({ doc, model, projection, cam, ref }: Props) {
     s.grid = buildGrid(doc.units);
     s.sketch = buildSketch(doc);
     s.solid = buildSolid(model);
-    s.solid.visible = !cam?.sim;
     s.scene.add(s.grid, s.sketch, s.solid);
     if (!framed.current && modelBounds(model)) {
       framed.current = true;
@@ -421,15 +377,13 @@ export function ModelView3D({ doc, model, projection, cam, ref }: Props) {
     s.render();
   }, [doc, model]);
 
-  // CAM: stock, toolpaths and the simulated cut.
+  // CAM: stock and toolpaths.
   useEffect(() => {
     const s = sceneRef.current;
     if (!s) return;
     s.scene.remove(s.cam);
     disposeGroup(s.cam);
     s.cam = cam ? buildCam(cam) : new THREE.Group();
-    s.solid.visible = !cam?.sim;
-    s.sketch.visible = !cam?.sim;
     s.scene.add(s.cam);
     s.render();
   }, [cam]);

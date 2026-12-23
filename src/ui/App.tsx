@@ -32,8 +32,8 @@ import { camModel } from '../cam/recognize';
 import { modelHeight, resolveStock } from '../cam/stock';
 import { loadMaterials, saveMaterial } from './library';
 import { BitsPanel } from './BitList';
-import { exportGcode, postJob, simPrograms } from '../cam/export';
-import { createGrid, simulate, type SimGrid } from '../cam/sim';
+import { exportGcode, postJob, simFiles } from '../cam/export';
+import { SimScreen, type SimJob } from './SimScreen';
 import { MM_PER_INCH } from '../core/units';
 import { StockPanel, type StockPick } from './StockPanel';
 import { boxSnaps, type CamOverlay, type CamPick } from '../views/camOverlay';
@@ -88,7 +88,8 @@ export function App() {
     setCamOpen(true);
     setBitsDraft(doc.stock?.material ?? loadMaterials()[0]!);
   };
-  const [sim, setSim] = useState<SimGrid | null>(null);
+  /** The simulator screen, when open. */
+  const [sim, setSim] = useState<{ job: SimJob | string; openFirst: boolean } | null>(null);
   const [gcodeMenu, setGcodeMenu] = useState(false);
   /** Where the job was last saved or opened from. */
   const [jobPath, setJobPath] = useState<string | null>(null);
@@ -141,8 +142,6 @@ export function App() {
   };
   const draftModel = useMemo(() => (stockDraft ? camModel(doc) : null), [stockDraft, doc]);
   const draftBox = useMemo(() => (stockDraft && draftModel ? resolveStock({ ...doc, stock: stockDraft }, draftModel) : null), [stockDraft, draftModel, doc]);
-  // The simulation shows one moment of the job; any change to the job ends it.
-  useEffect(() => setSim(null), [doc]);
   const camOverlay = useMemo((): CamOverlay | null => {
     const box = stockDraft ? (typeof draftBox === 'string' ? null : draftBox) : plan && typeof plan.stock !== 'string' ? plan.stock : null;
     if (!box && !plan) return null;
@@ -159,8 +158,8 @@ export function App() {
   const cam3d = useMemo((): Cam3D | null => {
     if (!camOverlay) return null;
     const box = stockDraft ? (typeof draftBox === 'string' ? null : draftBox) : plan && typeof plan.stock !== 'string' ? plan.stock : null;
-    return { stock: box, paths: sim ? [] : camOverlay.paths, sim };
-  }, [camOverlay, stockDraft, draftBox, plan, sim]);
+    return { stock: box, paths: camOverlay.paths };
+  }, [camOverlay, stockDraft, draftBox, plan]);
 
   // While a face is being picked, shade depths so the faces can be told apart.
   const shownDepth: DepthMode = facePick && depthMode === 'off' ? 'grey' : depthMode;
@@ -393,19 +392,29 @@ export function App() {
     return `${what} ${formatLength(Math.max(...xs) - Math.min(...xs), doc.units)} × ${formatLength(Math.max(...ys) - Math.min(...ys), doc.units)}`;
   };
   const jobName = () => (jobPath ? baseName(jobPath).replace(/\.billd$/i, '') : 'job');
-  const simulateJob = () => {
-    if (sim) return setSim(null);
+  /** The open job as the simulator plays it, or why it can't be. */
+  const simJob = (): SimJob | string => {
     const { doc, plan } = planNow();
-    if (!plan || typeof plan.stock === 'string') return;
+    if (!plan) return 'Set up stock first';
     const job = postJob(doc, plan, jobName());
+    if (typeof job === 'string') return job;
+    const st = plan.stock as Exclude<typeof plan.stock, string>;
+    return {
+      files: simFiles(job),
+      stock: {
+        width: st.maxX - st.minX,
+        length: st.maxY - st.minY,
+        thickness: st.top - st.bottom,
+        zeroX: st.zero.x - st.minX,
+        zeroY: st.zero.y - st.minY,
+        zZero: Math.abs(st.zero.z - st.top) < 1e-6 ? 'top' : 'bottom',
+      },
+    };
+  };
+  const simulateJob = () => {
+    const job = simJob();
     if (typeof job === 'string') return showError(job);
-    const st = plan.stock;
-    const cell = Math.max(0.2, Math.max(st.maxX - st.minX, st.maxY - st.minY) / 700);
-    const grid = createGrid(st, st.bottom, st.top, cell);
-    const res = simulate(grid, simPrograms(job), st.zero);
-    if (typeof res === 'string') return showError(res);
-    setSim(grid);
-    show('3d');
+    setSim({ job, openFirst: false });
   };
   const saveGcode = async (mode: 'perBit' | 'single') => {
     setGcodeMenu(false);
@@ -473,6 +482,8 @@ export function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // The simulator covers the drawing; its keys must not edit what is behind it.
+      if (sim) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
@@ -578,7 +589,8 @@ export function App() {
       items: [
         { label: 'Stock setup…', onSelect: openStockSetup },
         { label: 'Bits…', onSelect: openBits },
-        { label: 'Simulate', checked: !!sim, disabled: !plan?.rows.some((r) => r.toolpath?.enabled), onSelect: simulateJob },
+        { label: 'Simulate', disabled: !plan?.rows.some((r) => r.toolpath?.enabled), onSelect: simulateJob },
+        { label: 'Simulate G-code file…', onSelect: () => setSim({ job: simJob(), openFirst: true }) },
         { label: 'Save G-code…', disabled: !plan?.rows.some((r) => r.toolpath?.enabled), onSelect: startSaveGcode },
       ],
     },
@@ -756,7 +768,6 @@ export function App() {
           onPick={setPickedRow}
           dispatch={store.dispatch}
           onError={showError}
-          simulating={!!sim}
           onSimulate={simulateJob}
           onSave={startSaveGcode}
           onEditBits={openBits}
@@ -821,6 +832,7 @@ export function App() {
           }
         />
       </div>
+      {sim && <SimScreen job={sim.job} units={doc.units} openFirst={sim.openFirst} onClose={() => setSim(null)} />}
       {gcodeMenu && (
         <div className="modal-back" onClick={() => setGcodeMenu(false)}>
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="gcode-title" onClick={(e) => e.stopPropagation()}>
