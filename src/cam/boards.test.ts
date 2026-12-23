@@ -169,8 +169,8 @@ describe('moving a board', () => {
     const id = doc.boards![ONE]!.id;
     const cmd = moveBoardCommand(doc, id, 3.33, -200.017);
     if (typeof cmd === 'string') throw new Error(cmd);
-    // The hole is known by its place, so its toolpath has to be told.
-    expect(Object.keys(('rekey' in cmd && cmd.rekey) || {})).toHaveLength(0 + doc.toolpaths.filter((t) => t.key.startsWith('hole')).length);
+    // The hole is known by the shape that made it, so its toolpath needs no new key.
+    expect('rekey' in cmd).toBe(false);
     const moved = run(doc, cmd);
     expect(planCam(moved).rows.map((r) => r.error)).toEqual([null, null, null]);
     const numbers = (t: string) => (t.match(/-?\d+\.\d+/g) ?? []).map(Number);

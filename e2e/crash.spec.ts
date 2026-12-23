@@ -10,8 +10,9 @@ test('a crash shows a message, and the job can still be saved', async ({ page })
     Number.prototype.toFixed = () => {
       throw new Error('Broken on purpose');
     };
+    // In the same step: anything else that draws would crash first and take the button away.
+    [...document.querySelectorAll('button')].find((b) => b.textContent === 'mm')!.click();
   });
-  await page.getByRole('group', { name: 'Units' }).getByRole('button', { name: 'mm' }).click();
   const crash = page.getByRole('alertdialog', { name: 'BilldCAM stopped working' });
   await expect(crash).toContainText('Broken on purpose');
   const wait = page.waitForEvent('download');

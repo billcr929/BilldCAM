@@ -4,10 +4,10 @@
 import { movePoints } from './editCommands';
 import { fitCurve } from './fitCurve';
 import { add, bezierAt, dist, len, lerp, mul, polar, sub, TAU, type Vec } from './geometry';
-import { curveEnds, findLayer, type BezierCurve, type BilldDocument, type Constraint, type LineCurve, type Pattern, type Profile, type SketchCurve, type SketchPoint } from './model';
+import { curveEnds, findLayer, type BezierCurve, type BilldDocument, type Constraint, type LineCurve, type Pattern, type Profile, type SketchCurve, type SketchPoint, type Toolpath } from './model';
 import { curvePointAt, curvesAtPoints, handleAt, leaving, openEnds, planGaps } from './nodes';
 import { isSplit, loopTable, splitLoops } from './areas';
-import { keyCurves, mapKey } from './keys';
+import { keyCurves, mapHoleKey, mapKey } from './keys';
 import { insidePoint, pointInPolygon, type Loop } from './regions';
 import { changeSetups, mapSame } from './setups';
 import { MIN_LENGTH, pruneOrphans } from './sketchCommands';
@@ -137,9 +137,10 @@ class Draft {
     const sketch = pruneOrphans(this.sketch());
     const next = keepRules(this.doc, { ...this.doc, sketch, steps, patterns, nextId: this.next });
     if (this.became.size === 0) return { ok: true, doc: next };
+    const keyed = (t: Toolpath, key: string) => (key === t.key ? t : { ...t, key });
     // Hand-picked toolpaths and stock name their shapes the same way.
     const renamed = changeSetups(next, {
-      toolpaths: (list) => mapSame(list, (t) => (t.shapes ? { ...t, shapes: t.shapes.map(rename) } : t)),
+      toolpaths: (list) => mapSame(list, (t) => (t.shapes ? { ...t, shapes: t.shapes.map(rename) } : keyed(t, mapHoleKey(t.key, rename)))),
       stock: (s) => (s.size.kind === 'shape' ? { ...s, size: { ...s.size, key: rename(s.size.key) } } : s),
       inlays: (shapes) => mapSame(shapes, rename),
     });

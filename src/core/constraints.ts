@@ -439,6 +439,8 @@ function tangentRule(
     }
     return rule((g) => [offSquare(along(g, qa.id), along(g, qb.id))], { type: 'perpendicular_pppp', l1p1_id: p, l1p2_id: qa.id, l2p1_id: p, l2p2_id: qb.id });
   }
+  // Curves that met kept the order they were picked in; apart, the line comes first.
+  if (refType(sketch, b) === 'L') [a, b] = [b, a];
   const cb = centerOf(sketch, b);
   if (refType(sketch, a) === 'L') {
     const s = now.side(now.p(cb), a) < 0 ? -1 : 1;

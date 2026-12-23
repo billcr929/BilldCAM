@@ -91,6 +91,15 @@ describe('Mach3 program', () => {
     }
   });
 
+  it('starts line numbers over before they reach six digits', () => {
+    const op = job.operations[0]!;
+    const moves = Array.from({ length: 12_000 }, (_, i) => ({ ...op.moves[op.moves.length - 1]!, x: i % 2, y: 0 }));
+    const numbers = gcodeFiles({ ...job, operations: [{ ...op, moves }] }, 'perBit')[0]!.text.split('\n').flatMap((l) => /^N(\d+)/.exec(l)?.[1] ?? []).map(Number);
+    expect(numbers.length).toBeGreaterThan(12_000);
+    expect(Math.max(...numbers)).toBe(99_990);
+    expect(numbers[9999]).toBe(10);
+  });
+
   it('writes plunges at the plunge rate and cuts at the feed rate, in inches per minute', () => {
     expect(text).toContain('F20.0000');
     expect(text).toContain('F60.0000');
