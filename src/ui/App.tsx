@@ -1,4 +1,4 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { applyCommand, type Command } from '../core/commands';
 import { profilesFromSelection, selectionFromProfiles, toolpathShapes } from '../core/picks';
 import { buildModel, depthLayers, faceAt, flipModel, stepFace, topView } from '../core/solid';
@@ -1429,7 +1429,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
 
   const home = () => (view === '2d' ? view2d.current?.home() : view3d.current?.home());
 
-  useEffect(() => {
+  // Set before the screen is drawn, so a key pressed the moment a dialog shows finds it open.
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // The bit library covers the app: no drawing, deleting or undoing behind it.
       if (bitsOpen || stl) return;

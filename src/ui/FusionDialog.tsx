@@ -1,7 +1,7 @@
 // What came from Fusion, before any of it goes into the job: which parts, and
 // how big the stock is for each thickness.
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Command } from '../core/commands';
 import type { BilldDocument, Stock } from '../core/model';
 import { MM_PER_INCH, formatLength } from '../core/units';
@@ -28,7 +28,7 @@ export function FusionDialog({ doc, from, stock, onAdd, onCancel }: Props) {
 
   // Typing goes here, not into a box of the panel behind.
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => box.current?.focus(), []);
+  useLayoutEffect(() => box.current?.focus(), []);
 
   const toggle = (keys: readonly string[], on: boolean) => {
     setError(null);
