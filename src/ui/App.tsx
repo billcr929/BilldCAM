@@ -46,7 +46,10 @@ import { MM_PER_INCH } from '../core/units';
 import { StockPanel, type StockPick } from './StockPanel';
 import { boxSnaps, type BoardLabel, type CamOverlay, type CamPick, type SheetBox } from '../views/camOverlay';
 import type { Cam3D } from '../views/ModelView3D';
-import { askSavePath, baseName, openFile, saveFiles, saveTo } from './platform';
+import { askSavePath, baseName, installFusionAddin, openFile, saveFiles, saveTo, sentFile } from './platform';
+import { FusionDialog } from './FusionDialog';
+import { PARTS_EXTENSION, parseParts } from '../fusion/read';
+import { readImport, type FusionImport } from '../fusion/place';
 import { createDocument } from '../core/model';
 
 declare const __APP_VERSION__: string;
@@ -78,6 +81,10 @@ export function App() {
   const [camOpen, setCamOpen] = useState(true);
   const [seen3d, setSeen3d] = useState(false);
   const [about, setAbout] = useState(false);
+  /** What came from Fusion, while the user picks what to bring in. */
+  const [fromFusion, setFromFusion] = useState<FusionImport | null>(null);
+  /** Where the Fusion add-in was just installed. */
+  const [addinAt, setAddinAt] = useState<string | null>(null);
   const [tool, setTool] = useState<ToolId>('select');
   const [options, setOptions] = useState<ToolOptions>(DEFAULT_OPTIONS);
   const [rawSelection, setSelection] = useState<ReadonlySet<string>>(new Set());
@@ -431,6 +438,49 @@ export function App() {
     setTimeout(() => view2d.current?.home(), 50);
   };
 
+  const readFusion = (text: string) => {
+    try {
+      setFromFusion(readImport(parseParts(text), store.getDocument()));
+    } catch (e) {
+      showError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const importFusion = async () => {
+    try {
+      const f = await openFile({ name: 'Parts from Fusion', extensions: [PARTS_EXTENSION] });
+      if (f) readFusion(f.text);
+    } catch (e) {
+      showError(String(e));
+    }
+  };
+  const addFromFusion = (cmd: Command) => {
+    const err = store.dispatch(cmd);
+    if (err) return showError(err);
+    setFromFusion(null);
+    closeStockSetup();
+    setNestDraft(null);
+    setBitsDraft(null);
+    setBuild(null);
+    setTool('select');
+    setSelection(new Set());
+    setTimeout(() => (view === '2d' ? view2d.current?.home() : view3d.current?.home()), 50);
+  };
+  const installAddin = async () => {
+    try {
+      setAddinAt(await installFusionAddin());
+    } catch (e) {
+      showError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  // Started by the add-in's Send button: show what it sent. Only once, though effects can run twice.
+  const asked = useRef(false);
+  useEffect(() => {
+    if (asked.current) return;
+    asked.current = true;
+    sentFile().then((f) => f && readFusion(f.text), (e) => showError(String(e)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // For the browser tests: show a known area so they can click at known spots.
   useEffect(() => {
     const w = window as unknown as { billdcam?: Record<string, unknown> };
@@ -738,6 +788,8 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      // The job behind an open Fusion import must stay as it was read.
+      if (fromFusion) return void (e.key === 'Escape' && setFromFusion(null));
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
       if (mod && key === 'z' && !e.shiftKey) {
@@ -793,6 +845,9 @@ export function App() {
         { label: 'Save as…', shortcut: 'Ctrl+Shift+S', onSelect: () => void saveJob(true) },
         { separator: true, label: '' },
         { label: 'Import SVG or DXF…', shortcut: 'Ctrl+I', onSelect: () => importInput.current?.click() },
+        { label: 'Import from Fusion…', onSelect: () => void importFusion() },
+        { separator: true, label: '' },
+        { label: 'Install Fusion add-in…', onSelect: () => void installAddin() },
       ],
     },
     {
@@ -1151,6 +1206,23 @@ export function App() {
               </button>
               <button className="btn pri" autoFocus onClick={() => void saveGcode('perBit', saveAll)}>
                 One file per bit
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {fromFusion && <FusionDialog doc={doc} from={fromFusion} stock={doc.stock ?? emptyStock()} onAdd={addFromFusion} onCancel={() => setFromFusion(null)} />}
+      {addinAt && (
+        <div className="modal-back" onClick={() => setAddinAt(null)}>
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="addin-title" onClick={(e) => e.stopPropagation()}>
+            <div id="addin-title" className="strong">
+              Fusion add-in installed
+            </div>
+            <p>Restart Fusion. The button is under Utilities, Add-Ins: Send to BilldCAM.</p>
+            <p className="muted path">{addinAt}</p>
+            <div className="modal-foot">
+              <button className="btn pri" autoFocus onClick={() => setAddinAt(null)}>
+                OK
               </button>
             </div>
           </div>

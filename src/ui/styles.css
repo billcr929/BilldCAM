@@ -176,6 +176,17 @@ select.fld { padding: 0 4px; }
 .tp-settings { padding: 4px 8px 10px 32px; }
 .btn.on { border-color: #177274; color: #177274; background: #E3F1F1; }
 .modal-foot.gap { gap: 8px; }
+.modal.fusion { width: 560px; max-height: 84vh; display: flex; flex-direction: column; }
+.fusion-list { overflow-y: auto; margin-top: 12px; }
+.fusion-list section { border-top: 1px solid #e3e6ea; padding: 8px 0; }
+.fusion-list ul { list-style: none; margin: 4px 0 0; padding: 0; }
+.fusion-list li, .fusion-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 26px; }
+.fusion-list li { padding-left: 20px; }
+.fusion-list label { display: flex; align-items: center; gap: 8px; }
+.fusion-note { flex-basis: 100%; padding-left: 22px; margin: -8px 0 4px; color: #9a5a00; }
+.fusion-fit { text-align: right; }
+.fusion-space { margin-top: 12px; }
+.modal .path { overflow-wrap: anywhere; }
 .sec-head .grow + .fld, .sec-head .btn { margin-left: 6px; }
 .fld.small { height: 24px; font-size: 12px; }
 .btn.link { border: none; background: none; padding: 2px 0; color: #177274; align-self: flex-start; }

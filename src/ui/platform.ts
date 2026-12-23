@@ -84,4 +84,19 @@ export async function openFile(filter: { name: string; extensions: string[] }): 
   return { path, text: await invoke<string>('read_text_file', { path }) };
 }
 
+/** The file the Fusion add-in started the app with, or null. */
+export async function sentFile(): Promise<{ path: string; text: string } | null> {
+  if (!isTauri()) return null;
+  const { invoke } = await tauri();
+  const path = await invoke<string | null>('sent_file');
+  return path ? { path, text: await invoke<string>('read_text_file', { path }) } : null;
+}
+
+/** Put the add-in into Fusion's own folder. Returns where it went. */
+export async function installFusionAddin(): Promise<string> {
+  if (!isTauri()) throw new Error('Only the installed app can do this');
+  const { invoke } = await tauri();
+  return invoke<string>('install_fusion_addin');
+}
+
 export { baseName };
