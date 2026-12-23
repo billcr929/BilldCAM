@@ -10,7 +10,8 @@ import { MACHINES } from '../cam/post';
 import { openBoard } from '../core/boardCommands';
 import { parseDocument, serializeDocument } from '../core/file';
 import type { BilldDocument, Side } from '../core/model';
-import { check, type Dialect, type Finding, type Grid, type ProgramFile } from './checker';
+import { check, type Finding, type Grid, type ProgramFile } from './checker';
+import type { Dialect } from './interpreter';
 import { asked } from './verify';
 
 const FOLDER = 'guide/practice';
