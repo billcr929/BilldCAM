@@ -8,6 +8,7 @@ import { cabinet, nested, settings, shapeAt } from '../nest/testJobs';
 import { partsToNest } from '../nest/parts';
 import { boardSpans, boardsOfShapes, makeRoom, moveBoardCommand, nextBoardSpot, partsOffBoards, splitCommand } from './boards';
 import { exportBoards, exportSheets } from './export';
+import { GRBL } from './post';
 import { planCam } from './plan';
 import { camModel } from './recognize';
 import type { StockBox } from './stock';
@@ -78,6 +79,11 @@ describe('boards', () => {
     const xs = [...files[1]!.text.matchAll(/X(-?[\d.]+)/g)].map((m) => Number(m[1]));
     expect(Math.min(...xs)).toBeGreaterThan(0.8);
     expect(Math.max(...xs)).toBeLessThan(6.2);
+    // A machine that can't change bits gets one file per bit from every stock.
+    const grbl = exportBoards(doc, 'box', 'single', GRBL);
+    if (typeof grbl === 'string') throw new Error(grbl);
+    expect(grbl.length).toBeGreaterThan(1);
+    expect(grbl.every((f) => f.name.endsWith('.nc') && !f.text.includes('M6'))).toBe(true);
     // One that can't be cut stops them all.
     doc = run(doc, { type: 'addBoard', stock: at(30, 0, 5, 5, { thickness: { kind: 'custom', t: 10 } }) });
     expect(exportBoards(doc, 'box', 'single')).toBe('Stock 3: No toolpaths to save');

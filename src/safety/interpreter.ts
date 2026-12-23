@@ -1,4 +1,4 @@
-// A second reading of the G-code, written from Mach3's documented behaviour and
+// A second reading of the G-code, written from each machine's documented behaviour and
 // sharing nothing with src/cam (not even the parser its simulator uses). If
 // the app and its own simulator misread a line the same way, this one won't.
 //
@@ -40,13 +40,40 @@ export interface Program {
   readonly problems: readonly Problem[];
 }
 
+export type Dialect = 'mach3' | 'mach4' | 'grbl' | 'linuxcnc';
+
 const IGNORED_G = new Set([17, 40, 49, 54, 64, 80, 94]);
+/** GRBL 1.1 stops the job on anything else (gnea/grbl gcode.c). */
+const GRBL_G = new Set([0, 1, 2, 3, 4, 17, 20, 21, 40, 54, 80, 90, 91.1, 94]);
+/** GRBL's line buffer holds 80 bytes, one kept for the end; senders count the comment too. */
+const GRBL_LINE = 79;
+/** LinuxCNC reads at most 255 characters of a line. */
+const LINUXCNC_LINE = 255;
+
+/** Things a machine objects to in a line's raw text, before its words are read. */
+function rawProblems(raw: string, dialect: Dialect): string[] {
+  const out: string[] = [];
+  if (dialect === 'mach3') return out;
+  if (/[^\x20-\x7e]/.test(raw)) out.push('Not plain text');
+  if (/%/.test(raw)) out.push('% in the program');
+  if (/^\s*(N\d+\s*)?O/i.test(raw)) out.push('O word');
+  if (dialect === 'grbl') {
+    // GRBL obeys these as they arrive, even inside a comment.
+    if (/[!?~]/.test(raw)) out.push('Holds a GRBL live command (! ? ~)');
+    if (raw.length > GRBL_LINE) out.push('Line too long for GRBL');
+  }
+  if (dialect === 'linuxcnc') {
+    if (/\(\s*(msg|debug|print|log|logopen|logappend|logclose|probeopen|probeclose|abort|py|pyrun)\b/i.test(raw)) out.push('Comment LinuxCNC would act on');
+    if (raw.length > LINUXCNC_LINE) out.push('Line too long for LinuxCNC');
+  }
+  return out;
+}
 /** Largest gap between an arc and its straight pieces, mm. */
 const CHORD = 0.002;
 /** Mach3 stops on an arc whose two ends differ by more than this in distance from its centre: 0.0002" or 0.002 mm. */
 const arcMismatch = (mm: number) => (mm === 1 ? 0.002 : 0.0002 * mm);
 
-export function interpret(gcode: string): Program {
+export function interpret(gcode: string, dialect: Dialect = 'mach3'): Program {
   const motions: Motion[] = [];
   const problems: Problem[] = [];
   let mm = NaN; // mm per program unit
@@ -60,11 +87,13 @@ export function interpret(gcode: string): Program {
   let tool: number | null = null;
   let operation = 0;
   let ended = false;
+  let blendLimited = false;
   let at: Pos = { x: NaN, y: NaN, z: NaN };
 
   gcode.split(/\r?\n/).forEach((raw, i) => {
     const line = i + 1;
     const bad = (text: string) => problems.push({ line, text });
+    rawProblems(raw, dialect).forEach(bad);
     const op = /\(\s*Operation (\d+):/.exec(raw);
     if (op) operation = Number(op[1]);
     let text = raw.replace(/\([^()]*\)/g, ' ');
@@ -82,12 +111,27 @@ export function interpret(gcode: string): Program {
       if (letter === 'G') gs.push(v);
       else if (letter === 'M') ms.push(v);
       else if (letter === 'N' || letter === 'O') continue;
-      else if (!'XYZIJRFSTH'.includes(letter)) bad(`Unknown word ${letter}`);
+      else if (!'XYZIJRFSTHP'.includes(letter)) bad(`Unknown word ${letter}`);
       else if (value.has(letter)) bad(`${letter} appears twice`);
       else value.set(letter, v);
     }
     if (gs.filter((g) => g >= 0 && g <= 3).length > 1) bad('Two kinds of move on one line');
+    if (value.has('P') && !gs.includes(4) && !gs.includes(64)) bad('P with nothing to use it');
+    if (gs.includes(4)) {
+      // Seconds on GRBL and LinuxCNC; Mach3 and Mach4 can be set to read milliseconds.
+      if (dialect === 'mach3' || dialect === 'mach4') bad('A wait whose length depends on the machine’s settings');
+      else if (!(value.get('P')! > 0 && value.get('P')! <= 30)) bad('A wait with no sensible length');
+      if (gs.length + ms.length > 1 || value.size > 1) bad('A wait shares its line');
+    }
+    if (gs.includes(64)) {
+      const p = value.get('P');
+      if (p !== undefined && Number.isNaN(mm)) bad('Corner tolerance before G20 or G21');
+      // More than 0.05 mm would show as rounded corners.
+      blendLimited = p !== undefined && p > 0 && p * mm <= 0.05;
+    }
     for (const g of gs) {
+      if (dialect !== 'mach3' && g === 49) bad('G49 drops the bit length Z may have been zeroed with');
+      else if (dialect === 'grbl' && !GRBL_G.has(g)) bad(`GRBL has no G${g}`);
       if (g === 0 || g === 1 || g === 2 || g === 3) mode = g;
       else if (g === 20) mm = 25.4;
       else if (g === 21) mm = 1;
@@ -98,7 +142,7 @@ export function interpret(gcode: string): Program {
         else if (value.get('H') !== tool) bad(`Length offset H${value.get('H')} is for another bit`);
         // The offset moves where Z is, by an amount only the machine knows.
         at = { ...at, z: NaN };
-      } else if (!IGNORED_G.has(g)) bad(`Unknown code G${g}`);
+      } else if (g !== 4 && !IGNORED_G.has(g)) bad(`Unknown code G${g}`);
       if (g === 80) mode = null;
     }
     // Mach3 sets feed, speed and tool before it moves.
@@ -109,6 +153,7 @@ export function interpret(gcode: string): Program {
     if (value.has('S')) speed = value.get('S')!;
     if (value.has('T')) selected = value.get('T')!;
     for (const m of ms) {
+      if (dialect === 'grbl' && m === 6) bad('GRBL can’t change bits');
       if (m === 3) spinning = true;
       else if (m === 5) spinning = false;
       else if (m === 6) {
@@ -127,6 +172,7 @@ export function interpret(gcode: string): Program {
     if (mode === null) return void bad('A position with no G0, G1, G2 or G3 in force');
     if (Number.isNaN(mm)) return void bad('Moves before G20 or G21');
     if (!absolute) return void bad('Moves before G90');
+    if (dialect === 'linuxcnc' && !blendLimited) bad('Moves with no limit on corner rounding (G64 P)');
     const go = (w: string, old: number) => (value.has(w) ? value.get(w)! * mm : old);
     const to: Pos = { x: go('X', at.x), y: go('Y', at.y), z: go('Z', at.z) };
     let path: Pos[] = [to];

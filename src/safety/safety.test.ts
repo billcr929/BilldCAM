@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { createDocument, type BilldDocument, type Stock } from '../core/model';
 import { exportGcode } from '../cam/export';
+import { MACHINES } from '../cam/post';
 import { planCam } from '../cam/plan';
 import { HARD_MAPLE } from '../cam/testJobs';
 import { check, type Asked, type Bit, type Block } from './checker';
-import { interpret } from './interpreter';
+import { interpret, type Dialect } from './interpreter';
 import { draw, makeJob, run, type Job } from './jobs';
 import { polygon, rectangle, type Shape } from './shapes';
 import { verify } from './verify';
@@ -100,6 +101,43 @@ describe(`${JOBS} made-up jobs`, () => {
     const job = makeJob(seed);
     const issues = verify(job).issues;
     expect(issues, job.notes.join('\n')).toEqual([]);
+  }, 60_000);
+});
+
+describe('each machine’s own rules', () => {
+  const says = (dialect: Dialect, lines: string[]) => interpret([...lines, 'G0 Z5', 'M5', 'M30'].join('\n'), dialect).problems.map((p) => p.text);
+  const start = ['G90 G94 G17', 'G91.1', 'G21', 'G54'];
+  it('passes a plain start', () => {
+    expect(says('grbl', [...start, 'M3 S18000', 'G4 P3'])).toEqual([]);
+    expect(says('mach4', [...start, 'T1 M6', 'G43 H1'])).toEqual([]);
+    expect(says('linuxcnc', [...start, 'G64 P0.025', 'T1 M6', 'G43 H1'])).toEqual([]);
+  });
+  it.each<[Dialect, string, string]>([
+    ['grbl', 'T2 M6', 'can’t change bits'],
+    ['grbl', 'G43 H2', 'no G43'],
+    ['grbl', '%', '%'],
+    ['grbl', 'O0001 (x)', 'O word'],
+    ['grbl', '( Sign! )', 'live command'],
+    ['grbl', '( 60° V-Bit )', 'plain text'],
+    ['grbl', `( ${'x'.repeat(80)} )`, 'too long'],
+    ['grbl', 'G4', 'no sensible length'],
+    ['mach4', 'G4 P3', 'depends on the machine'],
+    ['mach4', 'G49', 'drops the bit length'],
+    ['linuxcnc', 'O0001 (x)', 'O word'],
+    ['linuxcnc', '(MSG, hello)', 'act on'],
+    ['linuxcnc', '(x)', 'corner rounding'],
+    ['linuxcnc', 'G64', 'corner rounding'],
+    ['linuxcnc', 'G64 P0.5', 'corner rounding'],
+  ])('%s refuses %s', (dialect, line, want) => expect(says(dialect, [...start, line]).join('; ')).toContain(want));
+});
+
+// The same made-up jobs, written for each other machine and read by its own rules.
+// Fewer of them: the moves are the ones checked above, only the lines around them differ.
+const OTHER_JOBS = Math.ceil(JOBS / 4);
+describe.each(MACHINES.slice(1))(`${OTHER_JOBS} made-up jobs for $name`, (machine) => {
+  it.each(Array.from({ length: OTHER_JOBS }, (_, i) => SEED + i))('job %i is safe to run', (seed) => {
+    const job = makeJob(seed);
+    expect(verify(job, machine).issues, job.notes.join('\n')).toEqual([]);
   }, 60_000);
 });
 

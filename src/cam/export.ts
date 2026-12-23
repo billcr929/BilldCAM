@@ -3,7 +3,7 @@
 import type { BilldDocument } from '../core/model';
 import { openBoard } from '../core/boardCommands';
 import { planCam, type CamPlan } from './plan';
-import { gcodeFiles, type GcodeFile, type PostJob } from './post';
+import { MACH3, gcodeFiles, type GcodeFile, type PostDefinition, type PostJob } from './post';
 import type { SimProgram } from './sim';
 
 /** The job as the G-code writer sees it, or why it can't be written yet. */
@@ -30,21 +30,21 @@ export function postJob(doc: BilldDocument, plan: CamPlan, programName: string):
   };
 }
 
-export function exportGcode(doc: BilldDocument, plan: CamPlan, programName: string, mode: 'perBit' | 'single'): GcodeFile[] | string {
+export function exportGcode(doc: BilldDocument, plan: CamPlan, programName: string, mode: 'perBit' | 'single', machine: PostDefinition = MACH3): GcodeFile[] | string {
   const job = postJob(doc, plan, programName);
-  return typeof job === 'string' ? job : gcodeFiles(job, mode);
+  return typeof job === 'string' ? job : gcodeFiles(job, mode, machine);
 }
 
 /**
  * Every sheet of a nested job, each with its own files. A sheet that can't be
  * cut yet stops them all, so no sheet is ever missing without notice.
  */
-export function exportSheets(doc: BilldDocument, programName: string, mode: 'perBit' | 'single'): GcodeFile[] | string {
+export function exportSheets(doc: BilldDocument, programName: string, mode: 'perBit' | 'single', machine: PostDefinition = MACH3): GcodeFile[] | string {
   const out: GcodeFile[] = [];
   const count = doc.sheets?.count ?? 1;
   for (let k = 0; k < count; k++) {
     const on = doc.sheets ? { ...doc, sheets: { ...doc.sheets, active: k } } : doc;
-    const files = exportGcode(on, planCam(on), count > 1 ? `${programName} sheet ${k + 1}` : programName, mode);
+    const files = exportGcode(on, planCam(on), count > 1 ? `${programName} sheet ${k + 1}` : programName, mode, machine);
     if (typeof files === 'string') return count > 1 ? `Sheet ${k + 1}: ${files}` : files;
     out.push(...files);
   }
@@ -55,10 +55,10 @@ export function exportSheets(doc: BilldDocument, programName: string, mode: 'per
  * Every board, each with its own files. One that can't be cut yet stops them
  * all, so no board is ever missing without notice.
  */
-export function exportBoards(doc: BilldDocument, programName: string, mode: 'perBit' | 'single'): GcodeFile[] | string {
+export function exportBoards(doc: BilldDocument, programName: string, mode: 'perBit' | 'single', machine: PostDefinition = MACH3): GcodeFile[] | string {
   const out: GcodeFile[] = [];
   for (const b of doc.boards ?? []) {
-    const files = exportSheets(openBoard(doc, b.id), `${programName} ${b.name}`, mode);
+    const files = exportSheets(openBoard(doc, b.id), `${programName} ${b.name}`, mode, machine);
     if (typeof files === 'string') return `${b.name}: ${files}`;
     out.push(...files);
   }
@@ -72,8 +72,8 @@ export function exportBoards(doc: BilldDocument, programName: string, mode: 'per
 }
 
 /** One program per bit, with the bit's shape, for the simulator. */
-export function simPrograms(job: PostJob): SimProgram[] {
-  const files = gcodeFiles(job, 'perBit');
+export function simPrograms(job: PostJob, machine: PostDefinition = MACH3): SimProgram[] {
+  const files = gcodeFiles(job, 'perBit', machine);
   const runs: string[] = [];
   for (const op of job.operations) if (runs[runs.length - 1] !== op.tool.id) runs.push(op.tool.id);
   return files.map((f, i) => {

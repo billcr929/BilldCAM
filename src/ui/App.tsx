@@ -45,7 +45,7 @@ import { depthsForShapes, planCam } from '../cam/plan';
 import { camModel } from '../cam/recognize';
 import { boardSpan, jobBounds, modelHeight, resolveStock, stockRect } from '../cam/stock';
 import { jobMaterial, keepBit, materialFrom, type BitLibrary } from '../cam/bitLibrary';
-import { loadLibrary, saveLibrary } from './library';
+import { loadLibrary, loadMachine, saveLibrary, saveMachine } from './library';
 import { BitLibraryScreen } from './BitLibraryScreen';
 import { BoxNamesContext, type BoxNames } from './fields';
 import { variableLookup } from '../core/variables';
@@ -155,6 +155,7 @@ export function App() {
   const [addingBoard, setAddingBoard] = useState(false);
   /** The board name being typed in stock setup; null while it is unchanged. */
   const [boardName, setBoardName] = useState<string | null>(null);
+  const [machine, setMachine] = useState(loadMachine);
   /** Where the job was last saved or opened from. */
   const [jobPath, setJobPath] = useState<string | null>(null);
 
@@ -905,7 +906,7 @@ export function App() {
     const st = plan.stock;
     const cell = Math.max(0.2, Math.max(st.maxX - st.minX, st.maxY - st.minY) / 700);
     const grid = createGrid(st, st.bottom, st.top, cell);
-    const res = simulate(grid, simPrograms(job), st.zero);
+    const res = simulate(grid, simPrograms(job, machine), st.zero);
     if (typeof res === 'string') return showError(res);
     setSim(grid);
     show('3d');
@@ -916,10 +917,10 @@ export function App() {
     setGcodeMenu(false);
     const { doc, plan } = planNow();
     if (!plan) return;
-    const files = all && doc.boards ? exportBoards(doc, jobName(), mode) : doc.sheets && doc.sheets.count > 1 ? exportSheets(doc, programName(), mode) : exportGcode(doc, plan, programName(), mode);
+    const files = all && doc.boards ? exportBoards(doc, jobName(), mode, machine) : doc.sheets && doc.sheets.count > 1 ? exportSheets(doc, programName(), mode, machine) : exportGcode(doc, plan, programName(), mode, machine);
     if (typeof files === 'string') return showError(files);
     try {
-      const where = await saveFiles(files, { name: 'Mach3 G-code', extensions: ['tap', 'nc', 'txt'] }, 'Folder for the G-code files');
+      const where = await saveFiles(files, { name: `${machine.name} G-code`, extensions: [...new Set([machine.fileExtension, 'tap', 'nc', 'txt'])] }, 'Folder for the G-code files');
       if (where) setToast(files.length === 1 ? `Saved ${where}` : `Saved ${files.length} files to ${where}`);
     } catch (e) {
       showError(String(e));
@@ -936,7 +937,7 @@ export function App() {
       bits = new Set(job.operations.map((o) => o.tool.number));
     }
     setSaveAll(false);
-    if (bits.size > 1 || (doc.boards?.length ?? 0) > 1) setGcodeMenu(true);
+    if ((bits.size > 1 && machine.toolChange) || (doc.boards?.length ?? 0) > 1) setGcodeMenu(true);
     else void saveGcode('perBit');
   };
 
@@ -1401,6 +1402,11 @@ export function App() {
           simulating={!!sim}
           onSimulate={simulateJob}
           onSave={startSaveGcode}
+          machine={machine}
+          onMachine={(m) => {
+            setMachine(m);
+            saveMachine(m);
+          }}
           bitCount={library.tools.length}
           onOpenBits={(toolpath) => setBitsOpen({ toolpath })}
           nestSetup={
@@ -1498,9 +1504,11 @@ export function App() {
               <button className="btn" onClick={() => setGcodeMenu(false)}>
                 Cancel
               </button>
-              <button className="btn" onClick={() => void saveGcode('single', saveAll)}>
-                One file, tool changes
-              </button>
+              {machine.toolChange && (
+                <button className="btn" onClick={() => void saveGcode('single', saveAll)}>
+                  One file, tool changes
+                </button>
+              )}
               <button className="btn pri" autoFocus onClick={() => void saveGcode('perBit', saveAll)}>
                 One file per bit
               </button>

@@ -114,6 +114,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 .stock-card { display: flex; justify-content: space-between; align-items: center; }
 .cam-body { flex: 1; overflow: auto; }
 .cam-foot { padding: 12px 14px; border-top: 1px solid #EEF0F2; display: flex; align-items: center; gap: 8px; }
+.machine-row { padding: 10px 14px; border-top: 1px solid #EEF0F2; display: flex; align-items: center; gap: 8px; }
+.machine-row + .cam-foot { border-top: 0; padding-top: 0; }
 
 /* About */
 .modal-back { position: fixed; inset: 0; background: rgba(20,24,30,.25); display: flex; align-items: center; justify-content: center; z-index: 50; }
