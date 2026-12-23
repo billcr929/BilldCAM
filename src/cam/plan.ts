@@ -17,6 +17,7 @@ import { profile, profileLoops, type TabPlan } from './profile';
 import { OPS_FOR, camModel, recognize, uncutSteps, type CamFeature } from './recognize';
 import { modelOnSheet, piecesOn } from './sheets';
 import { resolveStock, type StockBox } from './stock';
+import { looseParts, type TabStrip } from './tabs';
 
 /** Settings a toolpath actually cuts with: its own, or the material's for the bit. */
 export interface ResolvedCut {
@@ -37,6 +38,8 @@ export interface PlannedRow {
   readonly cut: ResolvedCut | null;
   readonly moves: readonly Move[];
   readonly error: string | null;
+  /** The area it cuts, or cuts round. Clipper units. */
+  readonly region?: Paths64;
   /** Estimated cutting time. */
   readonly seconds: number;
   /** Goes all the way through the stock, so tabs make sense. */
@@ -229,7 +232,16 @@ function inTurn(areas: readonly Paths64[], list: MoveList, cut: (area: Paths64) 
 /** Areas earlier toolpaths cleared, and how deep. */
 type Cleared = { area: Paths64; floor: number }[];
 
-function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | null, toolpath: Toolpath | null, spec: ToolpathSpec, m: Material, stock: StockBox, values: NameLookup, cleared: Cleared): PlannedRow {
+/** Tabs of the toolpaths around one, and where to put its own. */
+interface TabWork {
+  readonly others: readonly TabStrip[];
+  /** By the pieces of its area, filled in as they are placed. */
+  readonly own: TabStrip[][];
+  /** Where the first plan put them. */
+  readonly mine: readonly TabStrip[][];
+}
+
+function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | null, toolpath: Toolpath | null, spec: ToolpathSpec, m: Material, stock: StockBox, values: NameLookup, cleared: Cleared, work: TabWork): PlannedRow {
   const target = targetOf(doc, feature, spec, stock, values);
   const known = typeof target === 'string' ? { through: false, depth: null } : { through: target.through, depth: target.top - target.bottom };
   const empty = { feature, toolpath, spec, moves: [] as Move[], seconds: 0, ...known };
@@ -281,7 +293,10 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
   }
   // Separate areas are finished one at a time, nearest next, instead of hopping between them on every pass.
   const cutPiece = (region: Paths64): string | null => {
-    const tabPlan: TabPlan = { centres: [], starts: [], span: 0 };
+    const k = Math.max(0, areas.indexOf(region));
+    // Pieces of one toolpath lift over each other's tabs, like separate toolpaths do.
+    const others = [...work.others, ...work.mine.filter((_, i) => i !== k).flat()];
+    const tabPlan: TabPlan = { centres: [], starts: [], span: 0, strips: (work.own[k] ??= []) };
     let error: string | null;
     // Roughing leaves the finish allowances on the walls and floor.
     if (spec.op === 'pocket') {
@@ -292,12 +307,12 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
       // Floor passes share the allowance; with none left they run again at the floor.
       const levels = Array.from({ length: bf?.passes ?? 0 }, (_, i) => bottom + (floorLeave * (bf!.passes - 1 - i)) / bf!.passes);
       if (!error && bf) error = pocket(rough, bottom + floorLeave, bottom, { ...p, stepover: bf.stepover! * tool.diameter, clear: roughs ? bottom + floorLeave : stock.top }, list, levels);
-    } else error = profile(region, from, bottom, side, { ...p, r: radius + sideLeave }, tabs, list, tabPlan);
+    } else error = profile(region, from, bottom, side, { ...p, r: radius + sideLeave }, tabs, list, tabPlan, others);
     // Then the walls, one step at a time, ending exactly on the line.
     for (let k = 1; !error && sf && k <= sf.passes; k++) {
       const left = sideLeave - k * sf.step!;
       const fp = { ...p, r: radius + Math.max(0, left), climb: sf.reverse ? !climb : climb, stepdown: sf.depth ?? p.stepdown };
-      error = profile(region, from, bottom, side, fp, tabs, list, tabPlan);
+      error = profile(region, from, bottom, side, fp, tabs, list, tabPlan, others);
     }
     return error;
   };
@@ -309,7 +324,59 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
   cleared.push({ area: reached, floor: bottom });
   const len = moveLengths(list.moves);
   const seconds = 60 * (len.cut / cut.feed + len.plunge / cut.plunge + len.rapid / RAPID);
-  return { feature, toolpath, spec, tool, cut, moves: list.moves, error: null, seconds, ...known };
+  return { feature, toolpath, spec, tool, cut, moves: list.moves, region, error: null, seconds, ...known };
+}
+
+/**
+ * Plan toolpaths that are cut in one job: each lifts over the others' tabs,
+ * and a part whose tabs hold on to nothing is refused.
+ */
+function planTogether(
+  list: readonly { readonly spec: ToolpathSpec; readonly plan: (work: TabWork, cleared: Cleared) => PlannedRow }[],
+  cleared: Cleared,
+  stock: StockBox,
+  m: Material,
+): PlannedRow[] {
+  const strips: TabStrip[][][] = list.map(() => []);
+  const seen: Cleared[] = [];
+  const rows = list.map((x, i) => {
+    seen.push([...cleared]);
+    return x.plan({ others: [], own: strips[i]!, mine: [] }, cleared);
+  });
+  // Where every tab stands is known only now: plan the cuts beside them again.
+  list.forEach((x, i) => {
+    const { error, region, tool } = rows[i]!;
+    if (x.spec.op === 'pocket' || error || !region || !tool) return;
+    const near = boundsOf(region);
+    const others = strips
+      .filter((_, j) => j !== i && !rows[j]!.error)
+      .flat(2)
+      .filter((s) => {
+        const far = s.half + s.back + s.reach + 2 * tool.diameter;
+        return s.c[0] > near.minX - far && s.c[0] < near.maxX + far && s.c[1] > near.minY - far && s.c[1] < near.maxY + far;
+      });
+    if (others.length || strips[i]!.length > 1) rows[i] = x.plan({ others, own: [], mine: strips[i]! }, [...seen[i]!]);
+  });
+  const held = rows.filter((r) => r.spec.op === 'profileOutside' && r.spec.tabs > 0 && r.through && !r.error && r.region);
+  if (held.length === 0) return rows;
+  const cuts = rows.filter((r) => r.tool && r.moves.length > 0).map((r) => ({ moves: r.moves, r: r.tool!.diameter / 2 }));
+  const parts = held.flatMap((r) => pieces(r.region!).map((area) => ({ r, area })));
+  const loose = looseParts(parts.map((p) => p.area), cuts, stock, m.tabHeight);
+  const bad = new Set(parts.filter((_, i) => loose[i]).map((p) => p.r));
+  return rows.map((r) => (bad.has(r) ? { ...r, moves: [], seconds: 0, error: 'The tabs have nothing to hold on to: use more tabs or move the parts apart' } : r));
+}
+
+function boundsOf(paths: Paths64): { minX: number; minY: number; maxX: number; maxY: number } {
+  const b = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+  for (const path of paths) {
+    for (const q of path) {
+      b.minX = Math.min(b.minX, q.x / SCALE);
+      b.minY = Math.min(b.minY, q.y / SCALE);
+      b.maxX = Math.max(b.maxX, q.x / SCALE);
+      b.maxY = Math.max(b.maxY, q.y / SCALE);
+    }
+  }
+  return b;
 }
 
 export function planCam(doc: BilldDocument): CamPlan {
@@ -328,29 +395,29 @@ export function planCam(doc: BilldDocument): CamPlan {
   const others = new Map(everywhere.filter((f) => !byKey.has(f.key)).map((f) => [f.key, f]));
   const idle = (t: Toolpath | null, spec: ToolpathSpec, f: CamFeature | null): PlannedRow => ({ feature: f, toolpath: t, spec, tool: null, cut: null, moves: [], error: null, seconds: 0, through: f?.through ?? false, depth: f ? f.top - f.bottom : null, elsewhere: true });
   // Picked-shape toolpaths have no feature.
-  const cleared: Cleared = [];
-  const rows = doc.toolpaths.map((t) => {
-    const f = t.shapes ? null : byKey.get(t.key) ?? null;
-    if (!t.enabled) return { feature: f, toolpath: t, spec: t, tool: null, cut: null, moves: [], error: null, seconds: 0, through: false, depth: null };
-    if (nested) {
-      if (!t.shapes && others.has(t.key)) return idle(t, t, others.get(t.key)!);
-      const picked = t.shapes?.length ? shapesRegion(doc, t.shapes) : null;
-      if (picked && piecesOn(doc.sheets!, stock, picked).length === 0) return idle(t, t, null);
-    }
-    return planRow(doc, model, f, t, t, m, stock, values, cleared);
-  });
+  const off = (t: Toolpath): PlannedRow => ({ feature: t.shapes ? null : byKey.get(t.key) ?? null, toolpath: t, spec: t, tool: null, cut: null, moves: [], error: null, seconds: 0, through: false, depth: null });
+  const jobs = doc.toolpaths.map((t) => ({
+    spec: t,
+    plan: (work: TabWork, c: Cleared): PlannedRow => {
+      if (!t.enabled) return off(t);
+      if (nested) {
+        if (!t.shapes && others.has(t.key)) return idle(t, t, others.get(t.key)!);
+        const picked = t.shapes?.length ? shapesRegion(doc, t.shapes) : null;
+        if (picked && piecesOn(doc.sheets!, stock, picked).length === 0) return idle(t, t, null);
+      }
+      return planRow(doc, model, t.shapes ? null : byKey.get(t.key) ?? null, t, t, m, stock, values, c, work);
+    },
+  }));
+  const rows = planTogether(jobs, [], stock, m);
   const taken = new Set(doc.toolpaths.map((t) => t.key));
-  const clearedBySuggestions: Cleared = [...cleared];
   // Suggestions cover every sheet, so one OK sets up them all.
-  const proposals = cuttingOrder(
-    [...features, ...others.values()].filter((f) => !taken.has(f.key)).map((f, i) => ({ ...proposalFor(f, m), id: String(i) })),
-  ).map((spec) => {
-    const { id: _id, ...rest } = spec;
+  const specs = cuttingOrder([...features, ...others.values()].filter((f) => !taken.has(f.key)).map((f, i) => ({ ...proposalFor(f, m), id: String(i) }))).map(({ id: _id, ...rest }) => {
     void _id;
-    const f = byKey.get(rest.key);
-    if (!f) return idle(null, rest, others.get(rest.key)!);
-    return planRow(doc, model, f, null, rest, m, stock, values, clearedBySuggestions);
+    return rest;
   });
+  // Suggestions are planned as they will be cut: along with the toolpaths already there.
+  const suggested = specs.map((spec) => ({ spec, plan: (work: TabWork, c: Cleared) => (byKey.has(spec.key) ? planRow(doc, model, byKey.get(spec.key)!, null, spec, m, stock, values, c, work) : idle(null, spec, others.get(spec.key)!)) }));
+  const proposals = suggested.length ? planTogether([...jobs, ...suggested], [], stock, m).slice(jobs.length) : [];
   return { stock, features, rows, proposals, uncut, values };
 }
 
