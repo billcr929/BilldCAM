@@ -24,6 +24,8 @@ export class DocumentStore {
   private listeners = new Set<Listener>();
   private changeCount = 0;
   private savedAt = 0;
+  /** Counts the jobs opened, so views can tell another job from an edit. */
+  opened = 0;
 
   constructor(doc: BilldDocument = createDocument()) {
     this.doc = deepFreeze(doc);
@@ -73,6 +75,7 @@ export class DocumentStore {
   replace = (doc: BilldDocument, unsaved = false): void => {
     this.past = [];
     this.future = [];
+    this.opened++;
     // Set before listeners run, so they see the right isDirty().
     this.savedAt = unsaved ? -1 : this.changeCount + 1;
     this.set(doc);

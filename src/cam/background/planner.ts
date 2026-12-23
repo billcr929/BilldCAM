@@ -56,6 +56,8 @@ export class Planner {
   private waiting: Waiting[] = [];
   private answers = new Map<number, (r: never) => void>();
   private asked = 0;
+  /** The inlay question not answered yet. The worker drops it for a newer one. */
+  private inlayAsked = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private listeners = new Set<() => void>();
   private now: PlannerState = { plan: null, status: 'ready', at: 0, of: 0, error: null, carving: 0 };
@@ -229,7 +231,8 @@ export class Planner {
   /** What keeps an inlay of `doc` from being cut, or null; undefined when it was cancelled. */
   async inlay(doc: BilldDocument, inlay: string): Promise<string | null | undefined> {
     if (!(await this.current(true))) return undefined;
-    return this.ask<string | null | undefined>((id) => ({ kind: 'inlay', id, patch: diff(this.there, doc), inlay }));
+    this.answer(this.inlayAsked, undefined);
+    return this.ask<string | null | undefined>((id) => ({ kind: 'inlay', id: (this.inlayAsked = id), patch: diff(this.there, doc), inlay }));
   }
 
   private ask<R>(m: (id: number) => ToPlanner): Promise<R | null> {
