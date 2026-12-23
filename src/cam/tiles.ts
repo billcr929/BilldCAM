@@ -24,7 +24,7 @@ import { isReliefOp } from '../core/camCommands';
 import { MM_PER_INCH } from '../core/units';
 import { areaMm2, meet } from './clip';
 import { modelOnBoard } from './boards';
-import { APPROACH, MoveList, type Move } from './moves';
+import { APPROACH, MoveList, passDepths, type Move } from './moves';
 import { PIN_CLEAR, PIN_FIT, boxOf, drill, millParams, resolveCut, type CamPlan, type PlannedRow, type ResolvedCut } from './plan';
 import { pocket } from './pocket';
 import { camModel } from './recognize';
@@ -326,7 +326,7 @@ export function cutTiles(doc: BilldDocument, plan: CamPlan, tiles: TileLayout): 
       const edge = (n: number) => (n < 0 ? -Infinity : n >= seams.length ? Infinity : dir * seams[n]!);
       const share = tiles.short[i]!.map((off) => [edge(k - 1) - off, edge(k) - off] as const);
       const ramp = row.spec.op === 'vcarve' || row.spec.plungeStraight ? null : { angle: row.spec.rampAngle };
-      const moves = clipMoves(row.moves, (m) => dir * m[axis], share, { top: stock.top, safe: stock.safe, r: row.tool!.diameter / 2, ramp });
+      const moves = clipMoves(row.moves, (m) => dir * m[axis], share, { top: stock.top, safe: stock.safe, r: row.tool!.diameter / 2, stepdown: row.cut!.stepdown, ramp });
       if (moves.length) operations.push({ name: row.spec.name, tool: row.tool!, cut: row.cut!, moves });
     });
     const holes = pinHoles(doc, stock, tiles, k);
@@ -379,6 +379,8 @@ interface Entry {
   readonly safe: number;
   /** Bit radius, mm. */
   readonly r: number;
+  /** Pass depth, mm. */
+  readonly stepdown: number;
   /** Null: straight down. */
   readonly ramp: { readonly angle?: number } | null;
 }
@@ -456,7 +458,7 @@ class Gone {
 }
 
 /** Bring the bit to the start of a run, at its height. */
-function enterRun({ entry, start, moves }: Run, gone: Gone, { top, r, ramp }: Entry, list: MoveList) {
+function enterRun({ entry, start, moves }: Run, gone: Gone, { top, r, ramp, stepdown }: Entry, list: MoveList) {
   const { x, y, z } = start;
   if (entry === 'planned') return list.travelTo(x, y, z);
   // The last tile cut this spot, but the board may lie a hair off: feed down all the way.
@@ -466,18 +468,25 @@ function enterRun({ entry, start, moves }: Run, gone: Gone, { top, r, ramp }: En
   }
   const wood = Math.min(top, gone.down(list.stage, start) ?? top);
   list.travelTo(x, y, Math.max(z, wood + APPROACH));
-  if (ramp && wood > z + 1e-6) {
+  if (wood <= z + 1e-6) return list.plunge(z);
+  if (ramp) {
     list.plunge(wood);
-    zigzag(start, moves, wood, r, ramp.angle, list);
+    if (zigzag(start, moves, wood, r, ramp.angle, list)) return list.plunge(z);
   }
-  list.plunge(z);
+  // Straight down, a pass at a time: beside an earlier groove the wood is part gone, but not all of it.
+  let done = wood;
+  for (const down of passDepths(wood, z, stepdown)) {
+    list.travelTo(x, y, done + APPROACH);
+    list.plunge(down);
+    done = down;
+  }
 }
 
 /** Most times a ramp goes there and back. Shorter runs than that are plunged. */
 const MOST_TURNS = 40;
 
-/** Slope down along the start of a run and back again, ending where it starts. Does nothing when there is no room. */
-function zigzag(start: Point, moves: readonly Move[], wood: number, r: number, angle: number | undefined, list: MoveList) {
+/** Slope down along the start of a run and back again, ending where it starts. False, with nothing done, when there is no room. */
+function zigzag(start: Point, moves: readonly Move[], wood: number, r: number, angle: number | undefined, list: MoveList): boolean {
   const drop = wood - start.z;
   const want = angle === undefined ? 2 * Math.PI * r : drop / Math.tan((angle * Math.PI) / 180);
   // As far along as it takes, but not up over a tab.
@@ -491,7 +500,7 @@ function zigzag(start: Point, moves: readonly Move[], wood: number, r: number, a
   }
   const room = pts[pts.length - 1]!.s;
   const turns = Math.ceil(want / (2 * Math.max(room, 1e-9)) - 1e-9);
-  if (turns > MOST_TURNS) return;
+  if (turns > MOST_TURNS) return false;
   const leg = want / (2 * turns);
   const spot = (s: number) => {
     const i = Math.max(1, pts.findIndex((p) => p.s >= s - 1e-9));
@@ -504,4 +513,5 @@ function zigzag(start: Point, moves: readonly Move[], wood: number, r: number, a
     const stops = k % 2 ? [...inner].reverse().concat(0) : [...inner, leg];
     for (const s of stops) list.ramp(...spot(s), wood - (drop * (k * leg + (k % 2 ? leg - s : s))) / want);
   }
+  return true;
 }

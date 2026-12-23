@@ -130,7 +130,7 @@ describe('what is cut', () => {
 });
 
 describe('one path cut at a seam', () => {
-  const how = { top: 0, safe: 5, r: 3, ramp: {} };
+  const how = { top: 0, safe: 5, r: 3, stepdown: 2, ramp: {} };
   const m = (kind: Move['kind'], x: number, z: number): Move => ({ kind, x, y: 0, z });
   // There and back at two depths, 0 to 100.
   const path = [m('rapid', 0, 5), m('rapid', 0, 1), m('plunge', 0, -2), m('cut', 100, -2), m('cut', 0, -2), m('plunge', 0, -4), m('cut', 100, -4)];
@@ -144,6 +144,12 @@ describe('one path cut at a seam', () => {
     const fresh = clipMoves([m('rapid', 100, 1), m('plunge', 100, -2), m('cut', 0, -2)], x, [[-Infinity, 60]], how);
     expect(fresh.some((p) => p.kind === 'ramp')).toBe(true);
     expect(fresh.filter((p) => p.kind === 'plunge').every((p) => p.z >= -1e-9 || Math.abs(p.z + 2) < 1e-9)).toBe(true);
+  });
+  it('goes straight down a pass at a time where it can’t ramp', () => {
+    const got = clipMoves([m('rapid', 100, 1), m('plunge', 100, -5), m('cut', 0, -5)], x, [[-Infinity, 60]], { ...how, ramp: null });
+    const down = got.filter((p) => p.kind === 'plunge').map((p) => p.z);
+    expect(down).toHaveLength(3);
+    down.forEach((z, i) => expect(z).toBeCloseTo((-5 * (i + 1)) / 3));
   });
   it('next tile: feeds down where the last one cut', () => {
     const got = clipMoves(path, x, [[60, Infinity]], how);
