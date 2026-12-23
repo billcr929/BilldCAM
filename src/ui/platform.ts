@@ -68,6 +68,21 @@ export async function askSavePath(defaultName: string, filter: { name: string; e
 
 /** Ask for a file to open; returns its path (or name) and text, or null if cancelled. */
 export async function openFile(filter: { name: string; extensions: string[] }): Promise<{ path: string; text: string } | null> {
+  return pickFile(filter, async (f, name) => ({ path: name, text: await f.text() }), async (path, invoke) => ({ path, text: await invoke<string>('read_text_file', { path }) }));
+}
+
+/** The same for a file that may not be text. */
+export async function openBytes(filter: { name: string; extensions: string[] }): Promise<{ path: string; data: Uint8Array<ArrayBuffer> } | null> {
+  return pickFile(
+    filter,
+    async (f, name) => ({ path: name, data: new Uint8Array(await f.arrayBuffer()) }),
+    async (path, invoke) => ({ path, data: new Uint8Array(await invoke<ArrayBuffer>('read_binary_file', { path })) }),
+  );
+}
+
+type Invoke = <T>(cmd: string, args: Record<string, unknown>) => Promise<T>;
+
+async function pickFile<R>(filter: { name: string; extensions: string[] }, fromBrowser: (f: File, name: string) => Promise<R>, fromDisk: (path: string, invoke: Invoke) => Promise<R>): Promise<R | null> {
   if (!isTauri()) {
     return new Promise((resolve) => {
       const input = document.createElement('input');
@@ -83,7 +98,7 @@ export async function openFile(filter: { name: string; extensions: string[] }): 
       input.onchange = async () => {
         const f = input.files?.[0];
         input.remove();
-        resolve(f ? { path: f.name, text: await f.text() } : null);
+        resolve(f ? await fromBrowser(f, f.name) : null);
       };
       input.click();
     });
@@ -91,7 +106,7 @@ export async function openFile(filter: { name: string; extensions: string[] }): 
   const { invoke, dialog } = await tauri();
   const path = await dialog.open({ multiple: false, filters: [filter] });
   if (!path || Array.isArray(path)) return null;
-  return { path, text: await invoke<string>('read_text_file', { path }) };
+  return fromDisk(path, invoke);
 }
 
 export { baseName };

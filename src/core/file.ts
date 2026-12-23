@@ -7,7 +7,6 @@ import {
   curvePointIds,
   type BilldDocument,
   type Board,
-  type CutNumbers,
   type BuildStep,
   type Constraint,
   type CornerKind,
@@ -32,6 +31,7 @@ import {
 } from './model';
 import { isDimension, orderRefs } from './constraints';
 import { dist } from './geometry';
+import { readBit, readCutNumbers } from './bits';
 import { checkText } from './textCommands';
 import { checkStock, validRampAngle } from './camCommands';
 import { depthUnitsWritten, drawnValues, settleValues } from './formulas';
@@ -389,24 +389,15 @@ function parseStock(raw: unknown, doc: BilldDocument): Stock | null {
   const m = raw.material;
   if (typeof m.id !== 'string' || typeof m.name !== 'string' || typeof m.pocketTool !== 'string' || typeof m.profileTool !== 'string') throw bad();
   if (!Array.isArray(m.tools) || !Array.isArray(m.cuts) || !num(m.tabWidth) || !num(m.tabHeight)) throw bad();
-  const cutNumbers = (c: Record<string, unknown>): CutNumbers => {
-    const out: Record<string, number> = {};
-    for (const k of ['rpm', 'feed', 'plunge', 'stepdown', 'stepover']) {
-      const v = c[k];
-      if (v === undefined) continue;
-      if (!num(v)) throw bad();
-      out[k] = v;
-    }
-    return out;
-  };
   const tools = m.tools.map((t): Tool => {
-    if (!isObject(t) || typeof t.id !== 'string' || typeof t.name !== 'string' || !num(t.diameter) || !num(t.flutes) || !num(t.number)) throw bad();
-    if (t.type !== 'flat' && t.type !== 'ball' && t.type !== 'vbit') throw bad();
-    return { id: t.id, name: t.name, type: t.type as Tool['type'], diameter: t.diameter, flutes: t.flutes, number: t.number, ...(num(t.angle) ? { angle: t.angle } : {}), ...(typeof t.notes === 'string' ? { notes: t.notes } : {}), ...(isObject(t.start) ? { start: cutNumbers(t.start) } : {}) };
+    const bit = readBit(t);
+    if (!bit) throw bad();
+    return bit;
   });
   const cuts = m.cuts.map((c): ToolCut => {
-    if (!isObject(c) || typeof c.toolId !== 'string') throw bad();
-    return { toolId: c.toolId, ...cutNumbers(c) };
+    const cut = isObject(c) && typeof c.toolId === 'string' ? readCutNumbers(c) : null;
+    if (!cut) throw bad();
+    return { toolId: (c as { toolId: string }).toolId, ...cut };
   });
   const stock: Stock = {
     size,

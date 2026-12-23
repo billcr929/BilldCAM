@@ -1,6 +1,6 @@
 // The native shell. All of BilldCAM's logic lives in the TypeScript app;
 // this opens the window, reads and writes the files the user picks in the
-// open and save dialogs (jobs and G-code), lists the installed fonts, and
+// open and save dialogs (jobs, G-code and bit libraries), lists the installed fonts, and
 // keeps the autosave copies.
 
 mod fonts;
@@ -23,6 +23,14 @@ fn write_text_file(path: String, contents: String) -> Result<(), String> {
 #[tauri::command]
 fn read_text_file(path: String) -> Result<String, String> {
     fs::read_to_string(&path).map_err(|e| format!("Could not open {path}: {e}"))
+}
+
+/// Read a file the user chose in an open dialog that may not be text (Fusion's zipped tool library).
+#[tauri::command]
+fn read_binary_file(path: String) -> Result<tauri::ipc::Response, String> {
+    fs::read(&path)
+        .map(tauri::ipc::Response::new)
+        .map_err(|e| format!("Could not open {path}: {e}"))
 }
 
 /// This window's autosave session, or why there is none.
@@ -73,6 +81,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             write_text_file,
             read_text_file,
+            read_binary_file,
             autosave_write,
             autosave_clear,
             autosave_left,

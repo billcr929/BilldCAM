@@ -1,5 +1,6 @@
 // Commands for the CAM panel: stock setup and accepted toolpaths.
 
+import { checkBit } from './bits';
 import type { BilldDocument, CutNumbers, Exprs, Material, Stock, Toolpath } from './model';
 
 export type ToolpathSpec = Omit<Toolpath, 'id'>;
@@ -37,8 +38,7 @@ export function checkMaterial(m: Material): string | null {
   if (!m.name.trim()) return 'Material has no name';
   const ids = new Set(m.tools.map((t) => t.id));
   for (const t of m.tools) {
-    if (!pos(t.diameter)) return `${t.name}: diameter must be more than zero`;
-    const err = t.start && checkCut(t.start);
+    const err = checkBit(t) ?? (t.start && checkCut(t.start));
     if (err) return `${t.name}: ${err}`;
   }
   if (!ids.has(m.pocketTool) || !ids.has(m.profileTool)) return 'Material names a bit that is not in its list';

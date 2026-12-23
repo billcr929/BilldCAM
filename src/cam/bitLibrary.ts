@@ -5,6 +5,7 @@
 // decides what a library change does to the open job.
 
 import type { CutNumbers, Material, Tool, ToolCut, ToolType } from '../core/model';
+import { readBit, sameShape, tidyBit } from '../core/bits';
 import { checkMaterial } from '../core/camCommands';
 import { MM_PER_INCH } from '../core/units';
 import { MATERIALS } from './materials';
@@ -21,7 +22,7 @@ export type CutKey = keyof CutNumbers;
 export type BitPatch = Partial<Omit<Tool, 'id'>>;
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-const newId = () => `bit-${crypto.randomUUID()}`;
+export const newId = () => `bit-${crypto.randomUUID()}`;
 const strip = ({ tools: _tools, ...m }: Material): LibraryMaterial => m;
 
 /** What a new user starts with: common bits with starting values, and materials with no numbers. */
@@ -45,7 +46,8 @@ function withDefaults<M extends LibraryMaterial>(m: M, tools: readonly Tool[]): 
   return { ...m, pocketTool: ok(m.pocketTool) ? m.pocketTool : fallback.id, profileTool: ok(m.profileTool) ? m.profileTool : fallback.id };
 }
 
-const rebuilt = (tools: readonly Tool[], materials: readonly LibraryMaterial[]): BitLibrary => ({ tools, materials: materials.map((m) => withDefaults(m, tools)) });
+/** A library whose materials name end mills it has. */
+export const rebuilt = (tools: readonly Tool[], materials: readonly LibraryMaterial[]): BitLibrary => ({ tools, materials: materials.map((m) => withDefaults(m, tools)) });
 
 /** One material with every bit in the library, as a job's stock setup takes it. */
 export function materialFrom(lib: BitLibrary, id: string): Material | null {
@@ -85,10 +87,20 @@ export function freeNumber(tools: readonly Tool[]): number {
   return n;
 }
 
-const NEW_NAMES: Record<ToolType, string> = { flat: 'New end mill', ball: 'New ball nose', vbit: 'New V-bit' };
+const NEW_NAMES: Record<ToolType, string> = {
+  flat: 'New end mill',
+  bullnose: 'New bull nose',
+  ball: 'New ball nose',
+  taperball: 'New tapered ball nose',
+  vbit: 'New V-bit',
+  flatv: 'New flat-tip V-bit',
+  roundover: 'New round-over',
+  drill: 'New drill',
+  custom: 'New custom shape',
+};
 
 export function addBit(lib: BitLibrary, type: ToolType): { lib: BitLibrary; id: string } {
-  const t: Tool = { id: newId(), name: NEW_NAMES[type], type, diameter: 0.25 * MM_PER_INCH, flutes: 2, number: freeNumber(lib.tools), ...(type === 'vbit' ? { angle: 60 } : {}) };
+  const t = tidyBit({ id: newId(), name: NEW_NAMES[type], type, diameter: 0.25 * MM_PER_INCH, flutes: 2, number: freeNumber(lib.tools) });
   return { lib: rebuilt([...lib.tools, t], lib.materials), id: t.id };
 }
 
@@ -114,9 +126,11 @@ export function updateBit(lib: BitLibrary, id: string, patch: BitPatch): BitLibr
   if (patch.type && patch.type !== 'flat' && isLastEndMill(lib, id)) return lib;
   const tools = lib.tools.map((t) => {
     if (t.id !== id) return t;
-    const { angle, notes, ...rest } = { ...t, ...patch };
-    // Only V-bits have an angle, and empty notes are left out.
-    return { ...rest, ...(rest.type === 'vbit' ? { angle: angle ?? 60 } : {}), ...(notes?.trim() ? { notes: notes.trim() } : {}) };
+    const next = { ...t, ...patch };
+    // An angle means something else on another type, so a new type starts with its own sizes.
+    const { notes, ...rest } = next.type === t.type ? next : { ...next, angle: undefined, tip: undefined, taper: undefined, radius: undefined, shape: undefined };
+    // Empty notes are left out.
+    return { ...tidyBit(rest), ...(notes?.trim() ? { notes: notes.trim() } : {}) };
   });
   return rebuilt(tools, lib.materials);
 }
@@ -140,8 +154,6 @@ export function setCut(lib: BitLibrary, materialId: string, toolId: string, key:
     }),
   };
 }
-
-const sameShape = (a: Tool, b: Tool) => a.type === b.type && Math.abs(a.diameter - b.diameter) < 1e-6 && (a.type !== 'vbit' || a.angle === b.angle);
 
 /**
  * Keep a job's bit, and its numbers for the job's material, in the library.
@@ -209,23 +221,6 @@ export function switchMaterial(lib: BitLibrary, job: Material, id: string, inUse
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-const TYPES: readonly unknown[] = ['flat', 'ball', 'vbit'];
-
-function goodTool(t: unknown): t is Tool {
-  return (
-    isObj(t) &&
-    typeof t.id === 'string' &&
-    typeof t.name === 'string' &&
-    TYPES.includes(t.type) &&
-    Number.isFinite(t.diameter) &&
-    Number.isFinite(t.flutes) &&
-    Number.isFinite(t.number) &&
-    (t.angle === undefined || Number.isFinite(t.angle)) &&
-    (t.notes === undefined || typeof t.notes === 'string') &&
-    (t.start === undefined || isObj(t.start))
-  );
-}
-
 function goodMaterial(m: unknown, tools: readonly Tool[]): m is LibraryMaterial {
   if (!isObj(m) || typeof m.id !== 'string' || typeof m.name !== 'string' || !Array.isArray(m.cuts) || !m.cuts.every(isObj)) return false;
   return checkMaterial({ ...(m as unknown as LibraryMaterial), tools }) === null;
@@ -234,8 +229,8 @@ function goodMaterial(m: unknown, tools: readonly Tool[]): m is LibraryMaterial 
 /** A saved library, or null when it is damaged. */
 export function readLibrary(raw: unknown): BitLibrary | null {
   if (!isObj(raw) || !Array.isArray(raw.tools) || !Array.isArray(raw.materials) || raw.materials.length === 0) return null;
-  const tools: unknown[] = raw.tools;
-  if (!tools.every(goodTool)) return null;
+  const tools = raw.tools.map(readBit).filter((t) => t !== null);
+  if (tools.length !== raw.tools.length) return null;
   const materials: unknown[] = raw.materials;
   if (!materials.every((m) => goodMaterial(m, tools))) return null;
   return { tools, materials: materials as LibraryMaterial[] };
@@ -249,7 +244,7 @@ export function readLibrary(raw: unknown): BitLibrary | null {
  */
 export function fromMaterials(raw: unknown): BitLibrary | null {
   if (!Array.isArray(raw)) return null;
-  const saved = raw.filter((m): m is Material => isObj(m) && Array.isArray(m.tools) && m.tools.every(goodTool) && goodMaterial(m, m.tools));
+  const saved = raw.filter((m): m is Material => isObj(m) && Array.isArray(m.tools) && m.tools.every((t) => readBit(t) !== null) && goodMaterial(m, m.tools));
   if (saved.length === 0) return null;
   const starter = starterLibrary();
   // The two bits shipped back then, which had no starting values.

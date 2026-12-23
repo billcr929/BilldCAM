@@ -69,8 +69,8 @@ describe('V-carve toolpaths', () => {
     const { doc, frame, square } = art();
     const err = (d: BilldDocument) => planCam(d).rows[0]!.error;
     expect(err(add(doc, 'vcarve', []))).toBe('Pick the shapes to cut');
-    expect(err(add(doc, 'vcarve', [square], { toolId: 'em250' }))).toBe('Pick a V-bit');
-    expect(err(add(doc, 'pocket', [square], { toolId: 'vb60', cutDepth: 2 }))).toMatch(/can’t cut this/);
+    expect(err(add(doc, 'vcarve', [square], { toolId: 'em250' }))).toBe('This needs a V-bit. 1/4" Flat End Mill is an end mill.');
+    expect(err(add(doc, 'pocket', [square], { toolId: 'vb60', cutDepth: 2 }))).toMatch(/needs an end mill/);
     // The frame needs about 0.25".
     expect(err(add(art({ thickness: { kind: 'custom', t: 0.2 * IN } }).doc, 'vcarve', frame))).toBe('It cuts deeper than the stock');
     const noAngle = { ...HARD_MAPLE, tools: HARD_MAPLE.tools.map((t) => (t.type === 'vbit' ? { ...t, angle: undefined } : t)) };
