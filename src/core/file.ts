@@ -11,6 +11,7 @@ import {
   type Layer,
   type Level,
   type Profile,
+  type Sheets,
   type Sketch,
   type SketchCurve,
   type SketchPoint,
@@ -22,6 +23,7 @@ import {
 } from './model';
 import { dist } from './geometry';
 import { checkStock } from './camCommands';
+import { checkSheets } from './nestCommand';
 
 export const FILE_EXTENSION = 'billd';
 const FORMAT = 'billdcam';
@@ -81,7 +83,8 @@ export function parseDocument(text: string): BilldDocument {
   const stock = parseStock(raw.stock, base);
   const toolpaths = parseToolpaths(raw.toolpaths, stock);
   const tpHighest = Math.max(0, ...toolpaths.map((t) => Number(/^[A-Z](\d+)$/.exec(t.id)?.[1] ?? 0)));
-  return { ...base, stock, toolpaths, nextId: Math.max(nextId, tpHighest + 1) };
+  const sheets = parseSheets(raw.sheets);
+  return { ...base, stock, ...(sheets ? { sheets } : {}), toolpaths, nextId: Math.max(nextId, tpHighest + 1) };
 }
 
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -219,6 +222,18 @@ function parseStock(raw: unknown, doc: BilldDocument): Stock | null {
   const err = checkStock(doc, stock);
   if (err) throw bad(`Stock setup is damaged: ${err}`);
   return stock;
+}
+
+/** Sheets from nesting. Jobs that were never nested have none. */
+function parseSheets(raw: unknown): Sheets | null {
+  if (raw === undefined || raw === null) return null;
+  const bad = () => new BilldFileError('Sheets are damaged');
+  if (!isObject(raw) || !isObject(raw.box) || !num(raw.count) || !num(raw.pitch) || !num(raw.active)) throw bad();
+  const b = raw.box;
+  if (!num(b.minX) || !num(b.minY) || !num(b.maxX) || !num(b.maxY)) throw bad();
+  const s: Sheets = { count: raw.count, pitch: raw.pitch, active: raw.active, box: { minX: b.minX, minY: b.minY, maxX: b.maxX, maxY: b.maxY } };
+  if (checkSheets(s)) throw bad();
+  return s;
 }
 
 const OPS = new Set(['pocket', 'profileOutside', 'profileInside']);

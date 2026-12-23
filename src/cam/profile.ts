@@ -6,6 +6,7 @@ import { areaPaths, type Path64, type Paths64 } from 'clipper2-ts';
 import { MIN_AREA, SCALE, areaMm2, offset, pieces, simplifyLoops } from './clip';
 import { APPROACH, passDepths, type MoveList, type Pt } from './moves';
 import { insideArea, type CutParams } from './pocket';
+import { ANCHOR, joinSpans, stripDistance, tabStrip, type TabStrip } from './tabs';
 
 export interface Tabs {
   readonly count: number;
@@ -48,6 +49,8 @@ export interface TabPlan {
   starts: Pt[];
   /** Length of each tab span along the loop, tool included, mm. */
   span: number;
+  /** The wood each tab needs, in the same order as the centres. */
+  strips: TabStrip[];
 }
 
 const near = (pts: readonly Pt[], c: Pt): number => {
@@ -93,18 +96,13 @@ function pointAt(g: LoopGeo, s: number): { p: Pt; dir: Pt } {
 
 /**
  * A tab holds only if the rest of the loop stays clear of its wood. Near an
- * inside corner the pass along the other side cuts it away, so such tabs
- * slide along the loop until they hold. Null if one can't be placed.
+ * inside corner the pass along the other side cuts it away, and in a narrow
+ * slot nothing is left for it to reach, so such tabs slide along the loop until
+ * they hold. Failing that, all of them are spread over the places that hold.
+ * Null if they can't be placed.
  */
-function keepOffCorners(g: LoopGeo, spans: [number, number][], region: Paths64, side: 'outside' | 'inside', r: number): [number, number][] | null {
-  // Which way the material lies: the same side all along a loop.
-  const inPart = (q: Pt) => insideArea(region, q[0], q[1]) === (side === 'outside');
-  let vote = 0;
-  for (let i = 0; i < 16; i++) {
-    const { p: q, dir } = pointAt(g, ((i + 0.5) * g.L) / 16);
-    vote += inPart([q[0] - dir[1] * (r + 0.3), q[1] + dir[0] * (r + 0.3)]) ? 1 : -1;
-  }
-  const ms = vote >= 0 ? 1 : -1;
+function keepOffCorners(g: LoopGeo, spans: [number, number][], region: Paths64, side: 'outside' | 'inside', r: number, width: number): [number, number][] | null {
+  const ms = wallSide(g, region, side, r);
   // Inside corners: where the path turns sharply away from the material.
   const corners: number[] = [];
   for (let i = 1; i < g.closed.length; i++) {
@@ -119,38 +117,129 @@ function keepOffCorners(g: LoopGeo, spans: [number, number][], region: Paths64, 
     if (turn < -0.17) corners.push(g.cum[i]!);
   }
   const circ = (x: number, y: number) => Math.min(Math.abs(x - y), g.L - Math.abs(x - y));
-  const holds = (from: number, to: number): boolean => {
+  // The part this loop goes round. One next to it may well hold a tab.
+  const { p: start, dir: ahead } = pointAt(g, g.L / 2);
+  const own = pieces(region).filter((p) => insideArea(p, start[0] - ahead[1] * ms * (r + 0.3), start[1] + ahead[0] * ms * (r + 0.3)));
+  const n = Math.max(8, Math.ceil(g.L / 0.2));
+  const step = g.L / n;
+  const path = everyStep(g, n, step);
+  const holds = (from: number, to: number, scrap: boolean): boolean => {
     for (const k of corners) if ((k >= from - r && k <= to + r) || circ(k, from) < r || circ(k, to) < r) return false;
-    const s = (from + to) / 2;
-    const { p: c, dir } = pointAt(g, s);
-    // The tab's wood, just past the wall on the material side.
-    const w: Pt = [c[0] - dir[1] * ms * (r + 0.3), c[1] + dir[0] * ms * (r + 0.3)];
-    for (let t = 0; t < g.L; t += 0.2) {
-      if (t > from - 0.05 && t < to + 0.05) continue;
-      const q = pointAt(g, t).p;
-      if (Math.hypot(q[0] - w[0], q[1] - w[1]) < r - 0.05) return false;
+    const { p: c, dir } = pointAt(g, (from + to) / 2);
+    const spot = (along: number, out: number): Pt => [c[0] + dir[0] * along + dir[1] * ms * out, c[1] + dir[1] * along - dir[0] * ms * out];
+    // The tab's wood just past the wall, and the scrap it reaches on the other side of the cut.
+    const wood = [spot(0, -r - 0.3)];
+    if (scrap) {
+      const beyond = [-width / 2, 0, width / 2].flatMap((along) => [spot(along, r + 0.3), spot(along, r + ANCHOR)]);
+      // Across a slot barely wider than the bit is the same part again, not scrap.
+      if (beyond.some(([x, y]) => (side === 'inside' ? !insideArea(region, x, y) : own.some((p) => insideArea(p, x, y))))) return false;
+      wood.push(...beyond);
     }
-    return true;
+    return !path.some((q, i) => {
+      const t = i * step;
+      if (t > from - 0.05 && t < to + 0.05) return false;
+      return wood.some((w) => Math.hypot(q[0] - w[0], q[1] - w[1]) < r - 0.05);
+    });
   };
-  const out: [number, number][] = [];
   const room = spans.length > 0 ? (0.8 * g.L) / (2 * spans.length) : 0;
-  for (const [a, b] of spans) {
-    const w = b - a;
-    let placed: [number, number] | null = null;
-    for (let k = 0; k <= room && !placed; k += 0.5) {
-      for (const d of k === 0 ? [0] : [k, -k]) {
-        const from = a + d;
-        if (from < w / 2 || from + w > g.L - w / 2) continue;
-        if (holds(from, from + w)) {
-          placed = [from, from + w];
-          break;
+  const slide = (scrap: boolean): [number, number][] | null => {
+    const out: [number, number][] = [];
+    for (const [a, b] of spans) {
+      const w = b - a;
+      let placed: [number, number] | null = null;
+      for (let k = 0; k <= room && !placed; k += 0.5) {
+        for (const d of k === 0 ? [0] : [k, -k]) {
+          const from = a + d;
+          if (from < w / 2 || from + w > g.L - w / 2) continue;
+          if (holds(from, from + w, scrap)) {
+            placed = [from, from + w];
+            break;
+          }
         }
       }
+      if (!placed) return null;
+      out.push(placed);
     }
-    if (!placed) return null;
-    out.push(placed);
+    return out;
+  };
+  const spread = (): [number, number][] | null => {
+    const w = spans[0]![1] - spans[0]![0];
+    const good: number[] = [];
+    for (let from = w / 2; from + w <= g.L - w / 2; from += 0.5) if (holds(from, from + w, true)) good.push(from);
+    if (good.length < spans.length) return null;
+    const out = spans.map((_, i): [number, number] => {
+      const from = good[Math.floor(((i + 0.5) * good.length) / spans.length)]!;
+      return [from, from + w];
+    });
+    return out.every(([a], i) => i === 0 || a - out[i - 1]![0] >= 1.5 * w) ? out : null;
+  };
+  if (spans.length === 0) return [];
+  // In a hole too narrow to leave any scrap, nothing is there to hold and any place will do.
+  return slide(true) ?? spread() ?? (side === 'inside' ? slide(false) : null);
+}
+
+/** Which side of a loop its wall is on: 1 for the left of the way it runs, -1 for the right. */
+function wallSide(g: LoopGeo, region: Paths64, side: 'outside' | 'inside', r: number): 1 | -1 {
+  // The same side all along a loop, so most of a few places decides.
+  let vote = 0;
+  for (let i = 0; i < 16; i++) {
+    const { p: q, dir } = pointAt(g, ((i + 0.5) * g.L) / 16);
+    vote += insideArea(region, q[0] - dir[1] * (r + 0.3), q[1] + dir[0] * (r + 0.3)) === (side === 'outside') ? 1 : -1;
+  }
+  return vote >= 0 ? 1 : -1;
+}
+
+/** Where a loop has to lift over other cuts' tabs: spans along it. Spans past its end wrap round. */
+function overTabs(g: LoopGeo, strips: readonly TabStrip[], r: number): [number, number][] {
+  const xs = g.closed.map((q) => q[0]);
+  const ys = g.closed.map((q) => q[1]);
+  const box = [xs.reduce((a, b) => Math.min(a, b)), ys.reduce((a, b) => Math.min(a, b)), xs.reduce((a, b) => Math.max(a, b)), ys.reduce((a, b) => Math.max(a, b))] as const;
+  const out: [number, number][] = [];
+  const n = Math.max(8, Math.ceil(g.L / 0.2));
+  const step = g.L / n;
+  let pts: Pt[] | null = null;
+  for (const s of strips) {
+    const far = s.half + s.back + s.reach + r;
+    if (s.c[0] < box[0] - far || s.c[1] < box[1] - far || s.c[0] > box[2] + far || s.c[1] > box[3] + far) continue;
+    pts ??= everyStep(g, n, step);
+    const hit = pts.map((q) => stripDistance(s, q[0], q[1]) < r + 0.01);
+    for (let i = 0; i < n; i++) {
+      if (!hit[i] || hit[(i + n - 1) % n]) continue;
+      let k = 1;
+      while (hit[(i + k) % n] && k < n) k++;
+      // From one step before the first touch to one after the last.
+      out.push([(i - 1) * step, (i + k) * step]);
+    }
+    if (hit.every(Boolean)) out.push([0, g.L]);
   }
   return out;
+}
+
+/** `n` places along a loop, `step` apart. */
+function everyStep(g: LoopGeo, n: number, step: number): Pt[] {
+  let i = 1;
+  return Array.from({ length: n }, (_, k) => {
+    while (i < g.cum.length - 1 && g.cum[i]! < k * step) i++;
+    const a = g.closed[i - 1]!;
+    const b = g.closed[i]!;
+    const t = Math.min(1, (k * step - g.cum[i - 1]!) / Math.max(1e-12, g.cum[i]! - g.cum[i - 1]!));
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  });
+}
+
+/** Start a loop somewhere else, `s0` along it, and move its spans to match. */
+function startAt(g: LoopGeo, spans: readonly (readonly [number, number])[], s0: number): { geo: LoopGeo; spans: [number, number][] } {
+  const { p } = pointAt(g, s0);
+  const rest = g.closed.slice(0, -1).map((q, i) => ({ q, s: g.cum[i]! }));
+  const pts = [p, ...rest.filter((x) => x.s > s0 + 1e-6).map((x) => x.q), ...rest.filter((x) => x.s < s0 - 1e-6).map((x) => x.q)];
+  return { geo: measure(pts), spans: spans.map(([a, b]) => (a >= s0 ? [a - s0, b - s0] : [a - s0 + g.L, b - s0 + g.L])) };
+}
+
+function measure(pts: readonly Pt[]): LoopGeo {
+  const closed = [...pts, pts[0]!];
+  const cum = [0];
+  for (let i = 1; i < closed.length; i++) cum.push(cum[i - 1]! + Math.hypot(closed[i]![0] - closed[i - 1]![0], closed[i]![1] - closed[i - 1]![1]));
+  return { closed, cum, L: cum[cum.length - 1]! };
 }
 
 /** Arc-length spans [from, to] along a loop of length L where tabs stand. */
@@ -175,14 +264,16 @@ export function profile(
   p: CutParams,
   tabs: Tabs | null,
   out: MoveList,
-  shared?: TabPlan,
+  shared: TabPlan = { centres: [], starts: [], span: 0, strips: [] },
+  /** Tabs of the other toolpaths, to lift over. */
+  others: readonly TabStrip[] = [],
 ): string | null {
   const raw = profileLoops(region, side, p);
   if (typeof raw === 'string') return raw;
   const tabTop = bottom + (tabs?.height ?? 0);
   const wantTabs = tabs !== null && tabs.count > 0;
   // Finish passes start where the roughing started, so their tabs line up.
-  const loops = shared && shared.starts.length > 0 ? raw.map((pts) => {
+  const loops = shared.starts.length > 0 ? raw.map((pts) => {
     let i = 0;
     let bd = Infinity;
     for (const st of shared.starts) {
@@ -195,31 +286,36 @@ export function profile(
     }
     return [...pts.slice(i), ...pts.slice(0, i)];
   }) : raw;
-  const geo = loops.map((pts) => {
-    const closed = [...pts, pts[0]!];
-    const cum = [0];
-    for (let i = 1; i < closed.length; i++) cum.push(cum[i - 1]! + Math.hypot(closed[i]![0] - closed[i - 1]![0], closed[i]![1] - closed[i - 1]![1]));
-    return { closed, cum, L: cum[cum.length - 1]! };
-  });
+  const geo = loops.map(measure);
   const spansFor: [number, number][][] = geo.map(() => []);
-  if (wantTabs && shared && shared.centres.length > 0) {
-    // Each tab goes on the loop it is nearest, at the matching place.
-    for (const c of shared.centres) {
+  /** Tabs of the other loops here, by loop. */
+  const besides: TabStrip[][] = geo.map(() => []);
+  if (wantTabs && shared.centres.length > 0) {
+    // Each tab goes on the loop round its own wall, at the matching place.
+    const walls = geo.map((g) => (geo.length > 1 ? wallSide(g, region, side, p.r) : 1));
+    shared.centres.forEach((c, k) => {
       let bi = -1;
       let bp = { s: 0, d: Infinity };
+      let facing = false;
       geo.forEach((g, i) => {
         const pr = project(g.closed, g.cum, c);
-        if (pr.d < bp.d) {
+        const { dir } = pointAt(g, pr.s);
+        const { out: away } = shared.strips[k]!;
+        // A neighbour's loop can be as near, but its wall is the other way.
+        const own = (-dir[1] * away[0] + dir[0] * away[1]) * walls[i]! <= 0;
+        if (own === facing ? pr.d < bp.d : own) {
           bp = pr;
           bi = i;
+          facing = own;
         }
       });
-      if (bi < 0) continue;
+      if (bi < 0) return;
+      besides.forEach((b, i) => i !== bi && b.push(shared.strips[k]!));
       const L = geo[bi]!.L;
       const h = Math.min(shared.span, L) / 2;
       const from = Math.max(0, Math.min(L - 2 * h, bp.s - h));
       spansFor[bi]!.push([from, from + 2 * h]);
-    }
+    });
     for (const sp of spansFor) {
       sp.sort((a, b) => a[0] - b[0]);
       // Overlapping tabs become one.
@@ -234,28 +330,61 @@ export function profile(
     const span = tabs.width + 2 * p.r;
     for (let li = 0; li < geo.length; li++) {
       const g = geo[li]!;
-      const sp = keepOffCorners(g, tabSpans(g.L, tabs, p.r), region, side, p.r);
-      if (sp === null) return 'A tab would land at an inside corner and be cut away. Use fewer tabs.';
+      const sp = keepOffCorners(g, tabSpans(g.L, tabs, p.r), region, side, p.r, tabs.width);
+      if (sp === null) return 'A tab would land where the bit cuts it away. Use fewer tabs.';
       if (sp.length < tabs.count) return sp.length === 0 ? 'No tabs fit on this shape. Turn tabs off.' : `Only ${sp.length} of ${tabs.count} tabs fit on this shape`;
       spansFor[li] = sp;
     }
-    if (shared) {
-      shared.span = span;
-      geo.forEach((g, li) => {
-        shared.starts.push(g.closed[0]!);
-        for (const [a, b] of spansFor[li]!) {
-          const c = (a + b) / 2;
-          let i = 1;
-          while (i < g.cum.length - 1 && g.cum[i]! < c) i++;
-          const t = (c - g.cum[i - 1]!) / Math.max(1e-12, g.cum[i]! - g.cum[i - 1]!);
-          shared.centres.push([g.closed[i - 1]![0] + (g.closed[i]![0] - g.closed[i - 1]![0]) * t, g.closed[i - 1]![1] + (g.closed[i]![1] - g.closed[i - 1]![1]) * t]);
-        }
-      });
-    }
+    shared.span = span;
+    geo.forEach((g, li) => {
+      const ms = wallSide(g, region, side, p.r);
+      for (const [a, b] of spansFor[li]!) {
+        const { p: c, dir } = pointAt(g, (a + b) / 2);
+        const strip = tabStrip(c, dir, [dir[1] * ms, -dir[0] * ms], tabs.width, p.r, tabTop, side === 'inside' ? region : null);
+        shared.centres.push(c);
+        shared.strips.push(strip);
+        besides.forEach((x, i) => i !== li && x.push(strip));
+      }
+    });
   }
+  // Lift over the tabs of the cuts beside this one, so they keep the wood they stand in.
+  const liftFor = geo.map((g, li) => {
+    const [x, y] = g.closed[0]!;
+    const near = [...besides[li]!, ...others].filter((s) => {
+      if (s.top <= bottom + 1e-9) return false;
+      // Cuts inside a hole and cuts outside it have the wall between them.
+      if (side === 'inside' && !insideArea(region, s.c[0], s.c[1])) return false;
+      return !s.hole || insideArea(s.hole, x, y);
+    });
+    const over = overTabs(g, near, p.r);
+    if (over.length === 0) return tabTop;
+    // Begin where the bit goes all the way down, so no span runs over the start.
+    const all = joinSpans([...spansFor[li]!, ...over, ...over.map(([a, b]) => [a + g.L, b + g.L] as const), ...over.map(([a, b]) => [a - g.L, b - g.L] as const)]);
+    const clear = joinSpans([[-g.L, 0], [g.L, 2 * g.L], ...all]);
+    let s0 = 0;
+    if (all.some(([a, b]) => (a < 0 && b > 0) || (a < g.L && b > g.L))) {
+      let widest = 0;
+      for (let i = 1; i < clear.length; i++) {
+        const gap = clear[i]![0] - clear[i - 1]![1];
+        if (gap > widest) {
+          widest = gap;
+          s0 = (clear[i]![0] + clear[i - 1]![1]) / 2;
+        }
+      }
+      if (widest < 1) return null;
+    }
+    const inLoop = over.map(([a, b]) => (a < 0 ? [a + g.L, b + g.L] : [a, b]) as [number, number]);
+    const turned = s0 > 0 ? startAt(g, [...spansFor[li]!, ...inLoop].map(([a, b]) => (a >= g.L ? [a - g.L, b - g.L] : [a, b]) as [number, number]), s0) : { geo: g, spans: [...spansFor[li]!, ...inLoop] };
+    geo[li] = turned.geo;
+    spansFor[li] = joinSpans(turned.spans);
+    return Math.max(tabTop, ...near.map((s) => s.top));
+  });
+  if (liftFor.some((z) => z === null)) return 'The part next to it is too close for tabs';
+  if (wantTabs && shared.starts.length === 0) for (const g of geo) shared.starts.push(g.closed[0]!);
   for (let li = 0; li < geo.length; li++) {
     const { closed, cum } = geo[li]!;
     const spans = spansFor[li]!;
+    const tabTop = liftFor[li]!;
     const at = (s: number): Pt => {
       let i = 1;
       while (i < cum.length - 1 && cum[i]! < s) i++;

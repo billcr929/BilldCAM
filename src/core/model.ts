@@ -257,6 +257,21 @@ export interface Toolpath {
   readonly sideFinish?: SideFinish;
 }
 
+/**
+ * Sheets the parts were nested onto. They stand in a row to the right of the
+ * first, `pitch` apart. The stock is the first sheet; toolpaths, simulation
+ * and G-code are worked out for the `active` one.
+ */
+export interface Sheets {
+  readonly count: number;
+  /** mm from the left edge of one sheet to the left edge of the next. */
+  readonly pitch: number;
+  /** 0 for the first sheet. */
+  readonly active: number;
+  /** The first sheet, mm. Once there is stock, the stock's own size is used. */
+  readonly box: { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number };
+}
+
 export interface BilldDocument {
   /** File format version, bumped when the .billd layout changes. */
   readonly version: 1;
@@ -269,6 +284,8 @@ export interface BilldDocument {
   readonly steps: readonly BuildStep[];
   /** Set up by the user from the CAM panel; there is never a default. */
   readonly stock: Stock | null;
+  /** Set by nesting; absent until then. */
+  readonly sheets?: Sheets;
   /** Accepted toolpaths, in cutting order. */
   readonly toolpaths: readonly Toolpath[];
   /** Next number used to make ids, so commands stay repeatable. */

@@ -19,6 +19,15 @@ const rect = (x0: number, y0: number, x1: number, y1: number): Command => ({
 const circle = (x: number, y: number, r: number): Command => ({ type: 'addCurves', points: [{ x, y }], curves: [{ kind: 'circle', center: 0, r }] });
 
 describe('areas', () => {
+  it('two rectangles snapped side by side are two shapes, not one', () => {
+    for (const second of [rect(10, 0, 25, 10), rect(-15, 0, 0, 10), rect(0, 10, 10, 20), rect(0, -8, 10, 0)]) {
+      const loops = findLoops(run(createDocument(), rect(0, 0, 10, 10), second));
+      expect(loops).toHaveLength(2);
+      expect(new Set(loops.flatMap((l) => l.curveIds)).size).toBe(8);
+      expect(loops.map((l) => l.curveIds.length)).toEqual([4, 4]);
+    }
+  });
+
   it('the coaster: two circles make a ring and a disc', () => {
     const doc = run(createDocument(), circle(0, 0, 50.8), circle(0, 0, 41.275));
     const regions = findRegions(findLoops(doc));

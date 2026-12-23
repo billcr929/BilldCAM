@@ -129,6 +129,8 @@ export function applyCamCommand(doc: BilldDocument, cmd: CamCommand): Result {
     case 'setStock': {
       const err = checkStock(doc, cmd.stock);
       if (err) return { ok: false, error: err };
+      const z = cmd.stock.size;
+      if (doc.sheets && doc.sheets.count > 1 && z.kind === 'box' && z.maxX - z.minX > doc.sheets.pitch) return { ok: false, error: 'The sheets would overlap. Nest the parts again.' };
       // A bit the new material doesn't have falls back to the material's own choice.
       const ids = new Set(cmd.stock.material.tools.map((t) => t.id));
       const toolpaths = doc.toolpaths.map((t) =>

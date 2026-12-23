@@ -71,9 +71,17 @@ export async function openFile(filter: { name: string; extensions: string[] }): 
       const input = document.createElement('input');
       input.type = 'file';
       input.accept = filter.extensions.map((e) => '.' + e).join(',');
+      // On the page until it's done, or the browser can throw it away before the file is picked.
+      input.hidden = true;
+      document.body.appendChild(input);
       input.onchange = async () => {
+        input.remove();
         const f = input.files?.[0];
         resolve(f ? { path: f.name, text: await f.text() } : null);
+      };
+      input.oncancel = () => {
+        input.remove();
+        resolve(null);
       };
       input.click();
     });

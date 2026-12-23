@@ -7,6 +7,7 @@ import { movePoints, transformCurves, type MovePoints, type TransformCurves } fr
 import { addCurves, deleteCurves, withoutLayerCurves, type AddCurves, type DeleteCurves } from './sketchCommands';
 import { applyStepCommand, type StepCommand } from './stepCommands';
 import { applyCamCommand, type CamCommand } from './camCommands';
+import { applyNest, setActiveSheet, type ApplyNest, type SetActiveSheet } from './nestCommand';
 import type { Units } from './units';
 
 export type Command =
@@ -25,6 +26,8 @@ export type Command =
   | MovePoints
   | StepCommand
   | CamCommand
+  | ApplyNest
+  | SetActiveSheet
   /** Add geometry read from a file on a new layer, as one undo step. */
   | { type: 'importSketch'; layerName: string; points: AddCurves['points']; curves: AddCurves['curves'] };
 
@@ -37,7 +40,7 @@ export type CommandResult =
  * undo steps, the same as hiding a layer in VCarve or Fusion.
  */
 export function isUndoable(cmd: Command): boolean {
-  return cmd.type !== 'setLayerVisible' && cmd.type !== 'setActiveLayer';
+  return cmd.type !== 'setLayerVisible' && cmd.type !== 'setActiveLayer' && cmd.type !== 'setActiveSheet';
 }
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -151,6 +154,12 @@ export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
     case 'moveToolpath':
     case 'deleteToolpath': {
       const r = applyCamCommand(doc, cmd);
+      return r.ok ? r : fail(doc, r.error);
+    }
+
+    case 'applyNest':
+    case 'setActiveSheet': {
+      const r = cmd.type === 'applyNest' ? applyNest(doc, cmd) : setActiveSheet(doc, cmd);
       return r.ok ? r : fail(doc, r.error);
     }
 
