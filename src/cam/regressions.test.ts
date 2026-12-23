@@ -306,6 +306,19 @@ describe('tabs between parts close together', () => {
     expect(rows[middle]!.moves).toEqual([]);
   });
 
+  it('hold a part that is cleared to less than a tab’s height', () => {
+    const rects: [number, number, number, number][] = [[-20, -20, 20, 20]];
+    // Thin parts at the bottom of a 12 mm board: the whole top is cleared off first.
+    for (const thin of [2, 1.2]) {
+      let doc = run(createDocument('mm'), rectCommand(...rects[0]!));
+      doc = run(doc, { type: 'addStep', kind: 'extrude', profiles: [{ kind: 'shape', key: keys(doc)[0]! }], start: { kind: 'sketch' }, go: { kind: 'distance', d: thin } });
+      doc = acceptAll(run(doc, { type: 'setStock', stock: centredStock(100, { thickness: { kind: 'custom', t: 12 }, modelAt: 'bottom' }) }));
+      expect(doc.toolpaths.map((t) => [t.op, t.tabs > 0])).toEqual([['pocket', false], ['profileOutside', true]]);
+      const { held, errors } = stillHeld(doc, rects);
+      expect({ held, errors }).toEqual({ held: 1, errors: [] });
+    }
+  });
+
   it('don’t matter for a part that is off the stock', () => {
     const doc = cutOut(parts([-60, -20, -20, 20], [100, -20, 140, 20]), 160);
     expect(planCam(doc).rows.map((r) => [r.error, r.warning])).toEqual([[null, 'Part of it is outside the stock']]);
