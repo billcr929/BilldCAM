@@ -73,6 +73,12 @@ export function useLengthText(units: Units, start: string | { mm: number }, look
   };
 }
 
+/** Enter took what is in the box: give the keys back to the drawing, so the next one picks a tool. */
+export function backToDrawing(box: HTMLElement) {
+  box.blur();
+  document.querySelector<HTMLElement>('[data-testid="view-2d"]')?.focus();
+}
+
 interface BoxProps {
   label: string;
   /** The number, as shown when there is no equation. */

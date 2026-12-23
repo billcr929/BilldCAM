@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { openSetup, rightPanel, setup } from './ui';
 
 // Cutting the side of a part: pick the side, draw on it, cut it from its own setup.
 
@@ -17,16 +18,15 @@ test.afterEach(() => {
 });
 
 interface Doc {
-  stock: { size: { kind: string; w: number; l: number; h: number; x: number; y: number } };
+  stock: { endAt?: { x: number }; size: { kind: string; w: number; l: number; h: number; x: number; y: number } };
   steps: { name: string }[];
   boards?: { name: string; setup: unknown }[];
 }
 const getDoc = (page: Page) => page.evaluate(() => (window as unknown as { billdcam: { getDocument(): unknown } }).billdcam.getDocument()) as Promise<Doc>;
 const cam = (page: Page) => page.getByRole('complementary', { name: 'CAM panel' });
-const setup = (page: Page) => page.getByRole('group', { name: 'Stock setup' });
 const list = (page: Page) => cam(page).getByRole('list', { name: 'Stock list' });
 async function type(page: Page, label: string, v: string) {
-  const box = cam(page).getByRole('textbox', { name: label, exact: true });
+  const box = rightPanel(page).getByRole('textbox', { name: label, exact: true });
   await box.fill(v);
   await box.press('Enter');
 }
@@ -54,11 +54,14 @@ async function build(page: Page, kind: 'Extrude' | 'Cut', at: readonly [number, 
   await expect(bar).toBeHidden();
 }
 
-/** A 6 x 3 x 3/4 board . */
+/** A 6 x 3 x 3/4 board. */
 async function part(page: Page) {
+  await openSetup(page);
   await type(page, 'Width', '8');
   await type(page, 'Length', '6');
   await type(page, 'Thickness', '0.75');
+  await setup(page).getByRole('button', { name: 'Go to', exact: true }).click();
+  await type(page, 'End X', '1');
   await setup(page).getByRole('button', { name: 'OK' }).click();
   await page.waitForTimeout(150);
   await fit(page);
@@ -111,6 +114,8 @@ test('the side follows the part, and goes away with undo', async ({ page }) => {
   await click(page, 6.9, 2.5);
   await setup(page).getByRole('button', { name: 'OK' }).click();
   await expect(list(page).getByRole('button', { name: /^Extrude1 side/ })).toContainText('3.000" × 0.750" × 6.000"');
+  // The end position comes along from the first stock.
+  expect((await getDoc(page)).stock.endAt?.x).toBeCloseTo(25.4, 6);
   await page.keyboard.press('Control+z');
   await expect(list(page).getByRole('button', { name: /^Extrude1 side/ })).toHaveCount(0);
   await page.keyboard.press('Control+Shift+z');

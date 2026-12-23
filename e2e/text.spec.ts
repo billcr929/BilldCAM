@@ -82,7 +82,6 @@ test('type, place, and change text', async ({ page }) => {
 
 test('a V-carve follows new wording', async ({ page }) => {
   const setup = page.getByRole('group', { name: 'Stock setup' });
-  await setup.getByRole('button', { name: 'Cancel' }).click();
   await write(page, 'Bill', PACIFICO);
   await ok(page);
   await page.getByRole('button', { name: 'Set up' }).click();

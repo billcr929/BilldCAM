@@ -63,6 +63,7 @@ export function sectionsUsed(doc: BilldDocument): Sections {
   mark('text', doc.texts.length > 0);
   mark('inlays', (doc.inlays?.length ?? 0) > 0);
   mark('twoSided', stocks.some((s) => s.twoSided) || doc.steps.some((s) => s.side === 'bottom') || toolpaths.some((t) => t.side === 'bottom'));
+  mark('endAt', stocks.some((s) => s.endAt));
   mark('relief', (doc.reliefs?.length ?? 0) > 0);
   mark('bits', stocks.some((s) => s.material.tools.some((t) => cuts.has(t.id) && !BASIC_BITS.has(t.type))));
   return withNeeds(used);

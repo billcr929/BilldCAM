@@ -408,6 +408,15 @@ export interface TwoSided {
   readonly pins?: Pins;
 }
 
+/** Where the bit goes once a program is done, clear of the work. */
+export interface EndAt {
+  /** mm from X/Y zero, as set on the machine for the face being cut. */
+  readonly x: number;
+  readonly y: number;
+  /** mm above the stock top. The bit lifts to this before it goes across; never lower than safe Z. */
+  readonly z: number;
+}
+
 export interface Stock {
   readonly size: StockSize;
   /** `model` is the height of the tallest part of the model. */
@@ -419,8 +428,10 @@ export interface Stock {
   /** mm above the stock top that rapid moves travel at. */
   readonly safeZ: number;
   readonly material: Material;
-  /** Equations behind `margin`, `width`, `length`, `x`, `y`, `thickness` and `safeZ`. */
+  /** Equations behind `margin`, `width`, `length`, `x`, `y`, `thickness`, `safeZ`, `endX`, `endY` and `endZ`. */
   readonly exprs?: Exprs;
+  /** Absent: the bit stops at safe Z above its last cut. */
+  readonly endAt?: EndAt;
   /** Absent: everything is cut from the top. */
   readonly twoSided?: TwoSided;
 }

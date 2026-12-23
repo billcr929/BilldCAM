@@ -99,7 +99,7 @@ function addInlay(doc: BilldDocument, cmd: Extract<InlayCommand, { type: 'addInl
   const err = checkInlay(inlay);
   if (err) return { ok: false, error: err };
 
-  const { material: m, xyZero, zZero, safeZ } = doc.stock;
+  const { material: m, xyZero, zZero, safeZ, endAt } = doc.stock;
   const row = (name: string, op: Toolpath['op'], toolId: string, tabs = 0): Toolpath => {
     const id = `T${next++}`;
     return { id, key: id, name: `${inlay.name} ${name}`, op, toolId, direction: 'climb', tabs, enabled: true, inlay: inlay.id };
@@ -121,6 +121,7 @@ function addInlay(doc: BilldDocument, cmd: Extract<InlayCommand, { type: 'addInl
     zZero,
     xyZero: xyZero.kind === 'anchor' ? xyZero : { kind: 'anchor', fx: 0, fy: 0 },
     safeZ,
+    ...(endAt ? { endAt } : {}),
     material: m,
   };
   const badStock = checkStock(doc, stock);

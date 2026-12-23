@@ -1,6 +1,7 @@
 // Where the bit library and the machine are kept: on this computer, in the app's own storage.
 
 import { fromMaterials, readLibrary, starterLibrary, type BitLibrary } from '../cam/bitLibrary';
+import type { EndAt } from '../core/model';
 import { MACHINES, type PostDefinition } from '../cam/post';
 
 const KEY = 'billdcam.library.v3';
@@ -12,6 +13,7 @@ const V2_KEY = 'billdcam.library.v2';
 /** Bit lists per material, from before the library. Read once, never written. */
 const OLD_KEY = 'billdcam.materials.v1';
 const MACHINE_KEY = 'billdcam.machine.v1';
+const END_KEY = 'billdcam.endAt.v1';
 
 function stored(key: string): unknown {
   try {
@@ -50,5 +52,19 @@ export function saveMachine(m: PostDefinition): void {
     localStorage.setItem(MACHINE_KEY, m.id);
   } catch {
     // Storage may be off; the choice lasts until the app closes.
+  }
+}
+
+/** The end position used last, to start from when a job turns one on. A job never gets it by itself. */
+export function loadEndAt(): EndAt | null {
+  const e = stored(END_KEY) as Partial<EndAt> | null;
+  return e && [e.x, e.y, e.z].every((v) => typeof v === 'number' && Number.isFinite(v)) ? { x: e.x!, y: e.y!, z: e.z! } : null;
+}
+
+export function saveEndAt({ x, y, z }: EndAt): void {
+  try {
+    localStorage.setItem(END_KEY, JSON.stringify({ x, y, z }));
+  } catch {
+    // Storage may be off; the next job starts from X0 Y0.
   }
 }

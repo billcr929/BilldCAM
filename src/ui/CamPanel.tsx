@@ -1,7 +1,7 @@
 // The permanent CAM side panel: stock summary, the toolpath list with smart CAM
 // proposals waiting for OK, and Simulate / Save G-code.
 
-import { useContext, useMemo, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Command } from '../core/commands';
 import type { BoardBox } from '../cam/boards';
 import type { BilldDocument, CutNumbers, OpKind, Side, Toolpath } from '../core/model';
@@ -42,8 +42,6 @@ interface Props {
   /** Another panel is in its place; keep what is open in this one. */
   hidden: boolean;
   onToggle(): void;
-  /** The stock setup, shown in place of the list while it is open. */
-  stockSetup: ReactNode | null;
   /** Bits in the library. */
   bitCount: number;
   /** Open the bit library, to pick a toolpath's bit when given one. */
@@ -327,12 +325,12 @@ export function CamPanel(props: Props) {
   return (
     <aside className="panel panel-right" aria-label="CAM panel">
       <div className="cam-head">
-        <span className="cam-title">{props.stockSetup ? 'Stock setup' : props.nestSetup ? 'Nest' : props.inlaySetup ? 'Inlay' : 'CAM'}</span>
+        <span className="cam-title">{props.nestSetup ? 'Nest' : props.inlaySetup ? 'Inlay' : 'CAM'}</span>
         <button className="ib" onClick={onToggle} aria-label="Collapse CAM panel" title="Collapse">
           <Icon name="right" width={2} />
         </button>
       </div>
-      {props.stockSetup ?? props.nestSetup ?? props.inlaySetup ?? (
+      {props.nestSetup ?? props.inlaySetup ?? (
         <>
           <div className="sec-head">
             <span className="lbl">Stock</span>
@@ -687,6 +685,11 @@ function SettingsForm(props: SettingsProps) {
   const cut = { ...base, ...defined(tp) };
   /** A box that keeps equations under `key`. */
   const linked = (key: string) => ({ linked: true, expr: tp.exprs?.[key] });
+  // A new toolpath still needs its depth: that box is ready to type in.
+  const depthRow = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (tp.shapes?.length && !tp.carve && !isCarve && tp.cutDepth === undefined && !tp.cutDepthExpr) depthRow.current?.querySelector('input')?.focus();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="tp-settings form">
       <div className="form-row">
@@ -733,7 +736,7 @@ function SettingsForm(props: SettingsProps) {
               />
             </div>
           )}
-          <div className="form-row">
+          <div className="form-row" ref={depthRow}>
             <span className={'form-label' + (tp.cutDepth !== undefined || tp.cutDepthExpr ? ' changed' : '')}>{depthName}</span>
             <DepthField
               label={depthName}

@@ -479,6 +479,21 @@ export function stepPaths(doc: BilldDocument, profiles: readonly Profile[], loop
   }
 }
 
+/**
+ * The height of the material the whole of this area stands on, or null when
+ * any of it is over nothing or it lies across different heights.
+ */
+export function standsOn(doc: BilldDocument, profiles: readonly Profile[], model: BuiltModel): number | null {
+  const f = stepPaths(doc, profiles);
+  if (!f) return null;
+  for (let i = model.slabs.length - 1; i >= 0; i--) {
+    const s = model.slabs[i]!;
+    const there = s.paths.length ? area(intersect(f, s.paths, FillRule.NonZero)) : 0;
+    if (there > MIN_AREA) return area(f) - there < MIN_AREA ? s.z1 : null;
+  }
+  return null;
+}
+
 /** The step's flat area in mm, for drawing it picked or in a preview. */
 export function stepFootprint(doc: BilldDocument, profiles: readonly Profile[]): Shape[] | string {
   try {

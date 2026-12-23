@@ -55,6 +55,7 @@ export function CornerBar({ tools }: { tools: SketchTools }) {
           className="fld num"
           aria-label={label}
           autoFocus
+          data-keys="box"
           onFocus={(e) => e.target.select()}
           value={form.size}
           onChange={(e) => setForm((f) => ({ ...f, size: e.target.value }))}
@@ -81,7 +82,7 @@ export function CornerBar({ tools }: { tools: SketchTools }) {
       <span className="muted">{n === 1 ? '1 corner' : `${n} corners`}</span>
       {tools.cornerError && <span className="opts-error">{tools.cornerError}</span>}
       <span className="opts-sep" />
-      <button className="btn small pri" disabled={!tools.canApplyCorners} onClick={tools.applyCorners}>
+      <button className="btn small pri" data-keys="ok" disabled={!tools.canApplyCorners} onClick={tools.applyCorners}>
         Apply
       </button>
       {form.id && (
