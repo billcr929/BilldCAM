@@ -107,6 +107,8 @@ interface TipLine {
 
 /** Most a straight move may stray from the line it stands for, mm. */
 const SMOOTH = 0.002;
+/** Tallest ridge the V-bit leaves where it finishes a floor an end mill cleared, mm. */
+const RIDGE = 0.1;
 /** Longest move between lines that stays down, mm. */
 const MAX_STAY = 25;
 
@@ -244,11 +246,13 @@ function floorLines(part: CarvePart, cut: VCut, milled: Paths64, clearing: CutPa
       .flat();
   }
   if (!rest.length) return out;
-  const half = cut.stepover / 2;
-  const near = rest === floor ? floor : meet(offset(rest, cut.stepover), offset(floor, 0.002));
+  // Beside a floor the end mill left flat, ridges would show, and these spots are small.
+  const stepover = rest === floor ? cut.stepover : Math.min(cut.stepover, 2 * RIDGE * wallSlope(cut.bit.angle));
+  const half = stepover / 2;
+  const near = rest === floor ? floor : meet(offset(rest, stepover), offset(floor, 0.002));
   const inner: Paths64 = [];
   for (let k = 1; k <= 10000; k++) {
-    const ring = offset(floor, -k * cut.stepover);
+    const ring = offset(floor, -k * stepover);
     // Rings sit inside one another: once one is clear of what is left to do, so are the rest.
     if (areaMm2(rest === floor ? ring : meet(ring, near)) < 1e-6) break;
     for (const p of simplifyLoops(ring)) inner.push([...p, p[0]!]);
