@@ -103,8 +103,10 @@ test('a side of a part gets its own stock, toolpaths and G-code', async ({ page 
   expect(Math.min(...zs)).toBeCloseTo(-1, 3);
 
   await cam(page).getByRole('button', { name: 'Simulate' }).click();
-  await expect(page.getByTestId('view-3d')).toBeVisible();
-  await cam(page).getByRole('button', { name: 'Stop' }).click();
+  const sim = page.getByRole('region', { name: 'Simulator' });
+  await expect(sim.getByRole('group', { name: 'Simulation' })).toContainText('Pocket1');
+  await expect(sim.getByRole('list', { name: 'Problems' })).toHaveCount(0);
+  await sim.getByRole('button', { name: 'Close' }).click();
 });
 
 test('the side follows the part, and goes away with undo', async ({ page }) => {
