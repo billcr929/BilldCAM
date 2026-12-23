@@ -210,7 +210,9 @@ export function App({ autosave }: { autosave: Autosaver }) {
   /** Save G-code for the open board only, or for every board. */
   const [saveAll, setSaveAll] = useState(false);
   /** Stock setup is for a new board, not the open one. */
-  const [addingBoard, setAddingBoard] = useState(false);
+  const [adding, setAddingBoard] = useState(false);
+  // Undo can take the only stock away meanwhile; then the one being set up is the first.
+  const addingBoard = adding && doc.stock !== null;
   /** The board name being typed in stock setup; null while it is unchanged. */
   const [boardName, setBoardName] = useState<string | null>(null);
   const [pickedMachine, setMachine] = useState(loadMachine);
