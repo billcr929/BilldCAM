@@ -5,7 +5,9 @@
 import type { ToolpathPatch } from './camCommands';
 import type { Command } from './commands';
 import type { BoxKind } from './expr';
-import { PATTERN_BOXES, STEP_BOXES, STOCK_BOXES, TOOLPATH_BOXES } from './formulas';
+import { isDimension } from './constraints';
+import { byDiameter } from './fillets';
+import { CORNER_NAMES, DIMENSION_NAMES, dimensionBox, PATTERN_BOXES, STEP_BOXES, STOCK_BOXES, TOOLPATH_BOXES } from './formulas';
 import type { BilldDocument, BuildStep, PatternLayout, Stock, Toolpath } from './model';
 
 export interface Parameter {
@@ -105,7 +107,8 @@ function setToolpath(t: Toolpath, key: string, typed: number, expr?: string): Co
 }
 
 /**
- * Every number box in use, grouped by what it belongs to: patterns, features,
+ * Every number box in use, grouped by what it belongs to: patterns, the
+ * dimensions and corners on the drawing, features,
  * stock, then toolpaths. `resolved` gives a toolpath with its equations worked
  * out, and what its depth equations come to.
  */
@@ -129,6 +132,20 @@ export function listParameters(doc: BilldDocument, resolved?: (t: Toolpath) => {
       if (key === 'x' || key === 'y') delete layout.pointId;
       return { type: 'updatePattern', id: p.id, layout: layout as unknown as PatternLayout, exprs: without(p.exprs, key, expr) };
     });
+  }
+  // Sizes on the drawing have no names of their own, so several of a kind are numbered.
+  const count = new Map<string, number>();
+  const drawn = (id: string, label: string, kind: BoxKind, value: number, expr: string | undefined, set: Parameter['set']) => {
+    const n = (count.get(label) ?? 0) + 1;
+    count.set(label, n);
+    out.push({ id: `${id}.size`, owner: 'Drawing', label: `${label} ${n}`, kind, value, ...(expr !== undefined ? { expr } : {}), model: false, set });
+  };
+  for (const d of Object.values(doc.constraints)) {
+    if (isDimension(d) && d.value !== null) drawn(d.id, DIMENSION_NAMES[d.kind], dimensionBox(d), d.value, d.expr, (value, expr) => ({ type: 'setDimension', id: d.id, value, ...(expr ? { expr } : {}) }));
+  }
+  for (const f of doc.fillets) {
+    const by = byDiameter(f.kind) ? 2 : 1;
+    drawn(f.id, CORNER_NAMES[f.kind], 'length', f.size * by, f.expr, (v, expr) => ({ type: 'setFillet', id: f.id, size: v / by, ...(expr ? { expr } : {}) }));
   }
   for (const s of doc.steps) add(s.id, s.name, STEP_BOXES, stepNumbers(s), s.exprs, false, (key, v, expr) => setStep(s, key, v, expr));
   const stock = doc.stock;

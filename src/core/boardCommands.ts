@@ -6,6 +6,7 @@
 import { transformCurves, translate } from './editCommands';
 import { bitFor, checkStock } from './camCommands';
 import { carryPatterns, loosenPatterns } from './patterns';
+import { rulesAfterMove } from './trim';
 import type { BilldDocument, Board, BoardSetup, Material, Stock, Toolpath } from './model';
 
 export type BoardCommand =
@@ -204,7 +205,8 @@ export function applyBoardCommand(doc: BilldDocument, cmd: BoardCommand): Result
       const setup = setupOf(loose, loose.boards!.find((b) => b.id === cmd.id)!);
       const moved = new Set(Object.keys(doc.sketch.points).filter((id) => sketch.points[id] !== doc.sketch.points[id]));
       const next = moveSetup(doc, setup, moved, cmd.dx, cmd.dy, cmd.rekey ?? {});
-      const out = { ...loose, sketch, patterns };
+      // Dimensions from this board's shapes to anything that stays behind go.
+      const out = rulesAfterMove({ ...loose, sketch, patterns }, new Set([...cmd.ids, ...moved]));
       if (board.setup === null) return { ok: true, doc: withSetup(out, next, loose.boards!) };
       return { ok: true, doc: { ...out, boards: loose.boards!.map((b) => (b.id === cmd.id ? { ...b, setup: next } : b)) } };
     }

@@ -13,7 +13,9 @@
 
 import { rotateAbout, transformCurves, translate, apply, movePoints, type Affine, type MovePoints, type TransformCurves } from './editCommands';
 import type { Box, Vec } from './geometry';
+import { finishedSketch } from './fillets';
 import {
+  curveEnds,
   curvePointIds,
   findLayer,
   type BilldDocument,
@@ -60,7 +62,8 @@ const JOIN = 1e-7;
 
 /** The pattern and place a copy belongs to; null for a curve or point that isn't a copy. */
 export function copyOf(id: string): { pattern: string; place: string } | null {
-  const m = /~(A\d+)\.([\d.]+)$/.exec(id);
+  // Straight runs beside a dog bone's arc end in :a or :b.
+  const m = /~(A\d+)\.([\d.]+)(?::[ab])?$/.exec(id);
   return m ? { pattern: m[1]!, place: m[2]! } : null;
 }
 
@@ -68,6 +71,15 @@ export const patternOf = (doc: BilldDocument, id: string): Pattern | undefined =
   const c = copyOf(id);
   return c ? doc.patterns.find((p) => p.id === c.pattern) : undefined;
 };
+
+/** The drawn curve or point a copy comes from; an id that isn't a copy is its own. */
+export function originalOf(doc: BilldDocument, id: string): string {
+  while (patternOf(doc, id)) id = id.replace(/~A\d+\.[\d.]+(?=(?::[ab])?$)/, '');
+  return id;
+}
+
+/** The id a curve or point has at a place of a pattern. */
+const copyId = (id: string, suffix: string): string => id.replace(/(:[ab])?$/, (end) => suffix + end);
 
 /** The pattern that makes this curve, or repeats it. */
 export function patternWith(doc: BilldDocument, curveId: string): Pattern | undefined {
@@ -149,6 +161,14 @@ function withoutCopies(doc: BilldDocument, of: ReadonlySet<string> = new Set(doc
   return pruneOrphans({ points: doc.sketch.points, curves });
 }
 
+/** The document without its copies, for work on what was drawn. Rounded corners name only drawn corners too. */
+export function drawnOnly(doc: BilldDocument): BilldDocument {
+  if (doc.patterns.length === 0) return doc;
+  const own = (id: string) => !patternOf(doc, id);
+  const fillets = doc.fillets.every((f) => f.points.every(own)) ? doc.fillets : doc.fillets.map((f) => ({ ...f, points: f.points.filter(own) })).filter((f) => f.points.length > 0);
+  return { ...doc, sketch: withoutCopies(doc), fillets };
+}
+
 function copyCurve(c: SketchCurve, id: string, pt: (id: string) => string): SketchCurve {
   switch (c.kind) {
     case 'line':
@@ -196,6 +216,9 @@ export function repeatPatterns(doc: BilldDocument): BilldDocument | string {
     if (live.has(copyOf(p.id)?.pattern ?? '')) joined.add(p.id);
     else index.add(p);
   }
+  // Corners that are rounded, and those of the copies, by fillet.
+  const rounded = new Map<string, string>();
+  for (const f of doc.fillets) for (const id of f.points) if (!live.has(copyOf(id)?.pattern ?? '')) rounded.set(id, f.id);
   const patterns: Pattern[] = [];
   const made = new Map<string, string[]>();
   let total = 0;
@@ -220,6 +243,7 @@ export function repeatPatterns(doc: BilldDocument): BilldDocument | string {
     const b = boundsOf(from.map((c) => resolveCurve({ points, curves }, c)))!;
     const middle: Vec = [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2];
     const mine: string[] = [];
+    const corners = pointIds.filter((id) => rounded.has(id) && from.filter((c) => curveEnds(c)?.includes(id)).length === 2);
     const todo = livePlaces(next);
     total += todo.length * from.length;
     if (total > MAX_CURVES) return `${p.name}: too many copies (${total.toLocaleString('en-US')} lines and curves)`;
@@ -245,6 +269,8 @@ export function repeatPatterns(doc: BilldDocument): BilldDocument | string {
       if ([...map.values()].every((id) => own.has(id))) return `${p.name}: a copy lands on the original`;
       // Two ends that meet without being joined in the original stay that way in the copy.
       for (const q of fresh) index.add(q);
+      // A corner another line meets is no longer one that can be rounded.
+      for (const id of corners) if (fresh.some((q) => q.id === id + suffix) && !joined.has(id + suffix)) rounded.set(id + suffix, rounded.get(id)!);
       for (const c of from) {
         const id = c.id + suffix;
         curves[id] = copyCurve(c, id, (x) => map.get(x)!);
@@ -254,7 +280,8 @@ export function repeatPatterns(doc: BilldDocument): BilldDocument | string {
     made.set(p.id, mine);
     patterns.push(next);
   }
-  return { ...doc, sketch: pruneOrphans({ points, curves }), patterns };
+  const fillets = doc.fillets.map((f) => ({ ...f, points: [...rounded].flatMap(([id, of]) => (of === f.id && points[id] ? [id] : [])) })).filter((f) => f.points.length > 0);
+  return { ...doc, sketch: pruneOrphans({ points, curves }), patterns, fillets };
 }
 
 // ---- Steps and toolpaths follow the pattern ----
@@ -270,8 +297,10 @@ export function withCopies(doc: BilldDocument, profiles: readonly Profile[]): re
   for (const p of doc.patterns) {
     if (!p.cuts) continue;
     const from = new Set(sourceIds(doc, p));
+    // A rounded corner between two of its curves is repeated with them.
+    for (const [id, c] of finishedSketch(doc).corners) if (c.joins.every((j) => from.has(j))) from.add(id);
     const inside = (key: string) => keyCurves(key).every((id) => from.has(id));
-    const at = (key: string, place: string) => mapKey(key, (id) => `${id}~${p.id}.${place}`)!;
+    const at = (key: string, place: string) => mapKey(key, (id) => copyId(id, `~${p.id}.${place}`))!;
     const spots = livePlaces(p);
     list = list.flatMap((pr): Profile[] => {
       if (inside(pr.key)) {
@@ -593,10 +622,12 @@ export function trimAroundPatterns(doc: BilldDocument, cmd: TrimCurve): Result {
   if (p) return { ok: false, error: `Part of ${p.name}; edit the original` };
   const r = trimCurve(doc, cmd);
   if (!r.ok || doc.patterns.length === 0) return r;
+  // A rounded corner belongs to the pattern that has both its sides.
+  const cut = finishedSketch(doc).corners.get(cmd.id)?.joins ?? [cmd.id];
   // A line cut in two is repeated as both pieces.
   const added = Object.keys(r.doc.sketch.curves).filter((id) => !doc.sketch.curves[id]);
   if (added.length === 0) return r;
-  return { ok: true, doc: { ...r.doc, patterns: r.doc.patterns.map((x) => (x.sources.includes(cmd.id) ? { ...x, sources: [...x.sources, ...added] } : x)) } };
+  return { ok: true, doc: { ...r.doc, patterns: r.doc.patterns.map((x) => (cut.every((id) => x.sources.includes(id)) ? { ...x, sources: [...x.sources, ...added] } : x)) } };
 }
 
 /**

@@ -89,3 +89,8 @@ test('the toolbar fits a narrow window', async ({ page }) => {
     expect(await tools.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
   }
 });
+
+test('the constraint solver loads', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForFunction(() => (window as unknown as { billdcam: { solverReady(): boolean } }).billdcam.solverReady());
+});

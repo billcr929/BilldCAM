@@ -23,10 +23,10 @@ export const TOOLS: Tool[] = [
   { id: 'poly', key: 'P', label: 'Polygon', icon: 'poly' },
   { id: 'curve', key: 'U', label: 'Curve', icon: 'curve' },
   { id: 'text', label: 'Text', icon: 'text' },
-  { id: 'dim', label: 'Dimension', icon: 'dim', group: true },
-  { id: 'con', label: 'Constrain', icon: 'con' },
+  { id: 'dim', key: 'D', label: 'Dimension', icon: 'dim', group: true },
+  { id: 'con', key: 'K', label: 'Constrain', icon: 'con' },
   { id: 'off', key: 'O', label: 'Offset', icon: 'off' },
-  { id: 'fil', label: 'Fillet', icon: 'fil' },
+  { id: 'fil', key: 'F', label: 'Fillet', icon: 'fil' },
   { id: 'trim', key: 'X', label: 'Trim', icon: 'trim' },
   { id: 'pat', label: 'Pattern', icon: 'pat' },
   { id: 'ext', label: 'Extrude', icon: 'ext', group: true },
@@ -35,7 +35,7 @@ export const TOOLS: Tool[] = [
   { id: 'nest', label: 'Nest', icon: 'nest', group: true },
 ];
 
-export const ENABLED_TOOLS = new Set(['select', 'nodes', 'line', 'arc', 'circle', 'rect', 'poly', 'curve', 'off', 'trim', 'pat', 'ext', 'cut', 'carve', 'nest']);
+export const ENABLED_TOOLS = new Set(['select', 'nodes', 'line', 'arc', 'circle', 'rect', 'poly', 'curve', 'dim', 'con', 'off', 'fil', 'trim', 'pat', 'ext', 'cut', 'carve', 'nest']);
 
 interface Props {
   tool: string;

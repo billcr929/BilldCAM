@@ -8,7 +8,9 @@ import type { Vec } from './geometry';
 import { carryPatterns, loosenPatterns } from './patterns';
 import { keyCurves, mapKey } from './keys';
 import { changeSetups } from './setups';
-import { curvePointIds, findLayer, type BilldDocument, type Profile, type Sheets, type SketchCurve, type SketchPoint, type Toolpath } from './model';
+import { finishedSketch } from './fillets';
+import { rulesAfterMove } from './trim';
+import { curveEnds, curvePointIds, findLayer, type BilldDocument, type Constraint, type Profile, type Sheets, type SketchCurve, type SketchPoint, type Toolpath } from './model';
 
 export interface NestMove {
   /** Every curve of the part. */
@@ -103,6 +105,9 @@ export function applyNest(before: BilldDocument, cmd: ApplyNest): Result {
   };
   /** Original curve to its copy, one map per copy. */
   const copies: Map<string, string>[] = [];
+  const movedRefs = new Set<string>();
+  const quarter = new Set<string>();
+  let { fillets, constraints } = doc;
   for (const mv of cmd.moves) {
     const own = new Set(mv.ids);
     const map = new Map<string, string>();
@@ -123,7 +128,20 @@ export function applyNest(before: BilldDocument, cmd: ApplyNest): Result {
       curves[to] = redraw(old.curves[id]!, to, at);
       names.set(id, to);
     }
-    if (mv.copy) copies.push(names);
+    // Rounded corners go along, also to a copy.
+    const newPoints = [...map].filter(([from, to]) => from !== to);
+    if (newPoints.length) fillets = fillets.map((f) => ({ ...f, points: [...f.points, ...newPoints.flatMap(([from, to]) => (f.points.includes(from) ? [to] : []))] }));
+    if (mv.copy) {
+      for (const [id, c] of finishedSketch(doc).corners) if (c.joins.every((j) => own.has(j))) names.set(id, id.replace(c.pointId, map.get(c.pointId)!));
+      copies.push(names);
+      continue;
+    }
+    const inPart = (r: string) => own.has(r) || map.has(r);
+    constraints = Object.fromEntries(Object.values(constraints).map((c): [string, Constraint] => [c.id, newPoints.length && c.refs.every(inPart) ? { ...c, refs: c.refs.map((r) => map.get(r) ?? r) } : c]));
+    for (const id of [...own, ...map.values()]) {
+      movedRefs.add(id);
+      if (Math.abs(mv.m[0]) < 1e-9) quarter.add(id);
+    }
   }
   // A shared point nobody stayed on is no longer used.
   const used = new Set(Object.values(curves).flatMap(curvePointIds));
@@ -190,7 +208,11 @@ export function applyNest(before: BilldDocument, cmd: ApplyNest): Result {
       return was && (!now || now.x !== was.x || now.y !== was.y) ? { ...s, xyZero: { kind: 'xy', x: was.x, y: was.y } } : s;
     },
   });
-  return { ok: true, doc: { ...others, sketch: { points, curves }, steps, stock, sheets: cmd.sheets, toolpaths, patterns, nextId: next } };
+  const ends = new Map<string, number>();
+  for (const c of Object.values(curves)) for (const p of curveEnds(c) ?? []) ends.set(p, (ends.get(p) ?? 0) + 1);
+  fillets = fillets.map((f) => ({ ...f, points: f.points.filter((p) => ends.get(p) === 2 || (points[p] && usedBy.get(p)?.length !== 2)) })).filter((f) => f.points.length > 0);
+  const ruled = rulesAfterMove({ ...others, sketch: { points, curves }, constraints, fillets }, movedRefs, quarter);
+  return { ok: true, doc: { ...ruled, steps, stock, sheets: cmd.sheets, toolpaths, patterns, nextId: next } };
 }
 
 /** Do the straight lines of a shape have this box? */

@@ -9,6 +9,9 @@ import {
   type Board,
   type CutNumbers,
   type BuildStep,
+  type Constraint,
+  type CornerKind,
+  type Fillet,
   type Go,
   type Layer,
   type Level,
@@ -26,9 +29,10 @@ import {
   type Toolpath,
   type Variable,
 } from './model';
+import { isDimension, orderRefs } from './constraints';
 import { dist } from './geometry';
 import { checkStock, validRampAngle } from './camCommands';
-import { depthUnitsWritten, settleValues } from './formulas';
+import { depthUnitsWritten, drawnValues, settleValues } from './formulas';
 import { checkLayout, repeatPatterns, slimPicks } from './patterns';
 import { applyVariableCommand } from './variables';
 import { checkBoardName } from './boardCommands';
@@ -82,13 +86,15 @@ export function parseDocument(text: string): BilldDocument {
 
   const sketch = parseSketch(raw.sketch, ids);
   const steps = parseSteps(raw.steps);
+  const constraints = parseConstraints(raw.constraints, sketch);
+  const fillets = parseFillets(raw.fillets, sketch);
 
   // nextId must stay above every id number already used.
-  const allIds = [...ids, ...Object.keys(sketch.points), ...Object.keys(sketch.curves), ...steps.map((s) => s.id)];
+  const allIds = [...ids, ...Object.keys(sketch.points), ...Object.keys(sketch.curves), ...steps.map((s) => s.id), ...Object.keys(constraints), ...fillets.map((f) => f.id)];
   const highest = Math.max(0, ...allIds.map((id) => Number(/^[A-Z](\d+)$/.exec(id)?.[1] ?? 0)));
   const nextId = Math.max(typeof raw.nextId === 'number' ? Math.trunc(raw.nextId) : 0, highest + 1);
 
-  const base: BilldDocument = { version: 1, units: raw.units, layers, activeLayerId, sketch, variables: [], patterns: [], steps, stock: null, toolpaths: [], nextId };
+  const base: BilldDocument = { version: 1, units: raw.units, layers, activeLayerId, sketch, constraints, fillets, variables: [], patterns: [], steps, stock: null, toolpaths: [], nextId };
   const stock = parseStock(raw.stock, base);
   const toolpaths = parseToolpaths(raw.toolpaths, stock);
   const variables = parseVariables(raw.variables, base);
@@ -103,6 +109,8 @@ export function parseDocument(text: string): BilldDocument {
   // Equations are worked out again, so a file edited by hand opens with the numbers its equations give.
   const settled = settleValues(depthUnitsWritten({ ...base, stock, ...(sheets ? { sheets } : {}), toolpaths, ...(boards ? { boards } : {}), variables, patterns, nextId: Math.max(nextId, laterHighest + 1, varHighest + 1, patHighest + 1) }));
   if (typeof settled === 'string') throw new BilldFileError(settled);
+  const sizes = drawnValues(settled);
+  if (typeof sizes === 'string') throw new BilldFileError(sizes);
   const doc = repeatPatterns(settled);
   if (typeof doc === 'string') throw new BilldFileError(doc);
   return slimPicks(doc);
@@ -262,6 +270,53 @@ function parseSteps(raw: unknown): BuildStep[] {
     if (s.kind !== 'carve') return step;
     const a = num(s.wallAngle) && s.wallAngle >= 0 && s.wallAngle < 89 ? s.wallAngle : 30;
     return { ...step, wallAngle: a };
+  });
+}
+
+/** Dimensions and constraints. Files from before stage 6 have none. */
+function parseConstraints(raw: unknown, sketch: Sketch): Record<string, Constraint> {
+  if (raw === undefined) return {};
+  if (!isObject(raw)) throw new BilldFileError('Constraints are damaged');
+  const out: Record<string, Constraint> = {};
+  for (const [id, c] of Object.entries(raw)) {
+    const bad = () => new BilldFileError(`Constraint ${id} is damaged`);
+    if (!isObject(c) || c.id !== id || typeof c.kind !== 'string' || !Array.isArray(c.refs) || !c.refs.every((r) => typeof r === 'string')) throw bad();
+    const kind = c.kind as Constraint['kind'];
+    const refs = orderRefs(sketch, kind, c.refs as string[]);
+    if (!refs) throw bad();
+    // Kept in the order they were saved: it says which end of a size stays put.
+    const base = { id, kind, refs: c.refs as string[] } as Constraint;
+    if (!isDimension(base)) {
+      out[id] = base;
+      continue;
+    }
+    if (c.value !== null && !(num(c.value) && c.value > 0 && (kind !== 'angle' || c.value < 180))) throw bad();
+    const flip = c.flip;
+    if (kind === 'angle' && !(Array.isArray(flip) && flip.length === 2 && flip.every((f) => typeof f === 'boolean'))) throw bad();
+    const label = c.label;
+    if (label !== undefined && !(Array.isArray(label) && label.length === 2 && label.every(num))) throw bad();
+    out[id] = { ...base, value: c.value as number | null, ...(kind === 'angle' ? { flip: flip as [boolean, boolean] } : {}), ...(c.value !== null && typeof c.expr === 'string' && c.expr.trim() ? { expr: c.expr } : {}), ...(label ? { label: label as [number, number] } : {}) };
+  }
+  return out;
+}
+
+const CORNER_KINDS: ReadonlySet<CornerKind> = new Set(['fillet', 'chamfer', 'dogbone', 'tbone'] as const);
+
+function parseFillets(raw: unknown, sketch: Sketch): Fillet[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) throw new BilldFileError('Fillets are damaged');
+  const ids = new Set<string>();
+  const corners = new Set<string>();
+  return raw.map((f, i) => {
+    const bad = () => new BilldFileError(`Fillet ${i + 1} is damaged`);
+    if (!isObject(f) || typeof f.id !== 'string' || ids.has(f.id) || !CORNER_KINDS.has(f.kind as CornerKind) || (f.into !== undefined && f.into !== 'long' && f.into !== 'short') || !num(f.size) || f.size <= 0) throw bad();
+    ids.add(f.id);
+    if (!Array.isArray(f.points) || f.points.length === 0) throw bad();
+    for (const p of f.points) {
+      if (typeof p !== 'string' || !Object.hasOwn(sketch.points, p) || corners.has(p)) throw bad();
+      corners.add(p);
+    }
+    return { id: f.id, kind: f.kind as CornerKind, size: f.size, ...(typeof f.expr === 'string' && f.expr.trim() ? { expr: f.expr } : {}), ...(f.into ? { into: f.into as 'long' | 'short' } : {}), points: f.points as string[] };
   });
 }
 

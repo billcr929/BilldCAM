@@ -8,11 +8,14 @@ import { addCurves, withoutLayerCurves, type AddCurves, type DeleteCurves } from
 import { applyNodeCommand, tidyImport, type NodeCommand } from './nodeCommands';
 import type { TrimCurve } from './trim';
 import { applyStepCommand, type StepCommand } from './stepCommands';
+import { applyConstraintCommand, type ConstraintCommand } from './constraintCommands';
+import { applyFilletCommand, type FilletCommand } from './fillets';
+import { settleDrawn } from './settleDrawn';
 import { applyCamCommand, type CamCommand } from './camCommands';
 import { applyVariableCommand, variableNamed, type VariableCommand } from './variables';
-import { renameEverywhere, settleValues, unitsWritten, whoUses } from './formulas';
+import { drawnValues, renameEverywhere, settleValues, unitsWritten, whoUses } from './formulas';
 import { NAME, plainName } from './expr';
-import { applyPatternCommand, editAroundPatterns, trimAroundPatterns, nodesAroundPatterns, repeatPatterns, slimPicks, type PatternCommand } from './patterns';
+import { applyPatternCommand, drawnOnly, editAroundPatterns, originalOf, patternOf, trimAroundPatterns, nodesAroundPatterns, slimPicks, type PatternCommand } from './patterns';
 import { applyNest, setActiveSheet, type ApplyNest, type SetActiveSheet } from './nestCommand';
 import { activeBoard, applyBoardCommand, shareMaterial, type BoardCommand } from './boardCommands';
 import type { Units } from './units';
@@ -34,6 +37,8 @@ export type Command =
   | MovePoints
   | StepCommand
   | NodeCommand
+  | ConstraintCommand
+  | FilletCommand
   | CamCommand
   | VariableCommand
   | PatternCommand
@@ -76,7 +81,7 @@ function uniqueLayerName(doc: BilldDocument): string {
   }
 }
 
-/** Run a command, then bring every number that comes from an equation up to date. */
+/** Run a command, then bring every number that comes from an equation up to date, and the sketch in line with its dimensions and constraints. */
 export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
   const r = run(doc, cmd);
   if (!r.ok || r.doc === doc) return r;
@@ -85,9 +90,10 @@ export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
   // A change that would leave a box with a value it can't take is refused, so the job always builds.
   const settled = settleValues(named);
   if (typeof settled === 'string') return fail(doc, settled);
-  const sameSketch = settled.sketch === doc.sketch && settled.patterns === doc.patterns;
-  const repeated = sameSketch ? settled : repeatPatterns(settled);
-  return typeof repeated === 'string' ? fail(doc, repeated) : { ok: true, doc: slimPicks(repeated) };
+  const values = drawnValues(settled);
+  if (typeof values === 'string') return fail(doc, values);
+  const next = settleDrawn(doc, settled, values, cmd.type === 'movePoints' ? { dragged: cmd.moves.map((m) => m.id) } : {});
+  return typeof next === 'string' ? fail(doc, next) : { ok: true, doc: slimPicks(next) };
 }
 
 /** Equations follow a variable or step that was renamed; one that is in use can't be deleted or given an unusable name. */
@@ -213,6 +219,28 @@ function run(doc: BilldDocument, cmd: Command): CommandResult {
       const base = nodesAroundPatterns(doc, cmd);
       if (typeof base === 'string') return fail(doc, base);
       const r = applyNodeCommand(base.doc, base.cmd);
+      return r.ok ? r : fail(doc, r.error);
+    }
+
+    case 'addConstraint':
+    case 'addDimension':
+    case 'setDimension':
+    case 'setDimensionReference':
+    case 'moveDimension':
+    case 'deleteConstraints': {
+      const copy = 'refs' in cmd ? cmd.refs.map((id) => patternOf(doc, id)).find((p) => p) : undefined;
+      if (copy) return fail(doc, `Part of ${copy.name}; edit the original`);
+      const base = drawnOnly(doc);
+      const r = applyConstraintCommand(base, cmd);
+      return r.ok ? { ok: true, doc: r.doc === base ? doc : r.doc } : fail(doc, r.error);
+    }
+
+    case 'addFillet':
+    case 'setFillet':
+    case 'deleteFillet': {
+      // A corner of a copy stands for the one it was made from, and all its copies.
+      const own = 'points' in cmd && cmd.points ? { ...cmd, points: cmd.points.map((id) => originalOf(doc, id)) } : cmd;
+      const r = applyFilletCommand(drawnOnly(doc), own);
       return r.ok ? r : fail(doc, r.error);
     }
 

@@ -4,7 +4,7 @@
 import { movePoints } from './editCommands';
 import { fitCurve } from './fitCurve';
 import { add, bezierAt, dist, len, lerp, mul, polar, sub, TAU, type Vec } from './geometry';
-import { curveEnds, findLayer, type BezierCurve, type BilldDocument, type LineCurve, type Pattern, type Profile, type SketchCurve, type SketchPoint } from './model';
+import { curveEnds, findLayer, type BezierCurve, type BilldDocument, type Constraint, type LineCurve, type Pattern, type Profile, type SketchCurve, type SketchPoint } from './model';
 import { curvePointAt, curvesAtPoints, handleAt, leaving, openEnds, planGaps } from './nodes';
 import { isSplit, loopTable, splitLoops } from './areas';
 import { keyCurves, mapKey } from './keys';
@@ -12,6 +12,7 @@ import { insidePoint, pointInPolygon, type Loop } from './regions';
 import { changeSetups, mapSame } from './setups';
 import { MIN_LENGTH, pruneOrphans } from './sketchCommands';
 import { curvePolyline, resolveCurve } from './sketchQuery';
+import { dropBroken } from './trim';
 
 /** `join` moves both ends to the middle of the gap; `line` leaves them and draws a line across. */
 export type CloseHow = 'join' | 'line';
@@ -133,7 +134,8 @@ class Draft {
     const rename = (key: string) => (isSplit(key) ? refind(key) : [...new Set(key.split(',').flatMap(pieces))].sort().join(','));
     const profile = (p: Profile): Profile => (p.kind === 'shape' ? { ...p, key: rename(p.key) } : { ...p, key: rename(p.key), holes: p.holes.map(rename) });
     const steps = this.became.size === 0 ? this.doc.steps : this.doc.steps.map((s) => ({ ...s, profiles: s.profiles.map(profile) }));
-    const next = { ...this.doc, sketch: pruneOrphans(this.sketch()), steps, patterns, nextId: this.next };
+    const sketch = pruneOrphans(this.sketch());
+    const next = keepRules(this.doc, { ...this.doc, sketch, steps, patterns, nextId: this.next });
     if (this.became.size === 0) return { ok: true, doc: next };
     // Hand-picked toolpaths and stock name their shapes the same way.
     const renamed = changeSetups(next, {
@@ -142,6 +144,34 @@ class Draft {
     });
     return { ok: true, doc: renamed };
   }
+}
+
+/**
+ * Dimensions and rounded corners after a node edit. The shape stays as the
+ * edit left it: a rule it no longer meets goes, and so does the rounding of a
+ * corner that isn't one any more.
+ */
+function keepRules(before: BilldDocument, after: BilldDocument): BilldDocument {
+  if (Object.keys(after.constraints).length === 0 && after.fillets.length === 0) return after;
+  const constraints = Object.fromEntries(
+    Object.values(after.constraints).map((c): [string, Constraint] => {
+      // The length of a line that got a node in it stays the distance between its old ends.
+      const was = c.refs.length === 1 ? before.sketch.curves[c.refs[0]!] : undefined;
+      const now = was && after.sketch.curves[was.id];
+      const lengthOf = c.kind === 'distance' || c.kind === 'distanceX' || c.kind === 'distanceY';
+      if (!lengthOf || was?.kind !== 'line' || (now?.kind === 'line' && now.a === was.a && now.b === was.b)) return [c.id, c];
+      const refs = [was.a, was.b];
+      return [c.id, refs.every((p) => after.sketch.points[p]) ? { ...c, refs } : c];
+    }),
+  );
+  const meet = curvesAtPoints(after.sketch);
+  const met = curvesAtPoints(before.sketch);
+  const isCorner = (id: string) => {
+    const at = meet.get(id) ?? [];
+    return (at.length === 2 && at.every((c) => c.kind !== 'bezier')) || met.get(id)?.length !== 2;
+  };
+  const fillets = after.fillets.map((f) => ({ ...f, points: f.points.filter(isCorner) })).filter((f) => f.points.length > 0);
+  return dropBroken({ ...after, constraints, fillets });
 }
 
 export function applyNodeCommand(doc: BilldDocument, cmd: NodeCommand): Result {
@@ -236,8 +266,9 @@ function weld(doc: BilldDocument, pairs: readonly { from: string; to: string; at
   const to = (id: string) => into.get(id) ?? id;
   // X/Y zero set on an end that moves goes with it.
   const zeroed = changeSetups(moved.doc, { stock: (s) => (s.xyZero.kind === 'point' && into.has(s.xyZero.pointId) ? { ...s, xyZero: { ...s.xyZero, pointId: to(s.xyZero.pointId) } } : s) });
+  const constraints = Object.fromEntries(Object.entries(moved.doc.constraints).map(([id, c]): [string, Constraint] => [id, c.refs.some((r) => into.has(r)) ? { ...c, refs: c.refs.map(to) } : c]));
   const patterns = moved.doc.patterns.map((p) => (p.layout.kind === 'circle' && p.layout.pointId !== undefined ? { ...p, layout: { ...p.layout, pointId: to(p.layout.pointId) } } : p));
-  const d = new Draft({ ...zeroed, patterns });
+  const d = new Draft({ ...zeroed, constraints, patterns });
   for (const c of Object.values(d.curves)) {
     if (c.kind === 'line' && (into.has(c.a) || into.has(c.b))) d.curves[c.id] = { ...c, a: to(c.a), b: to(c.b) };
     else if (c.kind === 'bezier' && (into.has(c.a) || into.has(c.b))) d.curves[c.id] = { ...c, a: to(c.a), b: to(c.b) };

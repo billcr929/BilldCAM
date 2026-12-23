@@ -33,6 +33,17 @@ export const ICONS = {
   vars: 'M8 4c-3 4-3 12 0 16M16 4c3 4 3 12 0 16M10 9l4 6M14 9l-4 6',
   feats: 'M4 6h16M4 12h16M4 18h16',
   cam: 'M3 4h18v16H3zM15 4v16',
+  cHorizontal: 'M4 12h16',
+  cVertical: 'M12 4v16',
+  cCoincident: 'M4 20l8-8M12 12l8 4M12 8.5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7',
+  cParallel: 'M5 20L13 4M11 20L19 4',
+  cPerpendicular: 'M12 4v16M4 20h16',
+  cCollinear: 'M3 21L10 14M14 10L21 3M11.5 12.5l1-1',
+  cEqual: 'M5 9h14M5 15h14',
+  cTangent: 'M3 20h18M12 6a7 7 0 1 0 0 14a7 7 0 1 0 0-14',
+  cConcentric: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8',
+  cMidpoint: 'M3 18h18M12 7l4.5 8h-9z',
+  cSymmetric: 'M12 3v18M8 7l-5 5 5 5zM16 7l5 5-5 5z',
   home: 'M3 11l9-7 9 7M6 9v11h12V9',
 } as const;
 

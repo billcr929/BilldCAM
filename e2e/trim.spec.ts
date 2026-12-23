@@ -128,3 +128,48 @@ test('offsets the overlap of two circles', async ({ page }) => {
   await page.getByRole('button', { name: 'Apply' }).click();
   expect(await kinds(page)).toEqual(['circle', 'circle', 'arc', 'arc']);
 });
+
+test('trims a rounded rectangle: the rest stays put', async ({ page }) => {
+  await page.keyboard.press('r');
+  await clickAt(page, 2, 2);
+  await clickAt(page, 10, 8);
+  await page.keyboard.press('s');
+  await page.getByRole('button', { name: 'Fillet' }).click();
+  await clickAt(page, 5, 5);
+  const bar = page.getByRole('group', { name: 'Corners' });
+  await bar.getByRole('textbox', { name: 'Radius' }).fill('1');
+  await bar.getByRole('textbox', { name: 'Radius' }).press('Enter');
+
+  await page.keyboard.press('l');
+  await clickAt(page, 6, 1);
+  await clickAt(page, 6, 9);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('x');
+  // The bottom edge right of the line, up to the start of the rounding.
+  await page.mouse.move(...(await at(page, 8, 2)));
+  await expect.poll(async () => isRed(await colorAt(page, 8, 2))).toBe(true);
+  await clickAt(page, 8, 2);
+  // The corner it ran into is a plain arc now.
+  expect((await kinds(page)).sort()).toEqual(['arc', 'line', 'line', 'line', 'line', 'line']);
+  // The left half is still one area with its two round corners.
+  await page.keyboard.press('s');
+  await clickAt(page, 4, 5);
+  await page.getByRole('button', { name: 'Extrude' }).click();
+  await page.getByRole('group', { name: 'Build' }).getByRole('button', { name: 'OK' }).click();
+  await expect(page.locator('.step-row.bad')).toHaveCount(0);
+  expect((await getDoc(page)).steps).toHaveLength(1);
+});
+
+test('Fillet takes only the corners of the area clicked between crossing lines', async ({ page }) => {
+  await page.keyboard.press('r');
+  await clickAt(page, 2, 2);
+  await clickAt(page, 10, 8);
+  await page.keyboard.press('l');
+  await clickAt(page, 6, 1);
+  await clickAt(page, 6, 9);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('s');
+  await page.getByRole('button', { name: 'Fillet' }).click();
+  await clickAt(page, 4, 5);
+  await expect(page.getByRole('group', { name: 'Corners' })).toContainText('2 corners');
+});

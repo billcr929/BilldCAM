@@ -7,7 +7,9 @@
 // (Pocket1.depth), so they are worked out when the toolpaths are planned
 // (resolveToolpath).
 
-import type { BilldDocument, BuildStep, Exprs, Pattern, PatternLayout, Stock, Toolpath } from './model';
+import { byDiameter } from './fillets';
+import { isDimension } from './constraints';
+import type { BilldDocument, BuildStep, Constraint, CornerKind, Dimension, DimensionKind, Exprs, Pattern, PatternLayout, Stock, Toolpath } from './model';
 import type { ToolpathSpec } from './camCommands';
 import { checkStock, checkToolpath } from './camCommands';
 import { evalBox, namesIn, ownerOf, plainName, renameIn, withUnits, type BoxKind, type NameLookup } from './expr';
@@ -67,6 +69,51 @@ export const TOOLPATH_BOXES: Boxes = {
   'side.step': { kind: 'length', label: 'Side finish stepover' },
 };
 
+/** How sizes on the drawing are called. */
+export const DIMENSION_NAMES: Readonly<Record<DimensionKind, string>> = {
+  distance: 'Distance',
+  distanceX: 'Horizontal distance',
+  distanceY: 'Vertical distance',
+  radius: 'Radius',
+  diameter: 'Diameter',
+  angle: 'Angle',
+};
+export const CORNER_NAMES: Readonly<Record<CornerKind, string>> = { fillet: 'Fillet', chamfer: 'Chamfer', dogbone: 'Dog bone', tbone: 'T-bone' };
+
+export const dimensionBox = (d: Pick<Dimension, 'kind'>): BoxKind => (d.kind === 'angle' ? 'number' : 'length');
+
+/** A dimension or corner whose equation now gives something else. */
+export interface DrawnValue {
+  readonly of: 'dimension' | 'corner';
+  readonly id: string;
+  readonly label: string;
+  /** As the model keeps it: a bone's radius. */
+  readonly value: number;
+  readonly expr: string;
+}
+
+/** Sizes on the drawing that their equations have moved on from. settleDrawn puts them in. */
+export function drawnValues(doc: BilldDocument): DrawnValue[] | string {
+  const lookup = variableLookup(doc.variables);
+  const out: DrawnValue[] = [];
+  for (const d of Object.values(doc.constraints)) {
+    if (!isDimension(d) || d.expr === undefined || d.value === null) continue;
+    const label = DIMENSION_NAMES[d.kind];
+    const value = evalBox(d.expr, dimensionBox(d), doc.units, lookup);
+    if (typeof value === 'string') return `${label}: ${value}`;
+    if (value !== d.value) out.push({ of: 'dimension', id: d.id, label, value, expr: d.expr });
+  }
+  for (const f of doc.fillets) {
+    if (f.expr === undefined) continue;
+    const label = CORNER_NAMES[f.kind];
+    const typed = evalBox(f.expr, 'length', doc.units, lookup);
+    if (typeof typed === 'string') return `${label}: ${typed}`;
+    const value = byDiameter(f.kind) ? typed / 2 : typed;
+    if (value !== f.size) out.push({ of: 'corner', id: f.id, label, value, expr: f.expr });
+  }
+  return out;
+}
+
 /** The numbers behind `exprs`, by box, or what is wrong with one. */
 function numbers(exprs: Exprs, boxes: Boxes, units: Units, lookup: NameLookup): Record<string, number> | string {
   const out: Record<string, number> = {};
@@ -87,6 +134,10 @@ function mapExprs(doc: BilldDocument, change: (text: string, kind: BoxKind, who:
   const next = {
     ...doc,
     variables: doc.variables.map((v) => (v.expr === undefined ? v : { ...v, expr: change(v.expr, v.kind, v.name) })),
+    constraints: Object.values(doc.constraints).some((c) => isDimension(c) && c.expr !== undefined)
+      ? Object.fromEntries(Object.entries(doc.constraints).map(([id, c]): [string, Constraint] => [id, isDimension(c) && c.expr !== undefined ? { ...c, expr: change(c.expr, dimensionBox(c), 'a dimension') } : c]))
+      : doc.constraints,
+    fillets: doc.fillets.some((f) => f.expr !== undefined) ? doc.fillets.map((f) => (f.expr === undefined ? f : { ...f, expr: change(f.expr, 'length', `a ${CORNER_NAMES[f.kind].toLowerCase()}`) })) : doc.fillets,
     patterns: doc.patterns.map((p) => (p.exprs ? { ...p, exprs: all(p.exprs, PATTERN_BOXES, p.name) } : p)),
     steps: doc.steps.map((s) => (s.exprs ? { ...s, exprs: all(s.exprs, STEP_BOXES, s.name) } : s)),
   };
