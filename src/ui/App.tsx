@@ -83,6 +83,8 @@ import { boxSnaps, zeroMarks, type BoardLabel, type CamOverlay, type CamPick, ty
 import type { Cam3D } from '../views/ModelView3D';
 import { askSavePath, baseName, closeWindow, installFusionAddin, onWindowClose, openBytes, openFile, saveFiles, saveTo, sentFile } from './platform';
 import { FusionDialog } from './FusionDialog';
+import { AiDialog } from './AiDialog';
+import { useAi } from './useAi';
 import { PARTS_EXTENSION, parseParts, type FusionFile } from '../fusion/read';
 import { readImport } from '../fusion/place';
 import { createDocument } from '../core/model';
@@ -235,6 +237,19 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const [leftCopies, setLeftCopies] = useState<readonly LeftCopy[]>([]);
   /** A job with settings this version can't read, waiting for an answer. `suggested` is where Save would put it. */
   const [partJob, setPartJob] = useState<{ doc: BilldDocument; name: string; suggested: string; unread: string[] } | null>(null);
+
+  const [aiOpen, setAiOpen] = useState(false);
+  const ai = useAi({
+    store,
+    jobCount,
+    blocked: () => (stockDraft ? 'Stock setup is open in BilldCAM. Ask the user to finish with it first' : simScreen || bitsOpen || stl || fusionFile || partJob || closing || gcodeMenu || leftCopies.length ? 'A dialog is open in BilldCAM. Ask the user to finish with it first' : null),
+    view: () => view2d.current,
+    onMessage: setToast,
+  });
+  // Switched off in the Developer menu: hang up too, not just hide the way in.
+  useEffect(() => {
+    if (!sections.has('ai')) ai.turn(false);
+  }, [sections, ai.on, ai.busy]);
 
   const show = (v: ViewMode) => {
     setView(v);
@@ -1767,6 +1782,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
         ...only('trace', { label: 'Trace picture…', shortcut: 'Ctrl+T', onSelect: () => pictureInput.current?.click() }),
         ...only('relief', { label: 'Import STL…', onSelect: () => void importStl() }),
         ...only('fusion', { label: 'Import from Fusion…', onSelect: () => void importFusion() }, { separator: true, label: '' }, { label: 'Install Fusion add-in…', onSelect: () => void installAddin() }),
+        ...only('ai', { separator: true, label: '' }, { label: 'AI control…', onSelect: () => setAiOpen(true) }),
       ],
     },
     {
@@ -1884,6 +1900,13 @@ export function App({ autosave }: { autosave: Autosaver }) {
         fileName={baseName(jobPath ?? suggestedPath ?? 'Untitled.billd')}
         dirty={store.isDirty()}
         units={doc.units}
+        sign={
+          ai.on && (
+            <button className="ai-sign" onClick={() => setAiOpen(true)}>
+              AI on
+            </button>
+          )
+        }
         onUnits={(units) => store.dispatch({ type: 'setUnits', units })}
       />
       {stockDraft ? (
@@ -2463,6 +2486,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
           </div>
         </div>
       )}
+      {aiOpen && sections.has('ai') && <AiDialog ai={ai} onClose={() => setAiOpen(false)} />}
       {about && (
         <div className="modal-back" onClick={() => setAbout(false)}>
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="about-title" onClick={(e) => e.stopPropagation()}>

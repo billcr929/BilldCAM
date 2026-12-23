@@ -23,6 +23,7 @@ import {
   pickableCurves,
   pointAt,
   snap,
+  sketchBounds,
   snapTargets,
   visibleCurves,
   type ResolvedCurve,
@@ -69,6 +70,8 @@ export interface ViewHandle {
   home(): void;
   /** Show this box (mm), with the same margin as the empty home view. */
   fit(minX: number, minY: number, maxX: number, maxY: number): void;
+  /** Show the whole drawing, if some of it is out of view. */
+  reveal(b: Box): void;
 }
 
 interface Props {
@@ -358,6 +361,17 @@ export function SketchView2D(props: Props) {
         const now = sizeRef.current;
         if (now.width > 0 && now.height > 0) setCam(fitBox(now, minX, minY, maxX, maxY));
         else pendingFit.current = [minX, minY, maxX, maxY];
+      },
+      reveal: (b) => {
+        const now = sizeRef.current;
+        if (now.width === 0 || now.height === 0) pendingFit.current = [b.minX, b.minY, b.maxX, b.maxY];
+        else
+          setCam((c) => {
+            if (!c) return c;
+            const [x0, y1] = worldToScreen(c, now, b.minX, b.minY);
+            const [x1, y0] = worldToScreen(c, now, b.maxX, b.maxY);
+            return x0 >= 0 && y0 >= 0 && x1 <= now.width && y1 <= now.height ? c : fitBox(now, b.minX, b.minY, b.maxX, b.maxY, 100);
+          });
       },
     }),
     [home],
@@ -1163,6 +1177,24 @@ export function SketchView2D(props: Props) {
       )}
     </>
   );
+}
+
+/** The drawing on its own, all of it, with each shape's id beside it: a PNG as a data URL. */
+export function pictureOfSketch(doc: BilldDocument, size: Size, names: readonly { readonly id: string; readonly at: Vec }[]): string {
+  const canvas = document.createElement('canvas');
+  canvas.width = size.width;
+  canvas.height = size.height;
+  const ctx = canvas.getContext('2d')!;
+  const b = sketchBounds(doc);
+  const cam = b ? fitBox(size, b.minX, b.minY, b.maxX, b.maxY, 60) : homeCamera(size, doc.units);
+  drawScene(ctx, cam, size, doc);
+  drawSketch(ctx, cam, size, doc, new Set(), new Set(), false);
+  for (const n of names) {
+    const [x, y] = worldToScreen(cam, size, n.at[0], n.at[1]);
+    // Above the shape, so it doesn't hide a small one.
+    drawLabel(ctx, [x - 10, y - 34], n.id);
+  }
+  return canvas.toDataURL('image/png');
 }
 
 function drawScene(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, doc: BilldDocument) {

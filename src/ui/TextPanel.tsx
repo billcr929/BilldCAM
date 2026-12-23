@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { TextSpec } from '../core/model';
 import type { Units } from '../core/units';
 import { above, LengthField, NumField, Seg, type Accept } from './fields';
-import { addFontFile, families, listFonts, openFont, pickStyle, type FontEntry, type FontName, type OpenFont } from './fonts';
+import { addFontFile, families, firstFont, listFonts, openFont, pickStyle, type FontEntry, type FontName, type OpenFont } from './fonts';
 import { Icon } from './icons';
 import { AnchorGrid } from './AnchorGrid';
 import { textCommand, type SetText, type TextDraft } from './textDraft';
@@ -18,9 +18,6 @@ interface Props {
   onOK(cmd: SetText): void;
   onCancel(): void;
 }
-
-/** Tried in order for the very first text. */
-const FIRST_FONTS = ['Arial', 'Segoe UI', 'Helvetica', 'DejaVu Sans'];
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -49,9 +46,7 @@ export function TextPanel({ units, draft, onChange: set, onPreview, onOK, onCanc
   // The very first text has no font yet.
   useEffect(() => {
     if (!fonts?.length || spec.font.family) return;
-    const all = families(fonts);
-    const first = FIRST_FONTS.map((n) => all.find((f) => f.family === n)).find((f) => f) ?? all[0]!;
-    set({ font: pickStyle(fonts, first.family, 'Regular') });
+    set({ font: firstFont(fonts) });
   }, [fonts, spec.font.family]);
 
   const { family, style } = spec.font;
