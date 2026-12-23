@@ -3,16 +3,21 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Command } from '../core/commands';
+import type { BoardBox } from '../cam/boards';
 import type { BilldDocument, CutNumbers, OpKind, Toolpath } from '../core/model';
 import { bitFor, clearingFor, validRampAngle, type ToolpathPatch } from '../core/camCommands';
 import { OPS_FOR } from '../cam/recognize';
-import { depthsForShapes, formatTime, needsStepover, totalSeconds, type CamPlan, type PlannedRow } from '../cam/plan';
+import { formatTime, needsStepover, totalSeconds, type CamPlan, type PlannedRow } from '../cam/plan';
 import { ChipLoad, CutFields, NumField, OptField, OptLength, OptPercent, Seg, TextField } from './fields';
 import { evalLength, type NameLookup } from '../core/expr';
 import { formatLength, parseLength, parseNumber, type Units } from '../core/units';
 import { toolGroups } from '../cam/materials';
 import { Icon } from './icons';
+import { KIND_NAMES } from './InlayPanel';
 import { zeroName } from './StockPanel';
+
+/** The operations, in the order menus list them. */
+export const ALL_OPS: readonly OpKind[] = ['pocket', 'vcarve', 'profileInside', 'profileOutside'];
 
 export const OP_NAMES: Record<OpKind, string> = {
   pocket: 'Pocket',
@@ -32,7 +37,26 @@ interface Props {
   bitCount: number;
   /** Open the bit library, to pick a toolpath's bit when given one. */
   onOpenBits(toolpath: string | null): void;
+  /** Nesting, shown in place of the list while it is open. */
+  nestSetup: ReactNode | null;
+  /** Inlay settings, shown in place of the list while they are open. */
+  inlaySetup: ReactNode | null;
+  /** Open the settings of an inlay, or of a new one. */
+  onInlay(id: string | null): void;
   onSetUpStock(): void;
+  /** Every board with its stock worked out; empty in a job with just the one stock. */
+  boards: readonly BoardBox[];
+  /** Built parts lying on no board. */
+  offBoards: number;
+  onOpenBoard(id: string): void;
+  onAddBoard(): void;
+  /** Make every nested sheet a board of its own. */
+  onSplitSheets(): void;
+  /** Make a toolpath from the selected shapes, or start picking them. */
+  onNewToolpath(op: OpKind): void;
+  /** The toolpath (id) whose settings are open. */
+  expanded: string | null;
+  onExpand(id: string | null): void;
   /** The row picked in the list (feature key), drawn stronger on the canvas. */
   picked: string | null;
   onPick(key: string | null): void;
@@ -55,14 +79,11 @@ function depthText(row: PlannedRow, doc: BilldDocument): string {
   return row.through ? `Through (${formatLength(row.depth, doc.units)})` : formatLength(row.depth, doc.units);
 }
 
-const ALL_OPS: readonly OpKind[] = ['pocket', 'vcarve', 'profileInside', 'profileOutside'];
-
 export function CamPanel(props: Props) {
-  const { doc, plan, open, onToggle, picked, onPick, dispatch, onError } = props;
+  const { doc, plan, open, onToggle, picked, onPick, dispatch, onError, expanded, onExpand: setExpanded } = props;
   /** Proposals: the operation picked before OK, and which are left out. */
   const [ops, setOps] = useState<Record<string, OpKind>>({});
   const [skip, setSkip] = useState<Record<string, boolean>>({});
-  const [expanded, setExpanded] = useState<string | null>(null);
   /** Dragging rows to change the cutting order. */
   const [armed, setArmed] = useState<string | null>(null);
   const [drag, setDrag] = useState<string | null>(null);
@@ -106,25 +127,6 @@ export function CamPanel(props: Props) {
       setOps({});
       setSkip({});
       setSuggesting(false);
-    }
-  };
-  const addToolpath = (op: OpKind) => {
-    if (!material) return;
-    const n = doc.toolpaths.filter((t) => t.op === op && !t.clears).length + 1;
-    const before = new Set(doc.toolpaths.map((t) => t.id));
-    const shapes = props.selectedShapes(op);
-    const depths = op !== 'vcarve' && plan ? depthsForShapes(doc, plan, shapes) : null;
-    const ok = send({
-      type: 'addToolpath',
-      toolpath: { name: `${OP_NAMES[op]} ${n}`, op, toolId: bitFor(op, material), direction: 'climb', tabs: 0, enabled: true, shapes, ...depths },
-    });
-    if (!ok) return;
-    // The command's id is the doc's next id; open it and start picking shapes.
-    const id = `T${doc.nextId}`;
-    if (!before.has(id)) {
-      setExpanded(id);
-      onPick(id);
-      if (shapes.length === 0) props.onShapePick(id);
     }
   };
   const proposals = suggesting ? plan?.proposals ?? [] : [];
@@ -214,12 +216,16 @@ export function CamPanel(props: Props) {
             </div>
             <div className="tp-sub">
               {r.tool?.name ?? material?.tools.find((t) => t.id === r.spec.toolId)?.name ?? '—'} · {depthText(r, doc)}
+              {r.elsewhere && ' · Not on this sheet'}
+              {r.nothing && ' · Nothing to clear'}
               {!r.error && r.seconds > 0 && ` · ${formatTime(r.seconds)}`}
             </div>
             {r.error && <div className="tp-error">{r.error}</div>}
           </div>
           {tp?.clears ? (
             <span className="muted">Clearing</span>
+          ) : tp?.inlay ? (
+            <span className="muted">Inlay</span>
           ) : (
             <select
               className="fld tp-op"
@@ -269,6 +275,7 @@ export function CamPanel(props: Props) {
             stockTop={box?.top ?? 0}
             values={plan!.values}
             onError={onError}
+            onInlay={props.onInlay}
           />
         )}
       </li>
@@ -278,16 +285,48 @@ export function CamPanel(props: Props) {
   return (
     <aside className="panel panel-right" aria-label="CAM panel">
       <div className="cam-head">
-        <span className="cam-title">{props.stockSetup ? 'Stock setup' : 'CAM'}</span>
+        <span className="cam-title">{props.stockSetup ? 'Stock setup' : props.nestSetup ? 'Nest' : props.inlaySetup ? 'Inlay' : 'CAM'}</span>
         <button className="ib" onClick={onToggle} aria-label="Collapse CAM panel" title="Collapse">
           <Icon name="right" width={2} />
         </button>
       </div>
-      {props.stockSetup ?? (
+      {props.stockSetup ?? props.nestSetup ?? props.inlaySetup ?? (
         <>
           <div className="sec-head">
             <span className="lbl">Stock</span>
+            {stock && (
+              <button className="btn small" onClick={props.onAddBoard}>
+                Add stock
+              </button>
+            )}
           </div>
+          {props.boards.length > 0 && (
+            <ul className="tp-list" aria-label="Stock list">
+              {props.boards.map(({ board, setup, stock: s }) => {
+                const on = board.setup === null;
+                const sheets = setup.sheets?.count ?? 1;
+                return (
+                  <li key={board.id} className={'tp-row board-row' + (on ? ' picked' : '') + (typeof s === 'string' ? ' bad' : '')}>
+                    <button className="board-open" aria-pressed={on} onClick={() => props.onOpenBoard(board.id)}>
+                      <span className="tp-name">{board.name}</span>
+                      <span className="tp-sub">
+                        {typeof s === 'string' ? s : [s.maxX - s.minX, s.maxY - s.minY, s.top - s.bottom].map((v) => formatLength(v, u)).join(' × ')}
+                        {sheets > 1 && ` · ${sheets} sheets`}
+                      </span>
+                      <span className="tp-sub">{setup.stock.material.name}</span>
+                    </button>
+                    {on && (
+                      <button className="btn small" onClick={props.onSetUpStock}>
+                        Edit
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {props.offBoards > 0 && <div className="tp-error board-note">{props.offBoards === 1 ? '1 part isn’t on any stock' : `${props.offBoards} parts aren’t on any stock`}</div>}
+          {props.boards.length === 0 && (
           <div className="card stock-card">
             {stock ? (
               <div className="stock-sum" data-testid="stock-summary">
@@ -309,6 +348,26 @@ export function CamPanel(props: Props) {
               {stock ? 'Edit' : 'Set up'}
             </button>
           </div>
+          )}
+          {doc.sheets && doc.sheets.count > 1 && (
+            <div className="sheet-pick" role="group" aria-label="Sheet">
+              <button className="ib" aria-label="Previous sheet" title="Previous sheet" disabled={doc.sheets.active === 0} onClick={() => send({ type: 'setActiveSheet', index: doc.sheets!.active - 1 })}>
+                <Icon name="left" width={2} />
+              </button>
+              <span className="strong">
+                Sheet {doc.sheets.active + 1} of {doc.sheets.count}
+              </span>
+              <button className="ib" aria-label="Next sheet" title="Next sheet" disabled={doc.sheets.active === doc.sheets.count - 1} onClick={() => send({ type: 'setActiveSheet', index: doc.sheets!.active + 1 })}>
+                <Icon name="right" width={2} />
+              </button>
+              <span className="grow" />
+              {stock && (
+                <button className="btn small" title="Make each sheet its own stock" onClick={props.onSplitSheets}>
+                  Split
+                </button>
+              )}
+            </div>
+          )}
           <div className="sec-head">
             <span className="lbl">Bits</span>
           </div>
@@ -320,6 +379,28 @@ export function CamPanel(props: Props) {
               Library
             </button>
           </div>
+          {doc.inlays && (
+            <>
+              <div className="sec-head">
+                <span className="lbl">Inlays</span>
+              </div>
+              <ul className="tp-list" aria-label="Inlays">
+                {doc.inlays.map((n) => (
+                  <li key={n.id} className="tp-row board-row">
+                    <div className="board-open">
+                      <span className="tp-name">{n.name}</span>
+                      <span className="tp-sub">
+                        {KIND_NAMES[n.kind]} · {formatLength(n.pocketDepth, u)} deep
+                      </span>
+                    </div>
+                    <button className="btn small" aria-label={`Edit ${n.name}`} onClick={() => props.onInlay(n.id)}>
+                      Edit
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           <div className="sec-head">
             <span className="lbl">Toolpaths</span>
             <span className="grow" />
@@ -330,15 +411,17 @@ export function CamPanel(props: Props) {
                   aria-label="New toolpath"
                   value=""
                   onChange={(e) => {
-                    if (e.target.value) addToolpath(e.target.value as OpKind);
+                    if (e.target.value === 'inlay') props.onInlay(null);
+                    else if (e.target.value) props.onNewToolpath(e.target.value as OpKind);
                   }}
                 >
-                  <option value="">New…</option>
+                  <option value="">New toolpath…</option>
                   {ALL_OPS.map((o) => (
                     <option key={o} value={o}>
                       {OP_NAMES[o]}
                     </option>
                   ))}
+                  <option value="inlay">Inlay</option>
                 </select>
                 <button className={'btn small' + (suggesting ? ' on' : '')} aria-pressed={suggesting} onClick={() => setSuggesting(!suggesting)}>
                   Suggest
@@ -469,6 +552,7 @@ function Settings(props: {
   stockTop: number;
   values: NameLookup;
   onError(m: string): void;
+  onInlay(id: string): void;
 }) {
   const { doc, row, tp, send } = props;
   const u = doc.units;
@@ -509,7 +593,7 @@ function Settings(props: {
           </button>
         </div>
       )}
-      {!isClearing && (
+      {!isClearing && !tp.inlay && (
         <>
           <div className="form-row">
             <span className={'form-label' + (tp.startDepth !== undefined || tp.startDepthExpr ? ' changed' : '')}>Start depth</span>
@@ -622,7 +706,7 @@ function Settings(props: {
           <span className="muted">° max</span>
         </div>
       )}
-      {!isCarve && !isClearing && (
+      {!isCarve && !isClearing && !tp.inlay && (
         <>
           <div className="form-row">
             <span className="form-label">Leave on sides</span>
@@ -753,9 +837,15 @@ function Settings(props: {
           </>
         )}
         <span className="grow" />
-        <button className="btn small" onClick={() => send({ type: 'deleteToolpath', id: tp.id })}>
-          Delete
-        </button>
+        {tp.inlay ? (
+          <button className="btn small" onClick={() => props.onInlay(tp.inlay!)}>
+            Edit inlay
+          </button>
+        ) : (
+          <button className="btn small" onClick={() => send({ type: 'deleteToolpath', id: tp.id })}>
+            Delete
+          </button>
+        )}
       </div>
     </div>
   );

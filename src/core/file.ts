@@ -6,12 +6,15 @@ import {
   LAYER_COLORS,
   curvePointIds,
   type BilldDocument,
+  type Board,
   type CutNumbers,
   type BuildStep,
   type Go,
+  type Inlay,
   type Layer,
   type Level,
   type Profile,
+  type Sheets,
   type Sketch,
   type SketchCurve,
   type SketchPoint,
@@ -23,6 +26,9 @@ import {
 } from './model';
 import { dist } from './geometry';
 import { checkStock, validRampAngle } from './camCommands';
+import { checkBoardName } from './boardCommands';
+import { checkSheets } from './nestCommand';
+import { checkInlay } from './inlayCommands';
 
 export const FILE_EXTENSION = 'billd';
 const FORMAT = 'billdcam';
@@ -81,8 +87,60 @@ export function parseDocument(text: string): BilldDocument {
   const base: BilldDocument = { version: 1, units: raw.units, layers, activeLayerId, sketch, steps, stock: null, toolpaths: [], nextId };
   const stock = parseStock(raw.stock, base);
   const toolpaths = parseToolpaths(raw.toolpaths, stock);
-  const tpHighest = Math.max(0, ...toolpaths.map((t) => Number(/^[A-Z](\d+)$/.exec(t.id)?.[1] ?? 0)));
-  return { ...base, stock, toolpaths, nextId: Math.max(nextId, tpHighest + 1) };
+  const sheets = parseSheets(raw.sheets);
+  const boards = parseBoards(raw.boards, base, stock);
+  const inlays = parseInlays(raw.inlays, stock, toolpaths, boards);
+  const later = [...toolpaths, ...(inlays ?? []), ...(boards ?? []).flatMap((b) => [b, ...(b.setup?.toolpaths ?? [])])].map((t) => t.id);
+  if (new Set(later).size !== later.length) throw new BilldFileError('Stock list is damaged: a toolpath is in two places');
+  const laterHighest = Math.max(0, ...later.map((id) => Number(/^[A-Z](\d+)$/.exec(id)?.[1] ?? 0)));
+  return { ...base, stock, ...(sheets ? { sheets } : {}), toolpaths, ...(boards ? { boards } : {}), ...(inlays ? { inlays } : {}), nextId: Math.max(nextId, laterHighest + 1) };
+}
+
+/** Boards. Jobs with just the one stock have none. The open one's setup is the job's own stock and toolpaths. */
+function parseBoards(raw: unknown, base: BilldDocument, open: Stock | null): Board[] | null {
+  if (raw === undefined || raw === null) return null;
+  const bad = (why = 'Stock list is damaged') => new BilldFileError(why);
+  if (!Array.isArray(raw) || !open) throw bad();
+  const boards = raw.map((b): Board => {
+    if (!isObject(b) || typeof b.id !== 'string' || typeof b.name !== 'string') throw bad();
+    const inlay = typeof b.inlay === 'string' ? { inlay: b.inlay } : {};
+    if (b.setup === null) return { id: b.id, name: b.name, setup: null, ...inlay };
+    if (!isObject(b.setup)) throw bad();
+    const stock = parseStock(b.setup.stock, base);
+    if (!stock) throw bad();
+    const sheets = parseSheets(b.setup.sheets);
+    return { id: b.id, name: b.name, setup: { stock, ...(sheets ? { sheets } : {}), toolpaths: parseToolpaths(b.setup.toolpaths, stock) }, ...inlay };
+  });
+  if (boards.filter((b) => b.setup === null).length !== 1) throw bad();
+  for (const b of boards) {
+    const err = checkBoardName(boards, b.name, b.id);
+    if (err) throw bad(`Stock list is damaged: ${err}`);
+  }
+  return boards;
+}
+
+/** Inlays, each with its toolpaths and the one stock its plug is cut from. Jobs without any have none. */
+function parseInlays(raw: unknown, open: Stock | null, toolpaths: readonly Toolpath[], boards: readonly Board[] | null): Inlay[] | null {
+  const bad = (why?: string) => new BilldFileError(why ? `Inlay is damaged: ${why}` : 'Inlay is damaged');
+  if (raw !== undefined && raw !== null && !Array.isArray(raw)) throw bad();
+  const list = ((raw ?? []) as unknown[]).map((n): Inlay => {
+    if (!isObject(n) || typeof n.id !== 'string' || typeof n.name !== 'string' || (n.kind !== 'v' && n.kind !== 'straight')) throw bad();
+    if (!Array.isArray(n.shapes) || !n.shapes.every((k) => typeof k === 'string')) throw bad();
+    if (!num(n.pocketDepth) || !num(n.glueGap) || !num(n.sawGap) || !num(n.clearance)) throw bad();
+    const inlay: Inlay = { id: n.id, name: n.name, kind: n.kind, shapes: n.shapes as string[], pocketDepth: n.pocketDepth, glueGap: n.glueGap, sawGap: n.sawGap, clearance: n.clearance };
+    const err = checkInlay(inlay);
+    if (err) throw bad(err);
+    return inlay;
+  });
+  const setups = [{ inlay: boards?.find((b) => b.setup === null)?.inlay, stock: open, toolpaths }, ...(boards ?? []).flatMap((b) => (b.setup ? [{ inlay: b.inlay, ...b.setup }] : []))];
+  const ids = new Set(list.map((n) => n.id));
+  for (const s of setups) {
+    if ((s.stock?.size.kind === 'inlay') !== (s.inlay !== undefined)) throw bad();
+    if (s.inlay !== undefined && !ids.has(s.inlay)) throw bad();
+    if (s.toolpaths.some((t) => t.inlay !== undefined && (!ids.has(t.inlay) || (s.inlay !== undefined && t.inlay !== s.inlay)))) throw bad();
+  }
+  for (const id of ids) if (setups.filter((s) => s.inlay === id).length !== 1 || !setups.some((s) => s.inlay === undefined && s.toolpaths.some((t) => t.inlay === id))) throw bad();
+  return list.length ? list : null;
 }
 
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -179,6 +237,8 @@ function parseStock(raw: unknown, doc: BilldDocument): Stock | null {
       ? { kind: 'box', minX: z.minX, minY: z.minY, maxX: z.maxX, maxY: z.maxY }
       : z.kind === 'shape' && typeof z.key === 'string' && num(z.margin)
         ? { kind: 'shape', key: z.key, margin: z.margin }
+        : z.kind === 'inlay' && num(z.margin)
+        ? { kind: 'inlay', margin: z.margin }
         : (() => {
             throw bad();
           })();
@@ -226,6 +286,18 @@ function parseStock(raw: unknown, doc: BilldDocument): Stock | null {
   return stock;
 }
 
+/** Sheets from nesting. Jobs that were never nested have none. */
+function parseSheets(raw: unknown): Sheets | null {
+  if (raw === undefined || raw === null) return null;
+  const bad = () => new BilldFileError('Sheets are damaged');
+  if (!isObject(raw) || !isObject(raw.box) || !num(raw.count) || !num(raw.pitch) || !num(raw.active)) throw bad();
+  const b = raw.box;
+  if (!num(b.minX) || !num(b.minY) || !num(b.maxX) || !num(b.maxY)) throw bad();
+  const s: Sheets = { count: raw.count, pitch: raw.pitch, active: raw.active, box: { minX: b.minX, minY: b.minY, maxX: b.maxX, maxY: b.maxY } };
+  if (checkSheets(s)) throw bad();
+  return s;
+}
+
 const OPS = new Set(['pocket', 'vcarve', 'profileOutside', 'profileInside']);
 
 /** Accepted toolpaths. Files from before stage 5 have none. */
@@ -268,6 +340,10 @@ function parseToolpaths(raw: unknown, stock: Stock | null): Toolpath[] {
       if (t[k] === undefined) continue;
       if (typeof t[k] !== 'number' || !Number.isFinite(t[k])) throw bad();
       Object.assign(extra, { [k]: t[k] });
+    }
+    if (t.inlay !== undefined) {
+      if (typeof t.inlay !== 'string') throw bad();
+      Object.assign(extra, { inlay: t.inlay });
     }
     if (t.clears !== undefined) {
       if (typeof t.clears !== 'string') throw bad();

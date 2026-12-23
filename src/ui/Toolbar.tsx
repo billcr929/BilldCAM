@@ -31,9 +31,10 @@ export const TOOLS: Tool[] = [
   { id: 'ext', label: 'Extrude', icon: 'ext', group: true },
   { id: 'cut', label: 'Cut', icon: 'cut' },
   { id: 'carve', label: 'Carve', icon: 'carve' },
+  { id: 'nest', label: 'Nest', icon: 'nest', group: true },
 ];
 
-export const ENABLED_TOOLS = new Set(['select', 'nodes', 'line', 'arc', 'circle', 'rect', 'poly', 'curve', 'off', 'ext', 'cut', 'carve']);
+export const ENABLED_TOOLS = new Set(['select', 'nodes', 'line', 'arc', 'circle', 'rect', 'poly', 'curve', 'off', 'ext', 'cut', 'carve', 'nest']);
 
 interface Props {
   tool: string;

@@ -8,6 +8,9 @@ import { addCurves, deleteCurves, withoutLayerCurves, type AddCurves, type Delet
 import { applyNodeCommand, tidyImport, type NodeCommand } from './nodeCommands';
 import { applyStepCommand, type StepCommand } from './stepCommands';
 import { applyCamCommand, type CamCommand } from './camCommands';
+import { applyNest, setActiveSheet, type ApplyNest, type SetActiveSheet } from './nestCommand';
+import { activeBoard, applyBoardCommand, shareMaterial, type BoardCommand } from './boardCommands';
+import { applyInlayCommand, matchBits, type InlayCommand } from './inlayCommands';
 import type { Units } from './units';
 
 export type Command =
@@ -27,6 +30,12 @@ export type Command =
   | StepCommand
   | NodeCommand
   | CamCommand
+  | ApplyNest
+  | SetActiveSheet
+  | BoardCommand
+  | InlayCommand
+  /** Several commands as one undo step; all of them or none. */
+  | { type: 'batch'; commands: readonly Command[] }
   /** Add geometry read from a file on a new layer, as one undo step. */
   | { type: 'importSketch'; layerName: string; points: AddCurves['points']; curves: AddCurves['curves'] };
 
@@ -39,7 +48,7 @@ export type CommandResult =
  * undo steps, the same as hiding a layer in VCarve or Fusion.
  */
 export function isUndoable(cmd: Command): boolean {
-  return cmd.type !== 'setLayerVisible' && cmd.type !== 'setActiveLayer';
+  return cmd.type !== 'setLayerVisible' && cmd.type !== 'setActiveLayer' && cmd.type !== 'setActiveSheet' && cmd.type !== 'setActiveBoard';
 }
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -166,6 +175,43 @@ export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
     case 'setClearing':
     case 'deleteToolpath': {
       const r = applyCamCommand(doc, cmd);
+      if (!r.ok) return fail(doc, r.error);
+      const out = shareMaterial(cmd.type === 'updateToolpath' && cmd.patch.toolId ? matchBits(r.doc, cmd.id) : r.doc, doc.stock?.material);
+      const board = activeBoard(out);
+      if (cmd.type !== 'setStock' || cmd.boardName === undefined || !board) return { ok: true, doc: out };
+      return applyCommand(out, { type: 'renameBoard', id: board.id, name: cmd.boardName });
+    }
+
+    case 'batch': {
+      let out = doc;
+      for (const c of cmd.commands) {
+        const r = applyCommand(out, c);
+        if (!r.ok) return fail(doc, r.error);
+        out = r.doc;
+      }
+      return { ok: true, doc: out };
+    }
+
+    case 'splitSheets':
+    case 'addBoard':
+    case 'setActiveBoard':
+    case 'renameBoard':
+    case 'removeBoard':
+    case 'moveBoard': {
+      const r = applyBoardCommand(doc, cmd);
+      return r.ok ? r : fail(doc, r.error);
+    }
+
+    case 'addInlay':
+    case 'updateInlay':
+    case 'deleteInlay': {
+      const r = applyInlayCommand(doc, cmd);
+      return r.ok ? r : fail(doc, r.error);
+    }
+
+    case 'applyNest':
+    case 'setActiveSheet': {
+      const r = cmd.type === 'applyNest' ? applyNest(doc, cmd) : setActiveSheet(doc, cmd);
       return r.ok ? r : fail(doc, r.error);
     }
 

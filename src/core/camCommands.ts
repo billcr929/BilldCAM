@@ -6,7 +6,7 @@ export type ToolpathSpec = Omit<Toolpath, 'id'>;
 export type ToolpathPatch = Partial<Omit<Toolpath, 'id' | 'key'>>;
 
 export type CamCommand =
-  | { readonly type: 'setStock'; readonly stock: Stock }
+  | { readonly type: 'setStock'; readonly stock: Stock; /** Jobs with boards: the open board's new name. */ readonly boardName?: string }
   | { readonly type: 'clearStock' }
   /** Accept smart CAM proposals; they are placed in cutting order. */
   | { readonly type: 'acceptToolpaths'; readonly toolpaths: readonly ToolpathSpec[] }
@@ -61,6 +61,10 @@ export function checkStock(doc: BilldDocument, s: Stock): string | null {
     if (z.maxX - z.minX <= 0 || z.maxY - z.minY <= 0) return 'Stock width and length must be more than zero';
   } else if (z.kind === 'shape') {
     if (!Number.isFinite(z.margin) || z.margin < 0) return 'Margin can’t be less than zero';
+  } else if (z.kind === 'inlay') {
+    if (!Number.isFinite(z.margin) || z.margin < 0) return 'Margin can’t be less than zero';
+    if (s.thickness.kind !== 'custom') return 'Enter the plug’s thickness';
+    if (s.xyZero.kind !== 'anchor') return 'X/Y zero must be a corner, edge or centre';
   } else return 'Unknown stock size';
   if (s.thickness.kind === 'custom' && !pos(s.thickness.t)) return 'Thickness must be more than zero';
   if (s.modelAt !== 'top' && s.modelAt !== 'bottom') return 'Model position must be top or bottom';
@@ -135,7 +139,7 @@ export function cuttingOrder(list: readonly Toolpath[]): Toolpath[] {
  * after the last one of its kind or earlier (pockets, then inside, then
  * outside profiles), so a new pocket doesn't land after the cut-outs.
  */
-function insertInOrder(list: readonly Toolpath[], added: readonly Toolpath[]): Toolpath[] {
+export function insertInOrder(list: readonly Toolpath[], added: readonly Toolpath[]): Toolpath[] {
   const out = [...list];
   for (const t of cuttingOrder(added)) {
     let at = 0;
@@ -147,11 +151,17 @@ function insertInOrder(list: readonly Toolpath[], added: readonly Toolpath[]): T
   return out;
 }
 
+/** What an inlay sets for its toolpaths. */
+const INLAY_SETS = ['inlay', 'op', 'shapes', 'startDepth', 'startDepthExpr', 'cutDepth', 'cutDepthExpr', 'leaveSides', 'leaveBottom'] as const;
+
 export function applyCamCommand(doc: BilldDocument, cmd: CamCommand): Result {
   switch (cmd.type) {
     case 'setStock': {
       const err = checkStock(doc, cmd.stock);
       if (err) return { ok: false, error: err };
+      const z = cmd.stock.size;
+      if ((z.kind === 'inlay') !== !!doc.boards?.some((b) => b.setup === null && b.inlay)) return { ok: false, error: 'The plug’s size follows the inlay' };
+      if (doc.sheets && doc.sheets.count > 1 && z.kind === 'box' && z.maxX - z.minX > doc.sheets.pitch) return { ok: false, error: 'The sheets would overlap. Nest the parts again.' };
       // A bit the new material doesn't have falls back to the material's own choice.
       const ids = new Set(cmd.stock.material.tools.map((t) => t.id));
       const toolpaths = doc.toolpaths.map((t) =>
@@ -161,6 +171,7 @@ export function applyCamCommand(doc: BilldDocument, cmd: CamCommand): Result {
     }
     case 'clearStock':
       if (!doc.stock) return { ok: true, doc };
+      if (doc.boards) return { ok: false, error: 'Remove one from the stock list instead' };
       return { ok: true, doc: { ...doc, stock: null } };
     case 'acceptToolpaths': {
       if (!doc.stock) return { ok: false, error: 'Set up stock first' };
@@ -209,6 +220,8 @@ export function applyCamCommand(doc: BilldDocument, cmd: CamCommand): Result {
       if (!t) return { ok: false, error: 'That toolpath is gone' };
       const err = checkToolpath(doc, cmd.patch);
       if (err) return { ok: false, error: err };
+      const own = t.inlay ? INLAY_SETS.find((k) => k in cmd.patch) : 'inlay' in cmd.patch ? 'inlay' : undefined;
+      if (own) return { ok: false, error: 'Change it in the inlay' };
       if (t.clears && cmd.patch.op !== undefined && cmd.patch.op !== t.op) return { ok: false, error: 'Clearing can’t be changed to another operation' };
       const patch: Record<string, unknown> = { ...cmd.patch };
       if (patch.name !== undefined) patch.name = (patch.name as string).trim();
@@ -246,6 +259,7 @@ export function applyCamCommand(doc: BilldDocument, cmd: CamCommand): Result {
     }
     case 'deleteToolpath':
       if (!doc.toolpaths.some((t) => t.id === cmd.id)) return { ok: false, error: 'That toolpath is gone' };
+      if (doc.toolpaths.some((t) => t.id === cmd.id && t.inlay)) return { ok: false, error: 'Delete the inlay instead' };
       return { ok: true, doc: { ...doc, toolpaths: doc.toolpaths.filter((t) => t.id !== cmd.id && t.clears !== cmd.id) } };
   }
 }

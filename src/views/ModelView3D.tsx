@@ -18,6 +18,8 @@ import { PATH_COLOR, STOCK_COLOR } from './camOverlay';
 /** What CAM adds to the 3D view: the stock block, toolpaths, and a simulated cut. */
 export interface Cam3D {
   readonly stock: { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number; readonly bottom: number; readonly top: number } | null;
+  /** The other boards of the job, outlined fainter. */
+  readonly others?: readonly NonNullable<Cam3D['stock']>[];
   readonly paths: readonly { readonly moves: readonly Move[]; readonly on: boolean }[];
   /** When set, the simulated stock is shown in place of the model. */
   readonly sim: SimGrid | null;
@@ -246,10 +248,10 @@ export function switchCamera(
 export function buildCam(cam: Cam3D): THREE.Group {
   const group = new THREE.Group();
   const st = cam.stock;
-  if (st && !cam.sim) {
-    const box = new THREE.BoxGeometry(st.maxX - st.minX, st.maxY - st.minY, st.top - st.bottom);
-    box.translate((st.minX + st.maxX) / 2, (st.minY + st.maxY) / 2, (st.bottom + st.top) / 2);
-    group.add(new THREE.LineSegments(new THREE.EdgesGeometry(box), new THREE.LineBasicMaterial({ color: STOCK_COLOR })));
+  for (const s of cam.sim ? [] : [...(st ? [st] : []), ...(cam.others ?? [])]) {
+    const box = new THREE.BoxGeometry(s.maxX - s.minX, s.maxY - s.minY, s.top - s.bottom);
+    box.translate((s.minX + s.maxX) / 2, (s.minY + s.maxY) / 2, (s.bottom + s.top) / 2);
+    group.add(new THREE.LineSegments(new THREE.EdgesGeometry(box), new THREE.LineBasicMaterial({ color: STOCK_COLOR, transparent: s !== st, opacity: s === st ? 1 : 0.45 })));
     box.dispose();
   }
   for (const p of cam.paths) {

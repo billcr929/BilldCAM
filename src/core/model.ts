@@ -178,7 +178,9 @@ export interface Material {
  */
 export type StockSize =
   | { readonly kind: 'box'; readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number }
-  | { readonly kind: 'shape'; readonly key: string; readonly margin: number };
+  | { readonly kind: 'shape'; readonly key: string; readonly margin: number }
+  /** An inlay's plug: sized from the inlay's art and bits plus `margin` all round, and placed beside the other stock. */
+  | { readonly kind: 'inlay'; readonly margin: number };
 
 /**
  * Where X0 Y0 is. `anchor` is a corner, edge middle or centre of the stock
@@ -278,6 +280,66 @@ export interface Toolpath {
    * shapes and depths are the V-carve's; only the bit and how it cuts are its own.
    */
   readonly clears?: string;
+  /**
+   * The inlay it cuts one half of: the pocket, or on the plug's stock the
+   * plug. Its shape and depths are the inlay's, so it has none of its own.
+   */
+  readonly inlay?: string;
+}
+
+/**
+ * An inlay: shapes set into the work, and the plug that fills them. This is
+ * all that is stored. The pocket, the plug's mirrored art, its stock's size
+ * and both sets of toolpaths are worked out from it every time, so the two
+ * halves always match the drawing and each other.
+ */
+export interface Inlay {
+  readonly id: string;
+  readonly name: string;
+  /** `v` is V-carved with sloped walls; `straight` is cut with an end mill. */
+  readonly kind: 'v' | 'straight';
+  /** Closed sketch shapes (loop keys); shapes inside others alternate. */
+  readonly shapes: readonly string[];
+  /** All lengths mm. */
+  readonly pocketDepth: number;
+  /** V only: space left under the plug for glue. */
+  readonly glueGap: number;
+  /** V only: space left between the two boards, where the plug is sawn off. */
+  readonly sawGap: number;
+  /** Straight only: gap left all round. */
+  readonly clearance: number;
+}
+
+/**
+ * Sheets the parts were nested onto. They stand in a row to the right of the
+ * first, `pitch` apart. The stock is the first sheet; toolpaths, simulation
+ * and G-code are worked out for the `active` one.
+ */
+export interface Sheets {
+  readonly count: number;
+  /** mm from the left edge of one sheet to the left edge of the next. */
+  readonly pitch: number;
+  /** 0 for the first sheet. */
+  readonly active: number;
+  /** The first sheet, mm. Once there is stock, the stock's own size is used. */
+  readonly box: { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number };
+}
+
+/** What a board has of its own: its stock, the sheets nested on it, and its toolpaths. */
+export interface BoardSetup {
+  readonly stock: Stock;
+  readonly sheets?: Sheets;
+  readonly toolpaths: readonly Toolpath[];
+}
+
+/** One stock setup of a job that has several, laid out on the canvas like an artboard. */
+export interface Board {
+  readonly id: string;
+  readonly name: string;
+  /** Null for the board that is open: its setup is the document's own `stock`, `sheets` and `toolpaths`. */
+  readonly setup: BoardSetup | null;
+  /** Set on the stock an inlay's plug is cut from: the inlay's id. */
+  readonly inlay?: string;
 }
 
 export interface BilldDocument {
@@ -292,8 +354,14 @@ export interface BilldDocument {
   readonly steps: readonly BuildStep[];
   /** Set up by the user from the CAM panel; there is never a default. */
   readonly stock: Stock | null;
+  /** Set by nesting; absent until then. */
+  readonly sheets?: Sheets;
   /** Accepted toolpaths, in cutting order. */
   readonly toolpaths: readonly Toolpath[];
+  /** Absent while the job has just the one stock; else exactly one of them is open. */
+  readonly boards?: readonly Board[];
+  /** Absent while there are none. Each has one plug among `boards`. */
+  readonly inlays?: readonly Inlay[];
   /** Next number used to make ids, so commands stay repeatable. */
   readonly nextId: number;
 }

@@ -4,7 +4,7 @@
 import { movePoints } from './editCommands';
 import { fitCurve } from './fitCurve';
 import { add, bezierAt, dist, len, lerp, mul, polar, sub, TAU, type Vec } from './geometry';
-import { curveEnds, findLayer, type BezierCurve, type BilldDocument, type LineCurve, type Profile, type SketchCurve, type SketchPoint } from './model';
+import { curveEnds, findLayer, type BezierCurve, type BilldDocument, type LineCurve, type Profile, type SketchCurve, type SketchPoint, type Stock, type Toolpath } from './model';
 import { curvePointAt, curvesAtPoints, handleAt, leaving, openEnds, planGaps } from './nodes';
 import { MIN_LENGTH, pruneOrphans } from './sketchCommands';
 import { curvePolyline, resolveCurve } from './sketchQuery';
@@ -102,10 +102,14 @@ class Draft {
     const next = { ...this.doc, sketch: pruneOrphans(this.sketch()), steps, nextId: this.next };
     if (this.became.size === 0) return { ok: true, doc: next };
     // Hand-picked toolpaths and stock name their shapes the same way.
-    const toolpaths = next.toolpaths.map((t) => (t.shapes ? { ...t, shapes: t.shapes.map(rename) } : t));
-    const size = next.stock?.size;
-    const stock = next.stock && size?.kind === 'shape' ? { ...next.stock, size: { ...size, key: rename(size.key) } } : next.stock;
-    return { ok: true, doc: { ...next, toolpaths, stock } };
+    const paths = (list: readonly Toolpath[]) => list.map((t) => (t.shapes ? { ...t, shapes: t.shapes.map(rename) } : t));
+    const sized = (s: Stock): Stock => (s.size.kind === 'shape' ? { ...s, size: { ...s.size, key: rename(s.size.key) } } : s);
+    const boards = next.boards?.map((b) => (b.setup ? { ...b, setup: { ...b.setup, stock: sized(b.setup.stock), toolpaths: paths(b.setup.toolpaths) } } : b));
+    const inlays = next.inlays?.map((n) => ({ ...n, shapes: n.shapes.map(rename) }));
+    return {
+      ok: true,
+      doc: { ...next, toolpaths: paths(next.toolpaths), stock: next.stock && sized(next.stock), ...(boards ? { boards } : {}), ...(inlays ? { inlays } : {}) },
+    };
   }
 }
 

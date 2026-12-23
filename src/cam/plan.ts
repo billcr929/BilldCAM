@@ -6,15 +6,20 @@
 import type { BilldDocument, BuildStep, Material, Tool, ToolCut, Toolpath } from '../core/model';
 import type { ToolpathSpec } from '../core/camCommands';
 import { bitFor, clearingFor, cuttingOrder } from '../core/camCommands';
-import { FillRule, union, xor, type Paths64 } from 'clipper2-ts';
-import { findLoops } from '../core/regions';
+import { FillRule, xor, type Paths64 } from 'clipper2-ts';
 import { evalLength, type NameLookup } from '../core/expr';
 import type { BuiltModel } from '../core/solid';
-import { SCALE, areaMm2, meet, minus, offset, sweptByLoops, unite } from './clip';
+import { MIN_AREA, SCALE, areaMm2, centre, meet, minus, offset, pieces, sweptByLoops, unite } from './clip';
 import { MoveList, moveSeconds, type Move } from './moves';
 import { pocket, type CutParams } from './pocket';
-import { profile, profileLoops, type TabPlan } from './profile';
+import { profile, profileLoops, type TabPlan, type Tabs } from './profile';
 import { OPS_FOR, camModel, recognize, uncutSteps, type CamFeature } from './recognize';
+import { boardSpans, boardUnder, modelOnBoard } from './boards';
+import { modelOnSheet, piecesOn, shapesRegion } from './sheets';
+import { floorStep } from './inlay';
+import { openBoard } from '../core/boardCommands';
+import { plugBoard, workBoard } from '../core/inlayCommands';
+import { inlayTarget, plugOnce, moved, type InlayHalf } from './inlayPlan';
 import { resolveStock, type StockBox } from './stock';
 import { vcarve, wallSlope, type VCarveJob, type VCarveResult } from './vcarve';
 
@@ -43,6 +48,10 @@ export interface PlannedRow {
   readonly through: boolean;
   /** How deep it cuts, mm; null when that can't be worked out. */
   readonly depth: number | null;
+  /** Nested jobs: it has nothing to cut on the active sheet, only on others. */
+  readonly elsewhere?: boolean;
+  /** Clearing for an inlay with no floor wide enough for its bit: the V-bit does it all. */
+  readonly nothing?: boolean;
 }
 
 export interface CamPlan {
@@ -61,23 +70,30 @@ export interface CamPlan {
 /** Rapid speed used for time estimates, mm/min (about 200 in/min). */
 const RAPID = 5000;
 
-function perimeter(f: CamFeature): number {
-  const path = f.region[0] ?? [];
-  let L = 0;
-  for (let i = 0; i < path.length; i++) {
-    const a = path[i]!;
-    const b = path[(i + 1) % path.length]!;
-    L += Math.hypot(b.x - a.x, b.y - a.y);
-  }
-  return L / SCALE;
+function perimeters(f: CamFeature): number[] {
+  return f.region.map((path) => {
+    let L = 0;
+    for (let i = 0; i < path.length; i++) {
+      const a = path[i]!;
+      const b = path[(i + 1) % path.length]!;
+      L += Math.hypot(b.x - a.x, b.y - a.y);
+    }
+    return L / SCALE;
+  });
 }
 
-/** Tabs a new through-cut starts with: about one every 80 mm, 2 to 8; none on small holes. */
-export function defaultTabs(f: CamFeature): number {
+/**
+ * Tabs a new through-cut starts with: about one every 80 mm, 2 to 8; none on
+ * small holes. Several parts share one number: as many as the biggest wants
+ * and the smallest has room for.
+ */
+export function defaultTabs(f: CamFeature, m: Material): number {
   if (!f.through) return 0;
-  const L = perimeter(f);
-  if (f.kind === 'hole' && L < 100) return 0;
-  return Math.min(8, Math.max(2, Math.round(L / 80)));
+  const all = f.kind === 'outline' ? perimeters(f) : perimeters(f).slice(0, 1);
+  const want = (L: number) => (f.kind === 'hole' && L < 100 ? 0 : Math.min(8, Math.max(2, Math.round(L / 80))));
+  if (all.length < 2) return want(all[0] ?? 0);
+  const span = m.tabWidth + (m.tools.find((t) => t.id === m.profileTool)?.diameter ?? 0);
+  return Math.min(want(Math.max(...all)), Math.max(2, Math.floor(Math.min(...all) / (2 * span))));
 }
 
 export function proposalFor(f: CamFeature, m: Material): ToolpathSpec {
@@ -88,13 +104,13 @@ export function proposalFor(f: CamFeature, m: Material): ToolpathSpec {
     op,
     toolId: bitFor(op, m),
     direction: 'climb',
-    tabs: op === 'pocket' ? 0 : defaultTabs(f),
+    tabs: op === 'pocket' ? 0 : defaultTabs(f, m),
     enabled: true,
   };
 }
 
 /** A V-carve only steps over on a flat floor. */
-export const needsStepover = (t: Pick<ToolpathSpec, 'op' | 'cutDepth' | 'cutDepthExpr'>): boolean => t.op === 'pocket' || (t.op === 'vcarve' && (t.cutDepth !== undefined || t.cutDepthExpr !== undefined));
+export const needsStepover = (t: Pick<ToolpathSpec, 'op' | 'cutDepth' | 'cutDepthExpr' | 'inlay'>): boolean => t.op === 'pocket' || (t.op === 'vcarve' && (t.inlay !== undefined || t.cutDepth !== undefined || t.cutDepthExpr !== undefined));
 
 export function resolveCut(spec: ToolpathSpec, m: Material): { tool: Tool; cut: ResolvedCut } | string {
   const tool = m.tools.find((t) => t.id === spec.toolId);
@@ -129,6 +145,8 @@ interface Target {
   /** Null for a V-carve with no flat depth: as deep as the shape needs. */
   readonly bottom: number | null;
   readonly through: boolean;
+  /** Set when it cuts one half of an inlay. */
+  readonly inlay?: InlayHalf;
 }
 
 /**
@@ -156,16 +174,34 @@ export function camValues(doc: BilldDocument, model: BuiltModel, stock: StockBox
   return (name) => map.get(name);
 }
 
+/** Is all of an area on the board that is open? Always so in a job with just the one stock. */
+function onOpenBoard(doc: BilldDocument, area: Paths64): boolean {
+  if (!doc.boards) return true;
+  const spans = boardSpans(doc);
+  const open = doc.boards.find((b) => b.setup === null)!.id;
+  return pieces(area).every((p) => boardUnder(spans, p) === open);
+}
+
 /** The area and heights a toolpath cuts, from its feature or picked shapes, with its own depths. */
 function targetOf(doc: BilldDocument, feature: CamFeature | null, spec: ToolpathSpec, stock: StockBox, values: NameLookup): Target | string {
   let region: Paths64;
   let top: number;
   let bottom: number | null;
+  if (spec.inlay) {
+    const half = inlayTarget(doc, spec, stock);
+    if (typeof half === 'string') return half;
+    if (half.part === 'pocket') {
+      if (!onOpenBoard(doc, half.region)) return 'A picked shape isn’t on this stock';
+      if (doc.sheets && doc.sheets.count > 1) return { ...half, region: piecesOn(doc.sheets, stock, half.region).flat(), inlay: half };
+    }
+    return { ...half, inlay: half };
+  }
   if (spec.shapes) {
     if (spec.shapes.length === 0) return 'Pick the shapes to cut';
     const r = shapesRegion(doc, spec.shapes);
     if (!r) return 'A picked shape is gone from the sketch';
-    region = r;
+    if (!onOpenBoard(doc, r)) return 'A picked shape isn’t on this stock';
+    region = doc.sheets && doc.sheets.count > 1 ? piecesOn(doc.sheets, stock, r).flat() : r;
     top = stock.top;
     bottom = null;
   } else {
@@ -206,6 +242,40 @@ function cutsIntoModel(model: BuiltModel, swept: Paths64, top: number, bottom: n
   if (keep.length === 0) return false;
   // A hair of slack for curves turned into short lines.
   return areaMm2(meet(swept, offset(keep, -0.05))) > 0.05;
+}
+
+/** Cuts each separate area, going to the nearest one left each time. */
+function inTurn(areas: readonly Paths64[], list: MoveList, cut: (area: Paths64) => string | null): string | null {
+  const left = areas.map((area) => ({ area, at: centre(area) }));
+  while (left.length) {
+    const from = Number.isNaN(list.x) ? left[0]!.at : [list.x, list.y];
+    let next = 0;
+    left.forEach((_, i) => {
+      const d = (k: number) => Math.hypot(left[k]!.at[0] - from[0]!, left[k]!.at[1] - from[1]!);
+      if (d(i) < d(next)) next = i;
+    });
+    const error = cut(left.splice(next, 1)[0]!.area);
+    if (error) return error;
+  }
+  return null;
+}
+
+/**
+ * Parts cut out by other toolpaths made from picked shapes. There may be no
+ * model to say what has to stay, so an outside profile must keep off them. A
+ * shape inside another isn't a neighbour: that is a raised part on a board.
+ */
+function neighbours(doc: BilldDocument, t: Toolpath): Paths64 {
+  const cutOut = (x: Toolpath) => x.enabled && x.op === 'profileOutside' && x.shapes !== undefined;
+  const own = cutOut(t) ? shapesRegion(doc, t.shapes!) : null;
+  let out: Paths64 = [];
+  if (!own) return out;
+  for (const o of doc.toolpaths) {
+    if (o === t || !cutOut(o)) continue;
+    const r = shapesRegion(doc, o.shapes!);
+    if (r && areaMm2(meet(own, r)) < MIN_AREA) out = unite(out, r);
+  }
+  return out;
 }
 
 /** Areas earlier toolpaths cleared, and how deep. */
@@ -252,12 +322,13 @@ function carveTarget(target: Target, spec: ToolpathSpec, tool: Tool, cut: Resolv
     if (!clearedTo(offset(region, (stock.top - top) * wallSlope(angle)), top, cleared)) return 'The V-bit would hit the wall above the start depth';
     materialTop = top;
   }
+  const step = cut.stepover * tool.diameter;
   const r = carveOnce({
     region,
     top,
     materialTop,
     flatDepth: bottom === null ? null : top - bottom,
-    cut: { bit: { angle, diameter: tool.diameter }, stepdown: cut.stepdown, stepover: cut.stepover * tool.diameter, climb: spec.direction === 'climb' },
+    cut: { bit: { angle, diameter: tool.diameter }, stepdown: cut.stepdown, stepover: target.inlay ? floorStep(angle, step, target.inlay.inlay.glueGap) : step, climb: spec.direction === 'climb' },
     clearing,
     safe: stock.safe,
   });
@@ -272,6 +343,35 @@ function planVCarve(doc: BilldDocument, target: Target, toolpath: Toolpath | nul
   const r = carveTarget(target, spec, tool, cut, stock, cleared, mill && typeof mill !== 'string' ? millParams(c!, mill.tool, mill.cut, stock) : null);
   if (typeof r === 'string') return { error: r };
   return { error: null, moves: r.carve, depth: top - r.bottom, seconds: moveSeconds(r.carve, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID }) };
+}
+
+/** The plug of a V-carved inlay, moved from the art to its own stock. */
+function planPlug(doc: BilldDocument, half: InlayHalf, toolpath: Toolpath | null, spec: ToolpathSpec, tool: Tool, cut: ResolvedCut, m: Material, stock: StockBox): Pick<PlannedRow, 'error'> & Partial<PlannedRow> {
+  const c = toolpath && clearingFor(doc.toolpaths, toolpath.id);
+  const mill = c?.enabled ? resolveCut(c, m) : null;
+  const r = plugTarget(half, spec, tool, cut, stock, mill && typeof mill !== 'string' ? millParams(c!, mill.tool, mill.cut, stock) : null);
+  if (typeof r === 'string') return { error: r };
+  const moves = moved(r.carve, half.shift);
+  return { error: null, moves, depth: stock.top - r.bottom, seconds: moveSeconds(moves, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID }) };
+}
+
+/** The whole plug at the art's own place, or why it can't be cut. */
+function plugTarget(half: InlayHalf, spec: ToolpathSpec, tool: Tool, cut: ResolvedCut, stock: StockBox, clearing: CutParams | null): VCarveResult | string {
+  const angle = tool.angle!;
+  if (half.angle !== null && Math.abs(half.angle - angle) > 1e-6) return `Both halves need the same V-bit angle; the pocket uses ${half.angle}°`;
+  const { inlay } = half;
+  if (stock.top - stock.bottom <= inlay.pocketDepth - inlay.glueGap + inlay.sawGap + 1e-6) return 'The plug’s stock is too thin';
+  return plugOnce({
+    region: half.art,
+    top: stock.top,
+    pocketDepth: inlay.pocketDepth,
+    glueGap: inlay.glueGap,
+    sawGap: inlay.sawGap,
+    margin: half.margin,
+    cut: { bit: { angle, diameter: tool.diameter }, stepdown: cut.stepdown, stepover: floorStep(angle, cut.stepover * tool.diameter, inlay.sawGap), climb: spec.direction === 'climb' },
+    clearing,
+    safe: stock.safe,
+  });
 }
 
 /** The end mill's share of a V-carve: its flat floor, worked out together with the V-carve so the two always match. */
@@ -290,14 +390,23 @@ function planClearing(doc: BilldDocument, features: ReadonlyMap<string, CamFeatu
   if (typeof mill === 'string') return { ...none, error: mill };
   const { tool, cut } = mill;
   const row = { ...none, tool, cut, depth: target.top - target.bottom };
-  const r = carveTarget(target, carve, vbit.tool, vbit.cut, stock, cleared, millParams(toolpath, tool, cut, stock));
+  const params = millParams(toolpath, tool, cut, stock);
+  if (target.inlay?.part === 'plug') {
+    const plug = plugTarget(target.inlay, carve, vbit.tool, vbit.cut, stock, params);
+    if (typeof plug === 'string') return { ...row, error: `${carve.name}: ${plug}` };
+    const moves = moved(plug.clear, target.inlay.shift);
+    return { ...row, moves, error: null, ...(moves.length ? {} : { nothing: true }), seconds: moveSeconds(moves, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID }) };
+  }
+  const r = carveTarget(target, carve, vbit.tool, vbit.cut, stock, cleared, params);
   if (typeof r === 'string') return { ...row, error: `${carve.name}: ${r}` };
+  // An inlay keeps its clearing while the art changes: where the bit doesn't fit, the V-bit does the floor.
+  if (r.clear.length === 0 && carve.inlay) return { ...row, error: null, nothing: true };
   if (r.clear.length === 0) return { ...row, error: 'The bit is too big to fit' };
   cleared.push({ area: r.milled, floor: target.bottom });
   return { ...row, moves: r.clear, error: null, seconds: moveSeconds(r.clear, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID }) };
 }
 
-function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | null, toolpath: Toolpath | null, spec: ToolpathSpec, m: Material, stock: StockBox, values: NameLookup, cleared: Cleared): PlannedRow {
+function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | null, toolpath: Toolpath | null, spec: ToolpathSpec, m: Material, stock: StockBox, values: NameLookup, cleared: Cleared, beside: Paths64 = []): PlannedRow {
   const target = targetOf(doc, feature, spec, stock, values);
   const known = typeof target === 'string' ? { through: false, depth: null } : { through: target.through, depth: target.bottom === null ? null : target.top - target.bottom };
   const empty = { feature, toolpath, spec, moves: [] as Move[], seconds: 0, ...known };
@@ -306,6 +415,7 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
   if (typeof r === 'string') return { ...empty, tool: null, cut: null, error: r };
   const { tool, cut } = r;
   if (feature && !spec.shapes && !OPS_FOR[feature.kind].includes(spec.op)) return { ...empty, tool, cut, error: 'That operation doesn’t fit this feature' };
+  if (spec.op === 'vcarve' && target.inlay?.part === 'plug') return { ...empty, tool, cut, ...planPlug(doc, target.inlay, toolpath, spec, tool, cut, m, stock) };
   if (spec.op === 'vcarve') return { ...empty, tool, cut, ...planVCarve(doc, target, toolpath, spec, tool, cut, m, stock, cleared) };
   const { region: line, top, bottom: depthBottom, through } = target;
   if (depthBottom === null) return { ...empty, tool, cut, error: 'Enter the cut depth' };
@@ -331,7 +441,7 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
   // Tabs stand on the stock bottom, also when the cut goes into the spoilboard.
   const tabs = through && spec.op !== 'pocket' && spec.tabs > 0 ? { count: spec.tabs, width: m.tabWidth, height: m.tabHeight + Math.max(0, stock.bottom - bottom) } : null;
   const side = spec.op === 'profileOutside' ? 'outside' : 'inside';
-  const tabPlan: TabPlan = { centres: [], starts: [], span: 0 };
+  const areas = pieces(region);
   // Never cut into what the model keeps: a neighbouring part closer than the
   // bit, or a part standing inside a hole.
   const sweptOf = (reg: Paths64): Paths64 => {
@@ -339,8 +449,11 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
     const toPaths = (ls: readonly (readonly (readonly [number, number])[])[]) => ls.map((l) => l.map(([x, y]) => ({ x: Math.round(x * SCALE), y: Math.round(y * SCALE) })));
     let out: Paths64 = [];
     for (const r of new Set([radius, radius + sideLeave])) {
-      const loops = profileLoops(reg, side, { ...p, r });
-      if (typeof loops !== 'string') out = unite(out, sweptByLoops(toPaths(loops), radius));
+      const loops = pieces(reg).flatMap((a) => {
+        const own = profileLoops(a, side, { ...p, r });
+        return typeof own === 'string' ? [] : own;
+      });
+      if (loops.length) out = unite(out, sweptByLoops(toPaths(loops), radius));
     }
     return out;
   };
@@ -355,55 +468,120 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
   // already cleared this whole area down to the start.
   let from = top;
   if (top < stock.top - 1e-6 && !clearedTo(reached, top, cleared)) from = stock.top;
-  let error: string | null;
-  // Roughing leaves the finish allowances on the walls and floor.
-  if (spec.op === 'pocket') {
-    const rough = sideLeave > 0 ? offset(region, -sideLeave) : region;
-    // Roughing also runs when only the wood above the start is left to step down through.
-    const roughs = floorLeave < top - bottom - 1e-9 || from > top + 1e-9;
-    error = roughs ? pocket(rough, from, bottom + floorLeave, p, list) : null;
-    // Floor passes share the allowance; with none left they run again at the floor.
-    const levels = Array.from({ length: bf?.passes ?? 0 }, (_, i) => bottom + (floorLeave * (bf!.passes - 1 - i)) / bf!.passes);
-    if (!error && bf) error = pocket(rough, bottom + floorLeave, bottom, { ...p, stepover: bf.stepover! * tool.diameter, clear: roughs ? bottom + floorLeave : stock.top }, list, levels);
-  } else error = profile(region, from, bottom, side, { ...p, r: radius + sideLeave }, tabs, list, tabPlan);
-  // Then the walls, one step at a time, ending exactly on the line.
-  for (let k = 1; !error && sf && k <= sf.passes; k++) {
-    const left = sideLeave - k * sf.step!;
-    const fp = { ...p, r: radius + Math.max(0, left), climb: sf.reverse ? !climb : climb, stepdown: sf.depth ?? p.stepdown };
-    error = profile(region, from, bottom, side, fp, tabs, list, tabPlan);
+  // Separate areas are finished one at a time, nearest next, instead of hopping between them on every pass.
+  const cutWith = (region: Paths64, tabs: Tabs | null, list: MoveList): string | null => {
+    const tabPlan: TabPlan = { centres: [], starts: [], span: 0 };
+    let error: string | null;
+    // Roughing leaves the finish allowances on the walls and floor.
+    if (spec.op === 'pocket') {
+      const rough = sideLeave > 0 ? offset(region, -sideLeave) : region;
+      // Roughing also runs when only the wood above the start is left to step down through.
+      const roughs = floorLeave < top - bottom - 1e-9 || from > top + 1e-9;
+      error = roughs ? pocket(rough, from, bottom + floorLeave, p, list) : null;
+      // Floor passes share the allowance; with none left they run again at the floor.
+      const levels = Array.from({ length: bf?.passes ?? 0 }, (_, i) => bottom + (floorLeave * (bf!.passes - 1 - i)) / bf!.passes);
+      if (!error && bf) error = pocket(rough, bottom + floorLeave, bottom, { ...p, stepover: bf.stepover! * tool.diameter, clear: roughs ? bottom + floorLeave : stock.top }, list, levels);
+    } else error = profile(region, from, bottom, side, { ...p, r: radius + sideLeave }, tabs, list, tabPlan);
+    // Then the walls, one step at a time, ending exactly on the line.
+    for (let k = 1; !error && sf && k <= sf.passes; k++) {
+      const left = sideLeave - k * sf.step!;
+      const fp = { ...p, r: radius + Math.max(0, left), climb: sf.reverse ? !climb : climb, stepdown: sf.depth ?? p.stepdown };
+      error = profile(region, from, bottom, side, fp, tabs, list, tabPlan);
+    }
+    return error;
+  };
+  // An inlay's size follows its art, so it gets as many of its tabs as fit, but never fewer than `least`.
+  const asManyTabs = (least: number, cutIt: (tabs: Tabs | null, list: MoveList) => string | null): string | null => {
+    let failed: string | null = null;
+    for (let n = tabs?.count ?? 0; n >= (tabs ? least : 0); n--) {
+      const tried = new MoveList(stock.safe);
+      failed = cutIt(n && tabs ? { ...tabs, count: n } : null, tried);
+      if (failed === null) {
+        list.append(tried);
+        return null;
+      }
+    }
+    return failed;
+  };
+  const cutPiece = (region: Paths64) => (target.inlay ? asManyTabs(1, (t, l) => cutWith(region, t, l)) : cutWith(region, tabs, list));
+  // An insert's own holes are cut first, while everything still holds.
+  for (const hole of target.inlay?.holes ?? []) {
+    const failed = asManyTabs(0, (t, l) => profile([hole], from, bottom, 'inside', p, t, l));
+    if (failed) return { ...empty, tool, cut, error: failed };
   }
+  const error = areas.length > 1 ? inTurn(areas, list, cutPiece) : cutPiece(region);
   if (error) return { ...empty, tool, cut, error };
-  if (cutsIntoModel(model, sweptAsDrawn, top, Math.max(bottom, depthBottom))) return { ...empty, tool, cut, error: 'The bit would cut into the part next to it' };
+  // Parts closer together than the bit would be cut around as one, and never come apart.
+  if (spec.op === 'profileOutside' && areas.length > 1 && pieces(offset(region, radius + sideLeave)).length < areas.length) return { ...empty, tool, cut, error: 'The bit doesn’t fit between the parts' };
+  if (target.inlay?.holes.length) {
+    const loops = target.inlay.holes.map((h) => offset([h], -radius)).flat();
+    if (areaMm2(meet(sweptByLoops(loops, radius), offset(region, -0.05))) > 0.05) return { ...empty, tool, cut, error: 'The bit doesn’t fit between the parts' };
+  }
+  // An inlay is meant to go into the part it is on.
+  if (!target.inlay && cutsIntoModel(model, sweptAsDrawn, top, Math.max(bottom, depthBottom)) || areaMm2(meet(sweptAsDrawn, offset(beside, -0.05))) > 0.05) return { ...empty, tool, cut, error: 'The bit would cut into the part next to it' };
   cleared.push({ area: reached, floor: bottom });
   const seconds = moveSeconds(list.moves, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID });
   return { feature, toolpath, spec, tool, cut, moves: list.moves, error: null, seconds, ...known };
 }
 
+/** The shapes an inlay's toolpath, or its clearing, cuts. */
+export function inlayShapes(doc: BilldDocument, t: Toolpath): readonly string[] | undefined {
+  const id = t.inlay ?? doc.toolpaths.find((x) => x.id === t.clears)?.inlay;
+  return doc.inlays?.find((n) => n.id === id)?.shapes;
+}
+
+/** The first thing that keeps either half of an inlay from being cut, or null. */
+export function inlayProblem(doc: BilldDocument, id: string): string | null {
+  for (const board of [workBoard(doc, id), plugBoard(doc, id)]) {
+    if (!board) continue;
+    const plan = planCam(openBoard(doc, board.id));
+    if (typeof plan.stock === 'string') return `${board.name}: ${plan.stock}`;
+    const bad = plan.rows.find((r) => r.error && r.toolpath?.enabled && (r.toolpath.inlay === id || plan.rows.some((v) => v.toolpath?.inlay === id && v.toolpath.id === r.toolpath!.clears)));
+    if (bad) return `${bad.spec.name}: ${bad.error}`;
+  }
+  return null;
+}
+
 export function planCam(doc: BilldDocument): CamPlan {
-  const model = camModel(doc);
-  const stock = resolveStock(doc, model);
+  const whole = modelOnBoard(doc, camModel(doc));
+  const stock = resolveStock(doc, whole);
   const uncut = uncutSteps(doc);
-  if (typeof stock === 'string' || !doc.stock) return { stock, features: [], rows: [], proposals: [], uncut, values: camValues(doc, model, null) };
+  if (typeof stock === 'string' || !doc.stock) return { stock, features: [], rows: [], proposals: [], uncut, values: camValues(doc, whole, null) };
   const m = doc.stock.material;
+  const nested = !!doc.sheets && doc.sheets.count > 1;
+  const model = modelOnSheet(doc, whole, stock);
   const features = recognize(doc, model, stock);
-  const values = camValues(doc, model, stock);
+  const values = camValues(doc, whole, stock);
   const byKey = new Map(features.map((f) => [f.key, f]));
+  // What the other sheets hold, so a toolpath with nothing to cut here isn't taken for a lost one.
+  const everywhere = nested ? recognize(doc, whole, stock) : features;
+  const others = new Map(everywhere.filter((f) => !byKey.has(f.key)).map((f) => [f.key, f]));
+  const idle = (t: Toolpath | null, spec: ToolpathSpec, f: CamFeature | null): PlannedRow => ({ feature: f, toolpath: t, spec, tool: null, cut: null, moves: [], error: null, seconds: 0, through: f?.through ?? false, depth: f ? f.top - f.bottom : null, elsewhere: true });
   // Picked-shape toolpaths have no feature.
   const cleared: Cleared = [];
   const rows = doc.toolpaths.map((t) => {
     const f = t.shapes || t.clears ? null : byKey.get(t.key) ?? null;
     if (!t.enabled) return { feature: f, toolpath: t, spec: t, tool: null, cut: null, moves: [], error: null, seconds: 0, through: false, depth: null };
+    if (nested) {
+      if (!t.shapes && others.has(t.key)) return idle(t, t, others.get(t.key)!);
+      const keys = t.shapes ?? inlayShapes(doc, t);
+      const picked = keys?.length ? shapesRegion(doc, keys) : null;
+      if (picked && onOpenBoard(doc, picked) && piecesOn(doc.sheets!, stock, picked).length === 0) return idle(t, t, null);
+    }
     if (t.clears) return planClearing(doc, byKey, t, m, stock, values, cleared);
-    return planRow(doc, model, f, t, t, m, stock, values, cleared);
+    return planRow(doc, model, f, t, t, m, stock, values, cleared, neighbours(doc, t));
   });
   const taken = new Set(doc.toolpaths.map((t) => t.key));
   const clearedBySuggestions: Cleared = [...cleared];
+  // Suggestions cover every sheet, so one OK sets up them all.
   const proposals = cuttingOrder(
-    features.filter((f) => !taken.has(f.key)).map((f, i) => ({ ...proposalFor(f, m), id: String(i) })),
+    [...features, ...others.values()].filter((f) => !taken.has(f.key)).map((f, i) => ({ ...proposalFor(f, m), id: String(i) })),
   ).map((spec) => {
     const { id: _id, ...rest } = spec;
     void _id;
-    return planRow(doc, model, byKey.get(rest.key)!, null, rest, m, stock, values, clearedBySuggestions);
+    const f = byKey.get(rest.key);
+    if (!f) return idle(null, rest, others.get(rest.key)!);
+    return planRow(doc, model, f, null, rest, m, stock, values, clearedBySuggestions);
   });
   return { stock, features, rows, proposals, uncut, values };
 }
@@ -419,17 +597,6 @@ export function formatTime(seconds: number): string {
   const m = Math.floor((s % 3600) / 60);
   const ss = s % 60;
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${String(ss).padStart(2, '0')}` : `${m}:${String(ss).padStart(2, '0')}`;
-}
-
-/** The area of picked shapes: shapes inside other picked shapes become islands. Null if one is gone. */
-export function shapesRegion(doc: BilldDocument, keys: readonly string[]): Paths64 | null {
-  const loops = findLoops(doc, true);
-  const picked = keys.map((k) => loops.find((l) => l.key === k));
-  if (picked.some((l) => !l)) return null;
-  return union(
-    picked.map((l) => l!.polygon.map(([x, y]) => ({ x: Math.round(x * SCALE), y: Math.round(y * SCALE) }))),
-    FillRule.EvenOdd,
-  );
 }
 
 /**
