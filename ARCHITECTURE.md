@@ -139,6 +139,7 @@ A job can hold several stock setups, laid out on the canvas like artboards, all 
 
 ## Saving and autosave
 
+- The page can't open or write a file by its path alone. The native side shows the open and save dialogs (`src-tauri/src/dialogs.rs`) and keeps a list of what the user picked (`files.rs`); every other path is refused. An opened job may be saved back, any other opened file is read only, and a picked folder takes G-code files only. A new command that takes a path must check it there first.
 - Only Save writes the user's `.billd` file. It is written to a temporary file next to it and then swapped in, so a crash part way leaves the old file whole.
 - `src/ui/autosave.ts` keeps one copy of unsaved work per running window, a second after the last edit (every five seconds while editing never pauses). Saving, New and Open remove it.
 - `src-tauri/src/autosave.rs` keeps those copies in BilldCAM's own data folder (`%LOCALAPPDATA%\com.billdcam.app\autosave`) and a lock per window. The system drops the lock however the program ends, so a copy with a free lock was left behind and is offered at the next start.
