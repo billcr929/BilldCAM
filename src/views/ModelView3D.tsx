@@ -97,6 +97,13 @@ function boundsOfAll(model: BuiltModel, meshes: readonly Mesh[]): SceneBounds | 
   return { min: side('min'), max: side('max') };
 }
 
+/** What Home shows: the stock on its own while simulating, among several, or with no model yet; else the models. */
+function sceneBounds(model: BuiltModel, meshes: readonly Mesh[], cam: Cam3D | null | undefined): SceneBounds | null {
+  const st = cam?.stock;
+  const models = st && (cam.sim || (cam.others?.length ?? 0) > 0) ? null : boundsOfAll(model, meshes);
+  return models ?? (st ? { min: [st.minX, st.minY, st.bottom], max: [st.maxX, st.maxY, st.top] } : null);
+}
+
 /** Look at the model (or the empty working area) from above, the front, or at an angle. */
 export function placeCamera(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera, controls: OrbitControls, preset: ViewPreset, b: SceneBounds | null) {
   const target = b ? new THREE.Vector3((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2) : new THREE.Vector3(0, 0, 0);
@@ -403,7 +410,7 @@ export function ModelView3D({ doc, model, projection, cam, reliefs, ref }: Props
     return m ? [placeMesh(relief, m, top)] : [];
   }), [reliefs]);
   const boundsRef = useRef<SceneBounds | null>(null);
-  const bounds = useMemo(() => boundsOfAll(model, meshes), [model, meshes]);
+  const bounds = useMemo(() => sceneBounds(model, meshes, cam), [model, meshes, cam]);
   boundsRef.current = bounds;
   /** Whether the camera has been framed on a model yet; the first model built is framed once. */
   const framed = useRef(false);
@@ -539,6 +546,12 @@ export function ModelView3D({ doc, model, projection, cam, reliefs, ref }: Props
     s.reliefs.visible = !cam?.sim;
     s.sketch.visible = !cam?.sim;
     s.scene.add(s.cam);
+    // The stock being simulated can be far from what was last looked at.
+    if (cam?.sim && bounds) {
+      s.camera.updateMatrixWorld();
+      const middle = new THREE.Vector3(...([0, 1, 2].map((i) => (bounds.min[i]! + bounds.max[i]!) / 2) as [number, number, number])).project(s.camera);
+      if (Math.max(Math.abs(middle.x), Math.abs(middle.y), Math.abs(middle.z)) > 1) placeCamera(s.camera, s.controls, 'iso', bounds);
+    }
     s.render();
   }, [cam]);
 

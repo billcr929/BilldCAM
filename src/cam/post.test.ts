@@ -150,7 +150,7 @@ describe('other machines', () => {
     const stock = planCam(doc).stock as StockBox;
     const cut = (m: PostDefinition) => {
       const grid = createGrid(stock, stock.bottom, stock.top, 0.5);
-      expect(simulate(grid, simPrograms(two, m), stock.zero)).toEqual({ moves: expect.any(Number) });
+      expect(simulate(grid, simPrograms(two, m), stock.zero)).toEqual({ moves: expect.any(Number), hits: [] });
       return grid.h;
     };
     expect(cut(machine)).toEqual(cut(MACHINES[0]!));
