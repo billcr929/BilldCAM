@@ -1050,9 +1050,11 @@ export function App({ autosave }: { autosave: Autosaver }) {
           // A pattern's copy stands for its original, and an area between crossing lines for itself.
           const own = inlayDraft.shapes.find((k) => k === at.key || keysWithCopies(doc, [k]).includes(at.key));
           const hit = (own && loopTable(doc).get(own)) || at;
-          // Artwork comes as one piece: a shape with everything inside it.
+          // Artwork comes as one piece: a shape with everything inside it, or all of a text.
           const whole = loops.find((l) => l.key === hit.key);
-          const keys = whole ? loopsWithin(loops, whole).map((l) => l.key) : [hit.key];
+          const text = textOf(doc, hit.curveIds[0] ?? '');
+          const letters = text ? loopsInText(loops, text) : [];
+          const keys = letters.length > 0 ? letters.map((l) => l.key) : whole ? loopsWithin(loops, whole).map((l) => l.key) : [hit.key];
           const rest = inlayDraft.shapes.filter((k) => !keys.includes(k));
           setInlayDraft({ ...inlayDraft, shapes: inlayDraft.shapes.includes(hit.key) ? rest : [...rest, ...keys] });
         },
