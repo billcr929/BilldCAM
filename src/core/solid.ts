@@ -29,9 +29,11 @@ import {
   type PolyPath64,
 } from 'clipper2-ts';
 import type { Vec } from './geometry';
+import { remember } from './memo';
 import type { BilldDocument, BuildStep, Level, Profile, Side } from './model';
 import { withCopies } from './patterns';
 import { loopTable, type LoopTable } from './areas';
+import { shapesDependOn } from './regions';
 
 /** Clipper units per mm: one micrometre. */
 export const SCALE = 1000;
@@ -169,6 +171,12 @@ class Stack {
 }
 
 export function buildModel(doc: BilldDocument): BuiltModel {
+  return Object.isFrozen(doc.sketch) ? knownModel(doc) : build(doc);
+}
+
+const knownModel = remember(6, (doc: BilldDocument) => [doc.steps, doc.patterns, ...shapesDependOn(doc, true)], build);
+
+function build(doc: BilldDocument): BuiltModel {
   const loops = loopTable(doc);
   const stack = new Stack();
   const results: StepResult[] = [];

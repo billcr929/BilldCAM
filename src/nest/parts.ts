@@ -182,7 +182,7 @@ export function nestInput(doc: BilldDocument, found: Found, qty: readonly number
 }
 
 /** The polylines of everything on a part, for drawing it somewhere else. */
-export function partLines(doc: BilldDocument, part: Part): Vec[][] {
+export function partLines(doc: BilldDocument, part: Part): (readonly Vec[])[] {
   return part.curveIds.flatMap((id) => {
     const c = doc.sketch.curves[id];
     return c ? [curvePolyline(resolveCurve(doc.sketch, c), 0.1)] : [];

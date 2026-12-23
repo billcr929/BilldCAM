@@ -55,7 +55,7 @@ function split(doc: BilldDocument, id: string, p: Vec): Split | null {
 }
 
 /** Outline of the piece a trim would remove, for showing it under the cursor. Null when there is no such curve. */
-export function trimPreview(doc: BilldDocument, id: string, p: Vec, tol: number): Vec[] | null {
+export function trimPreview(doc: BilldDocument, id: string, p: Vec, tol: number): readonly Vec[] | null {
   const s = split(doc, id, p);
   return s && curvePolyline(s.kept.length === 0 ? s.curve : curvePart(s.curve, ...s.gone), tol);
 }

@@ -374,6 +374,15 @@ type Cleared = { area: Paths64; floor: number }[];
 const OFF_STOCK = 'It’s outside the stock';
 const blockOf = (s: StockBox): Paths64 => rectPaths(s.minX, s.minY, s.maxX, s.maxY);
 
+/** True when all of an area is on the stock, going by its outer size: quick, and the usual case. */
+function withinStock(area: Paths64, s: StockBox): boolean {
+  const b = boundsOf(area);
+  return b.minX >= s.minX && b.minY >= s.minY && b.maxX <= s.maxX && b.maxY <= s.maxY;
+}
+
+/** True when none of an area is on the stock. */
+const missesStock = (area: Paths64, s: StockBox): boolean => !(withinStock(area, s) && areaMm2(area) >= MIN_AREA) && areaMm2(meet(area, blockOf(s))) < MIN_AREA;
+
 /** True when earlier toolpaths took everything in the area down to `z`. */
 function clearedTo(area: Paths64, z: number, cleared: Cleared): boolean {
   let gone: Paths64 = [];
@@ -535,10 +544,11 @@ interface TabWork {
 /** Why a V-carve can't be cut where it is, before its path is worked out, or null. Its clearing stops for the same reasons. */
 function carveBlocked(target: Target, angle: number, setup: Setup): string | null {
   const { stock, two } = setup;
-  if (areaMm2(meet(target.region, blockOf(stock))) < MIN_AREA) return OFF_STOCK;
+  if (missesStock(target.region, stock)) return OFF_STOCK;
+  if (!two) return null;
   // Above the start depth the bit is wider than the area.
   const wide = offset(target.region, (stock.top - target.top) * wallSlope(angle) + PIN_CLEAR);
-  return two && areaMm2(meet(wide, two.pins)) > 0.01 ? 'The bit would hit a pin' : null;
+  return areaMm2(meet(wide, two.pins)) > 0.01 ? 'The bit would hit a pin' : null;
 }
 
 /** A toolpath ready to be planned: the feature it cuts, and its equations worked out (or why they can't be). */
@@ -591,15 +601,14 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
   if (typeof r === 'string') return { ...empty, tool: null, cut: null, error: r };
   const { tool, cut } = r;
   if (feature && !spec.shapes && !OPS_FOR[feature.kind].includes(spec.op)) return { ...empty, tool, cut, error: 'That operation doesn’t fit this feature' };
-  const block = blockOf(stock);
   // A hair of slack, so a shape drawn on the edge of the stock is inside it.
-  const over = areaMm2(minus(target.region, offset(block, 0.02))) > 0 ? { warning: 'Part of it is outside the stock' } : {};
+  const over = !withinStock(target.region, stock) && areaMm2(minus(target.region, offset(blockOf(stock), 0.02))) > 0 ? { warning: 'Part of it is outside the stock' } : {};
   if (spec.op === 'vcarve') {
     const stop = carveBlocked(target, tool.angle!, setup);
     const carve = stop ? { error: stop } : target.inlay?.part === 'plug' ? planPlug(doc, target.inlay, toolpath, spec, tool, cut, m, values, stock) : planVCarve(doc, target, toolpath, spec, tool, cut, m, values, stock, cleared);
     return { ...empty, tool, cut, ...(carve.error ? {} : over), ...carve };
   }
-  if (areaMm2(meet(target.region, block)) < MIN_AREA) return { ...empty, tool, cut, error: OFF_STOCK };
+  if (missesStock(target.region, stock)) return { ...empty, tool, cut, error: OFF_STOCK };
   const { top, bottom: depthBottom, through } = target;
   const radius = tool.diameter / 2;
   // Surfacing runs just far enough past the stock for the round bit to clear its corners.

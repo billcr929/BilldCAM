@@ -12,7 +12,8 @@
 
 import { Clipper64, ClipType, FillRule, PolyTree64, areaPaths, type Path64, type Paths64 } from 'clipper2-ts';
 import { MIN_AREA, SCALE, areaMm2, meet, minus, offset, pieces, simplifyLoops, sweptByLines } from './clip';
-import { Outline, axisLines, medialAxis } from './medial';
+import { AreaMemo } from '../core/memo';
+import { Outline, axisLines, medialAxis, type AxisPoint } from './medial';
 import { APPROACH, MoveList, passDepths, type Move, type Pt } from './moves';
 import { pocket, type CutParams } from './pocket';
 
@@ -112,6 +113,25 @@ const RIDGE = 0.1;
 /** Longest move between lines that stays down, mm. */
 const MAX_STAY = 25;
 
+/**
+ * Centre lines already worked out, by part. They are most of the work of a
+ * V-carve, and moving one shape of a drawing leaves the others' as they were.
+ */
+const centres = new AreaMemo(1_500_000);
+
+function centreOf(region: Paths64, rMax: number): { readonly outline: Outline; readonly centre: readonly (readonly AxisPoint[])[] } {
+  return centres.ask(
+    `centre ${rMax}`,
+    [region],
+    () => {
+      const outline = new Outline(region);
+      return { outline, centre: axisLines(medialAxis(region, { rMax }, outline)) };
+    },
+    // The outline keeps about three things for each corner of the area.
+    (r) => 3 * r.outline.segs.length + r.centre.reduce((n, l) => n + l.length, 0),
+  );
+}
+
 /** The shared part of V-carves and inlay plugs. `rMax` is how far from the wall the flat floor starts. */
 export function carveAlong(job: VCarveJob, parts: readonly CarvePart[], rMax: number): VCarveResult | string {
   const { top, cut, clearing } = job;
@@ -132,10 +152,9 @@ export function carveAlong(job: VCarveJob, parts: readonly CarvePart[], rMax: nu
   }
 
   const work = parts.map((part) => {
-    const outline = new Outline(part.region);
-    const axis = medialAxis(part.region, { rMax }, outline);
+    const { outline, centre } = centreOf(part.region, rMax);
     const lines: TipLine[] = [];
-    for (const line of axisLines(axis)) {
+    for (const line of centre) {
       // Around an inlay plug the area's far edge is no wall: leave out what belongs to it.
       if (part.open && line.some((p) => !insideOf(part.open!, p.x, p.y))) continue;
       lines.push({ pts: line.map((p) => ({ x: p.x, y: p.y, z: top - p.r / slope })), oneWay: false });

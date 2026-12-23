@@ -13,6 +13,7 @@
 
 import { finishedSketch } from './fillets';
 import { angleOf, dist, distToSegment, inBox, sub, type Box, type Vec } from './geometry';
+import { remember } from './memo';
 import { curveEnds, type BilldDocument } from './model';
 import { curvePolyline, resolveCurve, visibleCurves, type ResolvedCurve } from './sketchQuery';
 
@@ -43,7 +44,7 @@ interface HalfEdge {
   from: string;
   to: string;
   /** Points from `from` to `to`. */
-  pts: Vec[];
+  pts: readonly Vec[];
   /** Direction it leaves `from`, radians. */
   angle: number;
   twin: number;
@@ -71,7 +72,7 @@ export function pointInPolygon(p: Vec, poly: readonly Vec[]): boolean {
 }
 
 /** Leaving direction, measured a little way along the curve so tangent curves still sort apart. */
-function leaveAngle(pts: Vec[]): number {
+function leaveAngle(pts: readonly Vec[]): number {
   const start = pts[0]!;
   let total = 0;
   for (let i = 1; i < pts.length; i++) total += dist(pts[i - 1]!, pts[i]!);
@@ -89,7 +90,6 @@ function endpoints(doc: BilldDocument, c: ResolvedCurve): [string, string] | nul
   return raw ? curveEnds(raw) : null;
 }
 
-/** Closed loops on the shown layers, or on every layer (`all`) for building, which ignores hiding. */
 /**
  * The closed shape at a click: one whose outline is within `tol`, else the
  * smallest one around the point.
@@ -100,7 +100,18 @@ export function loopAt(loops: readonly Loop[], p: Vec, tol: number): Loop | unde
   return smallest(loops.filter((l) => near(l.polygon))) ?? smallest(loops.filter((l) => pointInPolygon(p, l.polygon)));
 }
 
+/** Closed loops on the shown layers, or on every layer (`all`) for building, which ignores hiding. */
 export function findLoops(doc: BilldDocument, all = false): Loop[] {
+  // A list of its own each time, so the caller can sort it.
+  return Object.isFrozen(doc.sketch) ? [...knownLoops(doc, all)] : loopsIn(doc, all);
+}
+
+/** What finding shapes depends on: the lines, the finished corners, and unless it is `all` of them, which layers are shown. */
+export const shapesDependOn = (doc: BilldDocument, all = false): readonly unknown[] => [doc.sketch, doc.fillets, all ? null : doc.layers];
+
+const knownLoops = remember(6, shapesDependOn, loopsIn);
+
+function loopsIn(doc: BilldDocument, all: boolean): Loop[] {
   const { sketch, corners } = finishedSketch(doc);
   const curves = all ? Object.values(sketch.curves).map((c) => resolveCurve(sketch, c)) : visibleCurves(doc);
   const loops: Loop[] = [];

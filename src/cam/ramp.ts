@@ -19,6 +19,18 @@ const MAX_LAPS = 40;
 /** Largest gap between a helix and its straight pieces, mm. */
 const HELIX_TOL = 0.003;
 
+/** The first corner after the start that is at or past `s`, or the last one. `cum` only goes up. */
+export function firstPast(cum: readonly number[], s: number): number {
+  let lo = 1;
+  let hi = cum.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (cum[mid]! < s) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 /** A closed loop with distances along it, so moves can start and stop anywhere on it. */
 export class LoopPath {
   /** Distance from the start to each point; the last entry is the whole lap. */
@@ -41,8 +53,7 @@ export class LoopPath {
     const L = this.length;
     let d = s % L;
     if (d < 0) d += L;
-    let i = 1;
-    while (i < this.pts.length && this.cum[i]! < d) i++;
+    const i = firstPast(this.cum, d);
     const a = this.pts[i - 1]!;
     const b = this.pts[i % this.pts.length]!;
     const t = (d - this.cum[i - 1]!) / Math.max(1e-12, this.cum[i]! - this.cum[i - 1]!);

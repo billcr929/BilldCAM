@@ -7,7 +7,7 @@ import { areaPaths, type Path64, type Paths64 } from 'clipper2-ts';
 import { MIN_AREA, SCALE, areaMm2, offset, pieces, simplifyLoops } from './clip';
 import { APPROACH, passDepths, type MoveList, type Pt } from './moves';
 import { insideArea, type CutParams } from './pocket';
-import { LoopPath, rampLength } from './ramp';
+import { LoopPath, firstPast, rampLength } from './ramp';
 import { joinSpans, stripDistance, tabStrip, type TabStrip } from './tabs';
 
 export interface Tabs {
@@ -87,8 +87,7 @@ function project(closed: readonly Pt[], cum: readonly number[], c: Pt): { s: num
 type LoopGeo = { closed: Pt[]; cum: number[]; L: number };
 
 function pointAt(g: LoopGeo, s: number): { p: Pt; dir: Pt } {
-  let i = 1;
-  while (i < g.cum.length - 1 && g.cum[i]! < s) i++;
+  const i = firstPast(g.cum, s);
   const a = g.closed[i - 1]!;
   const b = g.closed[i]!;
   const l = Math.max(1e-12, g.cum[i]! - g.cum[i - 1]!);
