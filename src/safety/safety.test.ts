@@ -104,6 +104,13 @@ describe(`${JOBS} made-up jobs`, () => {
   }, 60_000);
 });
 
+describe(`${JOBS} made-up jobs with holes the bit’s own size`, () => {
+  it.each(Array.from({ length: JOBS }, (_, i) => SEED + i))('job %i is safe to run', (seed) => {
+    const job = makeJob(seed, { drill: true });
+    expect(verify(job).issues, job.notes.join('\n')).toEqual([]);
+  }, 60_000);
+});
+
 describe('each machine’s own rules', () => {
   const says = (dialect: Dialect, lines: string[]) => interpret([...lines, 'G0 Z5', 'M5', 'M30'].join('\n'), dialect).problems.map((p) => p.text);
   const start = ['G90 G94 G17', 'G91.1', 'G21', 'G54'];

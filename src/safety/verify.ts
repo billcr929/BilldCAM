@@ -121,6 +121,17 @@ export function verify(job: Job, machine: PostDefinition = MACH3): Verdict {
 
   for (const row of live) {
     const r = row.tool!.diameter / 2;
+    // A hole the bit's own size: nothing is left in it, whatever the operation.
+    const hole = job.cuts.find((c) => c.bit?.diameter === row.tool!.diameter && (row.feature ? row.feature.stepIds.includes(c.stepId) : c.key === row.spec.shapes?.[0]));
+    if (hole && row.spec.op !== 'profileOutside') {
+      const floor = Math.max(hole.floor, stock.bottom) + (row.spec.leaveBottom ?? 0) - zz;
+      let left = 0;
+      heights((x, y, h) => {
+        if (hole.edge(x, y) < -0.05) left = Math.max(left, h - zz - floor);
+      });
+      if (left > Z_TOL) add('not-cleared', `${left.toFixed(2)} mm left standing in a hole the bit's size`, row.spec.name);
+      continue;
+    }
     if (row.spec.op === 'pocket') {
       const c = row.feature ? job.cuts.find((k) => row.feature!.stepIds.includes(k.stepId)) : job.cuts.find((k) => k.key === row.spec.shapes?.[0]);
       if (!c || (row.feature && row.feature.stepIds.length !== 1)) continue;
