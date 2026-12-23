@@ -65,7 +65,7 @@ export function carve(job: CarveJob, known: ReadonlyMap<string, CarveResult> = n
   const { stock, ops } = job;
   const all = job.meshes.length ? joinMeshes(job.meshes) : null;
   const finest = Math.min(...ops.map((o) => (o.kind === 'finish' ? (o.bit.tip ?? o.bit.diameter) / 2 : o.bit.diameter / 2)));
-  const wood = makeGrid(stock, cellFor(stock, Math.max(0.08, Math.min(0.3, finest / 6)), 4e6), stock.top);
+  const wood = makeGrid(stock, cellFor(stock, Math.max(0.08, Math.min(0.15, finest / 10)), 4e6), stock.top);
   return ops.map((op, i) => {
     const cutter = new Cutter(op.bit.diameter / 2, op.bit.type === 'flat' ? 0 : op.bit.type === 'ball' ? op.bit.diameter / 2 : op.bit.tip! / 2, op.bit.taper);
     const last = !ops.slice(i + 1).some((o) => !known.has(o.key));

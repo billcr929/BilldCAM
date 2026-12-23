@@ -285,10 +285,22 @@ function closeCracks(m: Mesh, near: number): Mesh {
   return to.size === 0 ? m : { verts: m.verts, tris: cleanTriangles(m.tris.map((v) => to.get(v) ?? v)) };
 }
 
+const areaOf = (v: Float32Array, t: ArrayLike<number>): number => {
+  let sum = 0;
+  for (let i = 0; i < t.length; i += 3) {
+    const [a, b, c] = [t[i]! * 3, t[i + 1]! * 3, t[i + 2]! * 3];
+    const [px, py, pz] = [v[b]! - v[a]!, v[b + 1]! - v[a + 1]!, v[b + 2]! - v[a + 2]!];
+    const [qx, qy, qz] = [v[c]! - v[a]!, v[c + 1]! - v[a + 1]!, v[c + 2]! - v[a + 2]!];
+    sum += Math.hypot(py * qz - pz * qy, pz * qx - px * qz, px * qy - py * qx) / 2;
+  }
+  return sum;
+};
+
 /**
- * Close holes with new triangles. An opening nearly as big as the whole model
- * isn't a hole: it is the edge of an open sheet (a terrain, or a carving with
- * no back), and closing it would bury the model.
+ * Close holes with new triangles. An opening nearly as long as the whole model
+ * and with a good share of its surface isn't a hole: it is the edge of an open
+ * sheet (a terrain, or a carving with no back), and closing it would bury the
+ * model. A long thin one is a missing triangle or two.
  */
 export function fillHoles(m: Mesh): { mesh: Mesh; filled: number } {
   const open = openEdges(m.tris);
@@ -297,13 +309,17 @@ export function fillHoles(m: Mesh): { mesh: Mesh; filled: number } {
   const whole = Math.hypot(b.maxX - b.minX, b.maxY - b.minY, b.maxZ - b.minZ);
   const added: number[] = [];
   let filled = 0;
+  let area = -1;
   for (const loop of rings(open)) {
     let [x0, y0, z0, x1, y1, z1] = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
     for (const i of loop) {
       const [x, y, z] = [m.verts[i * 3]!, m.verts[i * 3 + 1]!, m.verts[i * 3 + 2]!];
       [x0, y0, z0, x1, y1, z1] = [Math.min(x0, x), Math.min(y0, y), Math.min(z0, z), Math.max(x1, x), Math.max(y1, y), Math.max(z1, z)];
     }
-    if (Math.hypot(x1 - x0, y1 - y0, z1 - z0) > whole * 0.6) continue;
+    if (Math.hypot(x1 - x0, y1 - y0, z1 - z0) > whole * 0.6) {
+      if (area < 0) area = areaOf(m.verts, m.tris);
+      if (areaOf(m.verts, patch(m.verts, loop)) > area * 0.1) continue;
+    }
     added.push(...patch(m.verts, loop));
     filled++;
   }

@@ -29,6 +29,17 @@ interface Doc {
 }
 const getDoc = (page: Page) => page.evaluate(() => (window as unknown as { billdcam: { getDocument(): unknown } }).billdcam.getDocument()) as Promise<Doc>;
 
+/** Stock setup is open on a new job. */
+async function setUpStock(page: Page) {
+  const setup = page.getByRole('group', { name: 'Stock setup' });
+  for (const [label, v] of [['Width', '6'], ['Length', '6'], ['Thickness', '0.75']] as const) {
+    const box = setup.getByRole('textbox', { name: label, exact: true });
+    await box.fill(v);
+    await box.press('Enter');
+  }
+  await setup.getByRole('button', { name: 'OK' }).click();
+}
+
 test('makes, copies, finds and deletes bits, and keeps them after a restart', async ({ page }) => {
   // No job or stock needed.
   await openLibrary(page);
@@ -89,11 +100,7 @@ test('Cancel drops the edits, Escape does not', async ({ page }) => {
 });
 
 test('picks a new library bit for a toolpath; deleting it keeps the job’s copy', async ({ page }) => {
-  await cam(page).getByRole('button', { name: 'Set up' }).click();
-  await page.getByRole('group', { name: 'Stock setup' }).getByLabel('Thickness', { exact: true }).getByRole('button', { name: 'Custom' }).click();
-  await page.getByRole('textbox', { name: 'Thickness' }).fill('0.75');
-  await page.getByRole('textbox', { name: 'Thickness' }).press('Enter');
-  await page.getByRole('group', { name: 'Stock setup' }).getByRole('button', { name: 'OK' }).click();
+  await setUpStock(page);
   await cam(page).getByLabel('New toolpath').selectOption('pocket');
   await cam(page).getByRole('button', { name: 'Pick bit from library' }).click();
   await expect(lib(page).getByText('Bit for Pocket 1')).toBeVisible();
@@ -122,11 +129,7 @@ test('picks a new library bit for a toolpath; deleting it keeps the job’s copy
 });
 
 test('new bit types: their own sizes, wrong sizes stopped, and refused for a pocket', async ({ page }) => {
-  await cam(page).getByRole('button', { name: 'Set up' }).click();
-  await page.getByRole('group', { name: 'Stock setup' }).getByLabel('Thickness', { exact: true }).getByRole('button', { name: 'Custom' }).click();
-  await page.getByRole('textbox', { name: 'Thickness' }).fill('0.75');
-  await page.getByRole('textbox', { name: 'Thickness' }).press('Enter');
-  await page.getByRole('group', { name: 'Stock setup' }).getByRole('button', { name: 'OK' }).click();
+  await setUpStock(page);
   await cam(page).getByLabel('New toolpath').selectOption('pocket');
   await cam(page).getByRole('button', { name: 'Pick bit from library' }).click();
   await lib(page).getByLabel('New bit').selectOption('taperball');

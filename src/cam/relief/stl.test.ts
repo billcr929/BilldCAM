@@ -73,6 +73,21 @@ describe('STL files', () => {
     expect(openEdges(r.mesh.tris)).toEqual([]);
   });
 
+  it('fills one as long as the model: a long thin triangle gone from a coarse drum', () => {
+    const [verts, tris, n] = [[] as number[], [] as number[], 24];
+    for (let i = 0; i < n; i++) for (const z of [0, 60]) verts.push(10 * Math.cos((i / n) * 2 * Math.PI), 10 * Math.sin((i / n) * 2 * Math.PI), z);
+    for (let i = 0; i < n; i++) {
+      const [a, b, c, d] = [2 * i, 2 * ((i + 1) % n), 2 * ((i + 1) % n) + 1, 2 * i + 1];
+      tris.push(a, b, c, a, c, d);
+      if (i > 0 && i < n - 1) tris.push(0, b, a, 1, d, c);
+    }
+    const drum: Mesh = { verts: new Float32Array(verts), tris: new Uint32Array(tris) };
+    expect(openEdges(drum.tris)).toEqual([]);
+    const r = ok(readStl(binaryStl(without(drum, (i) => i === 12))));
+    expect(r.notes).toEqual(['1 hole filled']);
+    expect(openEdges(r.mesh.tris)).toEqual([]);
+  });
+
   it('leaves the outer edge of an open sheet open', () => {
     const bowl = reliefMesh(40, 40, 20, 20, (x, y) => 1 + (x * x + y * y) / 80);
     const sheet = without(bowl, (i) => i >= 4 * 400 || i % 4 > 1);

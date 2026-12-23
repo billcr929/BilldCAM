@@ -45,7 +45,7 @@ function check(job: CarveJob) {
   return { res, gouge, left };
 }
 
-describe('3D carving', () => {
+describe('3D carving', { timeout: 60000 }, () => {
   const m = sunk(dome(20, 10), 0);
 
   it('roughs then finishes a dome: no gouges, and smooth where the bit reaches', () => {

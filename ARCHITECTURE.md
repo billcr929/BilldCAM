@@ -39,13 +39,28 @@ Stock and accepted toolpaths are part of the model (`doc.stock`, `doc.toolpaths`
 - `post.ts` writes G-code from a post-processor definition (`post/mach3.json`, PureCutCNC's format).
 - `sim.ts` reads the written G-code back (with PureCutCNC's parser) and cuts a height grid with it. The tests compare that grid with the model, and `golden/` holds the exact G-code for known jobs: a change that alters a toolpath fails there. Update them on purpose with `UPDATE_GOLDEN=1 npx vitest run src/cam/post.test.ts`.
 
+### 3D carving
+
+`doc.reliefs` holds imported 3D models: their triangles (as packed text, so the job file needs nothing else), size, turn and place. Commands for them are in `src/core/reliefCommands.ts`. The cutting is in `src/cam/relief`, apart from the 2D toolpaths:
+
+- `stl.ts` reads STL files, broken ones too: it joins corners, closes cracks and holes, drops bad triangles and simplifies very large scans. It doesn't care which way faces are wound. STL has no units, so the import window guesses and asks.
+- `cutter.ts` and `drop.ts` answer one question exactly: how low can this bit go here before it touches the model? No grid is involved, so finishing can't gouge by rounding.
+- `finish.ts` follows that surface in lines with a ball nose or tapered ball nose. `rough.ts` clears layers with an end mill, using a grid of heights that always errs toward leaving wood, and reuses `pocket.ts` for each layer.
+- `heights.ts` also keeps track of the wood left. Where a finishing line would bite deeper than the pass depth, lighter passes go first.
+- `reach.ts` works out how much cutting length and stick-out a toolpath needs. A bit needs all four of its sizes (cutting length, shank, stick-out, collet nut) to carve in 3D, and a toolpath whose shank or nut would touch wood is refused.
+- `job.ts` runs all the 3D toolpaths in cutting order. It is slow for big models, so the app runs it in a web worker (`worker.ts`, `runner.ts`), and results are kept until something they depend on changes. While one is pending, no G-code can be saved.
+
+A 2D toolpath doesn't know about 3D models: it can cut into one.
+
 ### The safety check
 
 `src/safety` checks the G-code a second way. It has its own reading of Mach3 G-code (`interpreter.ts`) and its own block of wood (`checker.ts`), and shares no code with `src/cam`'s toolpaths, writer or simulator, so a mistake in those can't hide itself. `jobs.ts` makes up random jobs from a seed, sends them through the app with the same commands the screen uses, and works out from the shapes themselves what the finished wood should be. `verify.ts` compares the two. It reports rapids into wood, moves made before Z is known, bites over the pass depth, cuts below the stock, plunges that are too fast, wrong feeds, speeds or bits, cuts into the part, wood left standing, and lost tabs.
 
+`carvings.ts` does the same for 3D carving: made-up models written as STL files, some damaged, brought in and carved. It works out the finished surface from the triangles with its own maths, and `checker.ts` also watches the shank and collet nut. For a long run: `CARVE_JOBS=200 SAFETY_SEED=5000 npx vitest run src/safety/carving`.
+
 A normal test run does a couple of dozen jobs. For a long one: `SAFETY_JOBS=2000 SAFETY_SEED=5000 npx vitest run src/safety`. A failure names its seed; `makeJob(seed)` builds the same job again.
 
-What it can't see: slivers thinner than its grid (0.25 mm or more), including tall splinters one grid cell wide that a bit clips on its way past, clamps, bit and holder length, and anything about the machine itself.
+What it can't see: slivers thinner than its grid (0.25 mm or more), including tall splinters one grid cell wide that a bit clips on its way past, clamps, the shank and collet nut of a bit without its sizes, and anything about the machine itself.
 
 ## Units
 

@@ -1,9 +1,23 @@
 // Where a 3D model sits: turned to its side up, sized, rotated and moved.
 
 import type { Relief } from '../../core/model';
-import { lying, notFlat } from '../../core/reliefCommands';
-import { unpackMesh } from './stl';
-import type { Mesh } from './drop';
+import { lying, notFlat, type ReliefSpec } from '../../core/reliefCommands';
+import { MM_PER_INCH, type Units } from '../../core/units';
+import { packMesh, unpackMesh } from './stl';
+import { meshBounds, type Mesh } from './drop';
+
+/** A model as read from a file in these units, ready to be put in the job at its own size. */
+export function importedRelief(name: string, mesh: Mesh, units: Units, up: Relief['up']): Omit<ReliefSpec, 'x' | 'y'> {
+  const k = units === 'in' ? MM_PER_INCH : 1;
+  const b0 = meshBounds(mesh);
+  const mid = [(b0.minX + b0.maxX) / 2, (b0.minY + b0.maxY) / 2, (b0.minZ + b0.maxZ) / 2];
+  // Kept centred on 0, 0, 0, which is what placing it counts on.
+  const m = { verts: mesh.verts.map((v, i) => (v - mid[i % 3]!) * k), tris: mesh.tris };
+  const b = meshBounds(m);
+  const natural = [b.maxX - b.minX, b.maxY - b.minY, b.maxZ - b.minZ] as const;
+  const size = lying(natural, up).map(notFlat) as [number, number, number];
+  return { name, mesh: packMesh(m), triangles: m.tris.length / 3, natural, up, size, angle: 0, depth: 0, visible: true };
+}
 
 /** The model's triangles in the job, with its highest point at `top`. */
 export function placeMesh(r: Omit<Relief, 'mesh'>, m: Mesh, top: number): Mesh {

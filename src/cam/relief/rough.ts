@@ -45,7 +45,8 @@ export function roughMoves(a: CarveArea, s: RoughSpec, layer?: (moves: readonly 
   const cell = cellFor(grown(box, 3 * s.r), Math.max(0.1, Math.min(0.5, s.r / 8)), 1.5e6);
   // How far past the model's edge the bit's centre goes: enough to pass it with the wood to leave, and a little room.
   const past = s.r + s.leave + Math.max(4 * cell, s.r / 4);
-  const rect = grown(box, past + 4 * cell);
+  // The grid reaches a bit's radius further, to see a model standing beside this one.
+  const rect = grown(box, past + s.r + s.leave + 4 * cell);
   const heights = spread(heightsAbove(a.all, rect, cell), s.r + s.leave);
   const inside = a.area === 'box' ? null : spread(heightsAbove(a.own, rect, cell), past);
   const edge = grown(box, past);

@@ -6,7 +6,7 @@ import type { ReliefUp } from '../core/model';
 import { RELIEF_UPS, lying, notFlat, type ReliefSpec } from '../core/reliefCommands';
 import { MM_PER_INCH, formatLength, type Units } from '../core/units';
 import { meshBounds, type Mesh } from '../cam/relief/drop';
-import { packMesh } from '../cam/relief/stl';
+import { importedRelief } from '../cam/relief/place';
 import { shadeMesh } from '../views/reliefImage';
 import { Seg } from './fields';
 
@@ -45,8 +45,7 @@ export function ImportStl(props: Props) {
   }, [mesh, raw, up]);
 
   const add = () => {
-    const verts = k === 1 ? mesh.verts : mesh.verts.map((v) => v * k);
-    props.onImport({ name: props.name, mesh: packMesh({ verts, tris: mesh.tris }), triangles: mesh.tris.length / 3, natural, up, size, angle: 0, depth: 0, visible: true });
+    props.onImport(importedRelief(props.name, mesh, fileUnits, up));
   };
   return (
     <div className="modal-back">

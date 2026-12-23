@@ -172,9 +172,9 @@ export function cutAlong(g: HeightGrid, a: P3, b: P3, c: Cutter) {
   }
 }
 
-/** The lowest a bit can go at (x, y) without touching the wood. */
-export function restOn(g: HeightGrid, x: number, y: number, c: Cutter, floor: number): number {
-  const { r } = c;
+/** The lowest a bit can go at (x, y) without touching the wood, or coming within `room` mm of it sideways. */
+export function restOn(g: HeightGrid, x: number, y: number, c: Cutter, floor: number, room = 0): number {
+  const r = c.r + room;
   const { cell, nx, ny, x0, y0, h } = g;
   const i0 = Math.max(0, Math.ceil((x - r - x0) / cell));
   const i1 = Math.min(nx - 1, Math.floor((x + r - x0) / cell));
@@ -189,7 +189,7 @@ export function restOn(g: HeightGrid, x: number, y: number, c: Cutter, floor: nu
       const dx = x0 + i * cell - x;
       const d2 = dx * dx + dy * dy;
       if (d2 > r * r) continue;
-      const z = top - c.rise(Math.sqrt(d2));
+      const z = top - c.rise(Math.max(0, Math.sqrt(d2) - room));
       if (z > best) best = z;
     }
   }
