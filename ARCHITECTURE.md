@@ -136,6 +136,17 @@ A job can hold several stock setups, laid out on the canvas like artboards, all 
 - G-code is always one board per file. `exportBoards` writes them all, or none if one can't be cut.
 - Sheets from one nest stay on one board and share its toolpaths, until Split makes each a board of its own.
 
+### Side setups
+
+A board can hold a part stood on edge, to cut its side. Its `stock.size` is a `'side'`: the user gives a straight sketch line on the outside of a part (`edge`), which way it lies (`turned`) and a `margin`; the rest (`w`, `l`, `h`, `curves`) is worked out.
+
+- `followSides` (`src/core/followSides.ts`) works it out again after every command, so the side follows the part. `w === 0` means the side is gone: the stock shows an error and nothing can be cut.
+- `src/core/sideView.ts` has the geometry, `src/core/sides.ts` finds the side nearest a click. The view's lines are real sketch curves, so drawing can snap to them and areas can be picked, but they can't be edited. They keep their ids where they can.
+- `buildModel` builds the parts as drawn, stands the picked one up on its side stock, then runs the steps drawn there. A step can't be on two setups.
+- CAM uses `camModel`, where a curved or slanted side counts as full wood; the 3D view slices it for looks. So the bit may cut air there, never the reverse.
+- Not covered: curved edges can't be picked, sloped and V cuts aren't seen from the side, and a cut made on a side doesn't show on the part as drawn or on its other sides. Side stock can't be nested or two-sided.
+- `src/safety/sides.ts` makes random side jobs for the safety check.
+
 ## Saving and autosave
 
 - Only Save writes the user's `.billd` file. It is written to a temporary file next to it and then swapped in, so a crash part way leaves the old file whole.

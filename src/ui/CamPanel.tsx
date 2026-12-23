@@ -60,6 +60,8 @@ interface Props {
   offBoards: number;
   onOpenBoard(id: string): void;
   onAddBoard(): void;
+  /** Set up a side of a part; null while nothing is built. */
+  onAddSide: (() => void) | null;
   /** Make every nested sheet a board of its own. */
   onSplitSheets(): void;
   /** Make a toolpath from the selected shapes, or start picking them. */
@@ -332,9 +334,16 @@ export function CamPanel(props: Props) {
           <div className="sec-head">
             <span className="lbl">Stock</span>
             {stock && (
-              <button className="btn small" onClick={props.onAddBoard}>
-                Add stock
-              </button>
+              <div className="sec-actions">
+                {props.onAddSide && (
+                  <button className="btn small" onClick={props.onAddSide}>
+                    Add side
+                  </button>
+                )}
+                <button className="btn small" onClick={props.onAddBoard}>
+                  Add stock
+                </button>
+              </div>
             )}
           </div>
           {props.boards.length > 0 && (

@@ -2,7 +2,7 @@
 // them to the store; applyCommand is the only code that makes a new document.
 // It is pure: same document + same command = same result, nothing mutated.
 
-import { LAYER_COLORS, type BilldDocument, type Layer, findLayer } from './model';
+import { LAYER_COLORS, curvePointIds, type BilldDocument, type Layer, findLayer } from './model';
 import { type MovePoints, type TransformCurves } from './editCommands';
 import { addCurves, withoutLayerCurves, type AddCurves, type DeleteCurves } from './sketchCommands';
 import { applyNodeCommand, tidyImport, type NodeCommand } from './nodeCommands';
@@ -11,6 +11,8 @@ import { applyStepCommand, type StepCommand } from './stepCommands';
 import { applyConstraintCommand, type ConstraintCommand } from './constraintCommands';
 import { applyFilletCommand, type FilletCommand } from './fillets';
 import { settleDrawn } from './settleDrawn';
+import { followSides } from './followSides';
+import { sideCurves } from './sides';
 import { applyCamCommand, holdZero, type CamCommand } from './camCommands';
 import { applyVariableCommand, variableNamed, type VariableCommand } from './variables';
 import { drawnValues, renameEverywhere, settleValues, unitsWritten, whoUses } from './formulas';
@@ -95,6 +97,8 @@ const LETTERS = 'Part of text; convert it to shapes first';
 export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
   const r = run(doc, cmd);
   if (!r.ok || r.doc === doc) return r;
+  const held = keepsSides(doc, r.doc, cmd);
+  if (held) return fail(doc, held);
   const named = keepNames(doc, r.doc);
   if (typeof named === 'string') return fail(doc, named);
   // A change that would leave a box with a value it can't take is refused, so the job always builds.
@@ -103,7 +107,41 @@ export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
   const values = drawnValues(settled);
   if (typeof values === 'string') return fail(doc, values);
   const next = settleDrawn(doc, settled, values, cmd.type === 'movePoints' ? { dragged: cmd.moves.map((m) => m.id) } : {});
-  return typeof next === 'string' ? fail(doc, next) : { ok: true, doc: holdZero(doc, keepTexts(doc, slimPicks(next), cmd)) };
+  if (typeof next === 'string') return fail(doc, next);
+  const stood = settleSides(next);
+  if (typeof stood === 'string') return fail(doc, stood);
+  const { stock } = stood;
+  if ((cmd.type === 'addBoard' || cmd.type === 'setStock') && stock?.size.kind === 'side' && stock.size.w === 0) return fail(doc, 'Pick a straight edge of a part');
+  return { ok: true, doc: holdZero(doc, keepTexts(doc, slimPicks(stood), cmd)) };
+}
+
+/** Side setups follow their part, and what is dimensioned from them follows in turn. */
+function settleSides(doc: BilldDocument): BilldDocument | string {
+  for (let k = 0; k < 4; k++) {
+    const next = followSides(doc);
+    if (next.sketch === doc.sketch) return next;
+    const again = settleDrawn(next, { ...next, sketch: { ...next.sketch } }, []);
+    if (typeof again === 'string') return again;
+    doc = again;
+  }
+  return 'A part can’t be dimensioned from its own side setup';
+}
+
+/** The lines that show a part from the side can't be changed by themselves. */
+function keepsSides(before: BilldDocument, after: BilldDocument, cmd: Command): string | null {
+  if (cmd.type === 'moveBoard' || before.sketch === after.sketch) return null;
+  const { points, curves } = after.sketch;
+  for (const id of sideCurves(after)) {
+    const c = before.sketch.curves[id];
+    const now = curves[id];
+    if (!c) continue;
+    const same = now && curvePointIds(c).every((p, i) => {
+      const [was, is] = [before.sketch.points[p]!, points[curvePointIds(now)[i]!]];
+      return is && Math.abs(was.x - is.x) < 1e-6 && Math.abs(was.y - is.y) < 1e-6;
+    });
+    if (!same) return 'It shows the side of a part; change the part';
+  }
+  return null;
 }
 
 /** Equations follow a variable or step that was renamed; one that is in use can't be deleted or given an unusable name. */

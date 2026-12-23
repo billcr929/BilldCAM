@@ -186,6 +186,7 @@ export function applyNest(before: BilldDocument, cmd: ApplyNest): Result {
   }
 
   let stock = doc.stock;
+  if (stock?.size.kind === 'side') return { ok: false, error: 'Parts can’t be nested on a side setup' };
   if (stock?.size.kind === 'inlay') return { ok: false, error: 'Parts can’t be nested on a plug' };
   if (stock) {
     const z = stock.size;

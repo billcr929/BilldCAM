@@ -41,6 +41,7 @@ import { checkLayout, repeatPatterns, slimPicks } from './patterns';
 import { applyVariableCommand } from './variables';
 import { checkBoardName } from './boardCommands';
 import { checkSheets } from './nestCommand';
+import { followSides } from './followSides';
 import { checkInlay } from './inlayCommands';
 import { checkRelief } from './reliefCommands';
 
@@ -113,6 +114,7 @@ export function parseDocument(text: string): BilldDocument {
   const varHighest = Math.max(0, ...variables.map((v) => Number(/^[A-Z](\d+)$/.exec(v.id)?.[1] ?? 0)));
   const sheets = parseSheets(raw.sheets);
   const boards = parseBoards(raw.boards, base, stock);
+  if (stock?.size.kind === 'side' && !boards) throw new BilldFileError('Stock setup is damaged');
   const reliefs = parseReliefs(raw.reliefs);
   const inlays = parseInlays(raw.inlays, stock, toolpaths, boards);
   const later = [...toolpaths, ...reliefs, ...(inlays ?? []), ...(boards ?? []).flatMap((b) => [b, ...(b.setup?.toolpaths ?? [])])].map((t) => t.id);
@@ -125,7 +127,7 @@ export function parseDocument(text: string): BilldDocument {
   if (typeof sizes === 'string') throw new BilldFileError(sizes);
   const doc = repeatPatterns(settled);
   if (typeof doc === 'string') throw new BilldFileError(doc);
-  return slimPicks(doc);
+  return slimPicks(followSides(doc));
 }
 
 /** Boards. Jobs with just the one stock have none. The open one's setup is the job's own stock and toolpaths. */
@@ -443,6 +445,8 @@ function parseStock(raw: unknown, doc: BilldDocument): Stock | null {
         ? { kind: 'shape', key: z.key, margin: z.margin }
         : z.kind === 'inlay' && num(z.margin)
         ? { kind: 'inlay', margin: z.margin }
+        : z.kind === 'side' && typeof z.edge === 'string' && num(z.margin) && num(z.x) && num(z.y) && num(z.w) && num(z.l) && num(z.h) && Array.isArray(z.curves) && z.curves.every((c) => typeof c === 'string' && Object.hasOwn(doc.sketch.curves, c))
+        ? { kind: 'side', edge: z.edge, turned: z.turned === true, margin: z.margin, x: z.x, y: z.y, w: z.w, l: z.l, h: z.h, curves: z.curves as string[] }
         : (() => {
             throw bad();
           })();
