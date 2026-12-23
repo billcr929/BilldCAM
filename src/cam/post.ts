@@ -143,6 +143,8 @@ export function writeProgram(job: PostJob, def: PostDefinition = MACH3, starts: 
   const emit = (text: string) => {
     if (!text) return;
     n += def.program.lineNumberIncrement;
+    // Line numbers have five digits at most, so a long file starts them over.
+    if (n > 99_999) n = def.program.lineNumberIncrement;
     lines.push(def.program.lineNumbers ? `N${n} ${text}` : text);
   };
 

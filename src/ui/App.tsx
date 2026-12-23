@@ -57,7 +57,7 @@ import { variableLookup } from '../core/variables';
 import { exportBoards, exportGcode, exportSheets, postJobs } from '../cam/export';
 import { allToolpaths } from '../core/setups';
 import { activeBoard, nextBoardName, setupOf, withNewBoard } from '../core/boardCommands';
-import { boardBoxes, boardsOfShapes, makeRoom, modelOnBoard, moveBoardCommand, nextBoardSpot, partsOffBoards, splitCommand } from '../cam/boards';
+import { boardBoxes, boardsOfShapes, makeRoom, modelOnBoard, moveBoardCommand, nextBoardSpot, partsOffBoards, settleHoles, splitCommand } from '../cam/boards';
 import { rekeyHoles } from '../cam/sheets';
 import { findParts, partsToNest, nestCommand, nestInput, partLines, pitchFor, placementMove } from '../nest/parts';
 import { apply } from '../core/editCommands';
@@ -1393,7 +1393,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
     setJobCount((n) => n + 1);
   };
   /** Put a job read from a file, or a recovered one, on screen. */
-  const showJob = (next: BilldDocument, path: string | null, suggested: string | null = null) => {
+  const showJob = (read: BilldDocument, path: string | null, suggested: string | null = null) => {
+    const next = settleHoles(read);
     store.replace(next, path === null);
     setJobFile(path, suggested);
     startAfresh();
