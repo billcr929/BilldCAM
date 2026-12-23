@@ -1,7 +1,7 @@
 // The permanent CAM side panel: stock summary, the toolpath list with smart CAM
 // proposals waiting for OK, and Simulate / Save G-code.
 
-import { useContext, useMemo, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Command } from '../core/commands';
 import type { BoardBox } from '../cam/boards';
 import type { BilldDocument, CutNumbers, OpKind, Side, Toolpath } from '../core/model';
@@ -676,6 +676,11 @@ function SettingsForm(props: SettingsProps) {
   const cut = { ...base, ...defined(tp) };
   /** A box that keeps equations under `key`. */
   const linked = (key: string) => ({ linked: true, expr: tp.exprs?.[key] });
+  // A new toolpath still needs its depth: that box is ready to type in.
+  const depthRow = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (tp.shapes?.length && !tp.carve && !isCarve && tp.cutDepth === undefined && !tp.cutDepthExpr) depthRow.current?.querySelector('input')?.focus();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="tp-settings form">
       <div className="form-row">
@@ -722,7 +727,7 @@ function SettingsForm(props: SettingsProps) {
               />
             </div>
           )}
-          <div className="form-row">
+          <div className="form-row" ref={depthRow}>
             <span className={'form-label' + (tp.cutDepth !== undefined || tp.cutDepthExpr ? ' changed' : '')}>{depthName}</span>
             <DepthField
               label={depthName}

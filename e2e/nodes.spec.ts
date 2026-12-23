@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { noProblems, simulate } from './ui';
 
 // Import artwork, close its shapes and edit it node by node.
 
@@ -193,11 +194,11 @@ test('carves imported artwork and cuts it out inside its outline', async ({ page
   await stock.getByRole('button', { name: 'OK' }).click();
   await expect(cam.getByTestId('stock-summary')).toContainText('7.000" × 5.000" × 0.594"');
 
-  // One click on the outline takes everything inside it too.
+  // With nothing picked, one click on the outline takes everything inside it too.
   await page.keyboard.press('Escape');
   await cam.getByLabel('New toolpath').selectOption('vcarve');
   const carve = cam.getByTestId('toolpath-0');
-  if ((await getDoc(page)).toolpaths[0]!.shapes!.length === 0) await clickAt(page, 2, 6);
+  await clickAt(page, 0, 2);
   await expect(carve).toContainText('3 shapes');
   await expect(carve).toContainText('60° V-bit');
   await expect(carve.getByLabel('Flat depth')).toHaveAttribute('placeholder', 'Full');
@@ -238,7 +239,6 @@ test('carves imported artwork and cuts it out inside its outline', async ({ page
   await cut.getByText('Tabs', { exact: true }).click();
   await expect(cut).toContainText('Through (0.594")');
   await expect(cam.getByRole('button', { name: 'Save G-code' })).toBeEnabled();
-  await cam.getByRole('button', { name: 'Simulate' }).click();
-  await expect(cam.getByRole('button', { name: 'Stop' })).toBeVisible();
+  await simulate(page).then(noProblems);
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/simulated.png` });
 });

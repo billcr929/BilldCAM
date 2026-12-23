@@ -316,7 +316,7 @@ export function BuildBar(props: Props) {
       </label>
       {goKind === 'distance' && (
         <>
-          <input className={boxClass('d')} aria-label="Distance" autoFocus={!target.fromShape} value={dist.text} onChange={(e) => dist.setText(e.target.value)} onFocus={(e) => e.target.select()} />
+          <input className={boxClass('d')} aria-label="Distance" data-keys="box" autoFocus={!target.fromShape} value={dist.text} onChange={(e) => dist.setText(e.target.value)} onFocus={(e) => e.target.select()} />
           {worth('d', spec?.go?.kind === 'distance' ? spec.go.d : undefined)}
         </>
       )}
@@ -346,7 +346,7 @@ export function BuildBar(props: Props) {
           </div>
           {toMode === 'height' && (
             <>
-              <input className={boxClass('toZ')} aria-label="To height" value={toZ.text} onChange={(e) => toZ.setText(e.target.value)} />
+              <input className={boxClass('toZ')} aria-label="To height" data-keys="box" value={toZ.text} onChange={(e) => toZ.setText(e.target.value)} />
               {worth('toZ', spec?.go?.kind === 'upTo' && spec.go.level.kind === 'height' ? spec.go.level.z : undefined)}
             </>
           )}
@@ -363,7 +363,7 @@ export function BuildBar(props: Props) {
       )}
       {error && <span className="opts-error">{error}</span>}
       <span className="opts-sep" />
-      <button className="btn small pri" disabled={typeof result === 'string'} onClick={apply}>
+      <button className="btn small pri" data-keys="ok" disabled={typeof result === 'string'} onClick={apply}>
         OK
       </button>
       <button className="btn small" onClick={onClose}>

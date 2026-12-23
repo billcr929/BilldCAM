@@ -9,14 +9,14 @@ import { ShapeArrow } from './ShapeArrow';
 import { worldToScreen, type Camera2D, type Size } from '../views/camera2d';
 import { DepthControl } from './DepthControl';
 import { findAreas, isSplit, loopTable, shapePicker } from '../core/areas';
-import { connectedChain, findLoops, loopsOf, loopsWithin, pointInPolygon, type Region } from '../core/regions';
+import { connectedChain, findLoops, loopsOf, loopsWithin, pointInPolygon, wholeShapes, type Region } from '../core/regions';
 import { boundsOf, pickableCurves } from '../core/sketchQuery';
 import { AREA } from '../views/SketchView2D';
 import { DEFAULT_OPTIONS, isDrawTool, type ToolId, type ToolOptions } from '../views/tools';
 import { ModelView3D, type Projection, type View3DHandle } from '../views/ModelView3D';
 import { SketchView2D, type ViewHandle } from '../views/SketchView2D';
 import { bitFor, isReliefOp } from '../core/camCommands';
-import { ALL_OPS, CARVE_OPS, CamPanel, OP_NAMES, SIDE_NAMES } from './CamPanel';
+import { ALL_OPS, CARVE_OPS, CamPanel, OP_NAMES } from './CamPanel';
 import { Icon } from './icons';
 import { ParameterTable } from './ParameterTable';
 import { PatternBar, type PickedCenter } from './PatternBar';
@@ -47,11 +47,11 @@ import { StockBar } from './StockBar';
 import { useDocument, useStore } from './useStore';
 import type { Stock, XYZero } from '../core/model';
 import { FILE_EXTENSION, parseDocument, serializeDocument } from '../core/file';
-import { depthsForShapes, inlayProblem, inlayShapes, planCam } from '../cam/plan';
+import { depthsForShapes, inlayProblem, inlayShapes, planCam, type CamPlan } from '../cam/plan';
 import { plugArt } from '../cam/inlayPlan';
 import { plugBoard, workBoard } from '../core/inlayCommands';
 import { camModel } from '../cam/recognize';
-import { boardSpan, defaultStockSize, jobBounds, modelHeight, resolveStock, stockRect } from '../cam/stock';
+import { boardSpan, defaultStockSize, jobBounds, modelHeight, resolveStock, stockRect, type StockBox } from '../cam/stock';
 import { jobMaterial, keepBit, materialFrom, type BitLibrary } from '../cam/bitLibrary';
 import { loadLibrary, loadMachine, saveEndAt, saveLibrary, saveMachine } from './library';
 import { ALL_SECTIONS, SECTIONS, SectionsContext, labelsOf, loadSections, machineFor, saveSections, sectionsUsed, startToolpath, toggleSection, withNeeds, type SectionId, type Sections } from './sections';
@@ -69,14 +69,14 @@ import { NestPanel, TURN_ANGLES, draftBox as nestBox, type NestDraft } from './N
 import { InlayPanel, inlayCommand, newInlay, type InlayDraft } from './InlayPanel';
 import { useNest } from './useNest';
 import { Seg } from './fields';
-import { playJob, simulateJobWith, type PlayedFace, type Simulated } from '../cam/simulateJob';
+import { fromZero, simFaces, simulateJobWith, type Simulated } from '../cam/simulateJob';
 import { pinCentres, turnMoves, zeroOnBoard } from '../cam/turn';
 import { BackgroundCarver, loadStl, simulateInBackground } from '../cam/relief/runner';
 import { cellFor } from '../cam/relief/rough';
 import type { Mesh } from '../cam/relief/drop';
 import { ImportStl } from './ImportStl';
 import { ReliefList } from './ReliefList';
-import { SimBar } from './SimBar';
+import { SimScreen, hitText, type SimJob } from './SimScreen';
 import { MM_PER_INCH } from '../core/units';
 import { StockPanel, withSize, zeroName, type StockPick } from './StockPanel';
 import { boxSnaps, zeroMarks, type BoardLabel, type CamOverlay, type CamPick, type SheetBox } from '../views/camOverlay';
@@ -189,11 +189,10 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const [openToolpath, setOpenToolpath] = useState<string | null>(null);
   /** The bit library screen, and the toolpath it is picking a bit for. */
   const [bitsOpen, setBitsOpen] = useState<{ toolpath: string | null } | null>(null);
-  /** The cut being shown: each face to play, and the finished part. 3D carving has no faces to play. */
-  const [sim, setSim] = useState<(Simulated & { readonly faces: readonly PlayedFace[] }) | null>(null);
-  /** Which of its faces plays, or the finished part. */
-  const [simShown, setSimShown] = useState<Side | 'done'>('done');
-  const [simSpeed, setSimSpeed] = useState(10);
+  /** The finished cut shown in the 3D view, with the simulator switched off. */
+  const [sim, setSim] = useState<Simulated | null>(null);
+  /** The simulator's own screen, when open. */
+  const [simScreen, setSimScreen] = useState<{ job: SimJob | string; openFirst: boolean } | null>(null);
   /** Nest settings while the panel is open. The last ones used come back next time. */
   const [nestDraft, setNestDraft] = useState<NestDraft | null>(null);
   /** The last inlay's settings start the next one. */
@@ -523,7 +522,6 @@ export function App({ autosave }: { autosave: Autosaver }) {
     });
     return { stock: outline, zero: zero ? [zero.x, zero.y] : null, mirrored, pins, paths, shapeIds: idsOf(shapes), outlines, sheets, labels, art };
   }, [nestOverlay, doc, draft, inlayDraft, inlayJob, openId, boardName, stockDraft, draftBox, plan, pickedRow, tpShapePick, camSide]);
-  const simFace = (sections.has('simulator') && sim?.faces.find((f) => f.side === simShown)) || null;
   const cam3d = useMemo((): Cam3D | null => {
     if (!camOverlay) return null;
     if (stockDraft) {
@@ -539,8 +537,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
     // 3D has room for both faces' toolpaths.
     const turn = plan?.two?.turn;
     const all = !plan ? [] : [...plan.rows, ...plan.proposals].filter((r) => !r.toolpath || r.toolpath.enabled);
-    return { stock: box, others, paths: sim ? [] : turn ? all.map((r) => ({ moves: r.side === 'bottom' ? turnMoves(r.moves, turn) : r.moves, on: r.spec.key === pickedRow })) : camOverlay.paths, sim: simFace?.play ?? sim?.grid ?? null };
-  }, [camOverlay, boards, stockDraft, draftBox, plan, sim, simFace, pickedRow]);
+    return { stock: box, others, paths: sim ? [] : turn ? all.map((r) => ({ moves: r.side === 'bottom' ? turnMoves(r.moves, turn) : r.moves, on: r.spec.key === pickedRow })) : camOverlay.paths, sim: sim?.grid ?? null };
+  }, [camOverlay, boards, stockDraft, draftBox, plan, sim, pickedRow]);
 
   const shownStock = stockDraft ? (typeof draftBox === 'string' ? null : draftBox) : plan && typeof plan.stock !== 'string' ? plan.stock : null;
   const reliefs = doc.reliefs;
@@ -644,10 +642,12 @@ export function App({ autosave }: { autosave: Autosaver }) {
     setNodes(new Set());
     setNodesOn(true);
   };
+  /** Offset works on whole shapes: one line of a shape brings the rest of it. */
   const openOffset = () => {
     if (settingUp()) return;
     closeBars();
     setTool('select');
+    setSelection((now) => wholeShapes(loops, new Set(), now));
     setOffsetOpen(true);
   };
   const openCloseShapes = () => {
@@ -729,7 +729,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
   };
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
-      if (!sections.has('trace') || partJob || closing || leftCopies.length || bitsOpen || fromFusion || stl) return;
+      if (!sections.has('trace') || partJob || closing || leftCopies.length || bitsOpen || fromFusion || stl || simScreen) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       const file = [...(e.clipboardData?.files ?? [])].find(isPicture);
       if (!file) return;
@@ -1249,7 +1249,11 @@ export function App({ autosave }: { autosave: Autosaver }) {
       return {
         kind: 'point',
         snaps: plan && typeof plan.stock !== 'string' ? boxSnaps(plan.stock) : [],
-        onPoint: (t) => changeText({ at: { x: t.p[0], y: t.p[1] } }),
+        onPoint: (t) => {
+          changeText({ at: { x: t.p[0], y: t.p[1] } });
+          // The click took the keys; typing goes on in the text box.
+          setTimeout(() => document.querySelector<HTMLElement>('.text-box')?.focus());
+        },
       };
     }
     const tp = tpShapePick && !stockDraft ? doc.toolpaths.find((t) => t.id === tpShapePick && t.shapes) : undefined;
@@ -1366,36 +1370,48 @@ export function App({ autosave }: { autosave: Autosaver }) {
     setSuggestedPath(suggested);
     autosave.jobPath = path ?? suggested;
   };
-  /** A two-sided job plays one face at a time. */
-  const simFaces = sim && sim.faces.length > 0 && doc.stock?.twoSided && (
-    <Seg<Side | 'done'> label="Simulated side" value={simShown} options={[...sim.faces.map((f) => [f.side, SIDE_NAMES[f.side]] as const), ['done', 'Finished']]} onChange={setSimShown} />
-  );
+  /** The open job as the simulator plays it, or why it can't be. */
+  const simJob = (): SimJob | string => {
+    const { doc, plan } = planNow();
+    if (!plan) return 'Set up stock first';
+    const st = plan.stock;
+    if (typeof st === 'string') return st;
+    const faces = simFaces(doc, plan, jobName(), machine);
+    if (typeof faces === 'string') return faces;
+    // 3D carving has finer detail and too many moves to play.
+    const carved = plan.rows.some((r) => r.toolpath?.enabled && isReliefOp(r.spec.op));
+    const whole = async () => {
+      const res = await finishedCut(doc, plan, st);
+      return typeof res === 'string' ? res : fromZero(plan, res);
+    };
+    return { faces: carved ? [] : faces, ...(carved || plan.two ? { finish: whole } : {}) };
+  };
+  /** The cut stock at the end of the job, worked out in the background. */
+  const finishedCut = (doc: BilldDocument, plan: CamPlan, st: StockBox) => {
+    const carved = plan.rows.some((r) => r.toolpath?.enabled && isReliefOp(r.spec.op));
+    return simulateJobWith(simulateInBackground, doc, plan, jobName(), carved ? cellFor(st, 0.15, 1.5e6) : Math.max(0.2, Math.max(st.maxX - st.minX, st.maxY - st.minY) / 700), machine);
+  };
   const simulateJob = () => {
     if (sim) return setSim(null);
     if (settingUp()) return;
+    if (sections.has('simulator')) {
+      const job = simJob();
+      return typeof job === 'string' ? showError(job) : setSimScreen({ job, openFirst: false });
+    }
+    // Without the simulator: the finished cut, in the 3D view.
     const { doc, plan } = planNow();
     if (!plan || typeof plan.stock === 'string') return;
-    const st = plan.stock;
-    const done = (res: (Simulated & { faces: readonly PlayedFace[] }) | string) => {
+    const run = ++simRun.current;
+    setSimBusy(true);
+    void finishedCut(doc, plan, plan.stock).then((res) => {
+      // The job changed meanwhile: what was simulated no longer counts.
+      if (run !== simRun.current) return;
+      setSimBusy(false);
       if (typeof res === 'string') return showError(res);
       setSim(res);
-      setSimShown(res.faces[0]?.side ?? 'done');
-      setSimProblems(res.hits.map((h) => (h.part === 'nut' ? `The collet nut hits the wood. ${h.tool.name} has to stick out ${formatLength(h.need, doc.units)}` : `The shank hits the wood. ${h.tool.name} needs a cutting length of ${formatLength(h.need, doc.units)}`)));
+      setSimProblems(res.hits.map((h) => hitText(h, doc.units)));
       show('3d');
-    };
-    if (plan.rows.some((r) => r.toolpath?.enabled && isReliefOp(r.spec.op))) {
-      // 3D carving has finer detail and too many moves to play.
-      const run = ++simRun.current;
-      setSimBusy(true);
-      void simulateJobWith(simulateInBackground, doc, plan, jobName(), cellFor(st, 0.15, 1.5e6), machine).then((res) => {
-        // The job changed meanwhile: what was simulated no longer counts.
-        if (run !== simRun.current) return;
-        setSimBusy(false);
-        done(typeof res === 'string' ? res : { ...res, faces: [] });
-      });
-      return;
-    }
-    done(playJob(doc, plan, jobName(), Math.max(0.2, Math.max(st.maxX - st.minX, st.maxY - st.minY) / 700), machine));
+    });
   };
   /** What this board's G-code files start with: the job, and the board when there are several. */
   const programName = () => [jobName(), activeBoard(store.getDocument())?.name].filter(Boolean).join(' ');
@@ -1616,8 +1632,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
   // Set before the screen is drawn, so a key pressed the moment a dialog shows finds it open.
   useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      // The bit library covers the app: no drawing, deleting or undoing behind it.
-      if (bitsOpen || stl) return;
+      // The bit library and the simulator cover the app: no drawing, deleting or undoing behind them.
+      if (bitsOpen || stl || simScreen) return;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
       const at = e.target;
@@ -1701,6 +1717,19 @@ export function App({ autosave }: { autosave: Autosaver }) {
         setFacePick(null);
       } else if (!mod && e.key === 'Escape' && build) {
         setBuild(null);
+      } else if (!mod && e.key === 'Escape') {
+        setSelection(new Set());
+        setPickedRelief(null);
+      } else if (!mod && !e.altKey && (e.key === 'Enter' || /^[0-9.]$/.test(e.key)) && !(at instanceof HTMLButtonElement) && document.querySelector('[data-keys]')) {
+        // With a bar open, a number typed after clicking in the drawing goes in its box, and Enter applies it.
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          document.querySelector<HTMLButtonElement>('[data-keys="ok"]')?.click();
+        } else {
+          const box = document.querySelector<HTMLInputElement>('[data-keys="box"]');
+          box?.focus();
+          box?.select();
+        }
       } else if (!mod && (e.key === 'Delete' || e.key === 'Backspace')) {
         e.preventDefault();
         if (nodesOn) deleteNodes();
@@ -1792,6 +1821,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
         ...only('relief', ...CARVE_OPS.map((op) => ({ label: `${OP_NAMES[op]}…`, disabled: !doc.reliefs, onSelect: () => newCarving(op) }))),
         ...only('vectors', { separator: true, label: '' }),
         { label: 'Simulate', checked: !!sim, disabled: simBusy || !plan?.rows.some((r) => r.toolpath?.enabled), onSelect: simulateJob },
+        ...only('simulator', { label: 'Simulate G-code file…', onSelect: () => !settingUp() && setSimScreen({ job: simJob(), openFirst: true }) }),
         { label: 'Save G-code…', disabled: !plan?.rows.some((r) => r.toolpath?.enabled), onSelect: startSaveGcode },
       ],
     },
@@ -1891,7 +1921,13 @@ export function App({ autosave }: { autosave: Autosaver }) {
           }
         />}
         <div className="center">
-        <main className="canvas-area">
+        <main
+          className="canvas-area"
+          onAuxClick={(e) => {
+            // Double-click with the wheel: fit the view.
+            if (e.button === 1 && e.detail === 2) home();
+          }}
+        >
           <div className="view" style={{ display: view === '2d' ? 'block' : 'none' }}>
             <SketchView2D
               doc={viewDoc}
@@ -1906,7 +1942,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
               onPattern={sections.has('patterns') ? openPattern : undefined}
               ghostSolid={textDraft !== null}
               snapToGrid={snapToGrid}
-              onSelect={setSelection}
+              onSelect={offsetOpen ? (ids) => setSelection(wholeShapes(loops, selection, ids)) : setSelection}
               dispatch={store.dispatch}
               onError={showError}
               onToolDone={toolDone}
@@ -2054,12 +2090,6 @@ export function App({ autosave }: { autosave: Autosaver }) {
           {view === '2d' && !stockDraft && !offsetOpen && !closeOpen && !nodesOn && !build && !pattern && !nesting && !inlayDraft && !tools.mode && !textDraft && tool === 'select' && selectedCurves.size > 0 && (
             <SelectionBar doc={doc} selection={selectedCurves} count={pickedCount} lock={lockSize} onLock={setLockSize} open={sections.has('nodes') ? openCount : 0} onCloseShapes={openCloseShapes} hasText={pickedTexts.length > 0} onEditText={pickedTexts.length === 1 && pickedCount === 1 ? () => openText(pickedTexts[0]!.id) : undefined} dispatch={store.dispatch} onError={showError} />
           )}
-          {view === '3d' && simFace && (
-            <SimBar key={simFace.side} play={simFace.play} units={doc.units} zero={simFace.zero} speed={simSpeed} onSpeed={setSimSpeed}>
-              {simFaces}
-            </SimBar>
-          )}
-          {view === '3d' && !simFace && sections.has('simulator') && simFaces && <div className="sim-bar">{simFaces}</div>}
           {toast && (
             <div className="toast" role="status">
               {toast}
@@ -2266,6 +2296,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
           />
         )}
       </div>
+      {simScreen && <SimScreen job={simScreen.job} units={doc.units} openFirst={simScreen.openFirst} onClose={() => setSimScreen(null)} />}
       {bitsOpen && (
         <BitLibraryScreen
           units={doc.units}
