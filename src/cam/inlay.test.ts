@@ -106,6 +106,12 @@ describe('V-carved inlay', () => {
     expect(areaMm2(minus(mirror(m), L))).toBe(0);
   });
 
+  it('cuts the walls all round a bay whose mouth is too narrow for the floor to reach out of', () => {
+    const bay = minus(minus(box(0, 0, 40, 30), box(6, 6, 34, 24)), box(19, -1, 20.5, 7));
+    expect(press(bay).clash).toBeLessThan(FIT);
+    expect(press(bay, { clearing: null }).clash).toBeLessThan(FIT);
+  });
+
   it('cuts the plug exactly as deep as it goes in plus the saw gap, inside its board area', () => {
     const { cut } = inlay(star(5, 20, 8));
     expect(cut.plug.depthIn).toBeCloseTo(4.2, 9);

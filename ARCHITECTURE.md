@@ -69,6 +69,15 @@ A normal test run does a couple of dozen jobs. For a long one: `SAFETY_JOBS=2000
 
 What it can't see: slivers thinner than its grid (0.25 mm or more), including tall splinters one grid cell wide that a bit clips on its way past, clamps, bit and holder length, and anything about the machine itself.
 
+## Inlays
+
+An inlay is stored once in `doc.inlays`: its shapes, how deep the pocket is and the gaps. Everything else follows from it, so there is no copy of the drawing to keep up to date.
+
+- `core/inlayCommands.ts` adds, changes and deletes one. Adding gives the plug a board of its own (`Board.inlay`) and both halves their toolpaths (`Toolpath.inlay`). What the inlay decides can't be changed on those toolpaths; bits, feeds and order can. A V-bit changed on one half changes on the other, because the walls only meet at the same angle.
+- `cam/plugStock.ts` works out where the plug's stock lies and how big it is: the art, plus what the bits need around it, plus a margin, in a row to the right of the other boards. `cam/inlayPlan.ts` works out what each toolpath cuts. A V-carved plug is the mirror image; a straight insert goes in the way up it was cut, so it isn't.
+- The V-bit's tip leaves ridges on a flat floor. Where the other half lands, `floorStep` keeps them under half the gap left there.
+- `src/safety/inlays.ts` makes random inlays, checks both halves' saved G-code, then presses one into the other and measures.
+
 ## Units
 
 The model stores every length in millimetres. Units (`in` / `mm`, default inches) only change how numbers are shown and typed (`src/core/units.ts`).

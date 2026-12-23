@@ -219,6 +219,9 @@ function linesInside(lines: Paths64, area: Paths64): Paths64 {
   return open.filter((p) => p.length > 1);
 }
 
+/** The furthest left a path goes, µm. */
+const left = (path: Path64) => path.reduce((m, p) => Math.min(m, p.x), Infinity);
+
 /** What the V-bit does on a flat floor: once round its edge, then whatever the end mill left. */
 function floorLines(part: CarvePart, cut: VCut, milled: Paths64, clearing: CutParams | null): { pts: Pt[]; oneWay: boolean }[] {
   const { floor, open } = part;
@@ -231,7 +234,8 @@ function floorLines(part: CarvePart, cut: VCut, milled: Paths64, clearing: CutPa
       const wantCcw = i > 0 ? !cut.climb : cut.climb;
       const loop = areaPaths([path]) > 0 === wantCcw ? path : [...path].reverse();
       const closed = [...loop, loop[0]!];
-      if (i > 0 || !open) out.push({ pts: closed.map(toPt), oneWay: true });
+      // Only the outermost edge is open material; a floor inside a bay of the shape has walls all round.
+      if (i > 0 || !open || left(path) > left(open.flat()) + 10) out.push({ pts: closed.map(toPt), oneWay: true });
       edges.push(closed);
     });
   let rest = floor;
