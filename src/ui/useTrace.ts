@@ -187,7 +187,7 @@ export function useTrace(onError: (message: string) => void): { state: TraceStat
         // A new picture starts from settings that suit it; a crop keeps the user's.
         if (suggesting.current !== 'no' && !w.picture) {
           const { mode, evenLight, invert, specks } = { ...DEFAULT_SETTINGS, ...suggest(e.data.analysis) };
-          const next = suggesting.current === 'all' ? { ...DEFAULT_SETTINGS, mode, evenLight, invert, specks } : { ...latest.current, mode: latest.current.mode === 'silhouette' ? mode : latest.current.mode, invert, threshold: null, skip: null };
+          const next = suggesting.current === 'all' ? { ...DEFAULT_SETTINGS, mode, evenLight, invert, specks } : { ...latest.current, mode: latest.current.mode === 'silhouette' && !current.current?.cutout ? mode : latest.current.mode, invert, threshold: null, skip: null };
           suggesting.current = 'no';
           latest.current = next;
           setSettings(next);
