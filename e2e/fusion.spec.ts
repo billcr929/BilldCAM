@@ -7,6 +7,8 @@ const FILE = 'src/fusion/samples/parts.billdparts';
 let errors: string[] = [];
 test.beforeEach(({ page }) => {
   errors = [];
+  // Listen from the start: the browser takes a moment to begin reporting file choosers.
+  page.on('filechooser', () => {});
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
 });
