@@ -28,6 +28,7 @@ const Z_TOL = 0.02;
 /** What the user asked of a toolpath. Finish passes may be set to bite deeper than the pass depth. */
 function asked(row: PlannedRow): Asked {
   const floor = row.spec.bottomFinish;
+  const carving = row.spec.op === 'relief3dFinish';
   const { type, diameter, number, angle, tip, taper, cutLength, shank, stickOut, nut } = row.tool!;
   if (type !== 'flat' && type !== 'ball' && type !== 'vbit' && type !== 'taperball') throw new Error(`The checker doesn’t know ${type} bits`);
   return {
@@ -43,9 +44,10 @@ function asked(row: PlannedRow): Asked {
     rpm: row.cut!.rpm,
     feed: row.cut!.feed,
     plunge: row.cut!.plunge,
-    passDepth: Math.max(row.cut!.stepdown, row.spec.sideFinish?.depth ?? 0, floor ? floor.leave / floor.passes : 0),
+    passDepth: Math.max(row.cut!.stepdown, row.spec.sideFinish?.depth ?? 0, floor ? floor.leave / floor.passes : 0) + (carving ? 0.05 : 0),
+    // 3D finishing knows the wood only on a grid, so a bite may come out a hair over.
     // Beside the steep walls of a 3D model the last lines shave the side, as a light finishing pass does.
-    ...(row.spec.op === 'relief3dFinish' ? { shave: Math.min(0.15, diameter * 0.08) } : {}),
+    ...(carving ? { shave: Math.min(0.15, diameter * 0.08) } : {}),
   };
 }
 
