@@ -1543,7 +1543,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
   // Stock setup in 3D shows the whole board as soon as it has a size, and again for another board.
   // The arrow on the picked shape, in both views.
   const arrowShown =
-    sections.has('shapeArrow') && buildProfiles.length > 0 && tool === 'select' && !stockDraft && !offsetOpen && !closeOpen && !nodesOn && !pattern && !nesting && !inlayDraft && !tools.mode && !textDraft && !camPick && !facePick;
+    buildProfiles.length > 0 && tool === 'select' && !stockDraft && !offsetOpen && !closeOpen && !nodesOn && !pattern && !nesting && !inlayDraft && !tools.mode && !textDraft && !camPick && !facePick;
   const arrowBase = useMemo(() => (arrowShown && !build ? standsOn(doc, buildProfiles, model) : null), [arrowShown, build, doc, buildProfiles, model]);
   const buildFromArrow = (kind: StepKind, d?: number) => {
     if (settingUp()) return;

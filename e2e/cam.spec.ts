@@ -289,6 +289,26 @@ test('Size from a shape: picks a shape by clicking its outline or inside it', as
   await expect(setup.getByLabel('Width')).toHaveValue('7.000');
 });
 
+test('a click as the 2D view comes back lands where it was made', async ({ page }) => {
+  await buildCoaster(page);
+  await cam(page).getByRole('button', { name: 'Set up' }).click();
+  const setup = page.getByRole('group', { name: 'Stock setup' });
+  await setup.getByRole('button', { name: 'Size' }).click();
+  await expect(setup.getByRole('button', { name: 'Draw' })).toBeVisible();
+  // Setup hid the 2D view. Shape shows it again; click it before the browser has drawn a frame.
+  await page.evaluate(() => {
+    [...document.querySelectorAll('button')].find((b) => b.textContent === 'Shape')!.click();
+    return Promise.resolve().then(() => {
+      const el = document.querySelector('[data-testid=view-2d]')!;
+      const b = el.getBoundingClientRect();
+      // 2" right of the middle, with the 12" area fitted as `fit` does.
+      const x = b.left + b.width / 2 + (2 / 12) * (Math.min(b.width, b.height) - 80);
+      el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: x, clientY: b.top + b.height / 2, button: 0, pointerId: 1 }));
+    });
+  });
+  await expect(setup.getByText('Circle 4.000" × 4.000"')).toBeVisible();
+});
+
 test('makes a toolpath by hand: pick shapes, depths, finishing, save to bit', async ({ page }) => {
   await buildCoaster(page);
   await cam(page).getByRole('button', { name: 'Set up' }).click();

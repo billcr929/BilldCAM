@@ -517,7 +517,9 @@ export function SketchView2D(props: Props) {
   const toWorld = (e: React.PointerEvent<HTMLCanvasElement>): { world: Vec; screen: Vec } => {
     const r = e.currentTarget.getBoundingClientRect();
     const screen: Vec = [e.clientX - r.left, e.clientY - r.top];
-    return { screen, world: cam ? screenToWorld(cam, size, screen[0], screen[1]) : [0, 0] };
+    // Its size right now: just after the view is shown again, `size` is still the hidden one.
+    const now = { width: e.currentTarget.clientWidth, height: e.currentTarget.clientHeight };
+    return { screen, world: cam ? screenToWorld(cam, now, screen[0], screen[1]) : [0, 0] };
   };
 
   const snapAt = (world: Vec, among: readonly SnapTarget[] = targets): SnapTarget => {
