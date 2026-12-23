@@ -21,6 +21,7 @@ import {
   type Box,
   type Vec,
 } from './geometry';
+import { finishedSketch } from './fillets';
 import type { BilldDocument, Sketch, SketchCurve } from './model';
 
 export type ResolvedCurve =
@@ -67,18 +68,19 @@ export function resolveCurve(sketch: Sketch, c: SketchCurve): ResolvedCurve {
   }
 }
 
-/** Curves on layers that are shown, in drawing order. */
+/** Curves on layers that are shown, in drawing order, with rounded corners in place. */
 export function visibleCurves(doc: BilldDocument): ResolvedCurve[] {
   const shown = new Set(doc.layers.filter((l) => l.visible).map((l) => l.id));
-  return Object.values(doc.sketch.curves)
+  const { sketch } = finishedSketch(doc);
+  return Object.values(sketch.curves)
     .filter((c) => shown.has(c.layerId))
-    .map((c) => resolveCurve(doc.sketch, c));
+    .map((c) => resolveCurve(sketch, c));
 }
 
-/** Curves that can be clicked: shown and not locked. */
+/** Curves that can be clicked: shown and not locked. Fillets are picked by their corner, not their arc. */
 export function pickableCurves(doc: BilldDocument): ResolvedCurve[] {
   const ok = new Set(doc.layers.filter((l) => l.visible && !l.locked).map((l) => l.id));
-  return visibleCurves(doc).filter((c) => ok.has(c.layerId));
+  return visibleCurves(doc).filter((c) => ok.has(c.layerId) && doc.sketch.curves[c.id]);
 }
 
 /** The curve as a chain of points, within `tol` mm of the true shape. */

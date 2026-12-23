@@ -17,6 +17,9 @@ import { CamPanel } from './CamPanel';
 import { Icon } from './icons';
 import { LeftPanel } from './LeftPanel';
 import { IMPORT_ACCEPT, importCommand } from './importFile';
+import { SketchMarks } from './SketchMarks';
+import { ConstrainBar, CornerBar } from './SketchToolBars';
+import { useSketchTools } from './useSketchTools';
 import { OffsetBar, type Side } from './OffsetBar';
 import { distToCurve, resolveCurve } from '../core/sketchQuery';
 import { formatLength } from '../core/units';
@@ -134,13 +137,16 @@ export function App() {
   const splitPicks = useMemo(() => regions.filter((r) => isSplit(r.key) && selection.has(AREA + r.key)), [regions, selection]);
   const splitKeys = useMemo(() => splitPicks.map((r) => r.key), [splitPicks]);
 
-  // The model, and the model with the step being built, shown in both views until OK.
+  const showError = useCallback((message: string) => setToast(message), []);
+  const tools = useSketchTools({ doc, store, regions, onMessage: showError });
+
+  // The model, and the model with the step being built or the corners being tried, shown in both views until OK.
   const model = useMemo(() => buildModel(doc), [doc]);
   const previewDoc = useMemo(() => {
-    if (!buildPreview) return null;
+    if (!buildPreview) return tools.preview;
     const r = applyCommand(doc, buildPreview);
     return r.ok ? r.doc : null;
-  }, [doc, buildPreview]);
+  }, [doc, buildPreview, tools.preview]);
   const shownModel = useMemo(() => (previewDoc ? buildModel(previewDoc) : model), [previewDoc, model]);
   const previewError = useMemo(() => {
     if (!previewDoc || !buildPreview) return null;
@@ -216,6 +222,7 @@ export function App() {
   };
 
   const openBuild = (kind: StepKind) => {
+    tools.stop();
     setOffsetOpen(false);
     setTool('select');
     editSelection.current = null;
@@ -224,6 +231,7 @@ export function App() {
   const editStep = (id: string) => {
     const step = doc.steps.find((s) => s.id === id);
     if (!step) return;
+    tools.stop();
     setOffsetOpen(false);
     setTool('select');
     const sel = selectionFromProfiles(step.profiles, loops);
@@ -232,7 +240,6 @@ export function App() {
     setBuild({ stepId: id, kind: step.kind });
   };
 
-  const showError = useCallback((message: string) => setToast(message), []);
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 3000);
@@ -245,6 +252,19 @@ export function App() {
       return openBuild(id === 'ext' ? 'extrude' : id);
     }
     setBuild(null);
+    if (id === 'dim' || id === 'con' || id === 'fil') {
+      if (tools.mode === id) return tools.stop();
+      setOffsetOpen(false);
+      // Clicks go to one tool at a time.
+      setStockPick(null);
+      setTpShapePick(null);
+      setTool('select');
+      tools.start(id, selectedCurves);
+      setSelection(new Set());
+      if (view !== '2d') show('2d');
+      return;
+    }
+    tools.stop();
     if (id === 'off') {
       if (offsetOpen) return setOffsetOpen(false);
       setTool('select');
@@ -288,6 +308,10 @@ export function App() {
   const toolDone = useCallback(() => setTool('select'), []);
 
   const deleteSelection = () => {
+    if (tools.open) {
+      tools.send({ type: 'deleteConstraints', ids: [tools.open] });
+      return;
+    }
     if (selectedCurves.size === 0) return;
     const err = store.dispatch({ type: 'deleteCurves', ids: [...selectedCurves] });
     if (err) showError(err);
@@ -321,6 +345,7 @@ export function App() {
   const openStockSetup = () => {
     setBitsDraft(null);
     setBuild(null);
+    tools.stop();
     setOffsetOpen(false);
     setTool('select');
     setSim(null);
@@ -525,6 +550,8 @@ export function App() {
         home();
       } else if (!mod && e.key === 'Escape' && stockPick) {
         setStockPick(null);
+      } else if (!mod && e.key === 'Escape' && tools.escape()) {
+        e.preventDefault();
       } else if (!mod && e.key === 'Escape' && offsetOpen) {
         setOffsetOpen(false);
       } else if (!mod && e.key === 'Escape' && facePick) {
@@ -586,7 +613,7 @@ export function App() {
       items: TOOLS.filter((t) => t.id !== 'select' && t.id !== 'ext' && t.id !== 'cut' && t.id !== 'carve').map((t) => ({
         label: t.label,
         shortcut: t.key,
-        checked: tool === t.id,
+        checked: (tools.mode ?? tool) === t.id,
         disabled: !ENABLED_TOOLS.has(t.id),
         onSelect: () => pickTool(t.id),
       })),
@@ -632,7 +659,7 @@ export function App() {
         units={doc.units}
         onUnits={(units) => store.dispatch({ type: 'setUnits', units })}
       />
-      <Toolbar tool={offsetOpen ? 'off' : build && !build.stepId ? (build.kind === 'extrude' ? 'ext' : build.kind) : tool} onTool={pickTool} view={view} camOpen={camOpen} onView={show} onToggleCam={() => setCamOpen((o) => !o)} />
+      <Toolbar tool={tools.mode ? tools.mode : offsetOpen ? 'off' : build && !build.stepId ? (build.kind === 'extrude' ? 'ext' : build.kind) : tool} onTool={pickTool} view={view} camOpen={camOpen} onView={show} onToggleCam={() => setCamOpen((o) => !o)} />
       <div className="main">
         <LeftPanel
           doc={doc}
@@ -662,6 +689,20 @@ export function App() {
               onToolDone={toolDone}
               offsetMode={offsetOpen}
               onOffsetDrag={offsetDrag}
+              picker={tools.picker}
+              trial={tools.preview}
+              free={tools.free}
+              overlay={(shown, cam, size) => (
+                <SketchMarks
+                  doc={shown}
+                  cam={cam}
+                  size={size}
+                  tools={tools}
+                  selected={selectedCurves}
+                  active={tool === 'select' && !offsetOpen && !build && tools.mode !== 'fil'}
+                  onError={showError}
+                />
+              )}
               onOffset={() => {
                 setTool('select');
                 setBuild(null);
@@ -680,6 +721,8 @@ export function App() {
               <ModelView3D doc={previewDoc ?? doc} model={shownModel} projection={projection} cam={cam3d} ref={view3d} />
             </div>
           )}
+          {view === '2d' && tools.mode === 'con' && <ConstrainBar tools={tools} />}
+          {view === '2d' && tools.mode === 'fil' && <CornerBar tools={tools} />}
           {view === '2d' && offsetOpen && (
             <OffsetBar
               doc={doc}
@@ -722,7 +765,7 @@ export function App() {
           {view === '2d' && (
             <DepthControl mode={shownDepth} onMode={setDepthMode} levels={depthLevels} units={doc.units} />
           )}
-          {view === '2d' && !offsetOpen && !build && tool === 'select' && selectedCurves.size > 0 && (
+          {view === '2d' && !offsetOpen && !build && !tools.mode && tool === 'select' && selectedCurves.size > 0 && (
             <SelectionBar doc={doc} selection={selectedCurves} count={selection.size} dispatch={store.dispatch} onError={showError} />
           )}
           {toast && (
@@ -808,6 +851,7 @@ export function App() {
           shapePick={tpShapePick}
           onShapePick={(id) => {
             if (id && view !== '2d') show('2d');
+            if (id) tools.stop();
             setTpShapePick(id);
           }}
           onSavedToBit={() => {
@@ -826,6 +870,7 @@ export function App() {
                 onPicking={(p) => {
                   // Picks happen in the 2D view.
                   if (p && view !== '2d') show('2d');
+                  if (p) tools.stop();
                   setStockPick(p);
                 }}
                 onDraft={setStockDraft}

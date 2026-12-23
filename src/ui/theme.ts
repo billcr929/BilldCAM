@@ -20,6 +20,9 @@ export const theme = {
   gridMajor: '#DDE1E6',
   /** What a click is about to remove. */
   remove: '#D2362B',
+  /** Sketch lines that can still move. */
+  free: '#1F6FEB',
+  warn: '#B4532A',
   axisX: '#D2362B',
   axisY: '#2E8B3A',
   axisZ: '#2F5FD0',
