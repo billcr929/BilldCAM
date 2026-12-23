@@ -11,6 +11,7 @@ import { findLoops } from '../core/regions';
 import { evalLength, type NameLookup } from '../core/expr';
 import type { BuiltModel } from '../core/solid';
 import { SCALE, areaMm2, meet, minus, offset, sweptByLoops, unite } from './clip';
+import { RAPID_SPEED } from './gcode';
 import { MoveList, moveLengths, type Move } from './moves';
 import { pocket } from './pocket';
 import { profile, profileLoops, type TabPlan } from './profile';
@@ -57,8 +58,6 @@ export interface CamPlan {
   readonly values: NameLookup;
 }
 
-/** Rapid speed used for time estimates, mm/min (about 200 in/min). */
-export const RAPID = 5000;
 
 function perimeter(f: CamFeature): number {
   const path = f.region[0] ?? [];
@@ -271,7 +270,7 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
   if (cutsIntoModel(model, swept, top, bottom)) return { ...empty, tool, cut, error: 'The bit would cut into the part next to it' };
   cleared.push({ area: reached, floor: bottom });
   const len = moveLengths(list.moves);
-  const seconds = 60 * (len.cut / cut.feed + len.plunge / cut.plunge + len.rapid / RAPID);
+  const seconds = 60 * (len.cut / cut.feed + len.plunge / cut.plunge + len.rapid / RAPID_SPEED);
   return { feature, toolpath, spec, tool, cut, moves: list.moves, error: null, seconds, ...known };
 }
 

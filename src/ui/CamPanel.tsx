@@ -36,7 +36,6 @@ interface Props {
   onPick(key: string | null): void;
   dispatch(cmd: Command): string | null;
   onError(message: string): void;
-  simulating: boolean;
   onSimulate(): void;
   onSave(): void;
   /** The hand-made toolpath whose shapes are being clicked in the 2D view. */
@@ -371,8 +370,8 @@ export function CamPanel(props: Props) {
             <span className="grow muted" data-testid="cam-total">
               Total {formatTime(plan ? totalSeconds(plan) : 0)}
             </span>
-            <button className={'btn' + (props.simulating ? ' on' : '')} disabled={!canSave && !props.simulating} aria-pressed={props.simulating} onClick={props.onSimulate}>
-              {props.simulating ? 'Stop' : 'Simulate'}
+            <button className="btn" disabled={!canSave} onClick={props.onSimulate}>
+              Simulate
             </button>
             <button className="btn pri" disabled={!canSave} onClick={props.onSave}>
               Save G-code

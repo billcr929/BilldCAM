@@ -1,0 +1,366 @@
+// The simulator: its own screen, fed only by G-code. It plays the open job's
+// files, or files saved by any program. What a file doesn't say (the board, the
+// bits) is asked for here, and every line it can't follow is listed.
+
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import type { SimBit } from '../cam/bitCut';
+import { readGcode, type BitShape, type GcodeMotion } from '../cam/gcode';
+import { Playback } from '../cam/playback';
+import { createGrid } from '../cam/sim';
+import { cutExtent, gridCell, guessStock, stockSides, type SimStock } from '../cam/simStock';
+import { formatLength, type Units } from '../core/units';
+import { SimCanvas, type SimPreset } from '../views/SimCanvas';
+import { LengthField, OptField, OptLength, Seg } from './fields';
+import { Icon } from './icons';
+import { openGcodeFiles } from './platform';
+import { SimBar } from './SimBar';
+
+/** The open job, ready to play. */
+export interface SimJob {
+  readonly files: readonly { readonly name: string; readonly text: string; readonly bit: SimBit }[];
+  readonly stock: SimStock;
+}
+
+interface Props {
+  /** The open job's G-code, or why it has none. */
+  job: SimJob | string;
+  units: Units;
+  /** Ask for files straight away instead of playing the job. */
+  openFirst: boolean;
+  onClose(): void;
+}
+
+type DraftBit = Partial<SimBit>;
+
+interface Loaded {
+  readonly id: number;
+  readonly name: string;
+  readonly text: string;
+  /** Units used when the file doesn't say. */
+  readonly assume: Units;
+  readonly motion: GcodeMotion;
+  readonly bits: readonly DraftBit[];
+}
+
+const SHAPES: readonly (readonly [BitShape, string])[] = [
+  ['flat', 'End mill'],
+  ['ball', 'Ball nose'],
+  ['vbit', 'V-bit'],
+];
+let nextId = 1;
+
+function load(name: string, text: string, assume: Units, given?: SimBit): Loaded {
+  const motion = readGcode(text, assume, name.replace(/\.[^.]+$/, ''));
+  return { id: nextId++, name, text, assume, motion, bits: motion.tools.map((t) => given ?? t.hint) };
+}
+
+const complete = (b: DraftBit) => !!b.type && !!b.diameter && (b.type !== 'vbit' || !!b.angle);
+
+export function SimScreen({ job, units: jobUnits, openFirst, onClose }: Props) {
+  const fromJob = () => (typeof job === 'string' ? [] : job.files.map((f) => load(f.name, f.text, jobUnits, f.bit)));
+  const [files, setFiles] = useState<readonly Loaded[]>(() => (openFirst ? [] : fromJob()));
+  const [own, setOwn] = useState(!openFirst && typeof job !== 'string');
+  /** The board as set by the user or the job; null while it is still estimated from the files. */
+  const [set, setStock] = useState<SimStock | null>(openFirst || typeof job === 'string' ? null : job.stock);
+  const [play, setPlay] = useState<Playback | null>(null);
+  const [speed, setSpeed] = useState(10);
+  const [look, setLook] = useState<{ from: SimPreset }>({ from: 'iso' });
+  const [error, setError] = useState<string | null>(null);
+
+  const units = own ? jobUnits : files.map((f) => f.motion.units ?? f.assume)[0] ?? jobUnits;
+  const extent = useMemo(() => cutExtent(files), [files]);
+  const stock = useMemo(() => set ?? (extent && guessStock(extent)), [set, extent]);
+  const sides = useMemo(() => stock && stockSides(stock), [stock]);
+  const ready = files.length > 0 && files.every((f) => f.bits.every(complete));
+
+  const showJob = () => {
+    if (typeof job === 'string') return;
+    setFiles(fromJob());
+    setOwn(true);
+    setStock(job.stock);
+  };
+  const open = async () => {
+    try {
+      const picked = await openGcodeFiles();
+      if (!picked.length) return;
+      const next = picked.map((f) => load(f.name, f.text, jobUnits));
+      setError(null);
+      // Opening files replaces the job, but adds to files already open: one job is often several files.
+      setFiles(own ? next : [...files, ...next]);
+      if (own) setStock(null);
+      setOwn(false);
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+  useEffect(() => {
+    if (openFirst) void open();
+  }, []);
+
+  useEffect(() => {
+    setPlay(null);
+    if (!ready || !sides || !files.some((f) => f.motion.speed.length)) return;
+    // Let the screen show that it is working before the first run through the job.
+    const id = setTimeout(() => {
+      try {
+        const grid = createGrid(sides, sides.bottom, sides.top, gridCell(sides));
+        setPlay(new Playback(grid, files.map((f) => ({ name: f.name, motion: f.motion, bits: f.bits.map((b, i) => ({ ...(b as SimBit), name: bitName(b, f, i, units) })) }))));
+        setError(null);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
+    }, 30);
+    return () => clearTimeout(id);
+  }, [files, sides, ready]);
+
+  const change = (id: number, patch: (f: Loaded) => Loaded) => setFiles(files.map((f) => (f.id === id ? patch(f) : f)));
+  const setBit = (id: number, i: number, patch: DraftBit) => change(id, (f) => ({ ...f, bits: f.bits.map((b, n) => (n === i ? { ...b, ...patch } : b)) }));
+  const move = (i: number, by: number) => {
+    const next = [...files];
+    const [f] = next.splice(i, 1);
+    next.splice(i + by, 0, f!);
+    setFiles(next);
+  };
+  const putStock = (patch: Partial<SimStock>) => stock && setStock({ ...stock, ...patch });
+  /** Resizing keeps a zero that is on a corner, an edge or the middle where it is. */
+  const resize = (side: 'width' | 'length', v: number) => {
+    if (!stock || !(v > 0)) return;
+    const zero = side === 'width' ? 'zeroX' : 'zeroY';
+    const f = stock[zero] / stock[side];
+    const on = [0, 0.5, 1].find((x) => Math.abs(x - f) < 1e-6);
+    putStock({ [side]: v, ...(on === undefined ? {} : { [zero]: on * v }) });
+  };
+
+  const problems = files.flatMap((f) => f.motion.problems.map((p) => ({ ...p, file: f.name, id: f.id })));
+  const under = extent && sides ? sides.bottom - extent.min[2] : 0;
+  const outside = extent && sides && (extent.min[0] < sides.minX - 0.01 || extent.min[1] < sides.minY - 0.01 || extent.max[0] > sides.maxX + 0.01 || extent.max[1] > sides.maxY + 0.01);
+  const several = files.length > 1;
+
+  return (
+    <div className="sim-screen" role="region" aria-label="Simulator">
+      <div className="sim-top">
+        <span className="brand">
+          Billd<span>CAM</span>
+        </span>
+        <span className="strong">Simulator</span>
+        <span className="grow" />
+        <button className={'btn small' + (own ? ' on' : '')} aria-pressed={own} disabled={typeof job === 'string'} title={typeof job === 'string' ? job : undefined} onClick={showJob}>
+          This job
+        </button>
+        <button className="btn small" onClick={() => void open()}>
+          Open G-code…
+        </button>
+        <button className="btn small pri" onClick={onClose}>
+          Close
+        </button>
+      </div>
+      <div className="main">
+        <main className="canvas-area">
+          <SimCanvas play={play} stock={sides} units={units} look={look} />
+          {!play && (
+            <div className="sim-note" role="status">
+              {files.length === 0 ? 'No G-code open' : !ready ? 'Enter the bits' : !files.some((f) => f.motion.speed.length) ? 'No moves to show' : error ? '' : 'Working…'}
+            </div>
+          )}
+          {play && <SimBar key={play.fileNames.join()} play={play} units={units} speed={speed} onSpeed={setSpeed} />}
+          <div className="view-buttons">
+            {(['top', 'front', 'iso'] as const).map((v) => (
+              <button key={v} className="btn small" onClick={() => setLook({ from: v })}>
+                {v === 'top' ? 'Top' : v === 'front' ? 'Front' : 'Iso'}
+              </button>
+            ))}
+          </div>
+        </main>
+        <aside className="panel panel-right" aria-label="Simulator setup">
+          <div className="cam-body">
+            {error && (
+              <div className="form-error" role="alert">
+                {error}
+              </div>
+            )}
+            {problems.length > 0 && (
+              <>
+                <div className="sec-head">
+                  <span className="lbl">Not simulated exactly</span>
+                </div>
+                <ul className="sim-problems" aria-label="Problems">
+                  {problems.map((p) => (
+                    <li key={`${p.id}:${p.line}:${p.message}`} className={p.stops ? 'stops' : ''}>
+                      <div className="strong">
+                        {p.stops && 'Stops here: '}
+                        {p.message}
+                      </div>
+                      <div className="muted">
+                        {several && `${p.file}, `}line {p.line} <code>{p.text}</code>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            <div className="sec-head">
+              <span className="lbl">Files</span>
+            </div>
+            {files.length === 0 && <div className="empty">None</div>}
+            {files.map((f, n) => (
+              <div key={f.id} className="card sim-file" role="group" aria-label={f.name}>
+                <div className="form-row">
+                  <span className="strong grow sim-part" title={f.name}>
+                    {f.name}
+                  </span>
+                  {!own && several && (
+                    <button className="btn small" disabled={n === 0} onClick={() => move(n, -1)}>
+                      Up
+                    </button>
+                  )}
+                  {!own && (
+                    <button className="ib" aria-label={`Remove ${f.name}`} title="Remove" onClick={() => setFiles(files.filter((x) => x.id !== f.id))}>
+                      <Icon name="trash" />
+                    </button>
+                  )}
+                </div>
+                {f.motion.units === null && (
+                  <div className="form-row">
+                    <span className="form-label">Units</span>
+                    <Seg
+                      label="Units"
+                      value={f.assume}
+                      options={[
+                        ['in', 'in'],
+                        ['mm', 'mm'],
+                      ]}
+                      onChange={(u) => change(f.id, (x) => ({ ...load(x.name, x.text, u), id: x.id }))}
+                    />
+                    <span className="muted">Not in the file</span>
+                  </div>
+                )}
+                {f.motion.tools.map((t, i) => {
+                  const b = f.bits[i]!;
+                  if (own)
+                    return (
+                      <div key={i} className="muted">
+                        {bitName(b, f, i, units)}
+                      </div>
+                    );
+                  return (
+                    <div key={i} className="sim-bit" role="group" aria-label={t.number === null ? 'Bit' : `T${t.number}`}>
+                      <div className="form-row">
+                        <span className="form-label">{t.number === null ? 'Bit' : `T${t.number}`}</span>
+                        <select className={'fld grow' + (b.type ? '' : ' need')} aria-label="Bit type" value={b.type ?? ''} onChange={(e) => setBit(f.id, i, { type: e.target.value as BitShape })}>
+                          {!b.type && <option value="">Pick type</option>}
+                          {SHAPES.map(([v, label]) => (
+                            <option key={v} value={v}>
+                              {label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="form-row">
+                        <span className="form-label">Diameter</span>
+                        <span className={b.diameter ? '' : 'need'}>
+                          <OptLength label="Diameter" mm={b.diameter} units={units} onValue={(v) => setBit(f.id, i, { diameter: v })} />
+                        </span>
+                        {b.type === 'vbit' && (
+                          <>
+                            <span className="form-label">Angle</span>
+                            <span className={b.angle ? '' : 'need'}>
+                              <OptField label="Angle" value={b.angle ? String(b.angle) : ''} read={(x) => (Number(x) > 0 && Number(x) < 180 ? Number(x) : null)} onValue={(v) => setBit(f.id, i, { angle: v })} />
+                            </span>
+                          </>
+                        )}
+                      </div>
+                      {t.hint.text && <div className="muted">{t.hint.text}</div>}
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+            {stock && (
+              <>
+                <div className="sec-head">
+                  <span className="lbl">Stock</span>
+                  {!set && <span className="tag">Estimated</span>}
+                </div>
+                <div className="form">
+                  <div className="form-row">
+                    <span className="form-label">Width</span>
+                    <LengthField label="Width" mm={stock.width} units={units} disabled={own} onValue={(v) => resize('width', v)} />
+                    <span className="form-label">Length</span>
+                    <LengthField label="Length" mm={stock.length} units={units} disabled={own} onValue={(v) => resize('length', v)} />
+                  </div>
+                  <div className="form-row">
+                    <span className="form-label">Thickness</span>
+                    <LengthField label="Thickness" mm={stock.thickness} units={units} disabled={own} onValue={(v) => v > 0 && putStock({ thickness: v })} />
+                  </div>
+                  {!own && (
+                    <>
+                      <div className="form-row">
+                        <span className="form-label">Z zero</span>
+                        <Seg
+                          label="Z zero"
+                          value={stock.zZero}
+                          options={[
+                            ['top', 'Top'],
+                            ['bottom', 'Bottom'],
+                          ]}
+                          onChange={(v) => putStock({ zZero: v })}
+                        />
+                      </div>
+                      <div className="form-row">
+                        <span className="form-label">X/Y zero</span>
+                        <div className="anchor-grid" role="group" aria-label="X/Y zero">
+                          {[1, 0.5, 0].flatMap((fy) =>
+                            [0, 0.5, 1].map((fx) => {
+                              const on = Math.abs(stock.zeroX - fx * stock.width) < 1e-6 && Math.abs(stock.zeroY - fy * stock.length) < 1e-6;
+                              const name = fx === 0.5 && fy === 0.5 ? 'Centre' : `${['Front', 'Middle', 'Back'][fy * 2]} ${['left', 'centre', 'right'][fx * 2]}`;
+                              return <button key={`${fx},${fy}`} className={'anchor' + (on ? ' on' : '')} aria-pressed={on} aria-label={name} title={name} onClick={() => putStock({ zeroX: fx * stock.width, zeroY: fy * stock.length })} />;
+                            }),
+                          )}
+                        </div>
+                      </div>
+                      <div className="form-row">
+                        <span className="form-label">From left</span>
+                        <LengthField label="Zero from left" mm={stock.zeroX} units={units} onValue={(v) => putStock({ zeroX: v })} />
+                        <span className="form-label">From front</span>
+                        <LengthField label="Zero from front" mm={stock.zeroY} units={units} onValue={(v) => putStock({ zeroY: v })} />
+                      </div>
+                    </>
+                  )}
+                </div>
+                {under > 0.01 && <div className="form-error">Cuts {formatLength(under, units)} below the stock</div>}
+                {outside && <div className="form-error">Cuts past the edge of the stock</div>}
+              </>
+            )}
+          </div>
+          {play && <CodeLines play={play} files={files} />}
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+function bitName(b: DraftBit, f: Loaded, i: number, units: Units): string {
+  if (b.name) return b.name;
+  const n = f.motion.tools[i]!.number;
+  const size = b.diameter ? `${formatLength(b.diameter, units)} ` : '';
+  return `${n === null ? '' : `T${n} `}${size}${b.type === 'vbit' && b.angle ? `${b.angle}° ` : ''}${SHAPES.find(([v]) => v === b.type)?.[1] ?? 'bit'}`;
+}
+
+/** The lines around the one being cut. */
+function CodeLines({ play, files }: { play: Playback; files: readonly Loaded[] }) {
+  useSyncExternalStore((f) => play.subscribe(f), () => play.time);
+  const text = useMemo(() => files.map((f) => f.text.split(/\r\n|\n|\r/)), [files]);
+  const now = play.now();
+  const lines = text[now.file] ?? [];
+  const first = Math.max(1, Math.min(now.line - 4, lines.length - 8));
+  return (
+    <div className="sim-code" role="group" aria-label="G-code">
+      {lines.slice(first - 1, first + 8).map((t, i) => (
+        <div key={first + i} className={first + i === now.line ? 'on' : ''} aria-current={first + i === now.line || undefined}>
+          <span>{first + i}</span>
+          {t}
+        </div>
+      ))}
+    </div>
+  );
+}

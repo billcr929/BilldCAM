@@ -84,4 +84,30 @@ export async function openFile(filter: { name: string; extensions: string[] }): 
   return { path, text: await invoke<string>('read_text_file', { path }) };
 }
 
+/** Ask for one or more G-code files, in name order; empty if cancelled. */
+export async function openGcodeFiles(): Promise<TextFile[]> {
+  const byName = (a: TextFile, b: TextFile) => a.name.localeCompare(b.name, undefined, { numeric: true });
+  if (!isTauri()) {
+    return new Promise((resolve) => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.multiple = true;
+      input.onchange = async () => resolve((await Promise.all([...(input.files ?? [])].map(async (f) => ({ name: f.name, text: await f.text() })))).sort(byName));
+      input.oncancel = () => resolve([]);
+      input.click();
+    });
+  }
+  const { invoke, dialog } = await tauri();
+  const picked = await dialog.open({
+    multiple: true,
+    filters: [
+      { name: 'G-code', extensions: ['tap', 'nc', 'cnc', 'ngc', 'gcode', 'gc', 'g', 'txt', 'mmg', 'eia'] },
+      { name: 'All files', extensions: ['*'] },
+    ],
+  });
+  if (!picked) return [];
+  const paths = Array.isArray(picked) ? picked : [picked];
+  return (await Promise.all(paths.map(async (path) => ({ name: baseName(path), text: await invoke<string>('read_gcode_file', { path }) })))).sort(byName);
+}
+
 export { baseName };

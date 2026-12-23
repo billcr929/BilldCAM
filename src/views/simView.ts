@@ -3,7 +3,8 @@
 
 import * as THREE from 'three';
 import type { CellBox, Playback } from '../cam/playback';
-import type { SimGrid, SimProgram } from '../cam/sim';
+import { vSlope, type SimBit } from '../cam/bitCut';
+import type { SimGrid } from '../cam/sim';
 
 const WOOD = 0xe3cfa8;
 const CUTTER = 0x9aa4af;
@@ -71,19 +72,23 @@ export function simMesh(g: SimGrid): THREE.Mesh<THREE.BufferGeometry, THREE.Mesh
 }
 
 /** Outline of a bit from its tip up: [radius, height] pairs, mm. */
-export function bitProfile(prog: SimProgram, reach: number): { cutter: [number, number][]; shank: [number, number][] } {
-  const r = prog.toolRadius;
-  const top = Math.max(reach, r * 4);
+export function bitProfile(bit: SimBit, reach: number): { cutter: [number, number][]; shank: [number, number][] } {
+  const r = bit.diameter / 2;
+  const tip: [number, number][] = [[0, 0]];
+  if (bit.type === 'flat') tip.push([r, 0]);
+  else if (bit.type === 'vbit') tip.push([r, r * vSlope(bit.angle!)]);
+  else for (let i = 1; i <= 12; i++) tip.push([r * Math.sin((i * Math.PI) / 24), r - r * Math.cos((i * Math.PI) / 24)]);
+  const top = Math.max(reach, r * 4, tip[tip.length - 1]![1] + r);
   const rs = Math.max(r, 3.175);
   return {
-    cutter: [[0, 0], [r, 0], [r, top], [0, top]],
+    cutter: [...tip, [r, top], [0, top]],
     shank: [[0, top], [rs, top], [rs, top + 25], [0, top + 25]],
   };
 }
 
-function bitMesh(prog: SimProgram, reach: number): THREE.Group {
+function bitMesh(bit: SimBit, reach: number): THREE.Group {
   const group = new THREE.Group();
-  const { cutter, shank } = bitProfile(prog, reach);
+  const { cutter, shank } = bitProfile(bit, reach);
   const lathe = (pts: [number, number][], color: number) => {
     const geo = new THREE.LatheGeometry(pts.map(([r, z]) => new THREE.Vector2(r, z)), 40);
     geo.rotateX(Math.PI / 2);
@@ -106,7 +111,7 @@ export class SimView {
   readonly group = new THREE.Group();
   private readonly wood: ReturnType<typeof simMesh>;
   private bit = new THREE.Group();
-  private program = -1;
+  private shown = -1;
 
   constructor(private readonly play: Playback) {
     this.wood = simMesh(play.grid);
@@ -129,12 +134,12 @@ export class SimView {
 
   private moveBit() {
     const now = this.play.now();
-    if (now.program !== this.program) {
-      this.program = now.program;
+    if (now.bit !== this.shown) {
+      this.shown = now.bit;
       this.group.remove(this.bit);
       dispose(this.bit);
       const { top, bottom } = this.play.grid;
-      this.bit = bitMesh(this.play.programs[now.program]!, top - bottom + 6);
+      this.bit = bitMesh(this.play.bits[now.bit]!, top - bottom + 6);
       this.group.add(this.bit);
     }
     this.bit.position.set(...now.tip);

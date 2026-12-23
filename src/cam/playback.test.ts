@@ -1,36 +1,39 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { postJob, simPrograms } from './export';
+import type { SimBit } from './bitCut';
+import { postJob, simFiles, simPrograms } from './export';
+import { readGcode } from './gcode';
 import { planCam } from './plan';
 import { Playback, type CellBox } from './playback';
-import { createGrid, simulate, type SimProgram } from './sim';
+import { createGrid, heightAt, simulate } from './sim';
+import { cutExtent, guessStock, stockSides } from './simStock';
 import type { StockBox } from './stock';
 import { IN, centredStock, coasterWayA, run } from './testJobs';
 
-const ZERO = { x: 0, y: 0, z: 0 };
-const block = () => createGrid({ minX: 0, minY: 0, maxX: 40, maxY: 20 }, -10, 0, 0.5);
-const program = (lines: string[], operations?: SimProgram['operations']): SimProgram => ({ gcode: lines.join('\n'), toolRadius: 3, ...(operations ? { operations } : {}) });
-const make = (programs: SimProgram[]) => {
-  const p = Playback.create(block(), programs, ZERO);
-  if (typeof p === 'string') throw new Error(p);
-  return p;
+const BIT: SimBit = { name: '6 mm', type: 'flat', diameter: 6 };
+const file = (text: string, bit = BIT, name = 'a.tap') => {
+  const motion = readGcode(text, 'mm', name);
+  return { name, motion, bits: motion.tools.map(() => bit) };
 };
+const block = () => createGrid({ minX: 0, minY: 0, maxX: 40, maxY: 20 }, -10, 0, 0.5);
+const make = (...lines: string[]) => new Playback(block(), [file(lines.join('\n'))]);
 
 /** Down at x 10, 20 mm across at 600 mm/min (2 s), and up. */
 const SLOT = ['G21', 'G0 Z5', 'X10 Y10', 'Z1', 'G1 Z-2 F180', 'X30 F600', 'G0 Z5'];
 
 describe('playback', () => {
-  it('starts with uncut wood and ends with what simulate leaves', () => {
-    const play = make([program(SLOT)]);
+  it('starts with uncut wood and ends with what the job checker leaves', () => {
+    const play = make(...SLOT);
     expect(play.time).toBe(0);
     expect(play.grid.h.every((z) => z === 0)).toBe(true);
     play.seek(play.duration);
     const g = block();
-    simulate(g, [program(SLOT)], ZERO);
+    simulate(g, [{ gcode: SLOT.join('\n'), toolRadius: 3 }], { x: 0, y: 0, z: 0 });
     expect(play.grid.h).toEqual(g.h);
   });
 
   it('takes as long as the feed rates say, with the bit where it should be', () => {
-    const play = make([program(SLOT)]);
+    const play = make(...SLOT);
     // The plunge is 3 mm at 180 mm/min (1 s), the slot 2 s, the lift 7 mm at rapid speed.
     const lift = (7 / 5000) * 60;
     play.seek(play.duration - lift - 1);
@@ -44,7 +47,7 @@ describe('playback', () => {
   });
 
   it('only cuts as far as the bit has got', () => {
-    const play = make([program(SLOT)]);
+    const play = make(...SLOT);
     play.seek(play.duration - (7 / 5000) * 60 - 1);
     const at = (x: number) => play.grid.h[20 * play.grid.nx + Math.floor(x / 0.5)]!;
     expect(at(20)).toBe(-2);
@@ -53,7 +56,7 @@ describe('playback', () => {
   });
 
   it('reports every cell that changed', () => {
-    const play = make([program(SLOT)]);
+    const play = make(...SLOT);
     let seen = play.grid.h.slice();
     let box: CellBox | null = null;
     play.subscribe((b) => (box = b));
@@ -71,16 +74,26 @@ describe('playback', () => {
   });
 
   it('finds rapids that go through wood', () => {
-    const bad = make([program(['G21', 'G0 Z5', 'X10 Y10', 'Z-2', 'G1 X20 F600', 'G0 X30', 'Z5'])]);
-    expect(bad.hits.map((h) => h.line)).toEqual([4, 6]);
-    expect(make([program(SLOT)]).hits).toEqual([]);
+    expect(make('G21', 'G0 Z5', 'X10 Y10', 'Z-2', 'G1 X20 F600', 'G0 X30', 'Z5').hits.map((h) => h.line)).toEqual([4, 6]);
+    expect(make(...SLOT).hits).toEqual([]);
     // Back along a slot that is already cut is not a hit.
-    expect(make([program([...SLOT.slice(0, 6), 'G0 X10', 'Z5'])]).hits).toEqual([]);
+    expect(make(...SLOT.slice(0, 6), 'G0 X10', 'Z5').hits).toEqual([]);
   });
 
-  it('refuses G-code it cannot read', () => {
-    expect(Playback.create(block(), [program(['G21', 'G91', 'G0 X5'])], ZERO)).toMatch(/could not be read/);
-    expect(Playback.create(block(), [program(['G21'])], ZERO)).toBe('Nothing to simulate');
+  it('plays several files one after another, each with its own bit', () => {
+    const wide = { ...BIT, name: '10 mm', diameter: 10 };
+    const play = new Playback(block(), [file(SLOT.join('\n')), file(SLOT.join('\n'), wide, 'b.tap')]);
+    expect(play.parts.map((p) => p.bit)).toEqual(['6 mm', '10 mm']);
+    play.seek(play.duration * 0.25);
+    expect(play.now()).toMatchObject({ file: 0, bit: 0, part: 0 });
+    play.seek(play.duration * 0.75);
+    expect(play.now()).toMatchObject({ file: 1, bit: 1, part: 1 });
+    play.seek(play.duration);
+    expect(heightAt(play.grid, 20, 14)).toBe(-2);
+  });
+
+  it('refuses when there is nothing to play', () => {
+    expect(() => make('G21')).toThrow('Nothing to simulate');
   });
 });
 
@@ -88,16 +101,27 @@ describe('playing the coaster', () => {
   let doc = run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN) });
   doc = run(doc, { type: 'acceptToolpaths', toolpaths: planCam(doc).proposals.map((p) => p.spec) });
   const plan = planCam(doc);
-  const stock = plan.stock as StockBox;
+  const st = plan.stock as StockBox;
   const job = postJob(doc, plan, 'test');
   if (typeof job === 'string') throw new Error(job);
-  const programs = simPrograms(job);
-  const grid = () => createGrid(stock, stock.bottom, stock.top, 0.5);
-  const play = Playback.create(grid(), programs, stock.zero) as Playback;
+  const files = simFiles(job).map((f) => {
+    const motion = readGcode(f.text, 'mm', f.name);
+    return { name: f.name, motion, bits: motion.tools.map(() => f.bit) };
+  });
+  // In the G-code's own coordinates: zero at the centre and the top.
+  const grid = () => createGrid({ minX: -2.5 * IN, minY: -2.5 * IN, maxX: 2.5 * IN, maxY: 2.5 * IN }, -0.5 * IN, 0, 0.5);
+  const play = new Playback(grid(), files);
 
-  it('knows its toolpaths, bits and time', () => {
+  it('reads its own files completely', () => {
+    for (const f of files) {
+      expect(f.motion.problems).toEqual([]);
+      expect(f.motion.units).toBe('in');
+      expect(f.motion.tools.map((t) => [t.number, t.hint.type, t.hint.diameter])).toEqual([[1, 'flat', 6.35]]);
+    }
+  });
+
+  it('knows its toolpaths and time', () => {
     expect(play.parts.map((p) => p.name)).toEqual(plan.rows.map((r) => r.spec.name));
-    expect(play.parts[0]!.start).toBe(0);
     const planned = plan.rows.reduce((s, r) => s + r.seconds, 0);
     expect(Math.abs(play.duration - planned)).toBeLessThan(0.03 * planned);
     for (const p of play.parts) {
@@ -110,9 +134,17 @@ describe('playing the coaster', () => {
     expect(play.hits).toEqual([]);
   });
 
+  it('agrees with the job checker, which reads the G-code with a different reader', () => {
+    play.seek(play.duration);
+    const g = createGrid(st, st.bottom, st.top, 0.5);
+    simulate(g, simPrograms(job), st.zero);
+    let off = 0;
+    g.h.forEach((z, c) => Math.abs(z - st.zero.z - play.grid.h[c]!) > 1e-3 && off++);
+    expect(off).toBe(0);
+  });
+
   it('shows the same wood however a moment is reached', () => {
-    // Jumping about against playing straight through.
-    const straight = Playback.create(grid(), programs, stock.zero) as Playback;
+    const straight = new Playback(grid(), files);
     const wood = new Map<number, Float32Array>();
     for (let k = 1; k <= 20; k++) {
       straight.seek((k / 20) * straight.duration);
@@ -122,8 +154,23 @@ describe('playing the coaster', () => {
       play.seek((k / 20) * play.duration);
       expect(play.grid.h).toEqual(wood.get(k));
     }
-    const whole = grid();
-    simulate(whole, programs, stock.zero);
-    expect(wood.get(20)).toEqual(whole.h);
+  });
+});
+
+describe('estimating the board', () => {
+  const guess = (text: string, bit = BIT) => guessStock(cutExtent([file(text, bit)])!);
+
+  it('finds a corner zero, a centre zero, and zero on the spoilboard', () => {
+    expect(guess('G21\nG0 X13 Y13 Z5\nG1 Z-8 F100\nX87\nY47')).toMatchObject({ width: 100, length: 60, thickness: 8, zeroX: 0, zeroY: 0, zZero: 'top' });
+    expect(guess('G21\nG0 X-47 Y-27 Z5\nG1 Z-8 F100\nX47\nY27')).toMatchObject({ width: 100, length: 60, zeroX: 50, zeroY: 30, zZero: 'top' });
+    expect(guess('G21\nG0 X13 Y13 Z25\nG1 Z18 F100\nX87\nZ0')).toMatchObject({ thickness: 18, zZero: 'bottom' });
+  });
+
+  it('always holds everything the file cuts', () => {
+    for (const f of ['vcarve-style.tap', 'fusion-style.tap']) {
+      const e = cutExtent([file(readFileSync(`src/cam/samples/${f}`, 'utf8'))])!;
+      const s = stockSides(guessStock(e));
+      expect(s.minX <= e.min[0] + 1e-9 && s.maxX >= e.max[0] - 1e-9 && s.minY <= e.min[1] + 1e-9 && s.maxY >= e.max[1] - 1e-9 && s.bottom <= e.min[2] + 1e-9).toBe(true);
+    }
   });
 });

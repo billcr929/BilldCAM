@@ -12,16 +12,12 @@ import type { Vec } from '../core/geometry';
 import { MM_PER_INCH } from '../core/units';
 import { theme } from '../ui/theme';
 import type { Move } from '../cam/moves';
-import type { Playback } from '../cam/playback';
 import { PATH_COLOR, STOCK_COLOR } from './camOverlay';
-import { SimView } from './simView';
 
-/** What CAM adds to the 3D view: the stock block, toolpaths, and a simulated cut. */
+/** What CAM adds to the 3D view: the stock block and toolpaths. */
 export interface Cam3D {
   readonly stock: { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number; readonly bottom: number; readonly top: number } | null;
   readonly paths: readonly { readonly moves: readonly Move[]; readonly on: boolean }[];
-  /** When set, the simulated stock and the bit are shown in place of the model. */
-  readonly sim: Playback | null;
 }
 
 export type ViewPreset = 'top' | 'front' | 'iso';
@@ -247,7 +243,7 @@ export function switchCamera(
 export function buildCam(cam: Cam3D): THREE.Group {
   const group = new THREE.Group();
   const st = cam.stock;
-  if (st && !cam.sim) {
+  if (st) {
     const box = new THREE.BoxGeometry(st.maxX - st.minX, st.maxY - st.minY, st.top - st.bottom);
     box.translate((st.minX + st.maxX) / 2, (st.minY + st.maxY) / 2, (st.bottom + st.top) / 2);
     group.add(new THREE.LineSegments(new THREE.EdgesGeometry(box), new THREE.LineBasicMaterial({ color: STOCK_COLOR })));
@@ -269,7 +265,7 @@ export function buildCam(cam: Cam3D): THREE.Group {
       return line;
     };
     group.add(seg(cut, PATH_COLOR, p.on ? 1 : 0.6));
-    if (p.on && !cam.sim) group.add(seg(rapid, theme.axisX, 0.5));
+    if (p.on) group.add(seg(rapid, theme.axisX, 0.5));
   }
   return group;
 }
@@ -288,7 +284,6 @@ export function ModelView3D({ doc, model, projection, cam, ref }: Props) {
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(window.devicePixelRatio || 1);
     renderer.setClearColor(theme.canvas);
-    renderer.localClippingEnabled = true;
     renderer.domElement.style.display = 'block';
     renderer.domElement.setAttribute('aria-label', '3D model view');
     renderer.domElement.dataset.testid = 'view-3d';
@@ -374,7 +369,6 @@ export function ModelView3D({ doc, model, projection, cam, ref }: Props) {
     s.grid = buildGrid(doc.units);
     s.sketch = buildSketch(doc);
     s.solid = buildSolid(model);
-    s.solid.visible = !cam?.sim;
     s.scene.add(s.grid, s.sketch, s.solid);
     if (!framed.current && modelBounds(model)) {
       framed.current = true;
@@ -390,31 +384,9 @@ export function ModelView3D({ doc, model, projection, cam, ref }: Props) {
     s.scene.remove(s.cam);
     disposeGroup(s.cam);
     s.cam = cam ? buildCam(cam) : new THREE.Group();
-    s.solid.visible = !cam?.sim;
-    s.sketch.visible = !cam?.sim;
     s.scene.add(s.cam);
     s.render();
   }, [cam]);
-
-  // The simulated cut, redrawn as it plays.
-  const sim = cam?.sim ?? null;
-  useEffect(() => {
-    const s = sceneRef.current;
-    if (!s || !sim) return;
-    const view = new SimView(sim);
-    s.scene.add(view.group);
-    s.render();
-    const stop = sim.subscribe((cut) => {
-      view.update(cut);
-      s.render();
-    });
-    return () => {
-      stop();
-      s.scene.remove(view.group);
-      view.dispose();
-      s.render();
-    };
-  }, [sim]);
 
   useImperativeHandle(
     ref,
