@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import type { Units } from '../core/units';
+import { useDismiss } from './useDismiss';
 
 export interface MenuItem {
   label: string;
@@ -31,19 +32,7 @@ export function MenuBar({ menus, fileName, dirty, units, sign, onUnits }: Props)
   const [open, setOpen] = useState<number | null>(null);
   const barRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (open === null) return;
-    const close = (e: MouseEvent) => {
-      if (!barRef.current?.contains(e.target as Node)) setOpen(null);
-    };
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(null);
-    window.addEventListener('mousedown', close);
-    window.addEventListener('keydown', esc);
-    return () => {
-      window.removeEventListener('mousedown', close);
-      window.removeEventListener('keydown', esc);
-    };
-  }, [open]);
+  useDismiss(open !== null, barRef, () => setOpen(null));
 
   return (
     <div className="menubar" ref={barRef}>

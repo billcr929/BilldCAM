@@ -48,6 +48,18 @@ export const ICONS = {
   pause: 'M8 5v14M16 5v14',
   prev: 'M6 5v14M19 5L9 12l10 7z',
   next: 'M18 5v14M5 5l10 7-10 7z',
+  closeShape: 'M9 5H5v14h14v-9M13 5h2M18 5l1 1',
+  importFile: 'M12 3v12M8 11l4 4 4-4M4 19h16',
+  picture: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15 9h.1',
+  stl: 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9',
+  fusion: 'M6 20V4h12M6 12h9',
+  pocket: 'M4 5h16v14H4zM8 9h8v6H8z',
+  profileOutside: 'M7 7h10v10H7zM4 4h16v16H4z',
+  profileInside: 'M3 3h18v18H3zM8 8h8v8H8z',
+  vcarve: 'M4 5h4l4 12 4-12h4',
+  inlay: 'M4 4h16v16H4zM12 8l4 4-4 4-4-4z',
+  rough: 'M3 18l4-8 4 5 4-9 6 12zM3 21h18',
+  finish: 'M3 17c4-10 7-1 10-7s5 2 8 5M3 21h18',
   home: 'M3 11l9-7 9 7M6 9v11h12V9',
 } as const;
 

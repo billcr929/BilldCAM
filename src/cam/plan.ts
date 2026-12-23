@@ -15,6 +15,7 @@ import { loopTable } from '../core/areas';
 import { activeBoard } from '../core/boardCommands';
 import { stepPaths, type BuiltModel } from '../core/solid';
 import { MIN_AREA, SCALE, areaMm2, centre, meet, minus, offset, pieces, rectPaths, sweptByLoops, unite } from './clip';
+import { RAPID_SPEED } from './gcode';
 import { APPROACH, MoveList, moveSeconds, passDepths, type Move } from './moves';
 import { pocket, type CutParams } from './pocket';
 import { profile, profileLoops, type TabPlan, type Tabs } from './profile';
@@ -105,9 +106,6 @@ export interface CamPlan {
 export function boxOf(plan: CamPlan, side: Side): StockBox | string {
   return typeof plan.stock === 'string' ? plan.stock : (plan.two?.boxes[side] ?? plan.stock);
 }
-
-/** Rapid speed used for time estimates, mm/min (about 200 in/min). */
-export const RAPID = 5000;
 
 function perimeters(f: CamFeature): number[] {
   return f.region.map((path) => {
@@ -441,7 +439,7 @@ function planVCarve(doc: BilldDocument, target: Target, toolpath: Toolpath | nul
   const { top } = target;
   const r = carveTarget(target, spec, tool, cut, stock, cleared, clearedWith(doc, toolpath, m, values, stock));
   if (typeof r === 'string') return { error: r };
-  return { error: null, moves: r.carve, depth: top - r.bottom, seconds: moveSeconds(r.carve, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID }) };
+  return { error: null, moves: r.carve, depth: top - r.bottom, seconds: moveSeconds(r.carve, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID_SPEED }) };
 }
 
 /** The plug of a V-carved inlay, moved from the art to its own stock. */
@@ -449,7 +447,7 @@ function planPlug(doc: BilldDocument, half: InlayHalf, toolpath: Toolpath | null
   const r = plugTarget(half, spec, tool, cut, stock, clearedWith(doc, toolpath, m, values, stock));
   if (typeof r === 'string') return { error: r };
   const moves = moved(r.carve, half.shift);
-  return { error: null, moves, depth: stock.top - r.bottom, seconds: moveSeconds(moves, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID }) };
+  return { error: null, moves, depth: stock.top - r.bottom, seconds: moveSeconds(moves, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID_SPEED }) };
 }
 
 /** The whole plug at the art's own place, or why it can't be cut. */
@@ -570,7 +568,7 @@ function planClearing(doc: BilldDocument, setup: Setup, toolpath: Toolpath, spec
     const plug = carveBlocked(target, vbit.tool.angle!, setup) ?? plugTarget(target.inlay, carve.spec, vbit.tool, vbit.cut, stock, params);
     if (typeof plug === 'string') return { ...row, error: `${name}: ${plug}` };
     const moves = moved(plug.clear, target.inlay.shift);
-    return { ...row, moves, error: null, ...(moves.length ? {} : { nothing: true }), seconds: moveSeconds(moves, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID }) };
+    return { ...row, moves, error: null, ...(moves.length ? {} : { nothing: true }), seconds: moveSeconds(moves, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID_SPEED }) };
   }
   const r = carveBlocked(target, vbit.tool.angle!, setup) ?? carveTarget(target, carve.spec, vbit.tool, vbit.cut, stock, cleared, params);
   if (typeof r === 'string') return { ...row, error: `${name}: ${r}` };
@@ -578,7 +576,7 @@ function planClearing(doc: BilldDocument, setup: Setup, toolpath: Toolpath, spec
   if (r.clear.length === 0 && carve.t.inlay) return { ...row, error: null, nothing: true };
   if (r.clear.length === 0) return { ...row, error: 'The bit is too big to fit' };
   cleared.push({ area: r.milled, floor: target.bottom });
-  return { ...row, moves: r.clear, error: null, seconds: moveSeconds(r.clear, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID }) };
+  return { ...row, moves: r.clear, error: null, seconds: moveSeconds(r.clear, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID_SPEED }) };
 }
 
 function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, toolpath: Toolpath | null, spec: ToolpathSpec, m: Material, values: NameLookup, beside: Paths64, work: TabWork): PlannedRow {
@@ -632,7 +630,7 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
     if (Math.abs(width - tool.diameter) < PIN_FIT) drill(region, stock.top, bottom, cut.stepdown, list);
     else error = pocket(region, top, bottom, p, list);
     if (error) return { ...empty, tool, cut, error };
-    return { ...empty, tool, cut, moves: list.moves, error: null, seconds: moveSeconds(list.moves, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID }) };
+    return { ...empty, tool, cut, moves: list.moves, error: null, seconds: moveSeconds(list.moves, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID_SPEED }) };
   }
   if (two && !two.second && two.more && through && leaveBottom <= 0 && spec.op === 'profileOutside' && spec.tabs === 0) {
     return { ...empty, tool, cut, error: 'It needs tabs: the part would come loose before the board is turned over' };
@@ -737,7 +735,7 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
   }
   // Areas left out still have their wood: a later toolpath must not come down fast into them.
   cleared.push({ area: done.length < areas.length && areas.length > 1 ? done.reduce<Paths64>((all, a) => unite(all, reachedIn(a)), []) : reached, floor: bottom });
-  const seconds = moveSeconds(list.moves, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID });
+  const seconds = moveSeconds(list.moves, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID_SPEED });
   return { feature, toolpath, spec, tool, cut, moves: list.moves, region, error: null, ...over, seconds, ...known };
 }
 
@@ -861,7 +859,7 @@ function carvedRows(doc: BilldDocument, stock: StockBox, ready: readonly Ready[]
   for (const spec of list) {
     const c = carved.get(spec.id)!;
     const moves = c.error || !c.result ? [] : c.result.moves;
-    const seconds = c.cut ? moveSeconds(moves, { feed: c.cut.feed, plunge: c.cut.plunge, rapid: RAPID }) : 0;
+    const seconds = c.cut ? moveSeconds(moves, { feed: c.cut.feed, plunge: c.cut.plunge, rapid: RAPID_SPEED }) : 0;
     rows.set(spec.id, { feature: null, toolpath: doc.toolpaths.find((t) => t.id === spec.id)!, spec, tool: c.tool, cut: c.cut, moves, error: c.error, ...(c.error === PENDING ? { pending: true } : {}), seconds, through: false, depth: c.depth, side: 'top' });
   }
   return rows;

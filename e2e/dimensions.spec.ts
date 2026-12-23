@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { pickTool } from './ui';
 
 // Dimensions, constraints and finished corners, used the way a person would.
 // Clicks are given in inches on a 12" x 12" area from the origin.
@@ -31,7 +32,7 @@ test.afterEach(() => {
 });
 
 const getDoc = (page: Page) => page.evaluate(() => (window as unknown as W).billdcam.getDocument());
-const tool = (page: Page, name: string) => page.getByRole('toolbar').getByRole('button', { name, exact: true }).click();
+const tool = pickTool;
 
 async function at(page: Page, x: number, y: number): Promise<[number, number]> {
   const box = (await page.getByTestId('view-2d').boundingBox())!;
@@ -241,15 +242,19 @@ test('picks corners one by one, by line, and with a box', async ({ page }) => {
 
 test('stock setup and Dimension don’t both take the clicks', async ({ page }) => {
   const setup = page.getByRole('group', { name: 'Stock setup' });
-  await setup.getByRole('button', { name: 'Cancel' }).click();
   await rectangle(page);
   await tool(page, 'Dimension');
   await page.getByRole('button', { name: 'Set up', exact: true }).click();
   await expect(setup).toBeVisible();
-  await expect(page.getByRole('toolbar').getByRole('button', { name: 'Dimension', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  // The toolbar is gone, and a tool's key does nothing until setup is closed.
+  await expect(page.getByRole('toolbar')).toHaveCount(0);
   await setup.getByRole('button', { name: 'Pick shape' }).click();
-  await tool(page, 'Dimension');
-  await expect(setup.getByRole('button', { name: 'Pick shape' })).toHaveAttribute('aria-pressed', 'false');
+  await page.getByTestId('view-2d').focus();
+  await page.keyboard.press('d');
+  await expect(page.getByRole('status')).toHaveText('Stock setup is still open');
+  await expect(setup.getByRole('button', { name: 'Pick shape' })).toHaveAttribute('aria-pressed', 'true');
+  await setup.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByRole('toolbar').getByRole('button', { name: 'Dimension', exact: true })).toHaveAttribute('aria-pressed', 'false');
 });
 
 test('sizes and corners follow a variable, on every copy of a pattern', async ({ page }) => {

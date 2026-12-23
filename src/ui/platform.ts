@@ -1,8 +1,14 @@
-// Files on the user's PC. In the installed app (Tauri) this uses the system's
-// open and save dialogs; in a plain browser (development and the browser
+// Files on the user's PC. In the installed app (Tauri) the native side shows the
+// system's open and save dialogs, and only reads and writes what was picked in
+// them (src-tauri/src/files.rs); in a plain browser (development and the browser
 // tests) it falls back to downloads and a file picker.
 
 import type { AutosaveBackend } from './autosave';
+
+interface Filter {
+  name: string;
+  extensions: string[];
+}
 
 export interface TextFile {
   readonly name: string;
@@ -12,8 +18,8 @@ export interface TextFile {
 export const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
 export async function tauri() {
-  const [{ invoke }, dialog] = await Promise.all([import('@tauri-apps/api/core'), import('@tauri-apps/plugin-dialog')]);
-  return { invoke, dialog };
+  const { invoke } = await import('@tauri-apps/api/core');
+  return { invoke };
 }
 
 function download(f: TextFile) {
@@ -34,25 +40,25 @@ const baseName = (path: string) => path.split(/[\\/]/).pop() ?? path;
  * Save text files. One file: a save dialog. Several: pick a folder and they all
  * go into it. Returns where they went, or null if the user cancelled.
  */
-export async function saveFiles(files: readonly TextFile[], filter: { name: string; extensions: string[] }, folderTitle: string): Promise<string | null> {
+export async function saveFiles(files: readonly TextFile[], filter: Filter, folderTitle: string): Promise<string | null> {
   if (!isTauri()) {
     files.forEach(download);
     return files.map((f) => f.name).join(', ');
   }
-  const { invoke, dialog } = await tauri();
+  const { invoke } = await tauri();
   if (files.length === 1) {
-    const path = await dialog.save({ defaultPath: files[0]!.name, filters: [filter] });
+    const path = await invoke<string | null>('ask_save', { suggested: files[0]!.name, filters: [filter] });
     if (!path) return null;
     await invoke('write_text_file', { path, contents: files[0]!.text });
     return baseName(path);
   }
-  const dir = await dialog.open({ directory: true, title: folderTitle });
-  if (!dir || Array.isArray(dir)) return null;
+  const dir = await invoke<string | null>('ask_folder', { title: folderTitle });
+  if (!dir) return null;
   for (const f of files) await invoke('write_text_file', { path: join(dir, f.name), contents: f.text });
   return dir;
 }
 
-/** Save one file to a known path (Save after the first Save as). */
+/** Save one file where askSavePath said, or back to a job that was opened. */
 export async function saveTo(path: string, text: string): Promise<void> {
   if (!isTauri()) return download({ name: baseName(path), text });
   const { invoke } = await tauri();
@@ -60,19 +66,19 @@ export async function saveTo(path: string, text: string): Promise<void> {
 }
 
 /** Ask where to save a job; returns the path, or null if cancelled. In a browser, the file name. */
-export async function askSavePath(defaultName: string, filter: { name: string; extensions: string[] }): Promise<string | null> {
+export async function askSavePath(defaultName: string, filter: Filter): Promise<string | null> {
   if (!isTauri()) return defaultName;
-  const { dialog } = await tauri();
-  return dialog.save({ defaultPath: defaultName, filters: [filter] });
+  const { invoke } = await tauri();
+  return invoke<string | null>('ask_save', { suggested: defaultName, filters: [filter] });
 }
 
 /** Ask for a file to open; returns its path (or name) and text, or null if cancelled. */
-export async function openFile(filter: { name: string; extensions: string[] }): Promise<{ path: string; text: string } | null> {
+export async function openFile(filter: Filter): Promise<{ path: string; text: string } | null> {
   return pickFile(filter, async (f, name) => ({ path: name, text: await f.text() }), async (path, invoke) => ({ path, text: await invoke<string>('read_text_file', { path }) }));
 }
 
 /** The same for a file that may not be text. */
-export async function openBytes(filter: { name: string; extensions: string[] }): Promise<{ path: string; data: Uint8Array<ArrayBuffer> } | null> {
+export async function openBytes(filter: Filter): Promise<{ path: string; data: Uint8Array<ArrayBuffer> } | null> {
   return pickFile(
     filter,
     async (f, name) => ({ path: name, data: new Uint8Array(await f.arrayBuffer()) }),
@@ -82,7 +88,7 @@ export async function openBytes(filter: { name: string; extensions: string[] }):
 
 type Invoke = <T>(cmd: string, args: Record<string, unknown>) => Promise<T>;
 
-async function pickFile<R>(filter: { name: string; extensions: string[] }, fromBrowser: (f: File, name: string) => Promise<R>, fromDisk: (path: string, invoke: Invoke) => Promise<R>): Promise<R | null> {
+async function pickFile<R>(filter: Filter, fromBrowser: (f: File, name: string) => Promise<R>, fromDisk: (path: string, invoke: Invoke) => Promise<R>): Promise<R | null> {
   if (!isTauri()) {
     return new Promise((resolve) => {
       const input = document.createElement('input');
@@ -103,10 +109,9 @@ async function pickFile<R>(filter: { name: string; extensions: string[] }, fromB
       input.click();
     });
   }
-  const { invoke, dialog } = await tauri();
-  const path = await dialog.open({ multiple: false, filters: [filter] });
-  if (!path || Array.isArray(path)) return null;
-  return fromDisk(path, invoke);
+  const { invoke } = await tauri();
+  const [path] = await invoke<string[]>('ask_open', { filters: [filter], multiple: false });
+  return path === undefined ? null : fromDisk(path, invoke);
 }
 
 /**
@@ -190,6 +195,28 @@ export async function startAi(handle: AiHandler): Promise<{ program: string; sto
     unlisten();
     throw e;
   }
+}
+
+/** Ask for one or more G-code files, in name order; empty if cancelled. */
+export async function openGcodeFiles(): Promise<TextFile[]> {
+  const byName = (a: TextFile, b: TextFile) => a.name.localeCompare(b.name, undefined, { numeric: true });
+  if (!isTauri()) {
+    return new Promise((resolve) => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.multiple = true;
+      input.onchange = async () => resolve((await Promise.all([...(input.files ?? [])].map(async (f) => ({ name: f.name, text: await f.text() })))).sort(byName));
+      input.oncancel = () => resolve([]);
+      input.click();
+    });
+  }
+  const { invoke } = await tauri();
+  const filters = [
+    { name: 'G-code', extensions: ['tap', 'nc', 'cnc', 'ngc', 'gcode', 'gc', 'g', 'txt', 'mmg', 'eia'] },
+    { name: 'All files', extensions: ['*'] },
+  ];
+  const paths = await invoke<string[]>('ask_open', { filters, multiple: true });
+  return (await Promise.all(paths.map(async (path) => ({ name: baseName(path), text: await invoke<string>('read_gcode_file', { path }) })))).sort(byName);
 }
 
 export { baseName };

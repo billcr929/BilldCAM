@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { openSetup, rightPanel, setup } from './ui';
 
 // An inlay from one panel: its plug gets stock of its own, and both halves follow the drawing.
 
@@ -26,7 +27,7 @@ const cam = (page: Page) => page.getByRole('complementary', { name: 'CAM panel' 
 const panel = (page: Page) => page.getByRole('group', { name: 'Inlay', exact: true });
 const stockList = (page: Page) => cam(page).getByRole('list', { name: 'Stock list' });
 async function type(page: Page, label: string, v: string) {
-  const box = cam(page).getByRole('textbox', { name: label, exact: true });
+  const box = rightPanel(page).getByRole('textbox', { name: label, exact: true });
   await box.fill(v);
   await box.press('Enter');
 }
@@ -42,8 +43,9 @@ async function click(page: Page, x: number, y: number) {
 }
 /** 8 x 6 x 3/4 stock with a 3 x 2 rectangle on it. */
 async function start(page: Page) {
+  await openSetup(page);
   for (const [l, v] of [['Width', '8'], ['Length', '6'], ['Thickness', '0.75']] as const) await type(page, l, v);
-  await page.getByRole('group', { name: 'Stock setup' }).getByRole('button', { name: 'OK' }).click();
+  await setup(page).getByRole('button', { name: 'OK' }).click();
   await page.waitForTimeout(150);
   await fit(page);
   await page.keyboard.press('r');
@@ -124,12 +126,12 @@ test('the plug’s stock: a margin, no size to type', async ({ page }) => {
   await ok(page);
   await stockList(page).getByRole('button', { name: /^Inlay 1 plug/ }).click();
   await stockList(page).getByRole('button', { name: 'Edit' }).click();
-  await expect(cam(page).getByRole('textbox', { name: 'Width' })).toBeDisabled();
-  await expect(cam(page).getByRole('button', { name: 'Pick point' })).toHaveCount(0);
-  const before = Number(await cam(page).getByRole('textbox', { name: 'Width' }).inputValue());
+  await expect(setup(page).getByRole('textbox', { name: 'Width' })).toBeDisabled();
+  await expect(setup(page).getByRole('button', { name: 'Pick point' })).toHaveCount(0);
+  const before = Number(await setup(page).getByRole('textbox', { name: 'Width' }).inputValue());
   await type(page, 'Margin', '1');
-  await expect.poll(async () => Number(await cam(page).getByRole('textbox', { name: 'Width' }).inputValue())).toBeCloseTo(before + 1, 2);
-  await page.getByRole('group', { name: 'Stock setup' }).getByRole('button', { name: 'OK' }).click();
+  await expect.poll(async () => Number(await setup(page).getByRole('textbox', { name: 'Width' }).inputValue())).toBeCloseTo(before + 1, 2);
+  await setup(page).getByRole('button', { name: 'OK' }).click();
   await expect(cam(page).locator('.tp-error')).toHaveCount(0);
   await cam(page).getByLabel('New toolpath').selectOption('pocket');
   await expect(page.getByRole('status').filter({ hasText: 'plug' })).toBeVisible();

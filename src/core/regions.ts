@@ -274,6 +274,22 @@ export function shapeAndInside(doc: BilldDocument, loops: readonly Loop[], curve
  * touching another, a line branching off) the chain stops, so clicking one of
  * two connected squares picks just that square.
  */
+/**
+ * Picks that stand for whole shapes: a curve added on its own brings the closed
+ * shape it is on, and one taken away takes that shape with it. A curve two
+ * shapes share is left as it is.
+ */
+export function wholeShapes(loops: readonly Loop[], before: ReadonlySet<string>, next: ReadonlySet<string>): Set<string> {
+  const out = new Set(next);
+  const on = (id: string) => {
+    const mine = loops.filter((l) => l.curveIds.includes(id));
+    return mine.length === 1 ? mine[0]!.curveIds : [];
+  };
+  for (const id of before) if (!next.has(id)) for (const c of on(id)) out.delete(c);
+  for (const id of next) if (!before.has(id)) for (const c of on(id)) out.add(c);
+  return out;
+}
+
 export function connectedChain(doc: BilldDocument, curveId: string): string[] {
   return chainFinder(doc)(curveId);
 }

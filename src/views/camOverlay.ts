@@ -4,9 +4,21 @@
 
 import type { Vec } from '../core/geometry';
 import type { SnapTarget } from '../core/sketchQuery';
+import type { Stock, Side } from '../core/model';
 import type { Move } from '../cam/moves';
+import type { StockBox } from '../cam/stock';
+import { zeroOnBoard } from '../cam/turn';
 import { worldToScreen, type Camera2D, type Size } from './camera2d';
 import { theme } from '../ui/theme';
+
+/** Zero on a board being set up, as the 3D view shows it. */
+export interface SetupMarks {
+  /** Where it is, and which way each axis runs (-1 when the board lies turned over). */
+  readonly zero: { readonly at: Vec3; readonly dirs: Vec3 } | null;
+  /** The corners, edge middles and centre it can be set on. */
+  readonly spots: readonly { readonly fx: 0 | 0.5 | 1; readonly fy: 0 | 0.5 | 1; readonly at: Vec3; readonly on: boolean }[];
+}
+type Vec3 = readonly [number, number, number];
 
 export interface CamOverlay {
   readonly stock: { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number } | null;
@@ -116,6 +128,28 @@ export function boxSnaps(b: { minX: number; minY: number; maxX: number; maxY: nu
       out.push({ kind: fx === 0.5 && fy === 0.5 ? 'center' : fx === 0.5 || fy === 0.5 ? 'mid' : 'end', p });
     }
   return out;
+}
+
+const PARTS = [0, 0.5, 1] as const;
+
+/** Where zero is on a board being set up, and every spot on that face it can go, for the 3D view. */
+export function zeroMarks(stock: Stock, box: StockBox, side: Side): SetupMarks {
+  const put = (s: Stock, b: StockBox) => {
+    const { at, turned } = zeroOnBoard(s, b, side);
+    return { at: [at.x, at.y, at.z] as const, turned };
+  };
+  const now = put(stock, box);
+  const axis = now.turned?.axis;
+  return {
+    zero: { at: now.at, dirs: [axis === 'x' ? -1 : 1, axis === 'y' ? -1 : 1, axis ? -1 : 1] },
+    spots: PARTS.flatMap((fy) =>
+      PARTS.map((fx) => {
+        const xyZero = { kind: 'anchor', fx, fy } as const;
+        const zero = { x: box.minX + fx * (box.maxX - box.minX), y: box.minY + fy * (box.maxY - box.minY), z: box.zero.z };
+        return { fx, fy, at: put({ ...stock, xyZero }, { ...box, zero }).at, on: stock.xyZero.kind === 'anchor' && stock.xyZero.fx === fx && stock.xyZero.fy === fy };
+      }),
+    ),
+  };
 }
 
 /** The overlay with one board drawn somewhere else, while it is being dragged. Its toolpaths wait for the drop. */

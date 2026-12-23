@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { pickTool } from './ui';
 
 // Drawing tests. Each test shows a 12" x 12" area from the origin, so
 // inches are turned into screen positions with the same fit the app uses.
@@ -218,7 +219,7 @@ test('offsets a rectangle outward with round corners, as one undo step', async (
 });
 
 test('draws a smooth curve through clicks and closes it on its start', async ({ page }) => {
-  await page.getByRole('button', { name: 'Curve' }).click();
+  await pickTool(page, 'Curve');
   await clickAt(page, 2, 2);
   await clickAt(page, 5, 3);
   await clickAt(page, 4, 6);

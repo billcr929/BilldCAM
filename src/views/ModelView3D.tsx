@@ -2,7 +2,7 @@
 // Orbit: left drag. Pan: middle or right drag. Zoom: mouse wheel.
 // Z is up, like the machine.
 
-import { useEffect, useImperativeHandle, useMemo, useRef, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { BilldDocument } from '../core/model';
@@ -16,9 +16,9 @@ import type { SimGrid } from '../cam/sim';
 import { meshOf, placeMesh } from '../cam/relief/place';
 import { meshBounds, type Mesh } from '../cam/relief/drop';
 import type { Relief } from '../core/model';
-import { Playback } from '../cam/playback';
-import { PATH_COLOR, STOCK_COLOR } from './camOverlay';
-import { SimView, simMesh } from './simView';
+import { PATH_COLOR, STOCK_COLOR, type SetupMarks } from './camOverlay';
+import { spotName } from '../ui/AnchorGrid';
+import { cutMesh } from './simView';
 
 /** What CAM adds to the 3D view: the stock block, toolpaths, and a simulated cut. */
 export interface Cam3D {
@@ -26,8 +26,10 @@ export interface Cam3D {
   /** The other boards of the job, outlined fainter. */
   readonly others?: readonly NonNullable<Cam3D['stock']>[];
   readonly paths: readonly { readonly moves: readonly Move[]; readonly on: boolean }[];
-  /** When set, the stock being cut (with the bit) or a finished cut is shown in place of the model. */
-  readonly sim: Playback | SimGrid | null;
+  /** When set, a finished cut is shown in place of the model. */
+  readonly sim: SimGrid | null;
+  /** Set while the stock is being set up. */
+  readonly setup?: SetupMarks;
 }
 
 export interface PlacedRelief {
@@ -53,6 +55,10 @@ interface Props {
   cam?: Cam3D | null;
   /** The 3D models to show, each with the height of its highest point. */
   reliefs?: readonly PlacedRelief[];
+  /** A spot for X/Y zero was clicked. */
+  onZero?(fx: 0 | 0.5 | 1, fy: 0 | 0.5 | 1): void;
+  /** Drawn over the picture, and again whenever the view turns. `toScreen` takes mm to pixels. */
+  overlay?(toScreen: (p: readonly [number, number, number]) => Vec, size: { readonly w: number; readonly h: number }): ReactNode;
   ref?: Ref<View3DHandle>;
 }
 
@@ -68,6 +74,8 @@ interface Scene {
   solid: THREE.Group;
   reliefs: THREE.Group;
   cam: THREE.Group;
+  /** The sketch's own axes step aside for the ones at the stock's zero. */
+  originHidden: boolean;
   render(): void;
 }
 
@@ -99,10 +107,10 @@ function boundsOfAll(model: BuiltModel, meshes: readonly Mesh[]): SceneBounds | 
   return { min: side('min'), max: side('max') };
 }
 
-/** What Home shows: the stock on its own while simulating, among several, or with no model yet; else the models. */
+/** What Home shows: the stock on its own while it is set up or simulated, among several, or with no model yet; else the models. */
 function sceneBounds(model: BuiltModel, meshes: readonly Mesh[], cam: Cam3D | null | undefined): SceneBounds | null {
   const st = cam?.stock;
-  const models = st && (cam.sim || (cam.others?.length ?? 0) > 0) ? null : boundsOfAll(model, meshes);
+  const models = st && (cam.sim || cam.setup || (cam.others?.length ?? 0) > 0) ? null : boundsOfAll(model, meshes);
   return models ?? (st ? { min: [st.minX, st.minY, st.bottom], max: [st.maxX, st.maxY, st.top] } : null);
 }
 
@@ -246,7 +254,10 @@ function buildGrid(units: BilldDocument['units']): THREE.Group {
     return line;
   };
   const a = MM_PER_INCH * 2;
-  group.add(axes([a, 0, 0.01], theme.axisX), axes([0, a, 0.01], theme.axisY), axes([0, 0, a], theme.axisZ));
+  const origin = new THREE.Group();
+  origin.name = 'origin';
+  origin.add(axes([a, 0, 0.01], theme.axisX), axes([0, a, 0.01], theme.axisY), axes([0, 0, a], theme.axisZ));
+  group.add(origin);
   return group;
 }
 
@@ -290,6 +301,9 @@ function buildReliefs(meshes: readonly Mesh[]): THREE.Group {
   return group;
 }
 
+/** How long zero's axes are drawn on a board. */
+const axisReach = (s: NonNullable<Cam3D['stock']>) => 0.15 * Math.max(s.maxX - s.minX, s.maxY - s.minY);
+
 /** The stock as an outlined box, toolpath lines, and a finished cut that isn't playing. */
 export function buildCam(cam: Cam3D): THREE.Group {
   const group = new THREE.Group();
@@ -299,6 +313,17 @@ export function buildCam(cam: Cam3D): THREE.Group {
     box.translate((s.minX + s.maxX) / 2, (s.minY + s.maxY) / 2, (s.bottom + s.top) / 2);
     group.add(new THREE.LineSegments(new THREE.EdgesGeometry(box), new THREE.LineBasicMaterial({ color: STOCK_COLOR, transparent: s !== st, opacity: s === st ? 1 : 0.45 })));
     box.dispose();
+  }
+  if (cam.setup?.zero && st) {
+    const { at, dirs } = cam.setup.zero;
+    const reach = axisReach(st);
+    [theme.axisX, theme.axisY, theme.axisZ].forEach((color, i) => {
+      const from = new THREE.Vector3(...at);
+      const to = from.clone().setComponent(i, at[i]! + dirs[i]! * reach);
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([from, to]), new THREE.LineBasicMaterial({ color, depthTest: false }));
+      line.renderOrder = 4;
+      group.add(line);
+    });
   }
   for (const p of cam.paths) {
     const cut: number[] = [];
@@ -316,53 +341,23 @@ export function buildCam(cam: Cam3D): THREE.Group {
       return line;
     };
     group.add(seg(cut, PATH_COLOR, p.on ? 1 : 0.6));
-    if (p.on && !cam.sim) group.add(seg(rapid, theme.axisX, 0.5));
+    if (p.on) group.add(seg(rapid, theme.axisX, 0.5));
   }
-  if (cam.sim && !(cam.sim instanceof Playback)) group.add(cam.sim.under ? twoSidedMesh(cam.sim, cam.sim.under) : simMesh(cam.sim));
+  if (cam.sim) group.add(cutMesh(cam.sim));
   return group;
 }
 
-/** A simulated two-sided part: its cut top and bottom, joined round the edge, open where a cut goes through. */
-export function twoSidedMesh(g: SimGrid, under: Float32Array): THREE.Mesh {
-  const { nx, ny } = g;
-  const n = nx * ny;
-  const pos = new Float32Array(n * 6);
-  const gone = new Uint8Array(n);
-  for (let j = 0; j < ny; j++)
-    for (let i = 0; i < nx; i++) {
-      const k = j * nx + i;
-      let hi = g.h[k]!;
-      let lo = under[k]!;
-      if (hi - lo < 0.01) {
-        // Nothing left: the two sheets meet here, which closes the walls of the hole.
-        gone[k] = 1;
-        hi = lo = Math.min(g.top, Math.max(g.bottom, (hi + lo) / 2));
-      }
-      pos.set([g.x0 + i * g.cell, g.y0 + j * g.cell, hi], k * 3);
-      pos.set([g.x0 + i * g.cell, g.y0 + j * g.cell, lo], (n + k) * 3);
-    }
-  const idx: number[] = [];
-  for (let j = 0; j < ny - 1; j++)
-    for (let i = 0; i < nx - 1; i++) {
-      const a = j * nx + i;
-      if (gone[a] && gone[a + 1] && gone[a + nx] && gone[a + nx + 1]) continue;
-      idx.push(a, a + 1, a + nx + 1, a, a + nx + 1, a + nx);
-      idx.push(n + a, n + a + nx + 1, n + a + 1, n + a, n + a + nx, n + a + nx + 1);
-    }
-  const wall = (a: number, b: number) => idx.push(a, n + a, n + b, a, n + b, b);
-  for (let i = 0; i < nx - 1; i++) {
-    wall(i, i + 1);
-    wall((ny - 1) * nx + i, (ny - 1) * nx + i + 1);
-  }
-  for (let j = 0; j < ny - 1; j++) {
-    wall(j * nx, (j + 1) * nx);
-    wall(j * nx + nx - 1, (j + 1) * nx + nx - 1);
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setIndex(idx);
-  geo.computeVertexNormals();
-  return new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: WOOD, roughness: 0.85, side: THREE.DoubleSide }));
+/** Redraws only itself as the view turns, not the whole 3D view. */
+function Overlay3D({ draw, onRender }: { draw(): ReactNode; onRender: { current: (() => void) | null } }) {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    onRender.current = () => setTick((n) => n + 1);
+    onRender.current();
+    return () => {
+      onRender.current = null;
+    };
+  }, [onRender]);
+  return draw();
 }
 
 function litScene(): THREE.Scene {
@@ -398,7 +393,8 @@ export function pictureOfModel(doc: BilldDocument, model: BuiltModel, width: num
   }
 }
 
-export function ModelView3D({ doc, model, projection, cam, reliefs, ref }: Props) {
+export function ModelView3D({ doc, model, projection, cam, reliefs, onZero, overlay, ref }: Props) {
+  const onRender = useRef<(() => void) | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<Scene | null>(null);
   const meshes = useMemo(() => (reliefs ?? []).flatMap(({ relief, top }) => {
@@ -408,6 +404,8 @@ export function ModelView3D({ doc, model, projection, cam, reliefs, ref }: Props
   const boundsRef = useRef<SceneBounds | null>(null);
   const bounds = useMemo(() => sceneBounds(model, meshes, cam), [model, meshes, cam]);
   boundsRef.current = bounds;
+  /** The marks lying over the picture, moved to their points each time it is drawn. */
+  const marksRef = useRef<HTMLDivElement>(null);
   /** Whether the camera has been framed on a model yet; the first model built is framed once. */
   const framed = useRef(false);
 
@@ -446,10 +444,20 @@ export function ModelView3D({ doc, model, projection, cam, reliefs, ref }: Props
       solid: new THREE.Group(),
       reliefs: new THREE.Group(),
       cam: new THREE.Group(),
+      originHidden: false,
       render: () => {
         // From underneath, the grid would lie over the part.
         s.grid.visible = s.camera.position.z >= 0;
+        const origin = s.grid.getObjectByName('origin');
+        if (origin) origin.visible = !s.originHidden;
         renderer.render(scene, s.camera);
+        onRender.current?.();
+        const { clientWidth: w, clientHeight: h } = host;
+        for (const el of marksRef.current?.children ?? []) {
+          const [x, y, z] = (el as HTMLElement).dataset.at!.split(',').map(Number) as [number, number, number];
+          const p = new THREE.Vector3(x, y, z).project(s.camera);
+          (el as HTMLElement).style.transform = `translate(${((p.x + 1) / 2) * w}px, ${((1 - p.y) / 2) * h}px)`;
+        }
       },
     };
     sceneRef.current = s;
@@ -535,6 +543,7 @@ export function ModelView3D({ doc, model, projection, cam, reliefs, ref }: Props
     s.scene.remove(s.cam);
     disposeGroup(s.cam);
     s.cam = cam ? buildCam(cam) : new THREE.Group();
+    s.originHidden = !!cam?.setup;
     s.solid.visible = !cam?.sim;
     s.reliefs.visible = !cam?.sim;
     s.sketch.visible = !cam?.sim;
@@ -547,26 +556,6 @@ export function ModelView3D({ doc, model, projection, cam, reliefs, ref }: Props
     }
     s.render();
   }, [cam]);
-
-  // The simulated cut, redrawn as it plays.
-  const sim = cam?.sim instanceof Playback ? cam.sim : null;
-  useEffect(() => {
-    const s = sceneRef.current;
-    if (!s || !sim) return;
-    const view = new SimView(sim);
-    s.scene.add(view.group);
-    s.render();
-    const stop = sim.subscribe((cut) => {
-      view.update(cut);
-      s.render();
-    });
-    return () => {
-      stop();
-      s.scene.remove(view.group);
-      view.dispose();
-      s.render();
-    };
-  }, [sim]);
 
   useImperativeHandle(
     ref,
@@ -583,11 +572,45 @@ export function ModelView3D({ doc, model, projection, cam, reliefs, ref }: Props
     [],
   );
 
+  const setup = cam?.setup;
+  const zero = setup?.zero;
+  const reach = cam?.stock ? axisReach(cam.stock) * 1.15 : 0;
   return (
-    <div
-      ref={hostRef}
-      style={{ width: '100%', height: '100%', overflow: 'hidden' }}
-      onContextMenu={(e) => e.preventDefault()}
-    />
+    <>
+      <div
+        ref={hostRef}
+        style={{ width: '100%', height: '100%', overflow: 'hidden' }}
+        onContextMenu={(e) => e.preventDefault()}
+      />
+      {overlay && (
+        <Overlay3D
+          onRender={onRender}
+          draw={() => {
+            const s = sceneRef.current;
+            const host = hostRef.current;
+            if (!s || !host || host.clientWidth === 0) return null;
+            const size = { w: host.clientWidth, h: host.clientHeight };
+            return overlay((p) => {
+              const v = new THREE.Vector3(...p).project(s.camera);
+              return [((v.x + 1) / 2) * size.w, ((1 - v.y) / 2) * size.h];
+            }, size);
+          }}
+        />
+      )}
+      {setup && (
+        <div className="zero-marks" ref={marksRef}>
+          {zero &&
+            (['X', 'Y', 'Z'] as const).map((name, i) => (
+              <span key={name} className="zero-axis" style={{ color: theme[`axis${name}`] }} data-at={zero.at.map((v, k) => (k === i ? v + zero.dirs[i]! * reach : v)).join()}>
+                {name}
+              </span>
+            ))}
+          {setup.spots.map((s) => {
+            const name = `Zero at ${spotName(s).toLowerCase()}`;
+            return <button key={`${s.fx},${s.fy}`} className={'zero-spot' + (s.on ? ' on' : '')} aria-label={name} title={name} aria-pressed={s.on} data-at={s.at.join()} onClick={() => onZero?.(s.fx, s.fy)} />;
+          })}
+        </div>
+      )}
+    </>
   );
 }

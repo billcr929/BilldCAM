@@ -1,7 +1,7 @@
 // The simulator's controls: play, pause, scrub, step between toolpaths, speed,
 // and a readout of what the machine is doing.
 
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Playback } from '../cam/playback';
 import { formatTime } from '../cam/plan';
 import { formatLength, fromMm, type Units } from '../core/units';
@@ -12,15 +12,11 @@ export const SPEEDS = [1, 2, 5, 10, 25, 50, 100] as const;
 interface Props {
   play: Playback;
   units: Units;
-  /** The machine's zero in model coordinates, for the position readout. */
-  zero: { readonly x: number; readonly y: number; readonly z: number };
   speed: number;
   onSpeed(speed: number): void;
-  /** Above the controls: which face of a two-sided job is shown. */
-  children?: ReactNode;
 }
 
-export function SimBar({ play, units, zero, speed, onSpeed, children }: Props) {
+export function SimBar({ play, units, speed, onSpeed }: Props) {
   const time = useSyncExternalStore((f) => play.subscribe(f), () => play.time);
   const [running, setRunning] = useState(true);
   const speedRef = useRef(speed);
@@ -83,13 +79,12 @@ export function SimBar({ play, units, zero, speed, onSpeed, children }: Props) {
 
   return (
     <div ref={bar} tabIndex={-1} className="sim-bar" role="group" aria-label="Simulation">
-      {children}
       <div className="sim-row">
         <span className="strong sim-part">{part?.name}</span>
-        <span className="muted sim-part">{part?.toolName}</span>
+        <span className="muted sim-part">{part?.bit}</span>
         <span className="grow" />
         <span className="sim-pos" data-testid="sim-position">
-          X {len(now.tip[0] - zero.x)}&ensp;Y {len(now.tip[1] - zero.y)}&ensp;Z {len(now.tip[2] - zero.z)}
+          X {len(now.tip[0])}&ensp;Y {len(now.tip[1])}&ensp;Z {len(now.tip[2])}
         </span>
         <span className="sim-pos sim-feed">{now.rapid ? 'Rapid' : `F ${fromMm(now.feed, units).toFixed(units === 'in' ? 1 : 0)}`}</span>
       </div>
@@ -137,7 +132,7 @@ export function SimBar({ play, units, zero, speed, onSpeed, children }: Props) {
       {hit && (
         <div className="sim-row sim-hit" role="alert">
           <span>
-            Rapid move through wood{play.hits.length > 1 ? ` (${play.hits.length})` : ''}: line {hit.line}, {formatTime(hit.time)}
+            Rapid move through wood{play.hits.length > 1 ? ` (${play.hits.length})` : ''}: {play.fileNames.length > 1 ? `${play.fileNames[hit.file]!}, ` : ''}line {hit.line}, {formatTime(hit.time)}
           </span>
           <button
             className="btn link"

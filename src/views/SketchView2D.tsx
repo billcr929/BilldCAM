@@ -37,6 +37,7 @@ import { patternWith } from '../core/patterns';
 import { chooseGrid, fitBox, homeCamera, pan, screenToWorld, worldToScreen, zoomAt, type Camera2D, type Size } from './camera2d';
 import {
   buildCommand,
+  chainReach,
   clicksNeeded,
   currentValues,
   pickFromValues,
@@ -242,7 +243,9 @@ export function SketchView2D(props: Props) {
   const drag = useRef<{ x: number; y: number; button: number; startX: number; startY: number } | null>(null);
   const press = useRef<Press | null>(null);
   const spaceDown = useRef(false);
-  const chainStart = useRef<Vec | null>(null);
+  /** The clicks of the chain of lines being drawn, and which one the next line starts from. */
+  const chain = useRef<{ picks: readonly Pick[]; at: number }>({ picks: [], at: 0 });
+  const menuRef = useRef<HTMLDivElement>(null);
 
   // While dragging, draw what the model would look like after the drop.
   const shown = useMemo(() => {
@@ -375,6 +378,23 @@ export function SketchView2D(props: Props) {
 
   const toolFields: readonly ToolField[] = isDrawTool(tool) ? TOOL_FIELDS[tool] : [];
 
+  // Undo while drawing lines takes the last one away; carry on from where the chain now ends.
+  useEffect(() => {
+    if (tool !== 'line' || picks.length !== 1 || chain.current.picks.length < 2) return;
+    const at = chainReach(doc.sketch, chain.current.picks.map((p) => p.p));
+    if (at === chain.current.at) return;
+    chain.current = { ...chain.current, at };
+    setPicks([chain.current.picks[at]!]);
+  }, [doc.sketch]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A menu opened low in the view moves up to fit.
+  useLayoutEffect(() => {
+    const el = menuRef.current;
+    if (!el || !menu) return;
+    el.style.top = `${Math.max(0, Math.min(menu.y, size.height - el.offsetHeight - 4))}px`;
+    el.style.left = `${Math.max(0, Math.min(menu.x, size.width - el.offsetWidth - 4))}px`;
+  }, [menu, size]);
+
   const cancelShape = () => {
     setPicks([]);
     setFields({});
@@ -386,8 +406,25 @@ export function SketchView2D(props: Props) {
     const typing = (e: KeyboardEvent) => e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
     const down = (e: KeyboardEvent) => {
       if (typing(e)) return;
-      if (e.key === 'Escape' && menu) {
+      if (e.key === 'Escape' && (menu || press.current)) {
+        // Close the menu, or drop the drag; what is picked stays picked.
+        e.preventDefault();
         setMenu(null);
+        press.current = null;
+        setDragCmd(null);
+        setBox(null);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && isDrawTool(tool) && picks.length > 0 && !(tool === 'line' && chain.current.at > 0)) {
+        // Undo part way through a shape takes back the last click, not the shape before it.
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setPicks(picks.slice(0, -1));
+        return;
+      }
+      if (e.key === 'Tab' && !e.shiftKey && toolFields.length > 0 && picks.length <= 1 && e.target === canvasRef.current) {
+        e.preventDefault();
+        fieldRefs.current[0]?.focus();
         return;
       }
       if (e.code === 'Space') spaceDown.current = true;
@@ -545,7 +582,7 @@ export function SketchView2D(props: Props) {
   const click = (pick: Pick, from: readonly Pick[] = picks) => {
     if (!isDrawTool(tool)) return;
     const next = [...from, pick];
-    if (next.length === 1) chainStart.current = pick.p;
+    if (next.length === 1) chain.current = { picks: next, at: 0 };
     if (tool === 'curve') {
       // A click back on the first point closes the curve and finishes it.
       if (next.length > 3 && dist(next[0]!.p, pick.p) === 0) finishCurve(next);
@@ -570,8 +607,9 @@ export function SketchView2D(props: Props) {
     }
     if (tool === 'line') {
       // Keep drawing from the end just placed, until the chain closes on its own start.
-      const start = chainStart.current;
-      setPicks(start && dist(start, pick.p) < 1e-9 ? [] : [pick]);
+      const { picks: before, at } = chain.current;
+      chain.current = { picks: [...before.slice(0, at + 1), pick], at: at + 1 };
+      setPicks(before[0] && dist(before[0].p, pick.p) < 1e-9 ? [] : [pick]);
     } else setPicks([]);
   };
 
@@ -603,7 +641,7 @@ export function SketchView2D(props: Props) {
       onError('Size must be more than zero');
       return;
     }
-    if (picks.length === 0) chainStart.current = p0;
+    if (picks.length === 0) chain.current = { picks: [first], at: 0 };
     click(pick, [first]);
     canvasRef.current?.focus();
   };
@@ -1056,7 +1094,7 @@ export function SketchView2D(props: Props) {
       />
       {cam && props.overlay?.(shown, cam, size)}
       {menu && menuItems.length > 0 && (
-        <div className="menu ctx-menu" role="menu" style={{ left: menu.x, top: menu.y }} onPointerDown={(e) => e.stopPropagation()}>
+        <div ref={menuRef} className="menu ctx-menu" role="menu" style={{ left: menu.x, top: menu.y }} onPointerDown={(e) => e.stopPropagation()}>
           {menuItems.map((m) => (
             <button
               key={m.label}
@@ -1103,6 +1141,12 @@ export function SketchView2D(props: Props) {
                     e.preventDefault();
                     cancelShape();
                     canvasRef.current?.focus();
+                  } else if (e.key === 'Tab' && toolFields.length > 1) {
+                    // Tab goes round the size boxes, not off to the buttons.
+                    e.preventDefault();
+                    const next = fieldRefs.current[(i + (e.shiftKey ? toolFields.length - 1 : 1)) % toolFields.length];
+                    next?.focus();
+                    next?.select();
                   }
                 }}
               />
