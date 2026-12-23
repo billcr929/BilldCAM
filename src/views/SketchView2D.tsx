@@ -56,6 +56,7 @@ import type { Shape } from '../core/solid';
 import { useNodeEdit, drawOpenEnds, type NodeMode } from './nodeEdit';
 import { openEnds } from '../core/nodes';
 import { depthColor, depthT, type DepthMode } from './depthColors';
+import { drawTrace, type TraceOverlay } from './traceOverlay';
 import { boardMoved, drawCamOverlay, labelAt, type BoardLabel, type CamOverlay, type CamPick } from './camOverlay';
 
 /** Selection entries for areas are the area's key with this in front; the rest are curve ids. */
@@ -136,6 +137,8 @@ interface Props {
   camOverlay?: CamOverlay | null;
   /** CAM picking: clicks pick a point or drag out a rectangle instead of selecting. */
   camPick?: CamPick | null;
+  /** A picture being traced and the shapes found so far. */
+  trace?: TraceOverlay | null;
   ref?: Ref<ViewHandle>;
 }
 
@@ -439,6 +442,7 @@ export function SketchView2D(props: Props) {
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawScene(ctx, cam, size, shown);
+    if (props.trace) drawTrace(ctx, cam, size, props.trace);
     if (depth && depth.mode !== 'off') drawDepth(ctx, cam, size, depth.mode, depth.levels, depth.layers);
     if (!dragCmd) {
       const hoverKey = tool === 'select' && !picker && !hover?.curveId ? hover?.areaKey ?? null : null;

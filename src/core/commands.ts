@@ -52,7 +52,9 @@ export type Command =
   | { type: 'batch'; commands: readonly Command[] }
   | TextCommand
   /** Add geometry read from a file on a new layer, as one undo step. */
-  | { type: 'importSketch'; layerName: string; points: AddCurves['points']; curves: AddCurves['curves'] };
+  | { type: 'importSketch'; layerName: string; points: AddCurves['points']; curves: AddCurves['curves'] }
+  /** The same for several layers at once, the first on top. */
+  | { type: 'importLayers'; layers: readonly { name: string; color?: string; points: AddCurves['points']; curves: AddCurves['curves'] }[] };
 
 export type CommandResult =
   | { ok: true; doc: BilldDocument }
@@ -202,6 +204,22 @@ function run(doc: BilldDocument, cmd: Command): CommandResult {
       if (!withLayer.ok) return withLayer;
       const r = addCurves(withLayer.doc, { type: 'addCurves', points: cmd.points, curves: cmd.curves }, true);
       return r.ok ? { ok: true, doc: tidyImport(r.doc, r.doc.activeLayerId) } : fail(doc, r.error);
+    }
+
+    case 'importLayers': {
+      if (cmd.layers.length === 0) return fail(doc, 'Nothing to add');
+      let next = doc;
+      // Each new layer goes on top of the list, so add the last one first.
+      for (const l of [...cmd.layers].reverse()) {
+        const r = applyCommand(next, { type: 'importSketch', layerName: l.name, points: l.points, curves: l.curves });
+        if (!r.ok) return fail(doc, r.error);
+        next = r.doc;
+        if (l.color === undefined) continue;
+        const c = applyCommand(next, { type: 'setLayerColor', id: next.activeLayerId, color: l.color });
+        if (!c.ok) return fail(doc, c.error);
+        next = c.doc;
+      }
+      return { ok: true, doc: next };
     }
 
     case 'addStep':

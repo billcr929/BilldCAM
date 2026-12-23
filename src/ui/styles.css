@@ -314,3 +314,14 @@ select.fld { padding: 0 4px; }
 .nest-thumb path { fill: #E3F1F1; stroke: #177274; stroke-width: 1.2; stroke-linejoin: round; }
 .nest-sum { display: flex; justify-content: space-between; margin: 8px 14px; font-size: 12px; }
 .sheet-pick { display: flex; align-items: center; gap: 4px; margin: 6px 10px 0; }
+
+/* Trace picture */
+.trace-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+.trace-slider { flex-wrap: nowrap; }
+.trace-slider .form-label { min-width: 64px; }
+.trace-slider input[type='range'] { flex: 1; min-width: 0; accent-color: #177274; }
+.trace-value { width: 26px; text-align: right; font-size: 12px; color: #5B6470; font-variant-numeric: tabular-nums; }
+.trace-palette { display: flex; flex-wrap: wrap; gap: 6px; }
+.trace-swatch { width: 30px; height: 30px; border-radius: 5px; border: 1px solid #C9CED5; cursor: pointer; opacity: .35; padding: 0; }
+.trace-swatch.on { opacity: 1; box-shadow: 0 0 0 2px #fff, 0 0 0 4px #177274; margin: 2px; }
+.trace-swatch:not(.on) { margin: 2px; }

@@ -25,6 +25,8 @@ import { SketchMarks } from './SketchMarks';
 import { ConstrainBar, CornerBar } from './SketchToolBars';
 import { useSketchTools } from './useSketchTools';
 import { OffsetBar, type Side as OffsetSide } from './OffsetBar';
+import { TracePanel } from './TracePanel';
+import { isPicture, PICTURE_ACCEPT, useTrace } from './useTrace';
 import { distToCurve, resolveCurve } from '../core/sketchQuery';
 import { formatLength } from '../core/units';
 import { distToSegment, type Vec } from '../core/geometry';
@@ -138,6 +140,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const editSelection = useRef<ReadonlySet<string> | null>(null);
   const view2d = useRef<ViewHandle>(null);
   const importInput = useRef<HTMLInputElement>(null);
+  const pictureInput = useRef<HTMLInputElement>(null);
   const view3d = useRef<View3DHandle>(null);
   /** The user's bits and their numbers, kept on this computer. */
   const [library, setLibrary] = useState(loadLibrary);
@@ -533,6 +536,13 @@ export function App({ autosave }: { autosave: Autosaver }) {
     setPattern({ id });
   };
   /** Close whatever bar is open over the canvas. */
+  // Tracing a picture: view state until Trace adds the shapes.
+  const { state: trace, open: openTrace } = useTrace(showError);
+  const [cropping, setCropping] = useState(false);
+  const closeTrace = () => {
+    setCropping(false);
+    trace?.close();
+  };
   const closeBars = () => {
     setInlayDraft(null);
     tools.stop();
@@ -551,6 +561,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
     const layerId = text ? doc.sketch.curves[text.curves[0]!]!.layerId : doc.activeLayerId;
     const layer = doc.layers.find((l) => l.id === layerId);
     if (layer && (layer.locked || !layer.visible)) return showError(`${layer.name} is ${layer.locked ? 'locked' : 'hidden'}`);
+    closeTrace();
     closeBars();
     setTool('select');
     setSelection(new Set());
@@ -610,6 +621,48 @@ export function App({ autosave }: { autosave: Autosaver }) {
   }, [toast]);
 
   const boxNames = useMemo((): BoxNames => ({ units: doc.units, lookup: variableLookup(doc.variables), onError: showError }), [doc.units, doc.variables, showError]);
+  const tracePicture = async (file: File) => {
+    closeBars();
+    setTool('select');
+    setSelection(new Set());
+    setCropping(false);
+    closeStockSetup();
+    show('2d');
+    // With stock set up, the picture starts in the middle of it.
+    const st = plan && typeof plan.stock !== 'string' ? plan.stock : null;
+    await openTrace(file, st ? [(st.minX + st.maxX) / 2, (st.minY + st.maxY) / 2] : null);
+  };
+  // Show the whole picture when a new one opens or it is cropped.
+  const traceImage = trace?.overlay.image;
+  useEffect(() => {
+    if (!trace) return;
+    const { x, y, width, height, scale } = trace.overlay;
+    view2d.current?.fit(x, y, x + width * scale, y + height * scale);
+  }, [traceImage]);
+  const finishTrace = () => {
+    const cmd = trace?.command();
+    if (!trace || !cmd) return;
+    const before = new Set(Object.keys(doc.sketch.curves));
+    const err = store.dispatch(cmd);
+    if (err) return showError(err);
+    closeTrace();
+    // Leave the artwork picked and in proportion, as an import does.
+    setSelection(new Set(Object.keys(store.getDocument().sketch.curves).filter((id) => !before.has(id))));
+    setLockSize(true);
+    setToast(`Traced ${trace.shapeCount} shape${trace.shapeCount === 1 ? '' : 's'}.`);
+  };
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      if (partJob || closing || leftCopies.length || bitsOpen) return;
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      const file = [...(e.clipboardData?.files ?? [])].find(isPicture);
+      if (!file) return;
+      e.preventDefault();
+      void tracePicture(file);
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  });
 
   const pickTool = (id: string) => {
     // Picks on the canvas would swallow the tool's clicks.
@@ -728,6 +781,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
 
   const openNest = () => {
     if (activeBoard(doc)?.inlay) return showError('Nothing can be nested on a plug');
+    closeTrace();
     closeBars();
     closeStockSetup();
     setTpShapePick(null);
@@ -772,6 +826,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const openStockSetup = () => {
     setAddingBoard(false);
     setBoardName(null);
+    closeTrace();
     closeBars();
     setTool('select');
     setSim(null);
@@ -854,6 +909,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
       if (activeBoard(store.getDocument())?.inlay) return showError('Open the stock to inlay first');
       if (picked.size > 0 && shapes.length === 0) showError('Nothing closed is selected');
     }
+    closeTrace();
     closeBars();
     setTool('select');
     setSim(null);
@@ -928,6 +984,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
     });
     if (err) return showError(err);
     if (picked.size > 0 && shapes.length === 0) showError('Nothing closed is selected');
+    closeTrace();
     closeBars();
     setTool('select');
     setOpenToolpath(id);
@@ -994,7 +1051,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
           const own = inlayDraft.shapes.find((k) => k === at.key || keysWithCopies(doc, [k]).includes(at.key));
           const hit = (own && loopTable(doc).get(own)) || at;
           // Artwork comes as one piece: a shape with everything inside it.
-          const keys = isSplit(hit.key) ? [hit.key] : loopsWithin(loops, hit).map((l) => l.key);
+          const whole = loops.find((l) => l.key === hit.key);
+          const keys = whole ? loopsWithin(loops, whole).map((l) => l.key) : [hit.key];
           const rest = inlayDraft.shapes.filter((k) => !keys.includes(k));
           setInlayDraft({ ...inlayDraft, shapes: inlayDraft.shapes.includes(hit.key) ? rest : [...rest, ...keys] });
         },
@@ -1129,6 +1187,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const startAfresh = () => {
     setSelection(new Set());
     closeStockSetup();
+    closeTrace();
     closeBars();
     setBitsOpen(null);
     setTpShapePick(null);
@@ -1259,6 +1318,9 @@ export function App({ autosave }: { autosave: Autosaver }) {
       } else if (mod && key === 'i') {
         e.preventDefault();
         importInput.current?.click();
+      } else if (mod && key === 't') {
+        e.preventDefault();
+        pictureInput.current?.click();
       } else if (mod && key === 'a') {
         e.preventDefault();
         selectAll();
@@ -1267,6 +1329,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
         home();
       } else if (!mod && e.key === 'Escape' && textDraft) {
         setTextDraft(null);
+      } else if (!mod && e.key === 'Escape' && cropping) {
+        setCropping(false);
       } else if (!mod && e.key === 'Escape' && stockPick) {
         setStockPick(null);
       } else if (!mod && e.key === 'Escape' && inlayDraft) {
@@ -1319,6 +1383,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
         { label: 'Save as…', shortcut: 'Ctrl+Shift+S', onSelect: () => void saveJob(true) },
         { separator: true, label: '' },
         { label: 'Import SVG or DXF…', shortcut: 'Ctrl+I', onSelect: () => importInput.current?.click() },
+        { label: 'Trace picture…', shortcut: 'Ctrl+T', onSelect: () => pictureInput.current?.click() },
       ],
     },
     {
@@ -1397,6 +1462,18 @@ export function App({ autosave }: { autosave: Autosaver }) {
           const file = e.target.files?.[0];
           e.target.value = '';
           if (file) void importFile(file);
+        }}
+      />
+      <input
+        ref={pictureInput}
+        type="file"
+        accept={PICTURE_ACCEPT}
+        hidden
+        data-testid="picture-file"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file) void tracePicture(file);
         }}
       />
       <MenuBar
@@ -1479,7 +1556,18 @@ export function App({ autosave }: { autosave: Autosaver }) {
               onPickPoint={facePick ? (p) => pickFace(faceAt(doc, p, buildIndex, depthSide)) : undefined}
               depth={shownDepth === 'off' ? null : { mode: shownDepth, levels: depthLevels, layers: depthPaint }}
               camOverlay={camOverlay}
-              camPick={camPick}
+              camPick={
+                trace && cropping
+                  ? {
+                      kind: 'rect',
+                      onRect: (a, b) => {
+                        setCropping(false);
+                        trace.cropTo(a, b);
+                      },
+                    }
+                  : camPick
+              }
+              trace={trace?.overlay ?? null}
             />
           </div>
           {seen3d && (
@@ -1647,9 +1735,23 @@ export function App({ autosave }: { autosave: Autosaver }) {
             }}
           />
         )}
+        {trace && (
+          <TracePanel
+            units={doc.units}
+            trace={trace}
+            cropping={cropping}
+            onCropping={(on) => {
+              if (on && view !== '2d') show('2d');
+              setCropping(on);
+            }}
+            onOpen={() => pictureInput.current?.click()}
+            onTrace={finishTrace}
+            onCancel={closeTrace}
+          />
+        )}
         <CamPanel
           key={jobCount}
-          hidden={textDraft !== null}
+          hidden={textDraft !== null || trace !== null}
           doc={doc}
           plan={plan}
           open={camOpen}

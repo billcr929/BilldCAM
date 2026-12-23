@@ -138,6 +138,19 @@ An inlay is stored once in `doc.inlays`: its shapes, how deep the pocket is and 
 - The V-bit's tip leaves ridges on a flat floor. Where the other half lands, `floorStep` keeps them under half the gap left there.
 - `src/safety/inlays.ts` makes random inlays, checks both halves' saved G-code, then presses one into the other and measures.
 
+## Tracing pictures
+
+`src/trace` turns a picture into sketch shapes. It is our own code (no tracing library: the usual one, Potrace, is GPL) and works on plain arrays, in a worker (`worker.ts`), so the app stays smooth and nothing leaves the computer.
+
+1. `image.ts` gets the picture ready: light and shade out of photos, ink from paper, colours into a palette. The result is a field: how much ink is in each pixel. Many pictures from the web have been sharpened, which leaves a bright or dark fringe along every edge; when it finds that, fringe pixels count as the colour they sit on. Colours share their boundaries, so neighbours meet along one line.
+2. `contour.ts` finds outlines between pixels, using soft edges to place them to a small part of a pixel. `centreline.ts` finds the middle of each stroke instead.
+3. `fit.ts` turns those points into the fewest lines, arcs, circles and curves, with sharp corners put back and arcs tangent to the lines beside them. Each piece is then measured against the outline and fitted again if it strays.
+4. `toSketch.ts` makes the command that adds them (`importLayers`), as one undo step.
+
+A step that cleans up the picture first (background removal, say) goes before all this: it takes a `Picture` and gives back a `Picture`, with what it removes made clear. The settings and preview are view state (`src/ui/useTrace.ts`); the picture isn't saved in the job.
+
+The tests draw shapes of known size and check what comes back.
+
 ## Units
 
 The model stores every length in millimetres. Units (`in` / `mm`, default inches) only change how numbers are shown and typed (`src/core/units.ts`).
@@ -150,6 +163,7 @@ The model stores every length in millimetres. Units (`in` / `mm`, default inches
 | `src/cam` | Smart CAM, toolpaths, G-code, simulator | No React, no DOM, no three.js. Fully unit-tested, with golden G-code. |
 | `src/safety` | Second, separate check of the G-code, with made-up jobs | Test-only. `interpreter.ts` and `checker.ts` import nothing from `src/cam`. |
 | `src/nest` | Nesting: finding parts, the search, its worker | No React, no DOM (the worker only posts messages). Fully unit-tested. |
+| `src/trace` | Pictures to shapes | No React, no DOM. Fully unit-tested. |
 | `src/views` | 2D and 3D views and their camera maths | Read the model, send commands. |
 | `src/ui` | Panels, menus, toolbar, theme | Read the model, send commands. |
 | `src/cam/purecut` | G-code parser copied from PureCutCNC (see NOTICE) | Checked by `tsconfig.import.json` with the original code's settings. |
