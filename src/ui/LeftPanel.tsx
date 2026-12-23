@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { Command } from '../core/commands';
 import type { BilldDocument, BuildStep, Layer } from '../core/model';
 import type { StepResult } from '../core/solid';
@@ -16,9 +16,11 @@ interface Props {
   onToggle(): void;
   dispatch(cmd: Command): string | null;
   onError(message: string): void;
+  /** The list of 3D models. */
+  models: ReactNode;
 }
 
-export function LeftPanel({ doc, results, editingStep, onEditStep, open, onToggle, dispatch, onError }: Props) {
+export function LeftPanel({ doc, results, editingStep, onEditStep, open, onToggle, dispatch, onError, models }: Props) {
   if (!open) {
     return (
       <aside className="rail rail-left" aria-label="Side panel (collapsed)">
@@ -87,6 +89,7 @@ export function LeftPanel({ doc, results, editingStep, onEditStep, open, onToggl
           ))}
         </ul>
       )}
+      {models}
     </aside>
   );
 }

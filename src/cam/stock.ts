@@ -7,6 +7,7 @@ import type { BuiltModel } from '../core/solid';
 import type { Box } from '../core/geometry';
 import { findLoops } from '../core/regions';
 import { sketchBounds } from '../core/sketchQuery';
+import { reliefBox } from './relief/place';
 
 export interface StockBox {
   readonly minX: number;
@@ -54,13 +55,12 @@ export function stockRect(doc: BilldDocument, stock: Stock): { minX: number; min
   return { minX: minX - s.margin, minY: minY - s.margin, maxX: maxX + s.margin, maxY: maxY + s.margin };
 }
 
-/** The box around the visible drawing and the stock, or null when there is neither. */
+/** The box around the visible drawing and 3D models and the stock, or null when there is nothing. */
 export function jobBounds(doc: BilldDocument): Box | null {
-  const b = sketchBounds(doc);
   const s = doc.stock ? stockRect(doc, doc.stock) : null;
-  if (!s || typeof s === 'string') return b;
-  if (!b) return s;
-  return { minX: Math.min(b.minX, s.minX), minY: Math.min(b.minY, s.minY), maxX: Math.max(b.maxX, s.maxX), maxY: Math.max(b.maxY, s.maxY) };
+  const all = [sketchBounds(doc), typeof s === 'string' ? null : s, ...(doc.reliefs ?? []).filter((r) => r.visible).map(reliefBox)].filter((b) => b !== null);
+  if (all.length === 0) return null;
+  return { minX: Math.min(...all.map((b) => b.minX)), minY: Math.min(...all.map((b) => b.minY)), maxX: Math.max(...all.map((b) => b.maxX)), maxY: Math.max(...all.map((b) => b.maxY)) };
 }
 
 /** The model's height, or null when nothing is built. */

@@ -2,7 +2,7 @@
 // Orbit: left drag. Pan: middle or right drag. Zoom: mouse wheel.
 // Z is up, like the machine.
 
-import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useMemo, useRef, type Ref } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { BilldDocument } from '../core/model';
@@ -13,6 +13,9 @@ import { MM_PER_INCH } from '../core/units';
 import { theme } from '../ui/theme';
 import type { Move } from '../cam/moves';
 import type { SimGrid } from '../cam/sim';
+import { meshOf, placeMesh } from '../cam/relief/place';
+import { meshBounds, type Mesh } from '../cam/relief/drop';
+import type { Relief } from '../core/model';
 import { PATH_COLOR, STOCK_COLOR } from './camOverlay';
 
 /** What CAM adds to the 3D view: the stock block, toolpaths, and a simulated cut. */
@@ -21,6 +24,11 @@ export interface Cam3D {
   readonly paths: readonly { readonly moves: readonly Move[]; readonly on: boolean }[];
   /** When set, the simulated stock is shown in place of the model. */
   readonly sim: SimGrid | null;
+}
+
+export interface PlacedRelief {
+  readonly relief: Relief;
+  readonly top: number;
 }
 
 export type ViewPreset = 'top' | 'front' | 'iso';
@@ -38,6 +46,8 @@ interface Props {
   model: BuiltModel;
   projection: Projection;
   cam?: Cam3D | null;
+  /** The 3D models to show, each with the height of its highest point. */
+  reliefs?: readonly PlacedRelief[];
   ref?: Ref<View3DHandle>;
 }
 
@@ -51,6 +61,7 @@ interface Scene {
   grid: THREE.Group;
   sketch: THREE.Group;
   solid: THREE.Group;
+  reliefs: THREE.Group;
   cam: THREE.Group;
   render(): void;
 }
@@ -70,9 +81,21 @@ function setOrthoSize(c: THREE.OrthographicCamera, half: number, aspect: number)
   c.updateProjectionMatrix();
 }
 
+type SceneBounds = NonNullable<ReturnType<typeof modelBounds>>;
+
+/** The box around the built model and the 3D models, or null when there are none. */
+function boundsOfAll(model: BuiltModel, meshes: readonly Mesh[]): SceneBounds | null {
+  const all = [modelBounds(model), ...meshes.map((m) => {
+    const b = meshBounds(m);
+    return { min: [b.minX, b.minY, b.minZ], max: [b.maxX, b.maxY, b.maxZ] };
+  })].filter((b) => b !== null);
+  if (all.length === 0) return null;
+  const side = (k: 'min' | 'max') => [0, 1, 2].map((i) => Math[k](...all.map((b) => b[k][i]!))) as [number, number, number];
+  return { min: side('min'), max: side('max') };
+}
+
 /** Look at the model (or the empty working area) from above, the front, or at an angle. */
-export function placeCamera(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera, controls: OrbitControls, preset: ViewPreset, model?: BuiltModel) {
-  const b = model ? modelBounds(model) : null;
+export function placeCamera(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera, controls: OrbitControls, preset: ViewPreset, b: SceneBounds | null) {
   const target = b ? new THREE.Vector3((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2) : new THREE.Vector3(0, 0, 0);
   // Far enough back that the model's widest side fills about two thirds of the view.
   const span = b ? Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]) : AREA;
@@ -242,6 +265,19 @@ export function switchCamera(
   to.lookAt(target);
 }
 
+/** The 3D models, flat-shaded so every facet shows as it is. */
+function buildReliefs(meshes: readonly Mesh[]): THREE.Group {
+  const group = new THREE.Group();
+  for (const m of meshes) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(m.verts, 3));
+    g.setIndex(new THREE.BufferAttribute(m.tris, 1));
+    // Faces of a messy file may look either way.
+    group.add(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: WOOD, roughness: 0.85, metalness: 0, flatShading: true, side: THREE.DoubleSide })));
+  }
+  return group;
+}
+
 /** The stock as an outlined box, toolpath lines, and the simulated cut. */
 export function buildCam(cam: Cam3D): THREE.Group {
   const group = new THREE.Group();
@@ -313,11 +349,16 @@ export function simMesh(g: SimGrid): THREE.Mesh {
   return new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: WOOD, roughness: 0.85, side: THREE.DoubleSide }));
 }
 
-export function ModelView3D({ doc, model, projection, cam, ref }: Props) {
+export function ModelView3D({ doc, model, projection, cam, reliefs, ref }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<Scene | null>(null);
-  const modelRef = useRef(model);
-  modelRef.current = model;
+  const meshes = useMemo(() => (reliefs ?? []).flatMap(({ relief, top }) => {
+    const m = relief.visible && meshOf(relief);
+    return m ? [placeMesh(relief, m, top)] : [];
+  }), [reliefs]);
+  const boundsRef = useRef<SceneBounds | null>(null);
+  const bounds = useMemo(() => boundsOfAll(model, meshes), [model, meshes]);
+  boundsRef.current = bounds;
   /** Whether the camera has been framed on a model yet; the first model built is framed once. */
   const framed = useRef(false);
 
@@ -357,12 +398,13 @@ export function ModelView3D({ doc, model, projection, cam, ref }: Props) {
       grid: new THREE.Group(),
       sketch: new THREE.Group(),
       solid: new THREE.Group(),
+      reliefs: new THREE.Group(),
       cam: new THREE.Group(),
       render: () => renderer.render(scene, s.camera),
     };
     sceneRef.current = s;
-    framed.current = modelBounds(modelRef.current) !== null;
-    placeCamera(camera, controls, 'iso', modelRef.current);
+    framed.current = boundsRef.current !== null;
+    placeCamera(camera, controls, 'iso', boundsRef.current);
     controls.addEventListener('change', s.render);
 
     const resize = () => {
@@ -414,12 +456,27 @@ export function ModelView3D({ doc, model, projection, cam, ref }: Props) {
     s.solid = buildSolid(model);
     s.solid.visible = !cam?.sim;
     s.scene.add(s.grid, s.sketch, s.solid);
-    if (!framed.current && modelBounds(model)) {
+    if (!framed.current && bounds) {
       framed.current = true;
-      placeCamera(s.camera, s.controls, 'iso', model);
+      placeCamera(s.camera, s.controls, 'iso', bounds);
     }
     s.render();
   }, [doc, model]);
+
+  useEffect(() => {
+    const s = sceneRef.current;
+    if (!s) return;
+    s.scene.remove(s.reliefs);
+    disposeGroup(s.reliefs);
+    s.reliefs = buildReliefs(meshes);
+    s.reliefs.visible = !cam?.sim;
+    s.scene.add(s.reliefs);
+    if (!framed.current && bounds) {
+      framed.current = true;
+      placeCamera(s.camera, s.controls, 'iso', bounds);
+    }
+    s.render();
+  }, [meshes]);
 
   // CAM: stock, toolpaths and the simulated cut.
   useEffect(() => {
@@ -429,6 +486,7 @@ export function ModelView3D({ doc, model, projection, cam, ref }: Props) {
     disposeGroup(s.cam);
     s.cam = cam ? buildCam(cam) : new THREE.Group();
     s.solid.visible = !cam?.sim;
+    s.reliefs.visible = !cam?.sim;
     s.sketch.visible = !cam?.sim;
     s.scene.add(s.cam);
     s.render();
@@ -439,11 +497,11 @@ export function ModelView3D({ doc, model, projection, cam, ref }: Props) {
     () => ({
       home: () => {
         const s = sceneRef.current;
-        if (s) placeCamera(s.camera, s.controls, 'iso', modelRef.current);
+        if (s) placeCamera(s.camera, s.controls, 'iso', boundsRef.current);
       },
       setView: (preset) => {
         const s = sceneRef.current;
-        if (s) placeCamera(s.camera, s.controls, preset, modelRef.current);
+        if (s) placeCamera(s.camera, s.controls, preset, boundsRef.current);
       },
     }),
     [],
