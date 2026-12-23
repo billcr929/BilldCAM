@@ -86,3 +86,14 @@ describe('nested parts stay held by their tabs', () => {
     }
   }
 });
+
+it('a part off the stock isn’t called loose', () => {
+  const doc = [0, 100].reduce((d, x) => run(d, rectCommand(x * IN, 0, (x + 4) * IN, 4 * IN)), createDocument('in'));
+  const profiles = findLoops(doc, true).map((l) => ({ kind: 'shape' as const, key: l.key }));
+  const cut = run(
+    doc,
+    { type: 'addStep', kind: 'extrude', profiles, start: { kind: 'sketch' }, go: { kind: 'distance', d: 0.5 * IN } },
+    { type: 'setStock', stock: centredStock(20 * IN) },
+  );
+  expect(planCam(cut).proposals.map((r) => r.error)).toEqual([null]);
+});
