@@ -2,13 +2,17 @@
 
 import { wrongBit } from '../core/bits';
 import type { BilldDocument, Side } from '../core/model';
+import { formatLength } from '../core/units';
 import { openBoard } from '../core/boardCommands';
 import { carveNow, type Carver } from './relief/plan';
 import { boxOf, planCam, type CamPlan } from './plan';
-import { MACH3, gcodeFiles, type GcodeFile, type PostDefinition, type PostJob } from './post';
+import { MACH3, gcodeFiles, writeProgram, type GcodeFile, type PostDefinition, type PostJob } from './post';
 import type { SimProgram } from './sim';
 import type { StockBox } from './stock';
 import { otherSide } from './turn';
+
+/** mm above the stock. Lower than this and rapid moves can drag the bit across the wood. */
+const LOWEST_SAFE_Z = 1;
 
 /** One face's part of the job as the G-code writer sees it, or why the job can't be written yet. */
 export function postJob(doc: BilldDocument, plan: CamPlan, programName: string, side: Side = 'top'): PostJob | string {
@@ -17,6 +21,8 @@ export function postJob(doc: BilldDocument, plan: CamPlan, programName: string, 
   if (live.length === 0) return 'No toolpaths to save';
   const bad = live.find((r) => r.error);
   if (bad) return `${bad.spec.name}: ${bad.error}`;
+  // Rapid moves between cuts run at this height.
+  if (doc.stock && doc.stock.safeZ < LOWEST_SAFE_Z) return `Safe Z must be at least ${formatLength(LOWEST_SAFE_Z, doc.units)}`;
   // The tool number is how the machine knows the bit: two bits in one job can't share one.
   const byNumber = new Map<number, { id: string; name: string }>();
   for (const r of live) {
@@ -24,6 +30,7 @@ export function postJob(doc: BilldDocument, plan: CamPlan, programName: string, 
     // The plan refuses these already; G-code is never written for one, whatever happens there.
     const wrong = wrongBit(r.spec.op, t);
     if (wrong) return `${r.spec.name}: ${wrong}`;
+    if (!Number.isInteger(t.number) || t.number < 0 || t.number > 99_999) return `${t.name}: the tool number must be a whole number`;
     const other = byNumber.get(t.number);
     if (other && other.id !== t.id) return `${other.name} and ${t.name} have the same tool number (T${t.number})`;
     byNumber.set(t.number, { id: t.id, name: t.name });
@@ -95,13 +102,24 @@ export function exportBoards(doc: BilldDocument, programName: string, mode: 'per
   return out;
 }
 
-/** One program per bit, with the bit's shape, for the simulator. */
+/** One program per bit, with the bit's shape and its toolpaths, for the simulator. */
 export function simPrograms(job: PostJob, machine: PostDefinition = MACH3): SimProgram[] {
   const files = gcodeFiles(job, 'perBit', machine);
-  const runs: string[] = [];
-  for (const op of job.operations) if (runs[runs.length - 1] !== op.tool.id) runs.push(op.tool.id);
-  return files.map((f, i) => {
-    const { tool } = job.operations.find((o) => o.tool.id === runs[i])!;
-    return { gcode: f.text, toolRadius: tool.diameter / 2, tool, ...(tool.type === 'vbit' && tool.angle ? { vAngle: tool.angle } : {}) };
+  let next = 0;
+  return files.map((f) => {
+    // The same run of operations gcodeFiles put in this file.
+    const first = next;
+    const { tool } = job.operations[first]!;
+    while (next < job.operations.length && job.operations[next]!.tool.id === tool.id) next++;
+    const ops = job.operations.slice(first, next);
+    const starts: number[] = [];
+    writeProgram({ ...job, operations: ops }, machine, starts);
+    return {
+      gcode: f.text,
+      toolRadius: tool.diameter / 2,
+      tool,
+      ...(tool.type === 'vbit' && tool.angle ? { vAngle: tool.angle } : {}),
+      operations: ops.map((o, i) => ({ name: o.name, toolName: o.tool.name, line: starts[i]! })),
+    };
   });
 }

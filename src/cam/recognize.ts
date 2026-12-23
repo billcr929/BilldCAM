@@ -20,6 +20,7 @@ import { isRepeated, keysWithCopies } from '../core/patterns';
 import { loopTable } from '../core/areas';
 import { formatLength } from '../core/units';
 import type { StockBox } from './stock';
+import { edgeCurves, holeKey, holeShape, isPlace } from '../core/keys';
 import { MIN_AREA, areaMm2, centre, meet, minus, offset, pieces, rectPaths, unite } from './clip';
 
 /** `pins`: the holes for the dowels that line up a two-sided part. */
@@ -143,6 +144,19 @@ export function recognize(doc: BilldDocument, model: BuiltModel, stock: StockBox
     const same = (o: Rect64) => near(o.left, b.left) && near(o.right, b.right) && near(o.top, b.top) && near(o.bottom, b.bottom);
     return families.find((f) => same(f.box) && Math.abs(f.area - a) < 0.01 * a)?.key ?? null;
   };
+  /** The one shape among `keys` with this outline, if there is just one. */
+  const shapeOf = (path: Paths64[number], keys: Iterable<string>): string | null => {
+    const b = getBoundsPaths([path]);
+    const a = areaMm2([path]);
+    const near = (p: number, q: number) => Math.abs(p - q) <= 10;
+    const fits = [...new Set(keys)].filter((k) => {
+      const shape = loops.get(k)?.polygon.map(([x, y]) => ({ x: Math.round(x * SCALE), y: Math.round(y * SCALE) }));
+      if (!shape) return false;
+      const o = getBoundsPaths([shape]);
+      return near(o.left, b.left) && near(o.right, b.right) && near(o.top, b.top) && near(o.bottom, b.bottom) && Math.abs(areaMm2([shape]) - a) < 0.01 * a;
+    });
+    return fits.length === 1 ? fits[0]! : null;
+  };
   const names = (steps: BuildStep[]) => steps.map((s) => s.name).join(', ');
 
   // Everything the part covers from above.
@@ -241,6 +255,8 @@ export function recognize(doc: BilldDocument, model: BuiltModel, stock: StockBox
       // On a nested job one toolpath cuts the same step's holes in every part, wherever they ended up.
       const groupKey = cut.length ? `${holesOf(cut.map((s) => s.id))}*` : ext.length ? `hole:around:${ext.map((s) => s.id).join('+')}:*` : undefined;
       const group = doc.sheets && groupKey ? groupKey : cut.length && cut.every((s) => repeated.has(s.id)) ? groupKey! : cut.length ? null : familyOf(h);
+      // Known by the shape that made it, so it stays itself when it is moved, turned or flipped.
+      const shape = group ? null : shapeOf(h, cut.length ? cut.flatMap((s) => s.profiles.map((p) => p.key)) : ext.flatMap((s) => s.profiles.flatMap((p) => (p.kind === 'area' ? p.holes : []))));
       const same = group ? holes.findIndex((x) => x.key === group) : -1;
       if (same >= 0) {
         holes[same] = { ...holes[same]!, region: [...holes[same]!.region, ...hole] };
@@ -248,7 +264,7 @@ export function recognize(doc: BilldDocument, model: BuiltModel, stock: StockBox
       }
       holes.push({
         ...(groupKey ? { groupKey } : {}),
-        key: group ? group : cut.length ? `${holesOf(cut.map((s) => s.id))}${placeKey(hole)}` : `hole:${placeKey(hole)}`,
+        key: group ? group : shape ? holeKey(cut.map((s) => s.id), shape) : cut.length ? `${holesOf(cut.map((s) => s.id))}${placeKey(hole)}` : `hole:${placeKey(hole)}`,
         name: cut.length ? names(cut) : 'Hole',
         kind: 'hole',
         region: hole,
@@ -277,6 +293,9 @@ export function recognize(doc: BilldDocument, model: BuiltModel, stock: StockBox
   return out;
 }
 
+/** The steps in a hole's key. */
+const holeKeyOwner = (key: string) => key.split(':')[1];
+
 /**
  * The feature a toolpath cuts. One accepted for a single hole goes on to cut
  * the whole pattern once that hole is repeated.
@@ -286,7 +305,20 @@ export function featureFor(features: ReadonlyMap<string, CamFeature>, key: strin
   if (same || !key.startsWith('hole:')) return same;
   const group = features.get(key.replace(/[^:]*$/, '*'));
   if (group) return group;
-  // A hole no cut made is known by its place alone.
-  const place = key.slice('hole:'.length);
-  return [...features.values()].find((f) => f.key.startsWith('hole:around:') && f.region.some((p) => placeKey([p]) === place));
+  const all = [...features.values()].filter((f) => f.kind === 'hole');
+  const tail = key.slice(key.lastIndexOf(':') + 1);
+  if (isPlace(tail)) {
+    // A file from before holes were known by their shape. One no cut made had its place alone.
+    const cuts = key.slice(0, key.length - tail.length);
+    return all.find((f) => f.key.startsWith(cuts === 'hole:' ? 'hole:around:' : cuts) && f.region.some((p) => placeKey([p]) === tail));
+  }
+  // An edit can change what the shape is made of. What is left of it is still that hole, if only one hole has any.
+  const shape = holeShape(key);
+  if (!shape) return undefined;
+  const edge = new Set(edgeCurves(shape));
+  const left = all.filter((f) => {
+    const now = holeShape(f.key);
+    return now && holeKeyOwner(f.key) === holeKeyOwner(key) && edgeCurves(now).some((c) => edge.has(c));
+  });
+  return left.length === 1 ? left[0] : undefined;
 }

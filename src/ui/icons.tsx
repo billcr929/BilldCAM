@@ -44,6 +44,10 @@ export const ICONS = {
   cConcentric: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8',
   cMidpoint: 'M3 18h18M12 7l4.5 8h-9z',
   cSymmetric: 'M12 3v18M8 7l-5 5 5 5zM16 7l5 5-5 5z',
+  play: 'M7 4l13 8-13 8z',
+  pause: 'M8 5v14M16 5v14',
+  prev: 'M6 5v14M19 5L9 12l10 7z',
+  next: 'M18 5v14M5 5l10 7-10 7z',
   home: 'M3 11l9-7 9 7M6 9v11h12V9',
 } as const;
 

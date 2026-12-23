@@ -557,6 +557,17 @@ describe('constraints worked out from the drawing', () => {
     expect(measure(wide.sketch, { kind: 'radius', refs: ['C11'] })).toBeCloseTo(14, 6);
   });
 
+  it('the joints of a dimensioned slot can be broken, and get nodes', () => {
+    const slot = run(createDocument('mm'), {
+      type: 'addCurves',
+      points: [{ x: 0, y: 0 }, { x: 50, y: 0 }, { x: 50, y: 20 }, { x: 0, y: 20 }, { x: 50, y: 10 }, { x: 0, y: 10 }],
+      curves: [{ kind: 'line', a: 0, b: 1 }, { kind: 'arc', center: 4, start: 1, end: 2 }, { kind: 'line', a: 2, b: 3 }, { kind: 'arc', center: 5, start: 3, end: 0 }],
+    });
+    const doc = run(slot, { type: 'addDimension', kind: 'distance', refs: ['C8'], infer: true });
+    for (const id of ['P2', 'P3', 'P4', 'P5']) expect(Object.keys(run(doc, { type: 'breakNodes', ids: [id] }).sketch.points)).toHaveLength(7);
+    for (const curveId of ['C8', 'C9', 'C10', 'C11']) expect(Object.keys(run(doc, { type: 'insertNodes', at: [{ curveId, t: 0.5 }] }).sketch.curves)).toHaveLength(5);
+  });
+
   it('putting on a constraint the drawing already has is fine', () => {
     const doc = run(createDocument('mm'), lines([[0, 0], [80, 0], [80, 40], [0, 40]]), { type: 'addConstraint', kind: 'horizontal', refs: ['C6'], infer: true });
     expect(kinds(doc)).toEqual(['horizontal', 'horizontal', 'vertical', 'vertical']);

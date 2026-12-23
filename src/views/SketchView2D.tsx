@@ -955,12 +955,12 @@ export function SketchView2D(props: Props) {
     };
     const chain = menu.curveId ? chainOf(menu.curveId) : [];
     const ends = openEnds(doc, chain).length;
-    menuItems.push({ label: 'Edit nodes', key: 'N', run: () => (target(), onNodes?.()) });
-    if (ends > 0) {
+    if (onNodes) menuItems.push({ label: 'Edit nodes', key: 'N', run: () => (target(), onNodes()) });
+    if (ends > 0 && onCloseShapes) {
       menuItems.push({
         label: ends === 2 && chain.length > 1 ? 'Close with line' : 'Close shapes…',
         run: () => {
-          if (ends !== 2 || chain.length < 2) return onCloseShapes?.();
+          if (ends !== 2 || chain.length < 2) return onCloseShapes();
           const err = dispatch({ type: 'closeChain', ids: chain });
           if (err) onError(err);
         },
@@ -968,7 +968,7 @@ export function SketchView2D(props: Props) {
     }
     menuItems.push(
       { label: 'Offset…', key: 'O', run: () => (target(), onOffset?.()) },
-      { label: 'Pattern…', run: () => (target(), onPattern?.(null)) },
+      ...(onPattern ? [{ label: 'Pattern…', run: () => (target(), onPattern(null)) }] : []),
       ...(mine ? [{ label: `Edit ${mine.name}…`, run: () => onPattern?.(mine.id) }] : []),
       { label: 'Extrude…', run: () => (target(), onBuild?.('extrude')) },
       { label: 'Cut…', run: () => (target(), onBuild?.('cut')) },

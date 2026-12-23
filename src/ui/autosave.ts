@@ -30,6 +30,8 @@ export class Autosaver {
   /** Where the job was last saved (or, once recovered, where Save will suggest). */
   jobPath: string | null = null;
   onError: (message: string) => void = () => {};
+  /** Off: no copy is kept. */
+  enabled = true;
 
   private timer: ReturnType<typeof setTimeout> | null = null;
   private waitingSince = 0;
@@ -44,6 +46,12 @@ export class Autosaver {
   ) {
     store.subscribe(this.schedule);
   }
+
+  enable = (on: boolean): void => {
+    if (on === this.enabled) return;
+    this.enabled = on;
+    this.schedule();
+  };
 
   left = (): Promise<LeftCopy[]> => this.backend.left();
   discard = (id: string): Promise<void> => this.backend.discard(id);
@@ -68,7 +76,7 @@ export class Autosaver {
 
   private sync = async (): Promise<boolean> => {
     // A saved job needs no copy.
-    const want = this.store.isDirty() ? this.store.getDocument() : null;
+    const want = this.enabled && this.store.isDirty() ? this.store.getDocument() : null;
     if (want === this.onDisk) return true;
     try {
       if (want) await this.backend.write(serializeRecovery(want, this.jobPath));

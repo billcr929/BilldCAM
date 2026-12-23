@@ -13,6 +13,7 @@ import { applyFilletCommand, type FilletCommand } from './fillets';
 import { settleDrawn } from './settleDrawn';
 import { followSides } from './followSides';
 import { sideCurves } from './sides';
+import { followFlip } from './flip';
 import { applyCamCommand, holdZero, type CamCommand } from './camCommands';
 import { applyVariableCommand, variableNamed, type VariableCommand } from './variables';
 import { drawnValues, renameEverywhere, settleValues, unitsWritten, whoUses } from './formulas';
@@ -112,7 +113,11 @@ export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
   if (typeof stood === 'string') return fail(doc, stood);
   const { stock } = stood;
   if ((cmd.type === 'addBoard' || cmd.type === 'setStock') && stock?.size.kind === 'side' && stock.size.w === 0) return fail(doc, 'Pick a straight edge of a part');
-  return { ok: true, doc: holdZero(doc, keepTexts(doc, slimPicks(stood), cmd)) };
+  const done = holdZero(doc, keepTexts(doc, slimPicks(stood), cmd));
+  if (cmd.type !== 'transformCurves' || cmd.m[0] * cmd.m[3] - cmd.m[1] * cmd.m[2] >= 0) return { ok: true, doc: done };
+  // The areas a part is built from may have new names now, so its sides are looked at again.
+  const flipped = settleSides(followFlip(doc, done, cmd.ids, cmd.m));
+  return typeof flipped === 'string' ? fail(doc, flipped) : { ok: true, doc: flipped };
 }
 
 /** Side setups follow their part, and what is dimensioned from them follows in turn. */

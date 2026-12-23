@@ -7,6 +7,7 @@ import { loadSolver, solverReady } from './core/solver';
 import { DocumentStore } from './core/store';
 import { App } from './ui/App';
 import { Autosaver } from './ui/autosave';
+import { CrashScreen } from './ui/CrashScreen';
 import { autosaveBackend } from './ui/platform';
 import { StoreContext } from './ui/useStore';
 
@@ -21,7 +22,9 @@ const autosave = new Autosaver(store, autosaveBackend());
 createRoot(document.getElementById('root') as HTMLElement).render(
   <StrictMode>
     <StoreContext.Provider value={store}>
-      <App autosave={autosave} />
+      <CrashScreen store={store}>
+        <App autosave={autosave} />
+      </CrashScreen>
     </StoreContext.Provider>
   </StrictMode>,
 );

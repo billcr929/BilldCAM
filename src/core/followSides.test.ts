@@ -4,7 +4,7 @@ import { parseDocument, serializeDocument } from './file';
 import { unreadSettings } from './unread';
 import { createDocument, type BilldDocument, type SideSize } from './model';
 import { buildModel, modelBounds, sideEdges } from './solid';
-import { findAreas } from './areas';
+import { findAreas, splitLoops } from './areas';
 import { findLoops } from './regions';
 import { loadSolver } from './solver';
 import { moveBoardCommand } from '../cam/boards';
@@ -162,5 +162,21 @@ describe('a part stood on its side', () => {
     expect(planCam(doc).proposals).toEqual([]);
     // The 3D view shows the round.
     expect(buildModel(doc).slabs.length).toBeGreaterThan(20);
+  });
+
+  it('follows a part made of one area between crossing shapes when the drawing is flipped', () => {
+    const a = draw(createDocument('mm'), rectangle(50, 30, 100, 60));
+    const b = draw(a.doc, rectangle(90, 30, 60, 20));
+    const ids = Object.keys(b.doc.sketch.curves);
+    // The first rectangle without the bite the second takes out of its right side.
+    const bitten = splitLoops(b.doc, true).find((l) => Math.abs(l.area - (6000 - 40 * 20)) < 1e-3)!;
+    let doc = run(b.doc, { type: 'addStep', kind: 'extrude', profiles: [{ kind: 'shape', key: bitten.key }], start: { kind: 'sketch' }, go: { kind: 'distance', d: 20 } });
+    doc = run(doc, { type: 'setStock', stock: board().stock! });
+    doc = run(doc, sideStock(doc, lineAt(doc, 50, 0)));
+    const before = size(doc);
+    const flipped = run(doc, { type: 'transformCurves', ids, m: [-1, 0, 0, 1, 100, 0] });
+    expect(modelBounds(buildModel(flipped))).not.toBeNull();
+    expect(size(flipped)).toMatchObject({ w: before.w, l: before.l, h: before.h });
+    expect(before).toMatchObject({ w: 100, l: 20, h: 60 });
   });
 });

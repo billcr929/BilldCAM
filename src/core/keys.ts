@@ -43,3 +43,26 @@ export function mapKey(key: string, to: (id: string) => string | undefined): str
   }
   return names.sort().join(',');
 }
+
+/**
+ * A toolpath's key for one hole, by the shape that made it: a cut's own
+ * (`hole:S3:C5`), or one a part was extruded around (`hole:around:C5:1`).
+ */
+export const holeKey = (cuts: readonly string[], shape: string): string => (cuts.length ? `hole:${cuts.join('+')}:${shape}` : `hole:around:${shape}:1`);
+
+/** Holes no single shape made are known by their place, as they all were in older files: `hole:S3:12.5,40`. */
+export const isPlace = (s: string): boolean => /^-?[\d.]+,-?[\d.]+$/.test(s);
+
+/** The same hole with its shape renamed; any other key as it is. */
+export function mapHoleKey(key: string, to: (shape: string) => string): string {
+  const m = /^(hole:(?!around:)[^:]*:|hole:around:)([^:*]+)(:1)?$/.exec(key);
+  if (!m || isPlace(m[2]!) || (m[1] === 'hole:around:') !== (m[3] !== undefined)) return key;
+  return m[1]! + to(m[2]!) + (m[3] ?? '');
+}
+
+/** The shape a hole's key names, if it names one. */
+export function holeShape(key: string): string | null {
+  let shape: string | null = null;
+  mapHoleKey(key, (s) => (shape = s));
+  return shape;
+}

@@ -1,4 +1,6 @@
+import { useContext } from 'react';
 import { Icon, type IconName } from './icons';
+import { SectionsContext, type SectionId, type Sections } from './sections';
 
 export type ViewMode = '2d' | '3d';
 
@@ -10,32 +12,36 @@ export interface Tool {
   icon: IconName;
   /** Draw a divider before this tool. */
   group?: boolean;
+  /** Shown only with this section. */
+  section?: SectionId;
 }
 
 // Tools not built yet are shown but off; they arrive in later stages.
 export const TOOLS: Tool[] = [
   { id: 'select', key: 'S', label: 'Select', icon: 'select' },
-  { id: 'nodes', key: 'N', label: 'Nodes', icon: 'nodes' },
+  { id: 'nodes', key: 'N', label: 'Nodes', icon: 'nodes', section: 'nodes' },
   { id: 'line', key: 'L', label: 'Line', icon: 'line', group: true },
   { id: 'arc', key: 'A', label: 'Arc', icon: 'arc' },
   { id: 'circle', key: 'C', label: 'Circle', icon: 'circle' },
   { id: 'rect', key: 'R', label: 'Rectangle', icon: 'rect' },
   { id: 'poly', key: 'P', label: 'Polygon', icon: 'poly' },
   { id: 'curve', key: 'U', label: 'Curve', icon: 'curve' },
-  { id: 'text', key: 'T', label: 'Text', icon: 'text' },
-  { id: 'dim', key: 'D', label: 'Dimension', icon: 'dim', group: true },
-  { id: 'con', key: 'K', label: 'Constrain', icon: 'con' },
+  { id: 'text', key: 'T', label: 'Text', icon: 'text', section: 'text' },
+  { id: 'dim', key: 'D', label: 'Dimension', icon: 'dim', group: true, section: 'dimensions' },
+  { id: 'con', key: 'K', label: 'Constrain', icon: 'con', section: 'dimensions' },
   { id: 'off', key: 'O', label: 'Offset', icon: 'off' },
-  { id: 'fil', key: 'F', label: 'Fillet', icon: 'fil' },
-  { id: 'trim', key: 'X', label: 'Trim', icon: 'trim' },
-  { id: 'pat', label: 'Pattern', icon: 'pat' },
+  { id: 'fil', key: 'F', label: 'Fillet', icon: 'fil', section: 'dimensions' },
+  { id: 'trim', key: 'X', label: 'Trim', icon: 'trim', section: 'trim' },
+  { id: 'pat', label: 'Pattern', icon: 'pat', section: 'patterns' },
   { id: 'ext', label: 'Extrude', icon: 'ext', group: true },
   { id: 'cut', label: 'Cut', icon: 'cut' },
   { id: 'carve', label: 'Carve', icon: 'carve' },
-  { id: 'nest', label: 'Nest', icon: 'nest', group: true },
+  { id: 'nest', label: 'Nest', icon: 'nest', group: true, section: 'nesting' },
 ];
 
 export const ENABLED_TOOLS = new Set(['select', 'nodes', 'line', 'arc', 'circle', 'rect', 'poly', 'curve', 'text', 'dim', 'con', 'off', 'fil', 'trim', 'pat', 'ext', 'cut', 'carve', 'nest']);
+
+export const toolShown = (t: Tool, sections: Sections): boolean => !t.section || sections.has(t.section);
 
 interface Props {
   tool: string;
@@ -47,9 +53,10 @@ interface Props {
 }
 
 export function Toolbar({ tool, view, camOpen, onTool, onView, onToggleCam }: Props) {
+  const sections = useContext(SectionsContext);
   return (
     <div className="toolbar" role="toolbar" aria-label="Tools">
-      {TOOLS.map((t) => (
+      {TOOLS.filter((t) => toolShown(t, sections)).map((t) => (
         <span key={t.id} className="tool-slot">
           {t.group && <span className="tool-sep" />}
           <button
