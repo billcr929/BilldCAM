@@ -56,8 +56,7 @@ async function buildCoaster(page: Page) {
 }
 
 test('cuts the coaster: stock setup, show and OK, simulate, Mach3 G-code', async ({ page }) => {
-  // Playing the cut is drawn without a graphics card here, which takes a slow machine a while.
-  test.setTimeout(90_000);
+  test.slow(); // The simulator is slow without a graphics card.
   await buildCoaster(page);
   await expect(cam(page).getByText('Set up stock first')).toBeVisible();
   await expect(cam(page).getByRole('button', { name: 'Save G-code' })).toBeDisabled();

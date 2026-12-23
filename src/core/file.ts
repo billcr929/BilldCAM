@@ -480,6 +480,8 @@ function parseStock(raw: unknown, doc: BilldDocument): Stock | null {
     material: { id: m.id, name: m.name, pocketTool: m.pocketTool, profileTool: m.profileTool, tools, cuts, tabWidth: m.tabWidth, tabHeight: m.tabHeight },
     ...parseExprs(raw.exprs, bad),
   };
+  const end = raw.endAt;
+  if (end !== undefined && (!isObject(end) || !num(end.x) || !num(end.y) || !num(end.z))) throw bad();
   const two = raw.twoSided;
   let twoSided: Stock['twoSided'];
   if (two !== undefined) {
@@ -488,7 +490,7 @@ function parseStock(raw: unknown, doc: BilldDocument): Stock | null {
     if (p !== undefined && (!isObject(p) || !num(p.diameter) || !num(p.near) || !num(p.far) || !num(p.into))) throw bad();
     twoSided = { turn: two.turn, first: two.first, ...(p ? { pins: { diameter: p.diameter as number, near: p.near as number, far: p.far as number, into: p.into as number } } : {}) };
   }
-  const stock: Stock = twoSided ? { ...one, twoSided } : one;
+  const stock: Stock = { ...one, ...(twoSided ? { twoSided } : {}), ...(end ? { endAt: { x: end.x as number, y: end.y as number, z: end.z as number } } : {}) };
   // Older versions could save a job after its X/Y zero point was deleted. It opens
   // as it is; the plan asks for a new zero and makes no G-code until there is one.
   const zeroGone = xyZero.kind === 'point' && !doc.sketch.points[xyZero.pointId];

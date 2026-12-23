@@ -8,7 +8,7 @@ import { curveEnds, findLayer, type BezierCurve, type BilldDocument, type Constr
 import { curvePointAt, curvesAtPoints, handleAt, leaving, openEnds, planGaps } from './nodes';
 import { isSplit, loopTable, splitLoops } from './areas';
 import { keyCurves, mapHoleKey, mapKey } from './keys';
-import { insidePoint, pointInPolygon, type Loop } from './regions';
+import { insidePoint, pointInPolygon } from './regions';
 import { changeSetups, mapSame } from './setups';
 import { MIN_LENGTH, pruneOrphans } from './sketchCommands';
 import { curvePolyline, resolveCurve } from './sketchQuery';
@@ -116,9 +116,9 @@ class Draft {
       return sources.size === p.sources.length && p.sources.every((id) => sources.has(id)) ? p : { ...p, sources: [...sources] };
     });
     const table = loopTable(this.doc);
-    let now: Loop[] | null = null;
     // An area between crossing lines names the crossings, and those change with
-    // the lines: it becomes whatever area is in its place after the edit.
+    // the lines: it becomes the area in its place after the edit. Only its own
+    // lines count: one drawn across it later doesn't split it.
     const refind = (key: string): string => {
       const ids = keyCurves(key);
       const own = (id: string) => id.split('~')[0]!;
@@ -126,9 +126,11 @@ class Draft {
       const place = ids[0]!.slice(own(ids[0]!).length);
       const old = ids.every((id) => id === own(id) + place) ? table.get(mapKey(key, own)!) : undefined;
       if (!old) return key;
-      now ??= splitLoops({ ...this.doc, sketch: this.sketch() }, true);
+      const named = new Set(ids.map(own).flatMap(pieces));
+      for (const [id, ends] of this.bridges) if (ends.every((e) => named.has(e))) named.add(id);
+      const curves = Object.fromEntries(Object.entries(this.curves).filter(([id]) => named.has(id)));
       const p = insidePoint(old);
-      const l = now.filter((x) => pointInPolygon(p, x.polygon)).sort((a, b) => a.area - b.area)[0];
+      const l = splitLoops({ ...this.doc, sketch: { points: this.points, curves } }, true).filter((x) => pointInPolygon(p, x.polygon)).sort((a, b) => a.area - b.area)[0];
       return l && Math.abs(l.area - old.area) < 0.1 * old.area ? mapKey(l.key, (id) => id + place)! : key;
     };
     const rename = (key: string) => (isSplit(key) ? refind(key) : [...new Set(key.split(',').flatMap(pieces))].sort().join(','));

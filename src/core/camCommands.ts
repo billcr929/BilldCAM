@@ -63,6 +63,10 @@ function checkCut(c: CutNumbers): string | null {
   return null;
 }
 
+/** mm. Farther than any router reaches, so a slip of the keyboard is caught. */
+const FARTHEST_END = 400 * 25.4;
+const HIGHEST_END = 40 * 25.4;
+
 export function checkStock(doc: BilldDocument, s: Stock): string | null {
   const z = s.size;
   if (z.kind === 'box') {
@@ -87,6 +91,11 @@ export function checkStock(doc: BilldDocument, s: Stock): string | null {
     if (!Number.isFinite(xy.x) || !Number.isFinite(xy.y)) return 'X/Y zero is not a number';
   } else return 'Unknown X/Y zero';
   if (!(Number.isFinite(s.safeZ) && s.safeZ > 0)) return 'Safe Z must be more than zero';
+  const end = s.endAt;
+  if (end) {
+    if (![end.x, end.y].every((v) => Number.isFinite(v) && Math.abs(v) <= FARTHEST_END)) return 'End position must be within 400" of X/Y zero';
+    if (!(end.z > 0 && end.z <= HIGHEST_END)) return 'End height must be more than zero, up to 40"';
+  }
   const two = s.twoSided;
   if (two) {
     if (two.turn !== 'leftRight' && two.turn !== 'frontBack') return 'Turn must be left to right or front to back';

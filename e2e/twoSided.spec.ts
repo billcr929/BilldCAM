@@ -42,8 +42,7 @@ const SHOTS = process.env.SHOTS;
 const shot = (page: Page, name: string) => (SHOTS ? page.screenshot({ path: `${SHOTS}/${name}.png` }) : undefined);
 
 test('cuts a pocket on each face and saves a file for each side', async ({ page }) => {
-  // Playing the cut is drawn without a graphics card here, which takes a slow machine a while.
-  test.setTimeout(90_000);
+  test.slow(); // The simulator is slow without a graphics card.
   await rect(page, -3, -2, 3, 2);
   await rect(page, -2.5, -1, -1, 1);
   await rect(page, 0, -1.5, 2.5, 0);
