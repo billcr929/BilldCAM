@@ -990,11 +990,15 @@ function inlineStyleSheets(document: Document) {
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/<!\[CDATA\[|\]\]>|<!--|-->/g, '')
   const rules: Array<{ selector: string; body: string; weight: number }> = []
-  for (const match of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    for (const selector of match[1].split(',').map((entry) => entry.trim())) {
+  // Split on brackets, not matched as one pattern: that takes minutes on a long sheet with no brackets.
+  for (const block of css.split('}').slice(0, -1)) {
+    const parts = block.split('{')
+    if (parts.length < 2) continue
+    const body = parts[parts.length - 1]
+    for (const selector of parts[parts.length - 2].split(',').map((entry) => entry.trim())) {
       if (!selector || selector.startsWith('@')) continue
       const count = (pattern: RegExp) => (selector.match(pattern) ?? []).length
-      rules.push({ selector, body: match[2], weight: count(/#/g) * 10000 + count(/[.[:]/g) * 100 + count(/(^|[\s>+~])[a-zA-Z]/g) })
+      rules.push({ selector, body, weight: count(/#/g) * 10000 + count(/[.[:]/g) * 100 + count(/(^|[\s>+~])[a-zA-Z]/g) })
     }
   }
   if (rules.length === 0) return
@@ -1065,6 +1069,8 @@ export function inspectSvgString(text: string): ImportInspection {
   return inspectSvgRoot(document)
 }
 
+const MOST_ELEMENTS = 200_000
+
 export function importSvgString(text: string, context: ImportContext): ImportParseResult {
   const document = parseSvgDocument(text)
   const inspection = inspectSvgRoot(document)
@@ -1091,6 +1097,7 @@ export function importSvgString(text: string, context: ImportContext): ImportPar
 
   const hidden: ImportedShape[] = []
 
+  let visited = 0
   const visit = (
     element: Element,
     inheritedMatrix: AffineMatrix2D,
@@ -1098,6 +1105,8 @@ export function importSvgString(text: string, context: ImportContext): ImportPar
     inheritedVisible: boolean,
     cloneDepth: number,
   ) => {
+    // <use> can repeat <use>: a tiny file can ask for billions of shapes.
+    if (++visited > MOST_ELEMENTS) throw new Error('The drawing has too many shapes.')
     const tagName = element.tagName.toLowerCase()
     if (SVG_SILENT_TAGS.has(tagName) || presentationValue(element, 'display')?.toLowerCase() === 'none') {
       return

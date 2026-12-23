@@ -4,6 +4,7 @@
 import type { BilldDocument, Side } from '../core/model';
 import { postJobs, simPrograms } from './export';
 import { boxOf, type CamPlan } from './plan';
+import { Playback } from './playback';
 import { MACH3, type PostDefinition } from './post';
 import { createGrid, simulate, type SimGrid, type SimHit, type SimProgram } from './sim';
 import type { StockBox } from './stock';
@@ -17,6 +18,7 @@ export interface Simulated {
 
 /** One face's programs, over the stock as it lies then. */
 interface Run {
+  readonly side: Side;
   readonly grid: SimGrid;
   readonly programs: readonly SimProgram[];
   readonly zero: { readonly x: number; readonly y: number; readonly z: number };
@@ -36,7 +38,7 @@ function runsOf(doc: BilldDocument, plan: CamPlan, name: string, cell: number, m
     const turn = side === 'bottom' ? plan.two?.turn : undefined;
     // Cells of the turned grid lie exactly under cells of the top's.
     const grid: SimGrid = !turn ? g : turn.axis === 'x' ? { ...g, x0: turn.sum - (g.x0 + (g.nx - 1) * g.cell) } : { ...g, y0: turn.sum - (g.y0 + (g.ny - 1) * g.cell) };
-    return { grid, programs: job ? simPrograms(job, machine) : [], zero: box.zero };
+    return { side, grid, programs: job ? simPrograms(job, machine) : [], zero: box.zero };
   });
 }
 
@@ -51,6 +53,34 @@ function joined(plan: CamPlan, done: readonly Simulated[]): Simulated {
   for (let j = 0; j < ny; j++)
     for (let i = 0; i < nx; i++) under[j * nx + i] = zSum - low.h[axis === 'x' ? j * nx + (nx - 1 - i) : (ny - 1 - j) * nx + i]!;
   return { grid: { ...top!, under }, hits };
+}
+
+/** One face being cut, as the board lies on the machine then. */
+export interface PlayedFace {
+  readonly side: Side;
+  readonly play: Playback;
+  /** The machine's zero, for the position readout. */
+  readonly zero: Run['zero'];
+}
+
+/** A job ready to play, each face in cutting order, with the finished part. */
+export function playJob(doc: BilldDocument, plan: CamPlan, name: string, cell: number, machine: PostDefinition = MACH3): (Simulated & { readonly faces: readonly PlayedFace[] }) | string {
+  const runs = runsOf(doc, plan, name, cell, machine);
+  if (typeof runs === 'string') return runs;
+  const faces: PlayedFace[] = [];
+  const done: Simulated[] = [];
+  for (const { side, grid, programs, zero } of runs) {
+    if (programs.length === 0) {
+      done.push({ grid, hits: [] });
+      continue;
+    }
+    const play = Playback.create(grid, programs, zero);
+    if (typeof play === 'string') return play;
+    faces.push({ side, play, zero });
+    done.push({ grid: { ...grid, h: play.finished }, hits: play.bodyHits });
+  }
+  if (plan.two?.first === 'bottom') faces.reverse();
+  return { ...joined(plan, done), faces };
 }
 
 /** Simulate on the spot, or say why it can't be worked out. */

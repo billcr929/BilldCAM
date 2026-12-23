@@ -3,7 +3,9 @@
 // part belongs to the board it covers most of.
 
 import type { Paths64 } from 'clipper2-ts';
-import type { BilldDocument, Board, BoardSetup } from '../core/model';
+import type { BilldDocument, Board, BoardSetup, Toolpath } from '../core/model';
+import { isPlace } from '../core/keys';
+import { changeSetups, mapSame } from '../core/setups';
 import type { BoardCommand } from '../core/boardCommands';
 import { activeBoard, openBoard, setupOf } from '../core/boardCommands';
 import { applyCommand } from '../core/commands';
@@ -146,8 +148,10 @@ export function curvesOnBoard(doc: BilldDocument, id: string): string[] {
   return [...mine, ...all.filter((l) => l.on === null && mine.some((m) => within(l.box, m.box)))].flatMap((l) => l.ids);
 }
 
-function featuresOn(doc: BilldDocument, id: string): CamFeature[] {
-  const on = openBoard(doc, id);
+const featuresOn = (doc: BilldDocument, id: string): CamFeature[] => featuresHere(openBoard(doc, id));
+
+/** What there is to cut on the open stock. */
+function featuresHere(on: BilldDocument): CamFeature[] {
   const model = modelOnBoard(on, camModel(on));
   const stock = resolveStock(on, model);
   if (typeof stock === 'string') return [];
@@ -155,6 +159,30 @@ function featuresOn(doc: BilldDocument, id: string): CamFeature[] {
   if (!two) return recognize(on, model, stock);
   const { own, through } = twoSidedFeatures(on, model, stock, turnOf(two.turn, stock));
   return [...own, ...through];
+}
+
+/**
+ * A job as opened from a file, with the holes that older files knew by their
+ * place now known by the shape that made them, while they are still in place.
+ */
+export function settleHoles(doc: BilldDocument): BilldDocument {
+  const old = (t: Toolpath) => !t.shapes && t.key.startsWith('hole:') && isPlace(t.key.slice(t.key.lastIndexOf(':') + 1));
+  const keys = new Map<string, string>();
+  const learn = (on: BilldDocument) => {
+    if (!on.toolpaths.some(old)) return;
+    const features = new Map(featuresHere(on).map((f) => [f.key, f]));
+    const taken = new Set(on.toolpaths.map((t) => t.key));
+    for (const t of on.toolpaths) {
+      const f = old(t) ? featureFor(features, t.key) : undefined;
+      if (!f || taken.has(f.key)) continue;
+      taken.add(f.key);
+      keys.set(t.id, f.key);
+    }
+  };
+  if (doc.boards) for (const b of doc.boards) learn(openBoard(doc, b.id));
+  else learn(doc);
+  if (keys.size === 0) return doc;
+  return changeSetups(doc, { toolpaths: (list) => mapSame(list, (t) => (keys.has(t.id) ? { ...t, key: keys.get(t.id)! } : t)) });
 }
 
 /** The 3D models that lie on a board, for moving them along with it. */

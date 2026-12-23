@@ -8,6 +8,8 @@ export interface MenuItem {
   checked?: boolean;
   onSelect?: () => void;
   separator?: boolean;
+  /** The menu stays open after a click. */
+  stay?: boolean;
 }
 
 export interface Menu {
@@ -74,11 +76,11 @@ export function MenuBar({ menus, fileName, dirty, units, sign, onUnits }: Props)
                       aria-checked={it.checked}
                       disabled={it.disabled}
                       onClick={() => {
-                        setOpen(null);
+                        if (!it.stay) setOpen(null);
                         it.onSelect?.();
                       }}
                     >
-                      <span className="check">{it.checked ? '✓' : ''}</span>
+                      <span className="check" aria-hidden="true">{it.checked ? '✓' : ''}</span>
                       <span className="label">{it.label}</span>
                       <span className="shortcut">{it.shortcut}</span>
                     </button>

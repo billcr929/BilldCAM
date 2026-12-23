@@ -15,6 +15,7 @@ import { toolGroups } from '../cam/materials';
 import { MACHINES, type PostDefinition } from '../cam/post';
 import { CarveSettings } from './CarveSettings';
 import { Icon } from './icons';
+import { SectionsContext, startToolpath } from './sections';
 import { KIND_NAMES } from './InlayPanel';
 import { sideZeroName, zeroName } from './StockPanel';
 import { SIDES } from '../cam/turn';
@@ -98,10 +99,11 @@ function depthText(row: PlannedRow, doc: BilldDocument): string {
   return row.through ? `Through (${formatLength(row.depth, doc.units)})` : formatLength(row.depth, doc.units);
 }
 
-const SIDE_NAMES: Record<Side, string> = { top: 'Top', bottom: 'Bottom' };
+export const SIDE_NAMES: Record<Side, string> = { top: 'Top', bottom: 'Bottom' };
 
 export function CamPanel(props: Props) {
   const { doc, plan, open, onToggle, picked, onPick, dispatch, onError, expanded, onExpand: setExpanded } = props;
+  const sections = useContext(SectionsContext);
   /** Proposals: the operation picked before OK, and which are left out. */
   const [ops, setOps] = useState<Record<string, OpKind>>({});
   const [skip, setSkip] = useState<Record<string, boolean>>({});
@@ -151,8 +153,7 @@ export function CamPanel(props: Props) {
     if (!plan) return;
     const specs = plan.proposals.filter((p) => !skip[p.spec.key]).map((p) => {
       const op = ops[p.spec.key] ?? p.spec.op;
-      if (op === p.spec.op) return p.spec;
-      return { ...p.spec, op, toolId: bitFor(op, material!), tabs: op === 'pocket' ? 0 : p.spec.tabs };
+      return startToolpath(op === p.spec.op ? p.spec : { ...p.spec, op, toolId: bitFor(op, material!), tabs: op === 'pocket' ? 0 : p.spec.tabs }, sections);
     });
     if (specs.length && send({ type: 'acceptToolpaths', toolpaths: specs })) {
       setOps({});
@@ -164,7 +165,7 @@ export function CamPanel(props: Props) {
   /** Opening a suggestion's settings takes it into the list, so every setting can be edited. */
   const editProposal = (r: PlannedRow) => {
     const op = ops[r.spec.key] ?? r.spec.op;
-    const spec = op === r.spec.op ? r.spec : { ...r.spec, op, toolId: bitFor(op, material!), tabs: op === 'pocket' ? 0 : r.spec.tabs };
+    const spec = startToolpath(op === r.spec.op ? r.spec : { ...r.spec, op, toolId: bitFor(op, material!), tabs: op === 'pocket' ? 0 : r.spec.tabs }, sections);
     if (!send({ type: 'acceptToolpaths', toolpaths: [spec] })) return;
     const id = `T${doc.nextId}`;
     setExpanded(id);
@@ -176,12 +177,14 @@ export function CamPanel(props: Props) {
   /** 3D toolpaths are worked out one after another: the first one waiting is the one under way. */
   const underWay = plan?.rows.find((r) => r.pending);
 
+  const allOps = ALL_OPS.filter((o) => o !== 'vcarve' || sections.has('vcarve'));
+
   const row = (r: PlannedRow, proposal: boolean, index = 0) => {
     const key = r.spec.key;
     // The plan follows the document a moment behind; the boxes show what is in the document now.
     const tp = r.toolpath && (doc.toolpaths.find((t) => t.id === r.toolpath!.id) ?? r.toolpath);
     const op = proposal ? ops[key] ?? r.spec.op : tp!.op;
-    const choices = r.spec.carve ? [r.spec.op] : r.spec.shapes ? ALL_OPS : r.feature ? OPS_FOR[r.feature.kind] : [r.spec.op];
+    const choices = r.spec.carve ? [r.spec.op] : r.spec.shapes ? allOps : r.feature ? OPS_FOR[r.feature.kind] : [r.spec.op];
     const isOpen = !proposal && expanded === tp?.id;
     return (
       <li
@@ -331,7 +334,7 @@ export function CamPanel(props: Props) {
         <>
           <div className="sec-head">
             <span className="lbl">Stock</span>
-            {stock && (
+            {stock && sections.has('boards') && (
               <button className="btn small" onClick={props.onAddBoard}>
                 Add stock
               </button>
@@ -414,7 +417,7 @@ export function CamPanel(props: Props) {
                 <Icon name="right" width={2} />
               </button>
               <span className="grow" />
-              {stock && (
+              {stock && sections.has('boards') && (
                 <button className="btn small" title="Make each sheet its own stock" onClick={props.onSplitSheets}>
                   Split
                 </button>
@@ -469,12 +472,12 @@ export function CamPanel(props: Props) {
                   }}
                 >
                   <option value="">New toolpath…</option>
-                  {[...ALL_OPS, ...(doc.reliefs ? CARVE_OPS : [])].map((o) => (
+                  {[...allOps, ...(doc.reliefs ? CARVE_OPS : [])].map((o) => (
                     <option key={o} value={o}>
                       {OP_NAMES[o]}
                     </option>
                   ))}
-                  <option value="inlay">Inlay</option>
+                  {sections.has('inlays') && <option value="inlay">Inlay</option>}
                 </select>
                 <button className={'btn small' + (suggesting ? ' on' : '')} aria-pressed={suggesting} onClick={() => setSuggesting(!suggesting)}>
                   Suggest
@@ -537,7 +540,7 @@ export function CamPanel(props: Props) {
               {m}
             </div>
           ))}
-          <div className="machine-row">
+          {sections.has('machines') && (<div className="machine-row">
             <label className="form-label" htmlFor="machine">
               Machine
             </label>
@@ -556,7 +559,7 @@ export function CamPanel(props: Props) {
                 </option>
               ))}
             </select>
-          </div>
+          </div>)}
           <div className="cam-foot">
             <span className="grow muted" data-testid="cam-total">
               Total {formatTime(plan ? totalSeconds(plan) : 0)}
@@ -646,6 +649,7 @@ interface SettingsProps {
 }
 
 function SettingsForm(props: SettingsProps) {
+  const sections = useContext(SectionsContext);
   const { doc, row, send } = props;
   // The toolpath with its equations worked out, so boxes and hints show real numbers.
   const tp: Toolpath = { ...props.tp, ...row.spec };
@@ -776,7 +780,7 @@ function SettingsForm(props: SettingsProps) {
           />
         </div>
       )}
-      {isCarve && (needsStepover(tp) || clearing) && (
+      {isCarve && sections.has('clearing') && (needsStepover(tp) || clearing) && (
         <label className="form-row check">
           <input type="checkbox" checked={!!clearing} onChange={(e) => send({ type: 'setClearing', id: tp.id, toolId: e.target.checked ? m.pocketTool : null })} />
           <span>Clear with end mill</span>
@@ -794,7 +798,7 @@ function SettingsForm(props: SettingsProps) {
           </select>
         </div>
       )}
-      {!isCarve && tp.op !== 'relief3dFinish' && (
+      {!isCarve && sections.has('ramps') && tp.op !== 'relief3dFinish' && (
         <label className="form-row check">
           <input type="checkbox" checked={!tp.plungeStraight} onChange={(e) => patch({ plungeStraight: e.target.checked ? undefined : true })} />
           <span>Ramp in</span>
@@ -815,7 +819,7 @@ function SettingsForm(props: SettingsProps) {
           <span className="muted">° max</span>
         </div>
       )}
-      {!isCarve && !isClearing && !tp.inlay && (
+      {!isCarve && sections.has('leave') && !isClearing && !tp.inlay && (
         <>
           {f?.kind !== 'surface' && (
             <div className="form-row">

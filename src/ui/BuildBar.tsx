@@ -2,7 +2,7 @@
 // Start and To can be a face of the model, picked by clicking it in the 2D
 // view or in the feature list. The result shows in both views until OK.
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { Command } from '../core/commands';
 import type { BilldDocument, BuildStep, Go, Level, Profile, Side, StartFrom, StepKind } from '../core/model';
 import { stepFace } from '../core/solid';
@@ -11,6 +11,7 @@ import { formatLength, parseLength, type Units } from '../core/units';
 import { readBox, type BoxValue } from '../core/expr';
 import { variableLookup } from '../core/variables';
 import { useLengthText } from './fields';
+import { SectionsContext } from './sections';
 
 export interface BuildTarget {
   /** The step being changed, or null for a new one. */
@@ -67,6 +68,7 @@ function levelLabel(doc: BilldDocument, l: Level): string {
 
 export function BuildBar(props: Props) {
   const { doc, target, profiles, picking, onPicking, picked, onSide, onPreview, previewError, onApply, onClose } = props;
+  const sections = useContext(SectionsContext);
   const editing = target.stepId ? doc.steps.find((s) => s.id === target.stepId) : undefined;
   /** The equations it was built with; boxes show those instead of the number. */
   const was = editing?.exprs ?? {};
@@ -223,7 +225,7 @@ export function BuildBar(props: Props) {
           </button>
         ))}
       </div>
-      {kind !== 'extrude' && (
+      {kind !== 'extrude' && sections.has('twoSided') && (
         <div className="seg-group" role="group" aria-label="Cut from">
           {(['top', 'bottom'] as const).map((s) => (
             <button key={s} className={'seg' + (from === s ? ' on' : '')} aria-pressed={from === s} onClick={() => setFrom(s)}>

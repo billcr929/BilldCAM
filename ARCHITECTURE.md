@@ -81,6 +81,7 @@ Stock and accepted toolpaths are part of the model (`doc.stock`, `doc.toolpaths`
 - `bitFiles.ts` reads and writes bit library files: BilldCAM's own `.billdbits` (JSON, all types and numbers) and Fusion tool libraries (`.json`, or zipped `.tools`), import only. Bits that can't be read exactly are listed with the reason.
 - `post.ts` writes G-code from a post-processor definition, one file per machine in `post/` (PureCutCNC's format plus a few optional fields): Mach3, Mach4, GRBL and LinuxCNC. The moves are the same for all of them; only the lines around them differ. The machine is a setting on this computer (`src/ui/library.ts`), not part of the job. GRBL, Mach4 and LinuxCNC output has not been run on a real machine; it is written from their documentation and GRBL's source.
 - `sim.ts` reads the written G-code back (with PureCutCNC's parser) and cuts a height grid with it, using a flat end mill or a V-bit. The tests compare that grid with the model, and `golden/` holds the exact G-code for known jobs: a change that alters a toolpath fails there. Update them on purpose with `UPDATE_GOLDEN=1 npx vitest run src/cam`. The inlay tests also turn the simulated plug over, press it into the simulated pocket and measure the gap everywhere.
+- `playback.ts` plays the same cut over time: `seek(t)` puts the grid and the bit where they are at that second of the job, going by the feed rates in the G-code. `src/views/simView.ts` draws it and `src/ui/SimBar.tsx` has the controls. A new bit shape is added in `cutSegment` (`sim.ts`) for the cut and `bitProfile` (`simView.ts`) for the picture. A two-sided job plays each face as it lies on the machine, and shows the finished part from both. 3D carving has too many moves to play, so it shows the finished cut only.
 
 ### 3D carving
 
@@ -178,6 +179,23 @@ An AI app on the user's own computer can read the open job, draw in it and build
 - Sizes and amounts have limits, so a wrong number can't freeze the page. An AI can undo only its own last changes, is told when the user has changed something, and has to read the design again after another job is opened.
 - `src-tauri/src/ai.rs` has both halves of the connection. The window listens on this computer only, on a port and with a secret that are new each time, kept in a file in the user's own data folder. `--mcp` speaks MCP to the AI app and passes the calls on. One window at a time can have AI control on.
 - `src/ui/useAi.ts` runs the calls one after another, waits for the user to finish a drag, and shows what was done.
+
+## Sections (Developer menu)
+
+`src/ui/sectionList.ts` lists the parts that can be switched on one at a time
+while they are tested, with what each needs; `sections.ts` works out what is
+available. Three rules:
+
+- A switch shows or hides the way in to a part and sets what *new* toolpaths
+  start with (straight down while Ramps is off). It never edits a job.
+- What a job already uses stays available in it, whatever the switches say
+  (`sectionsUsed`), so nothing in a job is ever hidden or left out.
+- Arcs and the machine are not part of a job. With Arc moves off, G-code has
+  short lines instead; with the other machines off, it is for Mach3.
+
+With everything off, the coaster's G-code is the first release's, byte for
+byte (`src/ui/sections.test.ts`, `e2e/sections.spec.ts`). The switches are kept
+on the computer. Browser tests run with every section on.
 
 ## Units
 

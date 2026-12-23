@@ -94,7 +94,8 @@ export interface PostJob {
 
 /** Comment text can't hold the comment brackets themselves. */
 function safeComment(text: string, def: PostDefinition): string {
-  let t = text.replace(/[\r\n]+/g, ' ');
+  // Every control character and line separator, not just the usual line ends.
+  let t = text.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ');
   for (const ch of [def.program.commentPrefix, def.program.commentSuffix]) if (ch) t = t.split(ch).join(' ');
   if (def.program.plainComments) {
     t = t
@@ -123,8 +124,11 @@ function feedOf(m: Move | ArcMove, cut: ResolvedCut, a: { x: number; y: number; 
   return feed < cut.feed ? Math.max(1, Math.floor(feed + 1e-6)) : feed;
 }
 
-/** Write one program. Operations that use different bits get a tool change between them. */
-export function writeProgram(job: PostJob, def: PostDefinition = MACH3): string {
+/**
+ * Write one program. Operations that use different bits get a tool change
+ * between them. `starts` is filled with the line each operation starts on.
+ */
+export function writeProgram(job: PostJob, def: PostDefinition = MACH3, starts: number[] = []): string {
   const inch = job.units === 'in';
   const dp = inch ? def.numberFormat.decimalPlaces.inch : def.numberFormat.decimalPlaces.mm;
   const k = inch ? 1 / MM_PER_INCH : 1;
@@ -137,6 +141,8 @@ export function writeProgram(job: PostJob, def: PostDefinition = MACH3): string 
   const emit = (text: string) => {
     if (!text) return;
     n += def.program.lineNumberIncrement;
+    // Line numbers have five digits at most, so a long file starts them over.
+    if (n > 99_999) n = def.program.lineNumberIncrement;
     lines.push(def.program.lineNumbers ? `N${n} ${text}` : text);
   };
 
@@ -177,6 +183,7 @@ export function writeProgram(job: PostJob, def: PostDefinition = MACH3): string 
   const loadFirst = !!change?.loadFirst && job.operations.some((o) => o.tool.id !== job.operations[0]!.tool.id);
 
   job.operations.forEach((op, i) => {
+    starts.push(lines.length + 1);
     const opVars = {
       ...vars,
       operationIndex: i + 1,

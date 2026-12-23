@@ -125,3 +125,15 @@ test('waits for a drag to end, and for an open dialog to be closed', async ({ pa
   expect(refused!.content[0]!.text).toContain('dialog is open');
   expect(await curves(page)).toBe(1);
 });
+
+test('switching the section off ends it', async ({ page }) => {
+  await turnOn(page);
+  await page.getByRole('menuitem', { name: 'Developer' }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'AI control', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(sign(page)).toBeHidden();
+  expect(await call(page, 'draw', circle)).toBeNull();
+  await page.getByRole('menuitem', { name: 'File', exact: true }).click();
+  await expect(page.getByRole('menuitem', { name: 'Save as…' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'AI control…' })).toBeHidden();
+});

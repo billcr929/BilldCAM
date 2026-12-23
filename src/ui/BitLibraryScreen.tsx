@@ -13,6 +13,7 @@ import { BIT_TYPES, MAX_POINTS, REACH_SIZES, bitOutline, bitTypeLabel, checkBit 
 import { BitImport } from './BitImport';
 import { BoxNamesContext, CutFields, LengthField, NumField, OptLength, TextField, above, notBelow, whole } from './fields';
 import { baseName, openBytes, saveFiles } from './platform';
+import { BASIC_BITS, SectionsContext } from './sections';
 
 interface Props {
   units: Units;
@@ -31,6 +32,7 @@ const START = 'start';
 
 export function BitLibraryScreen(props: Props) {
   const { units: u, library, job, pickFor } = props;
+  const more = useContext(SectionsContext).has('bits');
   const [draft, setDraft] = useState(library);
   /** What is wrong with the last number typed. Shown here: this screen covers the app's own messages. */
   const [wrong, setWrong] = useState<string | null>(null);
@@ -157,7 +159,7 @@ export function BitLibraryScreen(props: Props) {
             <input className="fld grow" type="search" aria-label="Search bits" placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} />
             <select className="fld" aria-label="New bit" value="" onChange={(e) => e.target.value && made(addBit(draft, e.target.value as ToolType))}>
               <option value="">New…</option>
-              {BIT_TYPES.map(({ type: v, label }) => (
+              {BIT_TYPES.filter((b) => more || BASIC_BITS.has(b.type)).map(({ type: v, label }) => (
                 <option key={v} value={v}>
                   {label}
                 </option>
@@ -241,12 +243,16 @@ export function BitLibraryScreen(props: Props) {
         </div>
       </div>
       <div className="cam-foot">
-        <button className="btn" onClick={importBits}>
-          Import…
-        </button>
-        <button className="btn" disabled={!!bad} onClick={exportBits}>
-          Export…
-        </button>
+        {more && (
+          <>
+            <button className="btn" onClick={importBits}>
+              Import…
+            </button>
+            <button className="btn" disabled={!!bad} onClick={exportBits}>
+              Export…
+            </button>
+          </>
+        )}
         <span className="grow muted" role="status">
           {bad ? `${bad.name}: ${checkBit(bad)}` : message || (draft.tools.length === 1 ? '1 bit' : `${draft.tools.length} bits`)}
         </span>
@@ -275,6 +281,7 @@ export function BitLibraryScreen(props: Props) {
 
 function BitForm(props: { units: Units; bit: Tool; lib: BitLibrary; nameBox: RefObject<HTMLDivElement | null>; onChange(p: BitPatch): void }) {
   const { units: u, bit: t, lib, onChange } = props;
+  const more = useContext(SectionsContext).has('bits');
   const last = isLastEndMill(lib, t.id);
   const shared = lib.tools.filter((x) => x.id !== t.id && x.number === t.number);
   return (
@@ -286,7 +293,7 @@ function BitForm(props: { units: Units; bit: Tool; lib: BitLibrary; nameBox: Ref
       <div className="form-row">
         <span className="form-label">Type</span>
         <select className="fld grow" aria-label="Bit type" value={t.type} onChange={(e) => onChange({ type: e.target.value as ToolType })}>
-          {BIT_TYPES.map(({ type: v, label }) => (
+          {BIT_TYPES.filter((b) => more || BASIC_BITS.has(b.type) || b.type === t.type).map(({ type: v, label }) => (
             <option key={v} value={v} disabled={last && v !== 'flat'}>
               {label}
             </option>
