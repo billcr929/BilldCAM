@@ -1,9 +1,10 @@
-import { useState, type ReactNode } from 'react';
+import { useContext, useState, type ReactNode } from 'react';
 import type { Command } from '../core/commands';
 import type { BilldDocument, BuildStep, Layer, Pattern } from '../core/model';
 import type { StepResult } from '../core/solid';
 import { formatLength, type Units } from '../core/units';
 import { Icon } from './icons';
+import { SectionsContext } from './sections';
 import { Variables } from './Variables';
 import { livePlaces } from '../core/patterns';
 
@@ -28,6 +29,7 @@ interface Props {
 }
 
 export function LeftPanel({ editingPattern, onEditPattern, tableOpen, onTable, doc, results, editingStep, onEditStep, open, onToggle, dispatch, onError, models }: Props) {
+  const sections = useContext(SectionsContext);
   if (!open) {
     return (
       <aside className="rail rail-left" aria-label="Side panel (collapsed)">
@@ -37,9 +39,11 @@ export function LeftPanel({ editingPattern, onEditPattern, tableOpen, onTable, d
         <button className="ib" onClick={onToggle} aria-label="Layers" title="Layers">
           <Icon name="layers" />
         </button>
-        <button className="ib" onClick={onToggle} aria-label="Variables" title="Variables">
-          <Icon name="vars" />
-        </button>
+        {sections.has('variables') && (
+          <button className="ib" onClick={onToggle} aria-label="Variables" title="Variables">
+            <Icon name="vars" />
+          </button>
+        )}
         <button className="ib" onClick={onToggle} aria-label="Features" title="Features">
           <Icon name="feats" />
         </button>
@@ -66,7 +70,7 @@ export function LeftPanel({ editingPattern, onEditPattern, tableOpen, onTable, d
         ))}
       </ul>
 
-      <Variables doc={doc} dispatch={dispatch} onError={onError} tableOpen={tableOpen} onTable={onTable} />
+      {sections.has('variables') && <Variables doc={doc} dispatch={dispatch} onError={onError} tableOpen={tableOpen} onTable={onTable} />}
 
       {doc.patterns.length > 0 && (
         <>

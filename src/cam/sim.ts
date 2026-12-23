@@ -120,6 +120,8 @@ export interface SimProgram {
   readonly vAngle?: number;
   /** The bit itself: its shape when it isn't flat, and what the shank and collet nut are checked with. */
   readonly tool?: Tool;
+  /** The toolpaths in it, in order, each with the line it starts on. Only playback needs them. */
+  readonly operations?: readonly { readonly name: string; readonly toolName: string; readonly line: number }[];
 }
 
 /** The shank or the collet nut hit wood: how long the bit would have to be, mm. */
@@ -129,31 +131,59 @@ export interface SimHit {
   readonly need: number;
 }
 
+export type P3 = readonly [number, number, number];
+
+/** One straight piece of a program's motion, in model coordinates. */
+export interface SimSegment {
+  /** Index of the program it belongs to. */
+  readonly program: number;
+  readonly a: P3;
+  readonly b: P3;
+  readonly rapid: boolean;
+  /** mm/min; undefined for rapids. */
+  readonly feed: number | undefined;
+  /** One-based line of the program. */
+  readonly line: number;
+}
+
+const shapes = new WeakMap<Tool, Cutter | null>();
+/** The outline of a bit that is neither flat nor a V-bit. */
+function shapeOf({ tool }: SimProgram): Cutter | null {
+  if (!tool) return null;
+  let c = shapes.get(tool);
+  if (c === undefined) {
+    const made = Cutter.of(tool);
+    shapes.set(tool, (c = made && made.tip !== 0 ? made : null));
+  }
+  return c;
+}
+
+/** Lower the grid where the program's bit moves from a to b. The one place that knows bit shapes. */
+export function cutSegment(g: SimGrid, prog: SimProgram, a: P3, b: P3) {
+  const shaped = shapeOf(prog);
+  if (prog.vAngle !== undefined) cutLineV(g, a, b, prog.toolRadius, prog.vAngle);
+  else if (shaped) cutAlong(g, a, b, shaped);
+  else cutLine(g, a, b, prog.toolRadius);
+}
+
 /**
- * Run programs over the grid. `zero` is where the machine's zero sits in model
- * coordinates. Returns the number of moves read, or an error if a program
- * can't be read exactly.
+ * Read programs and hand over their motion piece by piece, arcs as short lines.
+ * `zero` is where the machine's zero sits in model coordinates. Returns the
+ * number of moves read, or an error if a program can't be read exactly.
  */
-export function simulate(g: SimGrid, programs: readonly SimProgram[], zero: { x: number; y: number; z: number }): { moves: number; hits: SimHit[] } | string {
+export function traceMotion(programs: readonly SimProgram[], zero: { x: number; y: number; z: number }, visit: (s: SimSegment) => void): { moves: number } | string {
   let count = 0;
-  const hits: SimHit[] = [];
-  for (const prog of programs) {
+  for (const [program, prog] of programs.entries()) {
     const inch = /\bG20\b/.test(prog.gcode);
     const k = inch ? MM_PER_INCH : 1;
     const parsed = parseGcodeMotion(prog.gcode);
-    const cutter = (prog.tool && Cutter.of(prog.tool)) ?? Cutter.flat(prog.toolRadius);
-    const reach = prog.tool && watchReach(g, prog.tool);
-    const cut = (a: readonly [number, number, number], b: readonly [number, number, number], rapid: boolean) => {
-      reach?.before(a, b, rapid);
-      if (prog.vAngle !== undefined) cutLineV(g, a, b, prog.toolRadius, prog.vAngle);
-      else if (cutter.tip === 0) cutLine(g, a, b, cutter.r);
-      else cutAlong(g, a, b, cutter);
-    };
     if (parsed.status !== 'verified') return `G-code could not be read: ${parsed.warnings[0] ?? parsed.status}`;
     parsed.moves.forEach((m, idx) => {
       // The parser starts from 0,0,0, which is not where the machine is; the
       // first move of every program is the climb to safe height, so it is skipped.
       if (idx === 0 && m.kind === 'rapid') return;
+      const rapid = m.kind === 'rapid';
+      const rest = { program, rapid, feed: rapid || m.feed === undefined ? undefined : m.feed * k, line: m.line ?? 0 };
       const p = (q: { x: number; y: number; z: number }) => [q.x * k + zero.x, q.y * k + zero.y, q.z * k + zero.z] as const;
       if (m.kind === 'arc') {
         const c = [m.center.x * k + zero.x, m.center.y * k + zero.y] as const;
@@ -171,15 +201,14 @@ export function simulate(g: SimGrid, programs: readonly SimProgram[], zero: { x:
           const t = i / n;
           const ang = a0 + (a1 - a0) * t;
           const q = [c[0] + R * Math.cos(ang), c[1] + R * Math.sin(ang), a[2] + (b[2] - a[2]) * t] as const;
-          cut(prev, q, false);
+          visit({ ...rest, a: prev, b: q });
           prev = q;
         }
-      } else cut(p(m.from), p(m.to), m.kind === 'rapid');
+      } else visit({ ...rest, a: p(m.from), b: p(m.to) });
       count++;
     });
-    if (reach) hits.push(...reach.end());
   }
-  return { moves: count, hits };
+  return { moves: count };
 }
 
 /**
@@ -220,6 +249,40 @@ function watchReach(g: SimGrid, tool: Tool) {
       return out;
     },
   };
+}
+
+/** Watches a whole job's bits against the wood in `g`: call `before` ahead of every cut, `end` once at the end. */
+export function reachWatch(g: SimGrid, programs: readonly SimProgram[]) {
+  const hits: SimHit[] = [];
+  let program = -1;
+  let on: ReturnType<typeof watchReach> = null;
+  const end = () => {
+    if (on) hits.push(...on.end());
+    on = null;
+    return hits;
+  };
+  return {
+    before(p: number, a: P3, b: P3, rapid: boolean) {
+      if (p !== program) {
+        end();
+        program = p;
+        const { tool } = programs[p]!;
+        on = tool ? watchReach(g, tool) : null;
+      }
+      on?.before(a, b, rapid);
+    },
+    end,
+  };
+}
+
+/** Run programs over the grid, start to finish. Returns the number of moves read and where a shank or nut hit, or why a program can't be read. */
+export function simulate(g: SimGrid, programs: readonly SimProgram[], zero: { x: number; y: number; z: number }): { moves: number; hits: SimHit[] } | string {
+  const reach = reachWatch(g, programs);
+  const res = traceMotion(programs, zero, ({ program, a, b, rapid }) => {
+    reach.before(program, a, b, rapid);
+    cutSegment(g, programs[program]!, a, b);
+  });
+  return typeof res === 'string' ? res : { ...res, hits: reach.end() };
 }
 
 /** Height of the grid at a model point, or null outside it. */

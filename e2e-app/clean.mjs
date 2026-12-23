@@ -31,6 +31,10 @@ try {
   page.on('console', (m) => m.type() === 'error' && console.log('page:', m.text()));
   const button = (name) => page.getByRole('button', { name, exact: true });
   await page.getByTestId('view-2d').waitFor({ timeout: 60_000 });
+  // As the Developer menu does it.
+  await page.evaluate(() => localStorage.setItem('billdcam.sections.v1', JSON.stringify(['trace', 'clean'])));
+  await page.reload();
+  await page.getByTestId('view-2d').waitFor({ timeout: 60_000 });
   console.log(await page.evaluate(() => `isolated: ${crossOriginIsolated}, cores: ${navigator.hardwareConcurrency}, ${navigator.userAgent}`));
   assert(await page.evaluate(() => crossOriginIsolated), 'the page is not isolated, so the models would run on one core');
 

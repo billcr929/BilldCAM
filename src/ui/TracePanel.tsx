@@ -18,6 +18,8 @@ export interface TraceBrush {
 interface Props {
   units: Units;
   trace: TraceState;
+  /** Show the clean-up steps. */
+  cleanUp: boolean;
   cropping: boolean;
   onCropping(on: boolean): void;
   brush: TraceBrush | null;
@@ -127,7 +129,7 @@ function GetRemover({ canDownload, trace }: { canDownload: boolean; trace: Trace
   );
 }
 
-export function TracePanel({ units, trace, cropping, onCropping, brush, onBrush, onOpen, onTrace, onCancel }: Props) {
+export function TracePanel({ units, trace, cleanUp, cropping, onCropping, brush, onBrush, onOpen, onTrace, onCancel }: Props) {
   const { settings: s, set, result } = trace;
   const palette = result?.palette ?? [];
   const busy = trace.cleaning !== null;
@@ -168,68 +170,72 @@ export function TracePanel({ units, trace, cropping, onCropping, brush, onBrush,
           <Slider label="Picture" min={0} max={100} value={Math.round(trace.fade * 100)} onChange={(v) => trace.setFade(v / 100)} />
         </div>
 
-        <div className="sec-head sec-border">
-          <span className="lbl">Clean up</span>
-        </div>
-        <div className="form">
-          <div className="form-row">
-            <span className="form-label">Background</span>
-            {trace.cutOut ? (
-              <button className="btn small" disabled={busy} onClick={() => (onBrush(null), trace.putBack())}>
-                Put back
-              </button>
-            ) : (
-              <button className="btn small" disabled={busy} onClick={trace.removeBackground}>
-                Remove
-              </button>
-            )}
-          </div>
-          {trace.cutOut && (
-            <>
+        {cleanUp && (
+          <>
+            <div className="sec-head sec-border">
+              <span className="lbl">Clean up</span>
+            </div>
+            <div className="form">
               <div className="form-row">
-                <span className="form-label">Brush</span>
-                {([true, false] as const).map((keep) => {
-                  const on = brush?.keep === keep;
-                  return (
-                    <button key={String(keep)} className={'btn small' + (on ? ' on' : '')} aria-pressed={on} onClick={() => onBrush(on ? null : { keep, size })}>
-                      {keep ? 'Keep' : 'Erase'}
-                    </button>
-                  );
-                })}
-                <button className="btn small" disabled={trace.strokeCount === 0} onClick={trace.undoPaint}>
-                  Undo
-                </button>
+                <span className="form-label">Background</span>
+                {trace.cutOut ? (
+                  <button className="btn small" disabled={busy} onClick={() => (onBrush(null), trace.putBack())}>
+                    Put back
+                  </button>
+                ) : (
+                  <button className="btn small" disabled={busy} onClick={trace.removeBackground}>
+                    Remove
+                  </button>
+                )}
               </div>
-              <Slider
-                label="Brush size"
-                min={1}
-                max={40}
-                value={size}
-                onChange={(v) => {
-                  setSize(v);
-                  if (brush) onBrush({ ...brush, size: v });
-                }}
-              />
-            </>
-          )}
-          <div className="form-row">
-            <span className="form-label">Upscale</span>
-            {trace.upscaled ? (
-              <button className="btn small" disabled={busy} onClick={trace.dropUpscale}>
-                Undo upscale
-              </button>
-            ) : (
-              <button className="btn small" disabled={busy || !trace.canUpscale} title={trace.canUpscale ? undefined : 'Already large enough'} onClick={trace.upscale}>
-                Upscale
-              </button>
-            )}
-            <span className="muted" data-testid="trace-pixels">
-              {trace.pixels[0]} × {trace.pixels[1]} px
-            </span>
-          </div>
-          {trace.cleaning && trace.cleaning.step !== 'ask' && <Working cleaning={trace.cleaning} onStop={trace.stopCleaning} />}
-          {trace.cleaning?.step === 'ask' && <GetRemover canDownload={trace.cleaning.canDownload} trace={trace} />}
-        </div>
+              {trace.cutOut && (
+                <>
+                  <div className="form-row">
+                    <span className="form-label">Brush</span>
+                    {([true, false] as const).map((keep) => {
+                      const on = brush?.keep === keep;
+                      return (
+                        <button key={String(keep)} className={'btn small' + (on ? ' on' : '')} aria-pressed={on} onClick={() => onBrush(on ? null : { keep, size })}>
+                          {keep ? 'Keep' : 'Erase'}
+                        </button>
+                      );
+                    })}
+                    <button className="btn small" disabled={trace.strokeCount === 0} onClick={trace.undoPaint}>
+                      Undo
+                    </button>
+                  </div>
+                  <Slider
+                    label="Brush size"
+                    min={1}
+                    max={40}
+                    value={size}
+                    onChange={(v) => {
+                      setSize(v);
+                      if (brush) onBrush({ ...brush, size: v });
+                    }}
+                  />
+                </>
+              )}
+              <div className="form-row">
+                <span className="form-label">Upscale</span>
+                {trace.upscaled ? (
+                  <button className="btn small" disabled={busy} onClick={trace.dropUpscale}>
+                    Undo upscale
+                  </button>
+                ) : (
+                  <button className="btn small" disabled={busy || !trace.canUpscale} title={trace.canUpscale ? undefined : 'Already large enough'} onClick={trace.upscale}>
+                    Upscale
+                  </button>
+                )}
+                <span className="muted" data-testid="trace-pixels">
+                  {trace.pixels[0]} × {trace.pixels[1]} px
+                </span>
+              </div>
+              {trace.cleaning && trace.cleaning.step !== 'ask' && <Working cleaning={trace.cleaning} onStop={trace.stopCleaning} />}
+              {trace.cleaning?.step === 'ask' && <GetRemover canDownload={trace.cleaning.canDownload} trace={trace} />}
+            </div>
+          </>
+        )}
 
         <div className="sec-head sec-border">
           <span className="lbl">Trace</span>

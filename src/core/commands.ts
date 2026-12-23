@@ -11,6 +11,7 @@ import { applyStepCommand, type StepCommand } from './stepCommands';
 import { applyConstraintCommand, type ConstraintCommand } from './constraintCommands';
 import { applyFilletCommand, type FilletCommand } from './fillets';
 import { settleDrawn } from './settleDrawn';
+import { followFlip } from './flip';
 import { applyCamCommand, holdZero, type CamCommand } from './camCommands';
 import { applyVariableCommand, variableNamed, type VariableCommand } from './variables';
 import { drawnValues, renameEverywhere, settleValues, unitsWritten, whoUses } from './formulas';
@@ -103,7 +104,10 @@ export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
   const values = drawnValues(settled);
   if (typeof values === 'string') return fail(doc, values);
   const next = settleDrawn(doc, settled, values, cmd.type === 'movePoints' ? { dragged: cmd.moves.map((m) => m.id) } : {});
-  return typeof next === 'string' ? fail(doc, next) : { ok: true, doc: holdZero(doc, keepTexts(doc, slimPicks(next), cmd)) };
+  if (typeof next === 'string') return fail(doc, next);
+  const done = holdZero(doc, keepTexts(doc, slimPicks(next), cmd));
+  const flipped = cmd.type === 'transformCurves' && cmd.m[0] * cmd.m[3] - cmd.m[1] * cmd.m[2] < 0;
+  return { ok: true, doc: flipped ? followFlip(doc, done, cmd.ids, cmd.m) : done };
 }
 
 /** Equations follow a variable or step that was renamed; one that is in use can't be deleted or given an unusable name. */
