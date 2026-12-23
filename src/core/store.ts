@@ -33,7 +33,14 @@ export class DocumentStore {
 
   /** Run a command. Returns an error message if the command was refused. */
   dispatch = (cmd: Command): string | null => {
-    const result = applyCommand(this.doc, cmd);
+    let result: ReturnType<typeof applyCommand>;
+    try {
+      result = applyCommand(this.doc, cmd);
+    } catch (e) {
+      // A fault in here leaves the job as it was; say so instead of doing nothing.
+      console.error(e);
+      return `That didn’t work: ${e instanceof Error ? e.message : String(e)}`;
+    }
     if (!result.ok) return result.error;
     if (result.doc === this.doc) return null;
     if (isUndoable(cmd)) {
