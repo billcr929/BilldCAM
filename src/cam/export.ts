@@ -2,7 +2,7 @@
 
 import type { BilldDocument } from '../core/model';
 import type { CamPlan } from './plan';
-import { gcodeFiles, type GcodeFile, type PostJob } from './post';
+import { gcodeFiles, writeProgram, type GcodeFile, type PostJob } from './post';
 import type { SimProgram } from './sim';
 
 /** The job as the G-code writer sees it, or why it can't be written yet. */
@@ -34,10 +34,18 @@ export function exportGcode(doc: BilldDocument, plan: CamPlan, programName: stri
   return typeof job === 'string' ? job : gcodeFiles(job, mode);
 }
 
-/** One program per bit, with the bit's radius, for the simulator. */
+/** One program per bit, with the bit's radius and its toolpaths, for the simulator. */
 export function simPrograms(job: PostJob): SimProgram[] {
   const files = gcodeFiles(job, 'perBit');
-  const runs: string[] = [];
-  for (const op of job.operations) if (runs[runs.length - 1] !== op.tool.id) runs.push(op.tool.id);
-  return files.map((f, i) => ({ gcode: f.text, toolRadius: job.operations.find((o) => o.tool.id === runs[i])!.tool.diameter / 2 }));
+  let next = 0;
+  return files.map((f) => {
+    // The same run of operations gcodeFiles put in this file.
+    const first = next;
+    const tool = job.operations[first]!.tool;
+    while (next < job.operations.length && job.operations[next]!.tool.id === tool.id) next++;
+    const ops = job.operations.slice(first, next);
+    const starts: number[] = [];
+    writeProgram({ ...job, operations: ops }, undefined, starts);
+    return { gcode: f.text, toolRadius: tool.diameter / 2, operations: ops.map((o, i) => ({ name: o.name, toolName: o.tool.name, line: starts[i]! })) };
+  });
 }

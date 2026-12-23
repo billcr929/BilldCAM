@@ -64,8 +64,11 @@ function fill(line: string, vars: Record<string, string | number>): string {
   return line.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
 }
 
-/** Write one program. Operations that use different bits get a tool change between them. */
-export function writeProgram(job: PostJob, def: PostDefinition = MACH3): string {
+/**
+ * Write one program. Operations that use different bits get a tool change
+ * between them. `starts` is filled with the line each operation starts on.
+ */
+export function writeProgram(job: PostJob, def: PostDefinition = MACH3, starts: number[] = []): string {
   const inch = job.units === 'in';
   const dp = inch ? def.numberFormat.decimalPlaces.inch : def.numberFormat.decimalPlaces.mm;
   const k = inch ? 1 / MM_PER_INCH : 1;
@@ -99,6 +102,7 @@ export function writeProgram(job: PostJob, def: PostDefinition = MACH3): string 
   const safeZ = job.safe - job.zero.z;
 
   job.operations.forEach((op, i) => {
+    starts.push(lines.length + 1);
     const opVars = {
       ...vars,
       operationIndex: i + 1,

@@ -33,7 +33,9 @@ import { modelHeight, resolveStock } from '../cam/stock';
 import { loadMaterials, saveMaterial } from './library';
 import { BitsPanel } from './BitList';
 import { exportGcode, postJob, simPrograms } from '../cam/export';
-import { createGrid, simulate, type SimGrid } from '../cam/sim';
+import { createGrid } from '../cam/sim';
+import { Playback } from '../cam/playback';
+import { SimBar } from './SimBar';
 import { MM_PER_INCH } from '../core/units';
 import { StockPanel, type StockPick } from './StockPanel';
 import { boxSnaps, type CamOverlay, type CamPick } from '../views/camOverlay';
@@ -88,7 +90,8 @@ export function App() {
     setCamOpen(true);
     setBitsDraft(doc.stock?.material ?? loadMaterials()[0]!);
   };
-  const [sim, setSim] = useState<SimGrid | null>(null);
+  const [sim, setSim] = useState<Playback | null>(null);
+  const [simSpeed, setSimSpeed] = useState(10);
   const [gcodeMenu, setGcodeMenu] = useState(false);
   /** Where the job was last saved or opened from. */
   const [jobPath, setJobPath] = useState<string | null>(null);
@@ -402,9 +405,9 @@ export function App() {
     const st = plan.stock;
     const cell = Math.max(0.2, Math.max(st.maxX - st.minX, st.maxY - st.minY) / 700);
     const grid = createGrid(st, st.bottom, st.top, cell);
-    const res = simulate(grid, simPrograms(job), st.zero);
-    if (typeof res === 'string') return showError(res);
-    setSim(grid);
+    const play = Playback.create(grid, simPrograms(job), st.zero);
+    if (typeof play === 'string') return showError(play);
+    setSim(play);
     show('3d');
   };
   const saveGcode = async (mode: 'perBit' | 'single') => {
@@ -697,6 +700,9 @@ export function App() {
           )}
           {view === '2d' && !offsetOpen && !build && tool === 'select' && selectedCurves.size > 0 && (
             <SelectionBar doc={doc} selection={selectedCurves} count={selection.size} dispatch={store.dispatch} onError={showError} />
+          )}
+          {view === '3d' && sim && plan && typeof plan.stock !== 'string' && (
+            <SimBar play={sim} units={doc.units} zero={plan.stock.zero} speed={simSpeed} onSpeed={setSimSpeed} />
           )}
           {toast && (
             <div className="toast" role="status">

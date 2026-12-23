@@ -1,0 +1,146 @@
+// The simulation in the 3D view: the wood as it is cut, and the bit cutting it.
+// It follows a Playback and redraws only the part of the wood that changed.
+
+import * as THREE from 'three';
+import type { CellBox, Playback } from '../cam/playback';
+import type { SimGrid, SimProgram } from '../cam/sim';
+
+const WOOD = 0xe3cfa8;
+const CUTTER = 0x9aa4af;
+const SHANK = 0x6b747e;
+
+/** The simulated stock: its cut top surface and its four sides. The first nx × ny points are the grid's cells. */
+export function simMesh(g: SimGrid): THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> {
+  const { nx, ny } = g;
+  const n = nx * ny;
+  const pos = new Float32Array((n + 2 * (nx + ny)) * 3);
+  const idx = new Uint32Array(((nx - 1) * (ny - 1) + 2 * (nx - 1 + ny - 1)) * 6);
+  let v = 0;
+  let e = 0;
+  const put = (x: number, y: number, z: number) => {
+    pos.set([x, y, z], v * 3);
+    return v++;
+  };
+  const quad = (a: number, b: number, c: number, d: number) => {
+    idx.set([a, b, c, a, c, d], e);
+    e += 6;
+  };
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) put(g.x0 + i * g.cell, g.y0 + j * g.cell, g.h[j * nx + i]!);
+  for (let j = 0; j < ny - 1; j++)
+    for (let i = 0; i < nx - 1; i++) {
+      const a = j * nx + i;
+      quad(a, a + 1, a + nx + 1, a + nx);
+    }
+  // Sides: each edge row of the top joined down to the bottom.
+  const side = (count: number, first: number, step: number, outward: boolean) => {
+    const low = v;
+    for (let t = 0; t < count; t++) {
+      const k = first + t * step;
+      put(pos[k * 3]!, pos[k * 3 + 1]!, g.bottom);
+    }
+    for (let t = 0; t < count - 1; t++) {
+      const [a, b, c, d] = [first + t * step, first + (t + 1) * step, low + t + 1, low + t];
+      if (outward) quad(a, d, c, b);
+      else quad(a, b, c, d);
+    }
+  };
+  side(nx, 0, 1, false);
+  side(nx, (ny - 1) * nx, 1, true);
+  side(ny, 0, nx, true);
+  side(ny, nx - 1, nx, false);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+  geo.setIndex(new THREE.BufferAttribute(idx, 1));
+  // Flat shading needs no normals, so cutting only has to move points.
+  const mat = new THREE.MeshStandardMaterial({ color: WOOD, roughness: 0.85, metalness: 0, flatShading: true, side: THREE.DoubleSide });
+  // Where the bit went through, nothing is left to draw.
+  mat.clippingPlanes = [new THREE.Plane(new THREE.Vector3(0, 0, 1), -(g.bottom + 0.01))];
+  // Deeper wood is darker, or a pocket's floor would look the same as the top.
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.woodTop = { value: g.top };
+    shader.uniforms.woodDepth = { value: g.top - g.bottom };
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying float woodZ;').replace('#include <begin_vertex>', '#include <begin_vertex>\nwoodZ = position.z;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float woodZ;\nuniform float woodTop;\nuniform float woodDepth;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= 1.0 - 0.45 * clamp((woodTop - woodZ) / woodDepth, 0.0, 1.0);');
+  };
+  const mesh = new THREE.Mesh(geo, mat);
+  // Its points move under three.js's feet, so don't let it judge what is in view.
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
+/** Outline of a bit from its tip up: [radius, height] pairs, mm. */
+export function bitProfile(prog: SimProgram, reach: number): { cutter: [number, number][]; shank: [number, number][] } {
+  const r = prog.toolRadius;
+  const top = Math.max(reach, r * 4);
+  const rs = Math.max(r, 3.175);
+  return {
+    cutter: [[0, 0], [r, 0], [r, top], [0, top]],
+    shank: [[0, top], [rs, top], [rs, top + 25], [0, top + 25]],
+  };
+}
+
+function bitMesh(prog: SimProgram, reach: number): THREE.Group {
+  const group = new THREE.Group();
+  const { cutter, shank } = bitProfile(prog, reach);
+  const lathe = (pts: [number, number][], color: number) => {
+    const geo = new THREE.LatheGeometry(pts.map(([r, z]) => new THREE.Vector2(r, z)), 40);
+    geo.rotateX(Math.PI / 2);
+    group.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, roughness: 0.35, metalness: 0.2, flatShading: true, side: THREE.DoubleSide })));
+  };
+  lathe(cutter, CUTTER);
+  lathe(shank, SHANK);
+  return group;
+}
+
+function dispose(o: THREE.Object3D) {
+  o.traverse((c) => {
+    if (!(c instanceof THREE.Mesh)) return;
+    (c.geometry as THREE.BufferGeometry).dispose();
+    (c.material as THREE.Material).dispose();
+  });
+}
+
+export class SimView {
+  readonly group = new THREE.Group();
+  private readonly wood: ReturnType<typeof simMesh>;
+  private bit = new THREE.Group();
+  private program = -1;
+
+  constructor(private readonly play: Playback) {
+    this.wood = simMesh(play.grid);
+    this.group.add(this.wood, this.bit);
+    this.moveBit();
+  }
+
+  /** Bring the picture up to date after a seek. */
+  update(cut: CellBox | null) {
+    if (cut) {
+      const g = this.play.grid;
+      const attr = this.wood.geometry.getAttribute('position') as THREE.BufferAttribute;
+      for (let j = cut.j0; j <= cut.j1; j++) for (let i = cut.i0; i <= cut.i1; i++) attr.array[(j * g.nx + i) * 3 + 2] = g.h[j * g.nx + i]!;
+      const from = (cut.j0 * g.nx + cut.i0) * 3;
+      attr.addUpdateRange(from, (cut.j1 * g.nx + cut.i1 + 1) * 3 - from);
+      attr.needsUpdate = true;
+    }
+    this.moveBit();
+  }
+
+  private moveBit() {
+    const now = this.play.now();
+    if (now.program !== this.program) {
+      this.program = now.program;
+      this.group.remove(this.bit);
+      dispose(this.bit);
+      const { top, bottom } = this.play.grid;
+      this.bit = bitMesh(this.play.programs[now.program]!, top - bottom + 6);
+      this.group.add(this.bit);
+    }
+    this.bit.position.set(...now.tip);
+  }
+
+  dispose() {
+    dispose(this.group);
+  }
+}

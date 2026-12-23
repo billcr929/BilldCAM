@@ -32,6 +32,7 @@ Stock and accepted toolpaths are part of the model (`doc.stock`, `doc.toolpaths`
 - `pocket.ts` and `profile.ts` make the moves. Every move stays inside the area the tool may be in, so walls can't be gouged.
 - `post.ts` writes G-code from a post-processor definition (`post/mach3.json`, PureCutCNC's format).
 - `sim.ts` reads the written G-code back (with PureCutCNC's parser) and cuts a height grid with it. The tests compare that grid with the model, and `golden/` holds the exact G-code for known jobs: a change that alters a toolpath fails there. Update them on purpose with `UPDATE_GOLDEN=1 npx vitest run src/cam/post.test.ts`.
+- `playback.ts` plays the same cut over time: `seek(t)` puts the grid and the bit where they are at that second of the job, going by the feed rates in the G-code. `src/views/simView.ts` draws it and `src/ui/SimBar.tsx` has the controls. A new bit shape is added in `cutSegment` (`sim.ts`) for the cut and `bitProfile` (`simView.ts`) for the picture.
 
 ## Units
 

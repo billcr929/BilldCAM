@@ -58,7 +58,7 @@ export interface CamPlan {
 }
 
 /** Rapid speed used for time estimates, mm/min (about 200 in/min). */
-const RAPID = 5000;
+export const RAPID = 5000;
 
 function perimeter(f: CamFeature): number {
   const path = f.region[0] ?? [];

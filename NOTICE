@@ -22,7 +22,8 @@ G-code motion parser (src/cam/purecut/gcodeMotionParser.ts), used by the simulat
   (src/engine/gcode/gcodeMotionParser.ts)
   Copyright 2026 Franja (Frank) Povazanj
   Licensed under the Apache License, Version 2.0.
-  Changes: its ToolpathPoint type is declared in the file instead of imported.
+  Changes: its ToolpathPoint type is declared in the file instead of imported,
+  and each move carries its line number.
 
 Clipper2 polygon clipping (npm package clipper2-ts, used unchanged as a dependency)
   https://github.com/countertype/clipper2-ts, a TypeScript port of

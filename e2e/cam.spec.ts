@@ -107,7 +107,39 @@ test('cuts the coaster: stock setup, show and OK, simulate, Mach3 G-code', async
   await cam(page).getByRole('button', { name: 'Simulate' }).click();
   await expect(page.getByTestId('view-3d')).toBeVisible();
   await expect(cam(page).getByRole('button', { name: 'Stop' })).toBeVisible();
+
+  // It plays by itself; pause, scrub, step between toolpaths, play to the end.
+  const sim = page.getByRole('group', { name: 'Simulation' });
+  const time = sim.getByRole('slider', { name: 'Time' });
+  const at = async () => Number(await time.inputValue());
+  const length = Number(await time.getAttribute('max'));
+  await expect(sim.getByText('Pocket1')).toBeVisible();
+  await expect.poll(at).toBeGreaterThan(0);
+  await sim.getByRole('button', { name: 'Pause' }).click();
+  const paused = await at();
+  await page.waitForTimeout(200);
+  expect(await at()).toBe(paused);
+  await sim.getByRole('button', { name: 'Next toolpath' }).click();
+  await expect(sim.getByText('Extrude1 outline')).toBeVisible();
+  const outline = await at();
+  expect(outline).toBeGreaterThan(paused);
+  // Space plays and pauses.
+  await page.keyboard.press(' ');
+  await expect.poll(at).toBeGreaterThan(outline);
+  await page.keyboard.press(' ');
+  await expect(sim.getByRole('button', { name: 'Play' })).toBeVisible();
+  await time.fill(String(Math.round(length * 0.25)));
+  await expect(sim.getByText('Pocket1')).toBeVisible();
+  await expect(sim.getByTestId('sim-position')).toContainText('Z -0.1');
+  await sim.getByLabel('Speed').selectOption('100');
+  await time.fill(String(Math.round(length * 0.98)));
+  await sim.getByRole('button', { name: 'Play' }).click();
+  await expect.poll(at).toBeCloseTo(length, 3);
+  await expect(sim.getByRole('button', { name: 'Play' })).toBeVisible();
+  await expect(sim.getByRole('alert')).toHaveCount(0);
+
   await cam(page).getByRole('button', { name: 'Stop' }).click();
+  await expect(sim).toHaveCount(0);
 
   // Save G-code: one bit, so one Mach3 file. It matches the golden file the unit tests check.
   const [download] = await Promise.all([page.waitForEvent('download'), cam(page).getByRole('button', { name: 'Save G-code' }).click()]);

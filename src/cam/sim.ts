@@ -71,16 +71,38 @@ export interface SimProgram {
   readonly gcode: string;
   /** Radius of the flat end mill this program runs with, mm. */
   readonly toolRadius: number;
+  /** The toolpaths in it, in order, each with the line it starts on. Only playback needs them. */
+  readonly operations?: readonly { readonly name: string; readonly toolName: string; readonly line: number }[];
+}
+
+export type P3 = readonly [number, number, number];
+
+/** One straight piece of a program's motion, in model coordinates. */
+export interface SimSegment {
+  /** Index of the program it belongs to. */
+  readonly program: number;
+  readonly a: P3;
+  readonly b: P3;
+  readonly rapid: boolean;
+  /** mm/min; undefined for rapids. */
+  readonly feed: number | undefined;
+  /** One-based line of the program. */
+  readonly line: number;
+}
+
+/** Lower the grid where the program's bit moves from a to b. The one place that knows bit shapes. */
+export function cutSegment(g: SimGrid, prog: SimProgram, a: P3, b: P3) {
+  cutLine(g, a, b, prog.toolRadius);
 }
 
 /**
- * Run programs over the grid. `zero` is where the machine's zero sits in model
- * coordinates. Returns the number of moves read, or an error if a program
- * can't be read exactly.
+ * Read programs and hand over their motion piece by piece, arcs as short lines.
+ * `zero` is where the machine's zero sits in model coordinates. Returns the
+ * number of moves read, or an error if a program can't be read exactly.
  */
-export function simulate(g: SimGrid, programs: readonly SimProgram[], zero: { x: number; y: number; z: number }): { moves: number } | string {
+export function traceMotion(programs: readonly SimProgram[], zero: { x: number; y: number; z: number }, visit: (s: SimSegment) => void): { moves: number } | string {
   let count = 0;
-  for (const prog of programs) {
+  for (const [program, prog] of programs.entries()) {
     const inch = /\bG20\b/.test(prog.gcode);
     const k = inch ? MM_PER_INCH : 1;
     const parsed = parseGcodeMotion(prog.gcode);
@@ -89,6 +111,8 @@ export function simulate(g: SimGrid, programs: readonly SimProgram[], zero: { x:
       // The parser starts from 0,0,0, which is not where the machine is; the
       // first move of every program is the climb to safe height, so it is skipped.
       if (idx === 0 && m.kind === 'rapid') return;
+      const rapid = m.kind === 'rapid';
+      const rest = { program, rapid, feed: rapid || m.feed === undefined ? undefined : m.feed * k, line: m.line ?? 0 };
       const p = (q: { x: number; y: number; z: number }) => [q.x * k + zero.x, q.y * k + zero.y, q.z * k + zero.z] as const;
       if (m.kind === 'arc') {
         const c = [m.center.x * k + zero.x, m.center.y * k + zero.y] as const;
@@ -106,14 +130,19 @@ export function simulate(g: SimGrid, programs: readonly SimProgram[], zero: { x:
           const t = i / n;
           const ang = a0 + (a1 - a0) * t;
           const q = [c[0] + R * Math.cos(ang), c[1] + R * Math.sin(ang), a[2] + (b[2] - a[2]) * t] as const;
-          cutLine(g, prev, q, prog.toolRadius);
+          visit({ ...rest, a: prev, b: q });
           prev = q;
         }
-      } else cutLine(g, p(m.from), p(m.to), prog.toolRadius);
+      } else visit({ ...rest, a: p(m.from), b: p(m.to) });
       count++;
     });
   }
   return { moves: count };
+}
+
+/** Run programs over the grid, start to finish. Returns what traceMotion does. */
+export function simulate(g: SimGrid, programs: readonly SimProgram[], zero: { x: number; y: number; z: number }): { moves: number } | string {
+  return traceMotion(programs, zero, (s) => cutSegment(g, programs[s.program]!, s.a, s.b));
 }
 
 /** Height of the grid at a model point, or null outside it. */
