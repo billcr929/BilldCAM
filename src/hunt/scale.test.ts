@@ -1,0 +1,5 @@
+// @ts-nocheck
+import { test } from 'vitest'; import { applyCommand } from '../core/commands'; import { createDocument } from '../core/model'; import { loopTable, splitLoops, isSplit } from '../core/areas'; import { translate, scaleAbout } from '../core/editCommands'; import { Rand, randomShape } from '../safety/shapes'; import { run } from '../safety/jobs';
+test('scale', () => { for (const seed of [214, 348]) { const r = new Rand(seed * 31); let d = createDocument('mm'); const k = r.int(2, 3); for (let i = 0; i < k; i++) d = run(d, randomShape(r, r.num(-25, 25), r.num(-25, 25), r.num(30, 80)).add);
+  let f; if (r.chance(0.3)) { const q = r.pick(Object.keys(d.sketch.points)); f = applyCommand(d, { type: 'addFillet', kind: 'fillet', size: 3, points: [q] }); if (f.ok) d = f.doc; }
+  const e = run(d, { type: 'transformCurves', ids: Object.keys(d.sketch.curves), m: scaleAbout([0, 0], 1.3) }); const t = loopTable(e); console.log(seed, d.fillets, e.fillets); for (const l of splitLoops(d, true)) console.log(l.key.slice(0, 80), l.area.toFixed(2), (t.get(l.key)?.area / 1.69).toFixed(2)); } });
