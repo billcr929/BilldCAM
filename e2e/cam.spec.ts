@@ -336,6 +336,8 @@ test('a job with its stock removed, or its zero shape deleted, saves and opens a
 
   const save = async () => {
     const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')]);
+    // Opening before the save has finished would ask about unsaved changes.
+    await expect(page.getByText(/ •$/)).toHaveCount(0);
     return (await download.path())!;
   };
   const open = async (path: string) => {
