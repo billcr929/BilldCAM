@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { pickTool } from './ui';
 
 // Nesting: draw two parts, nest several of each onto sheets, then cut every
 // sheet with one set of toolpaths.
@@ -55,7 +56,7 @@ async function drawParts(page: Page) {
 
 test('nests copies onto sheets as one undo step', async ({ page }) => {
   await drawParts(page);
-  await page.getByRole('button', { name: 'Nest', exact: true }).click();
+  await pickTool(page, 'Nest');
   // There is no default sheet.
   await expect(nest(page).getByText('Enter the sheet size')).toBeVisible();
   await expect(nest(page).getByRole('button', { name: 'OK' })).toBeDisabled();
@@ -78,7 +79,7 @@ test('nests copies onto sheets as one undo step', async ({ page }) => {
 
 test('says when a part is too big, and Escape leaves the job alone', async ({ page }) => {
   await drawParts(page);
-  await page.getByRole('button', { name: 'Nest', exact: true }).click();
+  await pickTool(page, 'Nest');
   await type(page, 'Sheet width', '3.5');
   await type(page, 'Sheet length', '3.5');
   await expect(nest(page).getByText('Shape (2) doesn’t fit the sheet')).toBeVisible();
@@ -100,7 +101,7 @@ test('one set of toolpaths cuts every sheet, each saved to its own file', async 
   await clickAt(page, 2.5, -1, true);
   await page.getByRole('button', { name: 'Extrude', exact: true }).click();
   await page.getByRole('group', { name: 'Build' }).getByRole('button', { name: 'OK' }).click();
-  await page.getByRole('button', { name: 'Nest', exact: true }).click();
+  await pickTool(page, 'Nest');
   await type(page, 'Sheet width', '12');
   await type(page, 'Sheet length', '8');
   await type(page, 'Quantity of Extrude1 (1)', '9');

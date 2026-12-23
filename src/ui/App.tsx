@@ -39,7 +39,8 @@ import { NodeBar } from './NodeBar';
 import { chainsOf, curvesAtPoints, openShapeCount } from '../core/nodes';
 import type { AddCurves } from '../core/sketchCommands';
 import { MenuBar, type Menu, type MenuItem } from './MenuBar';
-import { ENABLED_TOOLS, TOOLS, Toolbar, toolShown, type ViewMode } from './Toolbar';
+import { GROUPS, TOOLS, Toolbar, toolShown, type ViewMode } from './Toolbar';
+import { StockBar } from './StockBar';
 import { useDocument, useStore } from './useStore';
 import type { Stock, XYZero } from '../core/model';
 import { FILE_EXTENSION, parseDocument, serializeDocument } from '../core/file';
@@ -66,7 +67,7 @@ import { InlayPanel, inlayCommand, newInlay, type InlayDraft } from './InlayPane
 import { useNest } from './useNest';
 import { Seg } from './fields';
 import { playJob, simulateJobWith, type PlayedFace, type Simulated } from '../cam/simulateJob';
-import { pinCentres, sideBoxes, turnMoves, turnOf, turnXY } from '../cam/turn';
+import { pinCentres, turnMoves, zeroOnBoard } from '../cam/turn';
 import { BackgroundCarver, loadStl, simulateInBackground } from '../cam/relief/runner';
 import { cellFor } from '../cam/relief/rough';
 import type { Mesh } from '../cam/relief/drop';
@@ -75,7 +76,7 @@ import { ReliefList } from './ReliefList';
 import { SimBar } from './SimBar';
 import { MM_PER_INCH } from '../core/units';
 import { StockPanel, withSize, zeroName, type StockPick } from './StockPanel';
-import { boxSnaps, type BoardLabel, type CamOverlay, type CamPick, type SheetBox } from '../views/camOverlay';
+import { boxSnaps, zeroMarks, type BoardLabel, type CamOverlay, type CamPick, type SheetBox } from '../views/camOverlay';
 import type { Cam3D } from '../views/ModelView3D';
 import { askSavePath, baseName, closeWindow, installFusionAddin, onWindowClose, openBytes, openFile, saveFiles, saveTo, sentFile } from './platform';
 import { FusionDialog } from './FusionDialog';
@@ -92,7 +93,7 @@ declare const __APP_VERSION__: string;
 const TEST_BUILD = 'Test build 1';
 
 /**
- * Stock setup for a new job: the sizes are empty, for the user to enter. The
+ * Stock setup with nothing to go by: the sizes are empty, for the user to enter. The
  * board's front left corner sits at 0,0, where X/Y zero starts too.
  */
 function emptyStock(library: BitLibrary): Stock {
@@ -165,9 +166,9 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const used = useMemo(() => sectionsUsed(doc), [doc]);
   const sections = useMemo(() => withNeeds([...switched, ...used]), [switched, used]);
   // CAM view state: the stock setup being edited, what it is picking, the picked row, the simulation.
-  // A new job opens on stock setup. `untouchedStock` is that empty setup, until something in it changes.
-  const [untouchedStock, setUntouchedStock] = useState<Stock | null>(() => (switched.has('vectors') ? emptyStock(library) : null));
-  const [stockDraft, setStockDraft] = useState<Stock | null>(untouchedStock);
+  const [stockDraft, setStockDraft] = useState<Stock | null>(null);
+  /** How stock setup opened: with what stock, for which board, and from which view. */
+  const setupFrom = useRef<{ stock: Stock; board: string | null; view: ViewMode } | null>(null);
   const [stockPick, setStockPick] = useState<StockPick | null>(null);
   const [pickedRow, setPickedRow] = useState<string | null>(null);
   /** The face of a two-sided job the CAM panel lists, and the face the step being built is cut from. */
@@ -390,7 +391,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
   useEffect(() => {
     if (lastOpen.current === openId) return;
     lastOpen.current = openId;
-    closeStockSetup();
+    // Unless it is stock setup itself that went to the other board.
+    if (setupFrom.current?.board !== openId) closeStockSetup();
     closeBars();
     const { toolpaths } = store.getDocument();
     const here = (id: string | null) => (toolpaths.some((t) => t.id === id || t.key === id) ? id : null);
@@ -485,24 +487,14 @@ export function App({ autosave }: { autosave: Autosaver }) {
           .map((r) => ({ moves: r.side === 'bottom' && plan.two ? turnMoves(r.moves, plan.two.turn) : r.moves, on: r.spec.key === pickedRow }));
     // Where the machine's zero is on the board: for the face listed, or the first one during setup.
     const two = stockDraft ? stockDraft.twoSided : plan?.two ? doc.stock?.twoSided : undefined;
-    let zero = box?.zero;
-    let mirrored: 'x' | 'y' | null = null;
     // During setup they show even where they can't stay, so it's plain which way to move them.
     const rect = stockDraft ? stockRect(doc, stockDraft) : box;
     const pins = two?.pins && rect && typeof rect !== 'string' ? { at: pinCentres(stockDraft ?? doc.stock!, rect), diameter: two.pins.diameter } : undefined;
-    if (box && two) {
-      const side = stockDraft ? two.first : camSide;
-      // The plan's stock has the top's zero; work from the one the user set.
-      const set = stockDraft ? box : resolveStock(doc, modelOnBoard(doc, camModel(doc)));
-      if (typeof set !== 'string') {
-        const turn = turnOf(two.turn, set);
-        zero = sideBoxes(stockDraft ?? doc.stock!, set, turn)[side].zero;
-        if (side === 'bottom') {
-          zero = turnXY(zero, turn);
-          mirrored = turn.axis;
-        }
-      }
-    }
+    // The plan's stock has the top's zero; work from the one the user set.
+    const set = !two || stockDraft ? box : resolveStock(doc, modelOnBoard(doc, camModel(doc)));
+    const on = box && two && set && typeof set !== 'string' ? zeroOnBoard(stockDraft ?? doc.stock!, set, stockDraft ? two.first : camSide) : null;
+    const zero = on?.at ?? box?.zero;
+    const mirrored = on?.turned?.axis ?? null;
     // While setting up stock from a shape, that shape shows as picked.
     const size = stockDraft?.size;
     const table = loopTable(doc);
@@ -522,11 +514,19 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const simFace = (sections.has('simulator') && sim?.faces.find((f) => f.side === simShown)) || null;
   const cam3d = useMemo((): Cam3D | null => {
     if (!camOverlay) return null;
-    const box = stockDraft ? (typeof draftBox === 'string' ? null : draftBox) : plan && typeof plan.stock !== 'string' ? plan.stock : null;
+    if (stockDraft) {
+      const box = typeof draftBox === 'string' ? null : draftBox;
+      const side = stockDraft.twoSided?.first ?? 'top';
+      const others = boards.flatMap((b) => (b.board.setup && typeof b.stock !== 'string' ? [b.stock] : []));
+      // Without a thickness yet, its outline lies on the sketch.
+      const stock = box ?? (camOverlay.stock && { ...camOverlay.stock, bottom: 0, top: 0 });
+      return { stock, others, paths: [], sim: null, setup: box ? zeroMarks(stockDraft, box, side) : { zero: null, spots: [] } };
+    }
+    const box = plan && typeof plan.stock !== 'string' ? plan.stock : null;
     const others = boards.flatMap((b) => (b.board.setup && typeof b.stock !== 'string' ? [b.stock] : []));
     // 3D has room for both faces' toolpaths.
     const turn = plan?.two?.turn;
-    const all = stockDraft || !plan ? [] : [...plan.rows, ...plan.proposals].filter((r) => !r.toolpath || r.toolpath.enabled);
+    const all = !plan ? [] : [...plan.rows, ...plan.proposals].filter((r) => !r.toolpath || r.toolpath.enabled);
     return { stock: box, others, paths: sim ? [] : turn ? all.map((r) => ({ moves: r.side === 'bottom' ? turnMoves(r.moves, turn) : r.moves, on: r.spec.key === pickedRow })) : camOverlay.paths, sim: simFace?.play ?? sim?.grid ?? null };
   }, [camOverlay, boards, stockDraft, draftBox, plan, sim, simFace, pickedRow]);
 
@@ -576,6 +576,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
   };
 
   const openPattern = (id: string | null) => {
+    if (settingUp()) return;
     closeBars();
     setTool('select');
     if (view !== '2d' && !id) show('2d');
@@ -605,7 +606,13 @@ export function App({ autosave }: { autosave: Autosaver }) {
   };
   // From the latest draft: a click in the drawing also finishes the box being typed in.
   const changeText = useCallback((patch: Partial<TextSpec>) => setTextDraft((d) => d && { ...d, spec: { ...d.spec, ...patch } }), []);
+  /** Stock setup has the screen to itself: drawing and building wait until it is closed. */
+  const settingUp = (): boolean => {
+    if (stockDraft) showError('Stock setup is still open');
+    return stockDraft !== null;
+  };
   const openText = (id?: string) => {
+    if (settingUp()) return;
     const text = id === undefined ? undefined : doc.texts.find((t) => t.id === id);
     const layerId = text ? doc.sketch.curves[text.curves[0]!]!.layerId : doc.activeLayerId;
     const layer = doc.layers.find((l) => l.id === layerId);
@@ -618,13 +625,21 @@ export function App({ autosave }: { autosave: Autosaver }) {
     setTextDraft(text ? editText(text) : newText(doc.units));
   };
   const openNodes = () => {
+    if (settingUp()) return;
     closeBars();
     setTool('select');
     if (view !== '2d') show('2d');
     setNodes(new Set());
     setNodesOn(true);
   };
+  const openOffset = () => {
+    if (settingUp()) return;
+    closeBars();
+    setTool('select');
+    setOffsetOpen(true);
+  };
   const openCloseShapes = () => {
+    if (settingUp()) return;
     closeBars();
     setTool('select');
     if (view !== '2d') show('2d');
@@ -645,11 +660,10 @@ export function App({ autosave }: { autosave: Autosaver }) {
   };
 
   const openBuild = (kind: StepKind) => {
+    if (settingUp()) return;
     closeBars();
     setTool('select');
     editSelection.current = null;
-    // Building instead: stock is then set up from the model, so the empty setup steps aside.
-    if (stockDraft && stockDraft === untouchedStock) closeStockSetup();
     setBuild({ stepId: null, kind });
   };
   const editStep = (id: string) => {
@@ -715,6 +729,17 @@ export function App({ autosave }: { autosave: Autosaver }) {
   });
 
   const pickTool = (id: string) => {
+    if (id !== 'select' && settingUp()) return;
+    // What only opens something, or acts at once.
+    if (id === 'close') return closeOpen ? setCloseOpen(false) : openCloseShapes();
+    if (id === 'table') return setTableOpen((o) => !o);
+    if (id === 'importFile') return importInput.current?.click();
+    if (id === 'trace') return pictureInput.current?.click();
+    if (id === 'stl') return void importStl();
+    if (id === 'fusion') return void importFusion();
+    if (id === 'inlay') return openInlay(null);
+    const op = [...ALL_OPS, ...CARVE_OPS].find((o) => o === id);
+    if (op) return isReliefOp(op) ? newCarving(op) : newToolpath(op);
     // Picks on the canvas would swallow the tool's clicks.
     setTpShapePick(null);
     setStockPick(null);
@@ -743,9 +768,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
     const offsetWasOpen = offsetOpen;
     closeBars();
     if (id === 'off') {
-      if (offsetWasOpen) return;
-      setTool('select');
-      setOffsetOpen(true);
+      if (!offsetWasOpen) openOffset();
       return;
     }
     if (id !== 'select' && id !== 'trim' && !isDrawTool(id)) return;
@@ -796,7 +819,6 @@ export function App({ autosave }: { autosave: Autosaver }) {
       closeBars();
       setTool('select');
       setNodes(new Set());
-      if (untouchedStock && stockDraft === untouchedStock) closeStockSetup();
     }
     const says = [
       asked && also.length ? `Also on: ${labelsOf(also)}` : '',
@@ -806,11 +828,6 @@ export function App({ autosave }: { autosave: Autosaver }) {
       off.includes('arcs') ? 'Arcs go out as short lines' : '',
     ].filter(Boolean);
     if (says.length) setToast(says.join('. '));
-  };
-  /** The text panel sits where the CAM panel goes, so asking for CAM closes it. */
-  const toggleCam = () => {
-    setCamOpen((o) => textDraft !== null || !o);
-    setTextDraft(null);
   };
   const toolDone = useCallback(() => setTool('select'), []);
 
@@ -929,7 +946,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
     setTool('select');
     setSim(null);
     setCamOpen(true);
-    if (view !== '2d') show('2d');
+    show('2d');
     // The sheet: the stock, else the last nest's, else a rectangle drawn around the parts.
     const rect = doc.stock ? stockRect(doc, doc.stock) : doc.sheets?.box ?? findParts(doc, new Set()).sheet;
     const box = typeof rect === 'string' ? null : rect;
@@ -965,21 +982,55 @@ export function App({ autosave }: { autosave: Autosaver }) {
   // Stock setup: start from the job's stock, or from the biggest outline plus 1/2" (shown, not saved until OK).
   // Sizes that can't be read from the drawing or the model are left empty.
   const openStockSetup = () => {
-    setAddingBoard(false);
+    if (stockDraft) return;
+    if (doc.stock) return startStockSetup(doc.stock);
+    const empty = emptyStock(library);
+    startStockSetup({
+      ...empty,
+      size: doc.sheets ? { kind: 'box', ...doc.sheets.box } : defaultStockSize(doc, camModel(doc)) ?? empty.size,
+      thickness: modelHeight(camModel(doc)) !== null ? { kind: 'model' } : empty.thickness,
+    });
+  };
+  /** The stock setup screen, on this stock. It opens in 3D, and closing it goes back to the view there was. */
+  const startStockSetup = (stock: Stock, adding = false) => {
+    setupFrom.current = { stock, board: activeBoard(store.getDocument())?.id ?? null, view: stockDraft ? setupFrom.current!.view : view };
+    setAddingBoard(adding);
     setBoardName(null);
+    setStockPick(null);
+    setTpShapePick(null);
     closeTrace();
     closeBars();
     setTool('select');
     setSim(null);
     setCamOpen(true);
-    if (doc.stock) return setStockDraft(doc.stock);
-    const empty = emptyStock(library);
-    setStockDraft({
-      ...empty,
-      size: doc.sheets ? { kind: 'box', ...doc.sheets.box } : defaultStockSize(doc, camModel(doc)) ?? empty.size,
-      thickness: modelHeight(camModel(doc)) !== null ? { kind: 'model' } : empty.thickness,
-    });
-    if (view !== '2d') show('2d');
+    setStockDraft(stock);
+    if (!stockDraft) show('3d');
+  };
+  /** Puts the open setup in the job, unless nothing in it was changed. False if it can't be. */
+  const keepStockSetup = (): boolean => {
+    if (!stockDraft) return true;
+    const untouched = stockDraft === setupFrom.current?.stock && boardName === null;
+    if (untouched && (addingBoard || doc.stock)) return true;
+    const err = typeof draftBox === 'string' ? draftBox : sendStock();
+    if (err) showError(err);
+    return !err;
+  };
+  const sendStock = (): string | null => {
+    const pushes = draft?.pushes ?? [];
+    if (typeof pushes === 'string') return pushes;
+    const cmd: Command = addingBoard
+      ? { type: 'addBoard', stock: stockDraft!, ...(boardName !== null ? { name: boardName } : {}) }
+      : { type: 'setStock', stock: stockDraft!, ...(boardName !== null ? { boardName } : {}) };
+    return store.dispatch(pushes.length ? { type: 'batch', commands: [cmd, ...pushes] } : cmd);
+  };
+  /** Another of the job's stocks, from the tabs of the setup screen. */
+  const setUpBoard = (id: string) => {
+    if (!keepStockSetup()) return;
+    // The first of two is named only once the second is in the job.
+    const known = store.getDocument().boards?.some((b) => b.id === id);
+    const err = known ? store.dispatch({ type: 'setActiveBoard', id }) : null;
+    if (err) return showError(err);
+    startStockSetup(store.getDocument().stock!);
   };
   const keepLibrary = (next: BitLibrary) => {
     setLibrary(next);
@@ -1014,8 +1065,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
     // A stock setup still open holds its own copy of the material.
     if (stockDraft) {
       const draft = { ...stockDraft, material: jobMaterial(stockDraft.material, library, next, inUse) };
-      // Changing bits doesn't count as starting on the stock.
-      if (stockDraft === untouchedStock) setUntouchedStock(draft);
+      // Changing bits doesn't count as a change to the stock.
+      if (stockDraft === setupFrom.current?.stock) setupFrom.current = { ...setupFrom.current, stock: draft };
       setStockDraft(draft);
     }
     if (next !== library) keepLibrary(next);
@@ -1023,23 +1074,22 @@ export function App({ autosave }: { autosave: Autosaver }) {
   };
   /** Stock setup for one more board: its size is empty; zero, safe Z and material start as the open board's. */
   const addBoard = () => {
-    if (!doc.stock) return openStockSetup();
-    openStockSetup();
+    if (!keepStockSetup()) return;
+    const now = store.getDocument();
+    if (!now.stock) return openStockSetup();
     const empty = emptyStock(library);
-    const { x, y } = nextBoardSpot(doc);
-    const { zZero, xyZero, safeZ, material } = doc.stock;
-    setStockDraft({ ...empty, size: { kind: 'box', minX: x, minY: y, maxX: NaN, maxY: NaN }, zZero, xyZero: xyZero.kind === 'anchor' ? xyZero : empty.xyZero, safeZ, material });
-    setAddingBoard(true);
-    if (view !== '2d') show('2d');
+    const { x, y } = nextBoardSpot(now);
+    const { zZero, xyZero, safeZ, material } = now.stock;
+    startStockSetup({ ...empty, size: { kind: 'box', minX: x, minY: y, maxX: NaN, maxY: NaN }, zZero, xyZero: xyZero.kind === 'anchor' ? xyZero : empty.xyZero, safeZ, material }, true);
   };
   /** Inlay settings: for the selected shapes, or for an inlay already in the job. */
   const openInlay = (id: string | null, picked: ReadonlySet<string> = selection) => {
     setCamOpen(true);
     if (!doc.stock) {
-      if (!stockDraft) openStockSetup();
+      openStockSetup();
       return showError('Set up stock first');
     }
-    if (stockDraft) return showError('Stock setup is still open');
+    if (settingUp()) return;
     let shapes: readonly string[] = [];
     if (id === null) {
       const whole = new Set([...picked].flatMap((c) => (c.startsWith(AREA) ? [c] : connectedChain(doc, c))));
@@ -1091,6 +1141,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
     if (err) showError(err);
   };
   const closeStockSetup = () => {
+    if (setupFrom.current) show(setupFrom.current.view);
+    setupFrom.current = null;
     setAddingBoard(false);
     setBoardName(null);
     setStockDraft(null);
@@ -1100,10 +1152,10 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const newToolpath = (op: OpKind, picked: ReadonlySet<string> = sections.has('vectors') ? selection : new Set()) => {
     setCamOpen(true);
     if (!doc.stock) {
-      if (!stockDraft) openStockSetup();
+      openStockSetup();
       return showError('Set up stock first');
     }
-    if (stockDraft) return showError('Stock setup is still open');
+    if (settingUp()) return;
     // One line of a shape stands for the whole shape.
     const whole = new Set([...picked].flatMap((id) => (id.startsWith(AREA) ? [id] : connectedChain(doc, id))));
     const shapes = toolpathShapes(whole, findLoops(doc, true), regions, op);
@@ -1141,10 +1193,10 @@ export function App({ autosave }: { autosave: Autosaver }) {
     const material = doc.stock?.material;
     setCamOpen(true);
     if (!material) {
-      if (!stockDraft) openStockSetup();
+      openStockSetup();
       return showError('Set up stock first');
     }
-    if (stockDraft) return showError('Stock setup is still open');
+    if (settingUp()) return;
     const rough = op === 'relief3dRough';
     // The bit the last toolpath of this kind used, else the first that fits.
     const last = [...doc.toolpaths].reverse().find((t) => t.op === op);
@@ -1167,6 +1219,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
     setOpenToolpath(id);
     setPickedRow(id);
   };
+  const setZeroSpot = useCallback((fx: 0 | 0.5 | 1, fy: 0 | 0.5 | 1) => setStockDraft((d) => d && { ...d, xyZero: { kind: 'anchor', fx, fy } }), []);
   const camPick = useMemo((): CamPick | null => {
     if (centerPick) {
       return {
@@ -1305,6 +1358,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
   );
   const simulateJob = () => {
     if (sim) return setSim(null);
+    if (settingUp()) return;
     const { doc, plan } = planNow();
     if (!plan || typeof plan.stock === 'string') return;
     const st = plan.stock;
@@ -1419,9 +1473,6 @@ export function App({ autosave }: { autosave: Autosaver }) {
     store.replace(createDocument());
     setJobFile(null);
     startAfresh();
-    const empty = switched.has('vectors') ? emptyStock(library) : null;
-    setUntouchedStock(empty);
-    setStockDraft(empty);
     setCamOpen(true);
   };
 
@@ -1473,6 +1524,12 @@ export function App({ autosave }: { autosave: Autosaver }) {
     const p = before.sketch.points[was.pointId];
     if (p?.x === now.x && p.y === now.y) setToast(`X/Y zero stays at ${zeroName(now, doc.units)}`);
   }, [doc]);
+
+  // Stock setup in 3D shows the whole board as soon as it has a size, and again for another board.
+  const setupShown = stockDraft && view === '3d' && cam3d?.stock ? `${openId} ${addingBoard}` : null;
+  useEffect(() => {
+    if (setupShown) view3d.current?.home();
+  }, [setupShown]);
 
   const home = () => (view === '2d' ? view2d.current?.home() : view3d.current?.home());
 
@@ -1569,7 +1626,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
         if (nodesOn) deleteNodes();
         else deleteSelection();
       } else if (!mod && !e.altKey && e.key.length === 1) {
-        const t = TOOLS.find((x) => x.key?.toLowerCase() === key && ENABLED_TOOLS.has(x.id) && toolShown(x, sections));
+        const t = TOOLS.find((x) => x.key?.toLowerCase() === key && toolShown(x, sections));
         if (!t) return;
         // Text opens a box ready to type in; the key itself isn't part of the text.
         e.preventDefault();
@@ -1627,11 +1684,10 @@ export function App({ autosave }: { autosave: Autosaver }) {
     },
     {
       label: 'Sketch',
-      items: [...TOOLS.filter((t) => t.id !== 'select' && t.id !== 'ext' && t.id !== 'cut' && t.id !== 'carve' && t.id !== 'nest' && toolShown(t, sections)).map((t) => ({
+      items: [...GROUPS.filter((g) => g.id === 'draw' || g.id === 'edit' || g.id === 'size').flatMap((g) => g.tools).filter((t) => t.id !== 'close' && t.id !== 'table' && toolShown(t, sections)).map((t) => ({
         label: t.label,
         shortcut: t.key,
         checked: t.id === 'nodes' ? nodesOn : (tools.mode ?? tool) === t.id,
-        disabled: !ENABLED_TOOLS.has(t.id),
         onSelect: () => pickTool(t.id),
       })), ...only('nodes', { separator: true, label: '' }, { label: 'Close shapes…', checked: closeOpen, onSelect: openCloseShapes })],
     },
@@ -1677,6 +1733,9 @@ export function App({ autosave }: { autosave: Autosaver }) {
     { label: 'Help', items: [{ label: 'About BilldCAM', onSelect: () => setAbout(true) }] },
   ];
 
+  const toolInUse = textDraft ? 'text' : tools.mode ? tools.mode : nesting ? 'nest' : nodesOn ? 'nodes' : closeOpen ? 'close' : offsetOpen ? 'off' : pattern && !pattern.id ? 'pat' : inlayDraft?.id === null ? 'inlay' : build && !build.stepId ? (build.kind === 'extrude' ? 'ext' : build.kind) : tool;
+  const activeTools = new Set([toolInUse, ...(tableShown ? ['table'] : [])]);
+
   return (
     <SectionsContext.Provider value={sections}>
     <BoxNamesContext.Provider value={boxNames}>
@@ -1712,9 +1771,21 @@ export function App({ autosave }: { autosave: Autosaver }) {
         units={doc.units}
         onUnits={(units) => store.dispatch({ type: 'setUnits', units })}
       />
-      <Toolbar tool={textDraft ? 'text' : tools.mode ? tools.mode : nesting ? 'nest' : nodesOn ? 'nodes' : offsetOpen ? 'off' : pattern && !pattern.id ? 'pat' : build && !build.stepId ? (build.kind === 'extrude' ? 'ext' : build.kind) : tool} onTool={pickTool} view={view} camOpen={camOpen && !textDraft} onView={show} onToggleCam={toggleCam} />
+      {stockDraft ? (
+        <StockBar
+          stocks={draft?.doc.boards ?? []}
+          open={draft ? activeBoard(draft.doc)?.id ?? null : null}
+          openName={boardName}
+          onOpen={setUpBoard}
+          onAdd={sections.has('boards') ? addBoard : null}
+          view={view}
+          onView={show}
+        />
+      ) : (
+        <Toolbar active={activeTools} onTool={pickTool} view={view} onView={show} />
+      )}
       <div className="main">
-        <LeftPanel
+        {!stockDraft && <LeftPanel
           doc={doc}
           results={model.steps}
           editingStep={build?.stepId ?? null}
@@ -1738,7 +1809,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
               onError={showError}
             />
           }
-        />
+        />}
         <div className="center">
         <main className="canvas-area">
           <div className="view" style={{ display: view === '2d' ? 'block' : 'none' }}>
@@ -1775,11 +1846,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
                   onError={showError}
                 />
               )}
-              onOffset={() => {
-                closeBars();
-                setTool('select');
-                setOffsetOpen(true);
-              }}
+              onOffset={openOffset}
               onBuild={openBuild}
               boardLabels={
                 stockDraft || nesting || inlayDraft || build || pattern || nodesOn || closeOpen || tools.mode
@@ -1817,7 +1884,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
           </div>
           {seen3d && (
             <div className="view" style={{ display: view === '3d' ? 'block' : 'none' }}>
-              <ModelView3D doc={previewDoc ?? doc} model={shownModel} projection={projection} cam={cam3d} reliefs={reliefs3d} ref={view3d} />
+              <ModelView3D doc={previewDoc ?? doc} model={shownModel} projection={projection} cam={cam3d} reliefs={reliefs3d} onZero={setZeroSpot} ref={view3d} />
             </div>
           )}
           {view === '2d' && tools.mode === 'con' && <ConstrainBar tools={tools} />}
@@ -1896,10 +1963,10 @@ export function App({ autosave }: { autosave: Autosaver }) {
               }}
             />
           )}
-          {view === '2d' && (
+          {view === '2d' && !stockDraft && (
             <DepthControl mode={shownDepth} onMode={setDepthMode} levels={depthLevels} units={doc.units} under={depthSide === 'bottom'} />
           )}
-          {view === '2d' && !offsetOpen && !closeOpen && !nodesOn && !build && !pattern && !nesting && !inlayDraft && !tools.mode && !textDraft && tool === 'select' && selectedCurves.size > 0 && (
+          {view === '2d' && !stockDraft && !offsetOpen && !closeOpen && !nodesOn && !build && !pattern && !nesting && !inlayDraft && !tools.mode && !textDraft && tool === 'select' && selectedCurves.size > 0 && (
             <SelectionBar doc={doc} selection={selectedCurves} count={pickedCount} lock={lockSize} onLock={setLockSize} open={sections.has('nodes') ? openCount : 0} onCloseShapes={openCloseShapes} hasText={pickedTexts.length > 0} onEditText={pickedTexts.length === 1 && pickedCount === 1 ? () => openText(pickedTexts[0]!.id) : undefined} dispatch={store.dispatch} onError={showError} />
           )}
           {view === '3d' && simFace && (
@@ -1941,7 +2008,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
                   className="btn small"
                   onClick={() => {
                     setProjection('orthographic');
-                    view3d.current?.setView(doc.stock?.twoSided?.turn === 'frontBack' ? 'bottomFlipped' : 'bottom');
+                    view3d.current?.setView((stockDraft ?? doc.stock)?.twoSided?.turn === 'frontBack' ? 'bottomFlipped' : 'bottom');
                   }}
                 >
                   Bottom
@@ -2002,7 +2069,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
         )}
         <CamPanel
           key={jobCount}
-          hidden={textDraft !== null || trace !== null}
+          hidden={textDraft !== null || trace !== null || stockDraft !== null}
           doc={doc}
           plan={plan}
           open={camOpen}
@@ -2079,48 +2146,40 @@ export function App({ autosave }: { autosave: Autosaver }) {
             if (next) keepLibrary(next);
             else showError('Saved in this job only: the library has a different bit under that name');
           }}
-          stockSetup={
-            stockDraft && (
-              <StockPanel
-                doc={doc}
-                library={library}
-                draft={stockDraft}
-                box={draftBox ?? 'Working…'}
-                modelHeight={draftModel ? modelHeight(draftModel) : null}
-                shapeName={stockDraft.size.kind === 'shape' ? shapeName(stockDraft.size.key) : null}
-                picking={stockPick}
-                onPicking={(p) => {
-                  // Picks happen in the 2D view.
-                  if (p && view !== '2d') show('2d');
-                  if (p) tools.stop();
-                  setStockPick(p);
-                }}
-                onDraft={setStockDraft}
-                boardName={addingBoard ? boardName ?? nextBoardName(doc) : openId ? boardName ?? activeBoard(doc)!.name : null}
-                onBoardName={setBoardName}
-                existing={!!doc.stock && !addingBoard && doc.boards?.length !== 1}
-                onRemove={() => {
-                  const err = store.dispatch(openId ? { type: 'removeBoard', id: openId } : { type: 'clearStock' });
-                  if (err) showError(err);
-                  else closeStockSetup();
-                }}
-                onCancel={closeStockSetup}
-                onOK={() => {
-                  const pushes = draft?.pushes ?? [];
-                  if (typeof pushes === 'string') return showError(pushes);
-                  const cmd: Command = addingBoard
-                    ? { type: 'addBoard', stock: stockDraft, ...(boardName !== null ? { name: boardName } : {}) }
-                    : { type: 'setStock', stock: stockDraft, ...(boardName !== null ? { boardName } : {}) };
-                  const err = store.dispatch(pushes.length ? { type: 'batch', commands: [cmd, ...pushes] } : cmd);
-                  if (err) return showError(err);
-                  closeStockSetup();
-                  // Nothing drawn yet: show the whole board to draw on.
-                  if (Object.keys(doc.sketch.curves).length === 0) setTimeout(() => view2d.current?.home(), 50);
-                }}
-              />
-            )
-          }
         />
+        {stockDraft && (
+          <StockPanel
+            doc={doc}
+            library={library}
+            draft={stockDraft}
+            box={draftBox ?? 'Working…'}
+            modelHeight={draftModel ? modelHeight(draftModel) : null}
+            shapeName={stockDraft.size.kind === 'shape' ? shapeName(stockDraft.size.key) : null}
+            picking={stockPick}
+            onPicking={(p) => {
+              // Picks happen in the 2D view.
+              if (p && view !== '2d') show('2d');
+              setStockPick(p);
+            }}
+            onDraft={setStockDraft}
+            boardName={addingBoard ? boardName ?? nextBoardName(doc) : openId ? boardName ?? activeBoard(doc)!.name : null}
+            onBoardName={setBoardName}
+            existing={!!doc.stock && !addingBoard && doc.boards?.length !== 1}
+            onRemove={() => {
+              const err = store.dispatch(openId ? { type: 'removeBoard', id: openId } : { type: 'clearStock' });
+              if (err) showError(err);
+              else closeStockSetup();
+            }}
+            onCancel={closeStockSetup}
+            onOK={() => {
+              const err = sendStock();
+              if (err) return showError(err);
+              closeStockSetup();
+              // Nothing drawn yet: show the whole board to draw on.
+              if (Object.keys(doc.sketch.curves).length === 0) setTimeout(() => view2d.current?.home(), 50);
+            }}
+          />
+        )}
       </div>
       {bitsOpen && (
         <BitLibraryScreen

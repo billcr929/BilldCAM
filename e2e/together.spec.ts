@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { binaryStl, dome } from '../src/cam/relief/testMeshes';
+import { openSetup, pickTool, rightPanel, setup } from './ui';
 
 // One job that uses everything at once: variables, a pattern, wood left on the
 // sides, an inlay, lettering cleared and V-carved on a second stock, and a 3D
@@ -33,14 +34,13 @@ interface Billd {
 type W = { billdcam: Billd };
 const getDoc = (page: Page) => page.evaluate(() => (window as unknown as W).billdcam.getDocument());
 const cam = (page: Page) => page.getByRole('complementary', { name: 'CAM panel' });
-const setup = (page: Page) => page.getByRole('group', { name: 'Stock setup' });
 const stocks = (page: Page) => cam(page).getByRole('list', { name: 'Stock list' });
 const open = (page: Page, name: RegExp) => stocks(page).getByRole('button', { name }).click();
 const shot = async (page: Page, name: string) => {
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` });
 };
 async function type(page: Page, label: string, v: string) {
-  const box = cam(page).getByRole('textbox', { name: label, exact: true });
+  const box = rightPanel(page).getByRole('textbox', { name: label, exact: true });
   await box.fill(v);
   await box.press('Enter');
 }
@@ -55,7 +55,7 @@ async function click(page: Page, left: number, x: number, y: number) {
   await page.mouse.click(px, py);
 }
 async function rect(page: Page, left: number, x0: number, y0: number, x1: number, y1: number) {
-  await page.getByRole('toolbar', { name: 'Tools' }).getByRole('button', { name: 'Rectangle', exact: true }).click();
+  await pickTool(page, 'Rectangle');
   await click(page, left, x0, y0);
   await click(page, left, x1, y1);
   await page.keyboard.press('Escape');
@@ -94,12 +94,13 @@ test('a job with everything in it: made, changed, saved, opened again and cut', 
   await addVariable(page, 'thick', '0.75');
   await addVariable(page, 'deep', '0.25');
   await addVariable(page, 'skin', '0.02');
+  await openSetup(page);
   await size(page, '10', '8', 'thick');
 
   // Stock 1: a row of pockets from one drawn, and an inlay.
   await rect(page, 0, 1, 1, 2, 2);
   await click(page, 0, 1.5, 1.5);
-  await page.getByRole('toolbar', { name: 'Tools' }).getByRole('button', { name: 'Pattern' }).click();
+  await pickTool(page, 'Pattern');
   const bar = page.getByRole('group', { name: 'Pattern' });
   await bar.getByLabel('Columns').fill('3');
   await bar.getByLabel('Column spacing').fill('2.5');
@@ -131,7 +132,7 @@ test('a job with everything in it: made, changed, saved, opened again and cut', 
       return (b.setup?.stock ?? d.stock).size.minX / 25.4;
     }, name);
   const sign = await at('Sign');
-  await page.getByRole('toolbar', { name: 'Tools' }).getByRole('button', { name: 'Text', exact: true }).click();
+  await pickTool(page, 'Text');
   const text = page.getByRole('complementary', { name: 'Text' });
   await page.getByTestId('font-file').setInputFiles('node_modules/@expo-google-fonts/roboto-slab/700Bold/RobotoSlab_700Bold.ttf');
   await text.getByRole('textbox', { name: 'Text', exact: true }).fill('SHOP');

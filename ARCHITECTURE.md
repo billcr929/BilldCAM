@@ -188,6 +188,12 @@ on the computer. Browser tests run with every section on.
 
 The model stores every length in millimetres. Units (`in` / `mm`, default inches) only change how numbers are shown and typed (`src/core/units.ts`).
 
+## Screen layout
+
+The toolbar's groups, what each drop-down holds and which tools stand on the bar are one list, `GROUPS` in `src/ui/Toolbar.tsx`; keys and the Sketch menu read the same list. A tool whose section is switched off drops out, and a group with nothing left goes too.
+
+Stock setup is a screen of its own: while `stockDraft` in `App.tsx` is set, `StockBar` takes the toolbar's place, `StockPanel` the CAM panel's, and drawing and building wait. It uses the same 2D and 3D views as everything else. The 3D view gets zero's axes and the nine spots it can be set on from `zeroMarks` in `src/views/camOverlay.ts`. Nothing goes in the job before OK, or a click on another stock's tab.
+
 ## Folders
 
 | Folder | What it holds | Rules |

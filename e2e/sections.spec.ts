@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { SECTIONS } from '../src/ui/sectionList';
+import { openSetup, pickTool, setup } from './ui';
 
 // The Developer menu: what shows with everything off, switching sections on
 // and off, and that no switch ever changes a job.
@@ -38,6 +39,12 @@ async function developer(page: Page, ...names: string[]) {
   }
   await page.keyboard.press('Escape');
 }
+async function toolMenu(page: Page, group: string) {
+  await tools(page).getByRole('button', { name: `${group} tools` }).click();
+  const out = await page.getByRole('menu').locator('.label').allTextContents();
+  await page.keyboard.press('Escape');
+  return out;
+}
 async function items(page: Page, menu: string) {
   await page.getByRole('menuitem', { name: menu, exact: true }).click();
   const out = await page.getByRole('menu').locator('.label').allTextContents();
@@ -46,10 +53,12 @@ async function items(page: Page, menu: string) {
 }
 
 test('starts as round 1, with the simulator on', async ({ page }) => {
-  await expect(tools(page).locator('.tb')).toHaveText(['Select', 'Line', 'Arc', 'Circle', 'Rectangle', 'Polygon', 'Curve', 'Offset', 'Extrude', 'Cut', 'Carve']);
+  await expect(tools(page).locator('.tb')).toHaveText(['Select', 'Line', 'Arc', 'Circle', 'Rectangle', 'Polygon', 'Offset', 'Extrude', 'Cut', 'Carve', 'SVG, DXF']);
+  expect(await tools(page).locator('.tool-head').allTextContents()).toEqual(['Draw ▾', 'Edit ▾', 'Build ▾', 'Insert ▾']);
+  expect(await toolMenu(page, 'Draw')).toEqual(['Line', 'Arc', 'Circle', 'Rectangle', 'Polygon', 'Curve']);
   expect(await items(page, 'File')).toEqual(['New', 'Open…', 'Save', 'Save as…', 'Import SVG or DXF…']);
   expect(await items(page, 'CAM')).toEqual(['Stock setup…', 'Bit library…', 'Simulate', 'Save G-code…']);
-  await expect(page.getByRole('group', { name: 'Stock setup' })).toHaveCount(0);
+  await expect(setup(page)).toHaveCount(0);
   await expect(page.getByLabel('Machine')).toHaveCount(0);
   await expect(page.getByText('Variables', { exact: true })).toHaveCount(0);
   await expect(page.getByText('3D models', { exact: true })).toHaveCount(0);
@@ -84,7 +93,7 @@ test('every section can be switched on and off by itself', async ({ page }) => {
     await expect(page.getByRole('complementary', { name: 'CAM panel' })).toBeVisible();
   }
   await developer(page, 'All on');
-  await expect(tools(page).locator('.tb')).toHaveCount(19);
+  await expect(tools(page).locator('.tb')).toHaveCount(20);
   await developer(page, 'All off');
   await expect(tools(page).locator('.tb')).toHaveCount(11);
   expect(await getDoc(page)).toEqual(before);
@@ -97,13 +106,14 @@ test('a saved job with V-carving and text opens, cuts and saves the same with ev
   await page.getByRole('menuitem', { name: 'New' }).click();
   const cam = page.getByRole('complementary', { name: 'CAM panel' });
   const type = async (label: string, v: string) => {
-    const box = cam.getByRole('textbox', { name: label, exact: true });
+    const box = setup(page).getByRole('textbox', { name: label, exact: true });
     await box.fill(v);
     await box.press('Enter');
   };
+  await openSetup(page);
   for (const [l, v] of [['Width', '8'], ['Length', '4'], ['Thickness', '0.75']] as const) await type(l, v);
-  await cam.getByRole('button', { name: 'OK' }).click();
-  await tools(page).getByRole('button', { name: 'Text' }).click();
+  await setup(page).getByRole('button', { name: 'OK' }).click();
+  await pickTool(page, 'Text');
   const text = page.getByRole('complementary', { name: 'Text' });
   await page.getByTestId('font-file').setInputFiles(SLAB);
   await expect(text.getByRole('button', { name: 'Font', exact: true })).not.toHaveText('No font');
@@ -129,7 +139,7 @@ test('a saved job with V-carving and text opens, cuts and saves the same with ev
   await expect(toast(page)).toContainText('Still used by this job: V-carve');
   const same = async () => {
     // What the job uses is still there to edit.
-    await expect(tools(page).getByRole('button', { name: 'Text' })).toBeVisible();
+    expect(await toolMenu(page, 'Draw')).toContain('Text');
     await expect(page.getByLabel(/^Operation for/)).toHaveValue('vcarve');
     expect(JSON.parse(await save('File', 'Save as…'))).toEqual(JSON.parse(job));
     expect(await save('CAM', 'Save G-code…')).toBe(gcode);
@@ -174,10 +184,9 @@ test('with everything off, the coaster made on screen gives the round 1 G-code',
   await build.getByRole('button', { name: 'OK' }).click();
 
   await cam.getByRole('button', { name: 'Set up' }).click();
-  const setup = page.getByRole('group', { name: 'Stock setup' });
-  await expect(setup.getByText('Sides', { exact: true })).toHaveCount(0);
-  await setup.getByRole('button', { name: 'Centre' }).click();
-  await setup.getByRole('button', { name: 'OK' }).click();
+  await expect(setup(page).getByText('Sides', { exact: true })).toHaveCount(0);
+  await setup(page).getByRole('button', { name: 'Centre' }).click();
+  await setup(page).getByRole('button', { name: 'OK' }).click();
   await cam.getByRole('button', { name: 'Suggest' }).click();
   await cam.getByRole('button', { name: 'OK' }).click();
   for (const name of ['Pocket1', 'Extrude1 outline']) {

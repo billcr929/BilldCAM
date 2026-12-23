@@ -14,13 +14,14 @@ test.beforeEach(async ({ page }) => {
   page.on('filechooser', () => {});
   await page.goto('/');
   await expect(page.getByTestId('view-2d')).toBeVisible();
-  await page.evaluate(() => (window as unknown as { billdcam: { fitView(...b: number[]): void } }).billdcam.fitView(-6 * 25.4, -6 * 25.4, 6 * 25.4, 6 * 25.4));
+  await fit(page);
 });
 
 test.afterEach(() => {
   expect(errors, 'errors in the page').toEqual([]);
 });
 
+const fit = (page: Page) => page.evaluate(() => (window as unknown as { billdcam: { fitView(...b: number[]): void } }).billdcam.fitView(-6 * 25.4, -6 * 25.4, 6 * 25.4, 6 * 25.4));
 async function at(page: Page, xIn: number, yIn: number): Promise<[number, number]> {
   const box = (await page.getByTestId('view-2d').boundingBox())!;
   const side = 12 * 25.4;
@@ -175,9 +176,8 @@ test('cuts the coaster: stock setup, show and OK, simulate, Mach3 G-code', async
   expect(nc.suggestedFilename()).toBe('job-1-1-4in-flat-end-mill.nc');
   expect(readFileSync((await nc.path())!, 'utf8')).toMatch(/^\( Job: .*\)\nG90 G94 G17\nG91\.1\nG20\nG54\n/);
   await page.reload();
-  // The unsaved coaster is offered back first, and a new job opens on its stock.
+  // The unsaved coaster is offered back first.
   await page.getByRole('dialog').getByRole('button', { name: 'Not now' }).click();
-  await page.getByRole('group', { name: 'Stock setup' }).getByRole('button', { name: 'Cancel' }).click();
   await expect(cam(page).getByLabel('Machine')).toHaveValue('grbl');
 });
 
@@ -207,8 +207,11 @@ test('picks X/Y zero by clicking a point, and draws stock as a rectangle', async
   await buildCoaster(page);
   await cam(page).getByRole('button', { name: 'Set up' }).click();
   const setup = page.getByRole('group', { name: 'Stock setup' });
-  await setup.getByRole('button', { name: 'Rectangle' }).click();
+  await setup.getByRole('button', { name: 'Size' }).click();
   await setup.getByRole('button', { name: 'Draw' }).click();
+  // Drawing is done in 2D, where the canvas is wider without the side panel. Let it take its size first.
+  await page.waitForTimeout(100);
+  await fit(page);
   const [x0, y0] = await at(page, -3, -3);
   const [x1, y1] = await at(page, 3, 2);
   await page.mouse.move(x0, y0);
@@ -248,7 +251,7 @@ test('saves the job with its stock and toolpaths, and opens it again', async ({ 
 
   await page.getByRole('menuitem', { name: 'File' }).click();
   await page.getByRole('menuitem', { name: 'New', exact: true }).click();
-  await expect(page.getByRole('group', { name: 'Stock setup' }).getByLabel('Width')).toHaveValue('');
+  await expect(cam(page).getByText('Not set')).toBeVisible();
 
   // The round trip makes sure the browser is listening for the file chooser before it opens.
   const opening = page.waitForEvent('filechooser');
@@ -261,7 +264,7 @@ test('saves the job with its stock and toolpaths, and opens it again', async ({ 
   await expect(cam(page).locator('.tag')).toHaveCount(0);
 });
 
-test('From shape: picks a shape by clicking its outline or inside it', async ({ page }) => {
+test('Size from a shape: picks a shape by clicking its outline or inside it', async ({ page }) => {
   await buildCoaster(page);
   await page.keyboard.press('r');
   await clickAt(page, -3, -3);
@@ -269,11 +272,11 @@ test('From shape: picks a shape by clicking its outline or inside it', async ({ 
   await page.keyboard.press('Escape');
   await cam(page).getByRole('button', { name: 'Set up' }).click();
   const setup = page.getByRole('group', { name: 'Stock setup' });
-  await setup.getByRole('button', { name: 'Rectangle' }).click();
+  await setup.getByRole('button', { name: 'Size' }).click();
   await expect(setup.getByRole('button', { name: 'Draw' })).toBeVisible();
-  // From shape switches straight away and waits for a click.
-  await setup.getByRole('button', { name: 'From shape' }).click();
-  await expect(setup.getByRole('button', { name: 'From shape' })).toHaveAttribute('aria-pressed', 'true');
+  // Shape switches straight away and waits for a click.
+  await setup.getByRole('button', { name: 'Shape', exact: true }).click();
+  await expect(setup.getByRole('button', { name: 'Shape', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(setup.getByRole('button', { name: 'Pick shape' })).toHaveAttribute('aria-pressed', 'true');
   // A click on the coaster's outline picks the coaster, not the rectangle around it.
   await clickAt(page, 2, 0);
@@ -391,7 +394,7 @@ test('a job with its stock removed, or its zero shape deleted, saves and opens a
   await setup.getByRole('button', { name: 'Pick point' }).click();
   await clickAt(page, 0, 0);
   await expect(setup.getByText('Sketch point')).toBeVisible();
-  await setup.getByRole('button', { name: 'Rectangle' }).click();
+  await setup.getByRole('button', { name: 'Size' }).click();
   await setup.getByRole('button', { name: 'OK' }).click();
   await cam(page).getByRole('button', { name: 'Suggest' }).click();
   await cam(page).getByRole('button', { name: 'OK' }).click();
