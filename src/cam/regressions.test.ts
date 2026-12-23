@@ -307,7 +307,7 @@ describe('tabs between parts close together', () => {
   });
 
   it('hold a part that is cleared to less than a tab’s height', () => {
-    let doc = run(parts([-20, -20, 20, 20]), { type: 'setStock', stock: centredStock(160) });
+    let doc = run(createDocument('mm'), rectCommand(-20, -20, 20, 20), { type: 'setStock', stock: centredStock(160, { thickness: { kind: 'custom', t: 12 } }) });
     const shapes = keys(doc);
     doc = handMade(handMade(doc, { shapes, startDepth: 0, cutDepth: 10 }), { op: 'profileOutside', shapes, startDepth: 0, cutDepth: 12, tabs: 4 });
     const plan = planCam(doc);
