@@ -201,3 +201,116 @@ describe('surfacing', () => {
     expect(over).toBeLessThan((0.35 * IN) / 8);
   });
 });
+
+describe('tabs between parts close together', () => {
+  const D = IN / 4;
+
+  /** Cut the job, then count the parts still tied to the edge of the stock just above its bottom. */
+  function stillHeld(doc: BilldDocument, rects: [number, number, number, number][]): { held: number; errors: string[]; gouged: boolean } {
+    const plan = planCam(doc);
+    const errors = plan.rows.flatMap((r) => (r.error ? [r.error] : []));
+    if (errors.length) return { held: 0, errors, gouged: false };
+    const st = plan.stock;
+    if (typeof st === 'string') throw new Error(st);
+    const job = postJob(doc, plan, 'x');
+    if (typeof job === 'string') throw new Error(job);
+    const g = createGrid(st, st.bottom, st.top, 0.25);
+    const ran = simulate(g, simPrograms(job), st.zero);
+    if (typeof ran === 'string') throw new Error(ran);
+    const wood = (k: number) => g.h[k]! > st.bottom + 1;
+    const seen = new Uint8Array(g.nx * g.ny);
+    const todo: number[] = [];
+    const visit = (i: number, j: number) => {
+      const k = j * g.nx + i;
+      if (i < 0 || j < 0 || i >= g.nx || j >= g.ny || seen[k] || !wood(k)) return;
+      seen[k] = 1;
+      todo.push(k);
+    };
+    for (let i = 0; i < g.nx; i++) [0, g.ny - 1].forEach((j) => visit(i, j));
+    for (let j = 0; j < g.ny; j++) [0, g.nx - 1].forEach((i) => visit(i, j));
+    while (todo.length) {
+      const k = todo.pop()!;
+      const i = k % g.nx;
+      const j = (k - i) / g.nx;
+      visit(i + 1, j);
+      visit(i - 1, j);
+      visit(i, j + 1);
+      visit(i, j - 1);
+    }
+    const at = (x: number, y: number) => Math.round((y - g.y0) / g.cell) * g.nx + Math.round((x - g.x0) / g.cell);
+    const held = rects.filter(([a, b, c, d]) => seen[at((a + c) / 2, (b + d) / 2)]).length;
+    const gouged = rects.some(([a, b, c, d]) => {
+      for (let x = a + 0.4; x < c - 0.4; x += 0.5) for (let y = b + 0.4; y < d - 0.4; y += 0.5) if (g.h[at(x, y)]! < st.top - 1e-3) return true;
+      return false;
+    });
+    return { held, errors, gouged };
+  }
+
+  const apart = (gap: number): [number, number, number, number][] => [[-40 - gap / 2, -25, -gap / 2, 25], [gap / 2, -25, 40 + gap / 2, 25]];
+  const separate = (rects: [number, number, number, number][]) => {
+    const doc = run(createDocument('mm'), ...rects.map((r) => rectCommand(...r)));
+    return run(doc, ...keys(doc).map((key) => ({ type: 'addStep' as const, kind: 'extrude' as const, profiles: [{ kind: 'shape' as const, key }], start: { kind: 'sketch' as const }, go: { kind: 'distance' as const, d: 12 } })));
+  };
+  const grid3 = (gap: number) => {
+    const p = 40 + gap;
+    return [-1, 0, 1].flatMap((i) => [-1, 0, 1].map((j) => [i * p - 20, j * p - 20, i * p + 20, j * p + 20] as [number, number, number, number]));
+  };
+  const cutOut = (doc: BilldDocument, size = 200) => acceptAll(run(doc, { type: 'setStock', stock: centredStock(size) }));
+  for (const times of [1.1, 1.5, 1.9]) {
+    for (const [how, make] of [['one Extrude', (r: [number, number, number, number][]) => parts(...r)], ['separate Extrudes', separate]] as const) {
+      it(`${times} bit widths, ${how}: both cuts lift over the same tab`, () => {
+        const rects = apart(times * D);
+        const doc = cutOut(make(rects));
+        expect(stillHeld(doc, rects)).toEqual({ held: 2, errors: [], gouged: false });
+        // Along the gap, each side must leave the same stretches of wood.
+        const plan = planCam(doc);
+        const gapCuts = plan.rows.flatMap((r) => r.moves.flatMap((m, i) => {
+          const a = r.moves[i - 1];
+          return a && m.kind === 'cut' && Math.abs(m.x) < times * D / 2 && Math.abs(a.x) < times * D / 2 ? [{ x: m.x, lo: Math.min(a.y, m.y), hi: Math.max(a.y, m.y), z: Math.max(a.z, m.z) }] : [];
+        }));
+        const bottom = Math.min(...gapCuts.map((c) => c.z));
+        const through = (left: boolean, y: number) => gapCuts.some((c) => (c.x < 0) === left && c.z < bottom + 0.01 && y >= c.lo && y <= c.hi);
+        let tabs = 0;
+        for (let y = -24; y <= 24; y += 0.5) {
+          const both = [through(true, y), through(false, y)];
+          if (!both[0] || !both[1]) tabs++;
+          if (!both[0] !== !both[1]) {
+            // Only a sample beside the end of a tab may differ.
+            expect([y - 1.5, y + 1.5].some((q) => through(true, q) && through(false, q))).toBe(true);
+          }
+        }
+        expect(tabs).toBeGreaterThan(0);
+      });
+    }
+  }
+
+  it('hold every part of a tight nest, with side finish passes too', () => {
+    const rects = grid3(D + IN / 8);
+    let doc = cutOut(separate(rects));
+    expect(stillHeld(doc, rects)).toEqual({ held: 9, errors: [], gouged: false });
+    for (const t of doc.toolpaths) doc = run(doc, { type: 'updateToolpath', id: t.id, patch: { sideFinish: { passes: 1, step: 0.4, reverse: true } } });
+    expect(stillHeld(doc, rects)).toEqual({ held: 9, errors: [], gouged: false });
+  });
+
+  it('are refused when nothing ties the part to the stock', () => {
+    // The neighbour is cut free with no tabs of its own on every side of the middle part.
+    const rects = grid3(D + IN / 8);
+    let doc = cutOut(separate(rects));
+    const middle = planCam(doc).rows.findIndex((r) => Math.max(...r.moves.map((m) => Math.abs(m.x))) < 30 && Math.max(...r.moves.map((m) => Math.abs(m.y))) < 30);
+    expect(middle).toBeGreaterThanOrEqual(0);
+    doc.toolpaths.forEach((t, i) => {
+      if (i !== middle) doc = run(doc, { type: 'updateToolpath', id: t.id, patch: { tabs: 0 } });
+    });
+    const rows = planCam(doc).rows;
+    expect(rows[middle]!.error).toBe('The tabs have nothing to hold on to: use more tabs or move the parts apart');
+    expect(rows[middle]!.moves).toEqual([]);
+  });
+
+  it('are the same whether suggested or accepted', () => {
+    const rects = grid3(D + IN / 8);
+    const doc = run(separate(rects), { type: 'setStock', stock: centredStock(200) });
+    const first = planCam(doc).proposals;
+    const some = run(doc, { type: 'acceptToolpaths', toolpaths: first.slice(0, 4).map((p) => p.spec) });
+    expect(planCam(some).proposals.map((p) => p.error)).toEqual(Array(5).fill(null));
+  });
+});
