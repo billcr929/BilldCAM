@@ -159,6 +159,14 @@ export function proposalFor(f: CamFeature, m: Material): ToolpathSpec {
 /** A V-carve only steps over on a flat floor. */
 export const needsStepover = (t: Pick<ToolpathSpec, 'op' | 'cutDepth' | 'cutDepthExpr' | 'inlay'>): boolean => t.op === 'pocket' || isReliefOp(t.op) || (t.op === 'vcarve' && (t.inlay !== undefined || t.cutDepth !== undefined || t.cutDepthExpr !== undefined));
 
+/**
+ * Limits no real job comes near. A job file can hold any number, and without
+ * these one from somebody else can freeze the app or fill memory on opening.
+ */
+const FINEST = 0.02; // mm
+const MOST_RPM = 200_000;
+const MOST_FEED = 100_000; // mm/min
+
 export function resolveCut(spec: ToolpathSpec, m: Material): { tool: Tool; cut: ResolvedCut } | string {
   const tool = m.tools.find((t) => t.id === spec.toolId);
   if (!tool) return 'Its bit is not in the material’s list';
@@ -182,6 +190,11 @@ export function resolveCut(spec: ToolpathSpec, m: Material): { tool: Tool; cut: 
     .filter(([v, name]) => v === undefined && (name !== 'stepover' || needsStepover(spec)))
     .map(([, name]) => name as string);
   if (missing.length) return `Enter ${missing.join(', ')} for ${tool.name}`;
+  const sf = spec.sideFinish;
+  if ([stepdown, sf?.step, sf?.depth].some((v) => v !== undefined && v < FINEST)) return 'Pass depth is too small';
+  if (tool.diameter < FINEST) return `${tool.name}: the diameter is too small`;
+  if (rpm! > MOST_RPM) return 'Spindle speed is too high';
+  if (feed! > MOST_FEED || plunge! > MOST_FEED) return 'Feed is too high';
   return { tool, cut: { rpm: rpm!, feed: feed!, plunge: plunge!, stepdown: stepdown!, stepover: stepover ?? 0.4 } };
 }
 
