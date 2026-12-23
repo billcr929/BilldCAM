@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { closeSim, noProblems, simulate } from './ui';
 
 // A two-sided part: a block with a pocket on each face, from sketch to one
 // G-code file for each side.
@@ -112,13 +113,18 @@ test('cuts a pocket on each face and saves a file for each side', async ({ page 
   await cam(page).getByLabel('Cut from').getByRole('button', { name: 'Bottom' }).click();
   await expect(sides.getByRole('button')).toHaveText(['Top (2)', 'Bottom (2)']);
 
-  await cam(page).getByRole('button', { name: 'Simulate' }).click();
-  await expect(page.getByTestId('view-3d')).toBeVisible();
+  await simulate(page).then(noProblems);
   await page.waitForTimeout(300);
   await shot(page, 'simulated-top');
-  await page.locator('.view-buttons').getByRole('button', { name: 'Bottom', exact: true }).click();
+  const shown = page.getByRole('group', { name: 'Simulated side' });
+  await shown.getByRole('button', { name: 'Bottom' }).click();
+  await expect(page.getByRole('group', { name: 'Simulation' })).toBeVisible();
   await shot(page, 'simulated-bottom');
-  await cam(page).getByRole('button', { name: 'Stop' }).click();
+  await shown.getByRole('button', { name: 'Finished' }).click();
+  await expect(page.getByRole('group', { name: 'Simulation' })).toHaveCount(0);
+  await expect(page.getByText('Working…')).toHaveCount(0);
+  await shot(page, 'simulated-finished');
+  await closeSim(page);
 
   const got: { name: string; text: string }[] = [];
   page.on('download', async (d) => got.push({ name: d.suggestedFilename(), text: readFileSync((await d.path())!, 'utf8') }));
