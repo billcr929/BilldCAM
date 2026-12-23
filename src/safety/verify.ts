@@ -58,7 +58,7 @@ export function cutJob(doc: BilldDocument, name: string, mode: 'perBit' | 'singl
   const plan = planCam(doc);
   const stock = plan.stock;
   if (typeof stock === 'string') throw new Error(stock);
-  const live = plan.rows.filter((r) => r.toolpath?.enabled);
+  const live = plan.rows.filter((r) => r.toolpath?.enabled && !r.nothing);
   const saved = live.length === 0 ? [] : exportGcode(doc, plan, name, mode, machine);
   if (typeof saved === 'string') throw new Error(saved);
 
@@ -78,12 +78,12 @@ export function cutJob(doc: BilldDocument, name: string, mode: 'perBit' | 'singl
     cellOf(live, stock),
     machine.id as Dialect,
   );
-  return { ...checked, live, stock, files: saved };
+  return { ...checked, live, rows: plan.rows, stock, files: saved };
 }
 
 export function verify(job: Job, machine: PostDefinition = MACH3): Verdict {
   // Fine enough to see a tab beside the smallest bit; a sliver thinner than a cell can slip through.
-  const { findings, grid, moves, live, stock, files } = cutJob(job.doc, `job ${job.seed}`, job.mode, (live, s) => Math.min(...live.map((r) => r.tool!.diameter / 5), Math.max(0.25, Math.max(s.maxX - s.minX, s.maxY - s.minY) / 400)), machine);
+  const { findings, grid, moves, live, rows, stock, files } = cutJob(job.doc, `job ${job.seed}`, job.mode, (live, s) => Math.min(...live.map((r) => r.tool!.diameter / 5), Math.max(0.25, Math.max(s.maxX - s.minX, s.maxY - s.minY) / 400)), machine);
   if (live.length === 0) return { issues: [], moves: 0, toolpaths: 0, files: [] };
   const { cell } = grid;
   const { x: zx, y: zy, z: zz } = stock.zero;
@@ -122,9 +122,13 @@ export function verify(job: Job, machine: PostDefinition = MACH3): Verdict {
   for (const row of live) {
     const r = row.tool!.diameter / 2;
     if (row.spec.op === 'pocket') {
-      const c = row.feature ? job.cuts.find((k) => row.feature!.stepIds.includes(k.stepId)) : job.cuts.find((k) => k.key === row.spec.shapes?.[0]);
-      if (!c || (row.feature && row.feature.stepIds.length !== 1)) continue;
-      const left = worstLeft(grid, r, (x, y) => c.edge(x + zx, y + zy), Math.max(c.floor, stock.bottom) - zz);
+      // With rest machining the small bit answers for the whole pocket: what it can reach must be gone, whichever bit took it.
+      const lead = row.spec.rest ? rows.find((r) => r.toolpath?.id === row.spec.rest) : row;
+      const c = lead?.feature ? job.cuts.find((k) => lead.feature!.stepIds.includes(k.stepId)) : job.cuts.find((k) => k.key === lead?.spec.shapes?.[0]);
+      if (!c || (lead?.feature && lead.feature.stepIds.length !== 1)) continue;
+      // One made by hand may stop short of the pocket's floor.
+      const own = row.spec.shapes ? stock.top - (row.spec.startDepth ?? 0) - row.depth! : -Infinity;
+      const left = worstLeft(grid, r, (x, y) => c.edge(x + zx, y + zy), Math.max(c.floor, own, stock.bottom) - zz);
       if (left.by > Z_TOL) add('not-cleared', `${left.by.toFixed(2)} mm left standing where the bit fits at ${left.at} (${left.cells} spots)`, row.spec.name);
     } else if (row.feature) {
       const outside = row.spec.op === 'profileOutside';

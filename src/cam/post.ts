@@ -80,6 +80,8 @@ export interface PostOperation {
   readonly tool: Tool;
   readonly cut: ResolvedCut;
   readonly moves: readonly Move[];
+  /** Rest machining: the operation that has to be cut before this one. */
+  readonly after?: string;
 }
 
 export interface PostJob {
@@ -199,6 +201,7 @@ export function writeProgram(job: PostJob, def: PostDefinition = MACH3, starts: 
       if (h.includes('{operationDescription}')) continue;
       emit(fill(h, opVars));
     }
+    if (op.after) emit(`${def.program.commentPrefix} Cut ${safeComment(op.after, def)} first: this only cuts what it left ${def.program.commentSuffix}`);
     if (toolId === null ? loadFirst : toolId !== op.tool.id) {
       if (!change) throw new Error(`${def.name} can't change bits inside a program`);
       // Lift before the bit comes out.

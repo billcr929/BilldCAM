@@ -5,7 +5,7 @@ import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from
 import type { Command } from '../core/commands';
 import type { BoardBox } from '../cam/boards';
 import type { BilldDocument, CutNumbers, OpKind, Side, Toolpath } from '../core/model';
-import { CUT_KEYS, bitFor, clearingFor, validRampAngle, type ToolpathPatch } from '../core/camCommands';
+import { CUT_KEYS, bitFor, clearingFor, restBit, restFor, takesRest, validRampAngle, type ToolpathPatch } from '../core/camCommands';
 import { OPS_FOR } from '../cam/recognize';
 import { formatTime, needsStepover, totalSeconds, type CamPlan, type PlannedRow } from '../cam/plan';
 import { BoxNamesContext, ChipLoad, CutFields, NumField, OptField, OptLength, OptPercent, Seg, TextField, whole, type Accept } from './fields';
@@ -254,13 +254,15 @@ export function CamPanel(props: Props) {
               {proposal && two && `${SIDE_NAMES[r.side]} · `}
               {r.tool?.name ?? material?.tools.find((t) => t.id === r.spec.toolId)?.name ?? '—'} · {depthText(r, doc)}
               {r.elsewhere && ' · Not on this sheet'}
-              {r.nothing && ' · Nothing to clear'}
+              {r.nothing && (r.spec.rest ? ' · Nothing left to cut' : ' · Nothing to clear')}
               {!r.error && r.seconds > 0 && ` · ${formatTime(r.seconds)}`}
             </div>
             {r.pending ? <div className="tp-sub">{r === underWay ? `Calculating ${Math.floor(props.carving * 100)}%` : 'Waiting'}</div> : (r.error ?? r.warning) && <div className="tp-error">{r.error ?? r.warning}</div>}
           </div>
           {tp?.clears ? (
             <span className="muted">Clearing</span>
+          ) : tp?.rest ? (
+            <span className="muted">Rest</span>
           ) : tp?.inlay ? (
             <span className="muted">Inlay</span>
           ) : (
@@ -661,8 +663,9 @@ function SettingsForm(props: SettingsProps) {
   const starting = needed.filter((k) => tp[k] === undefined && mine[k] === undefined && tool?.start?.[k] !== undefined);
   const patch = (p: ToolpathPatch) => send({ type: 'updateToolpath', id: tp.id, patch: p });
   const isCarve = tp.op === 'vcarve';
-  /** Its shapes and depths come from the V-carve it clears. */
-  const isClearing = tp.clears !== undefined;
+  /** Its shapes and depths come from the V-carve it clears, or the pocket it follows. */
+  const isClearing = tp.clears !== undefined || tp.rest !== undefined;
+  const rest = restFor(doc.toolpaths, tp.id);
   const clearing = isCarve ? clearingFor(doc.toolpaths, tp.id) : undefined;
   const isProfile = tp.op !== 'pocket' && !isCarve && !tp.carve;
   const model = doc.reliefs?.find((r) => r.id === tp.carve?.relief);
@@ -794,6 +797,25 @@ function SettingsForm(props: SettingsProps) {
           <span className="form-label">Bit</span>
           <select className="fld grow" aria-label="Clearing bit" value={clearing.toolId} onChange={(e) => send({ type: 'setClearing', id: tp.id, toolId: e.target.value })}>
             {toolGroups(m.tools.filter((t) => t.type === 'flat' || t.id === clearing.toolId)).flatMap((g) => g.tools).map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name} (⌀ {formatLength(t.diameter, u)})
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {takesRest(tp) && f?.kind !== 'surface' && f?.kind !== 'pins' && sections.has('rest') && (
+        <label className="form-row check">
+          <input type="checkbox" checked={!!rest} disabled={!rest && !restBit(tp, m)} onChange={(e) => send({ type: 'setRest', id: tp.id, toolId: e.target.checked ? restBit(tp, m) : null })} />
+          <span>Rest machining</span>
+          {!rest && !restBit(tp, m) && <span className="muted">no smaller end mill</span>}
+        </label>
+      )}
+      {rest && (
+        <div className="form-row one sub">
+          <span className="form-label">Bit</span>
+          <select className="fld grow" aria-label="Rest bit" value={rest.toolId} onChange={(e) => send({ type: 'setRest', id: tp.id, toolId: e.target.value })}>
+            {toolGroups(m.tools.filter((t) => (t.type === 'flat' && t.diameter < (tool?.diameter ?? Infinity) - 1e-6) || t.id === rest.toolId)).flatMap((g) => g.tools).map((t) => (
               <option key={t.id} value={t.id}>
                 {t.name} (⌀ {formatLength(t.diameter, u)})
               </option>
