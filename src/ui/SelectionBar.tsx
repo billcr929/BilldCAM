@@ -8,7 +8,7 @@ import type { Vec } from '../core/geometry';
 import type { BilldDocument } from '../core/model';
 import { boundsOf, resolveCurve } from '../core/sketchQuery';
 import { resizeCommand, selectionSize, type SelectionSize, type SizeField } from '../core/shapeSize';
-import { backToDrawing, useBoxText, useLengthText } from './fields';
+import { backToDrawing, redBox, useBoxText, useLengthText, useRefused } from './fields';
 import { formatLength, type Units } from '../core/units';
 import { readBox, type BoxKind } from '../core/expr';
 import { variableLookup } from '../core/variables';
@@ -44,14 +44,20 @@ export function SelectionBar({ doc, selection, count, lock, onLock, open, onClos
   const b = boundsOf(curves.map((c) => resolveCurve(doc.sketch, c)));
   const center: Vec = b ? [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2] : [0, 0];
 
-  /** These say whether what was typed was taken. */
-  const refuse = (message: string): false => {
+  const [wrongX, refuseX] = useRefused(dx.text);
+  const [wrongY, refuseY] = useRefused(dy.text);
+  const [wrongAngle, refuseAngle] = useRefused(angle);
+  const [wrongScale, refuseScale] = useRefused(scale);
+
+  /** These say whether what was typed was taken; the box it was typed in turns red if not. */
+  const refuse = (message: string, red?: (why: string) => void): false => {
     onError(message);
+    red?.(message);
     return false;
   };
-  const send = (m: Affine): boolean => {
+  const send = (m: Affine, red?: (why: string) => void): boolean => {
     const err = dispatch({ type: 'transformCurves', ids, m });
-    return err ? refuse(err) : true;
+    return err ? refuse(err, red) : true;
   };
 
   /** What is typed in a box; variables and equations work, and the drawing gets the number. */
@@ -62,26 +68,26 @@ export function SelectionBar({ doc, selection, count, lock, onLock, open, onClos
   const move = (): boolean => {
     const x = dx.text.trim() ? dx.read : { value: 0 };
     const y = dy.text.trim() ? dy.read : { value: 0 };
-    if (typeof x === 'string') return refuse(`Move X: ${x}`);
-    if (typeof y === 'string') return refuse(`Move Y: ${y}`);
+    if (typeof x === 'string') return refuse(`Move X: ${x}`, refuseX);
+    if (typeof y === 'string') return refuse(`Move Y: ${y}`, refuseY);
     if (x.value === 0 && y.value === 0) return true;
-    if (!send(translate(x.value, y.value))) return false;
+    if (!send(translate(x.value, y.value), x.value !== 0 ? refuseX : refuseY)) return false;
     dx.setText('');
     dy.setText('');
     return true;
   };
   const rotate = (): boolean => {
     const a = read(angle.replace('°', ''), 'number');
-    if (typeof a === 'string') return refuse(`Rotate: ${a}`);
-    if (!send(rotateAbout(center, a))) return false;
+    if (typeof a === 'string') return refuse(`Rotate: ${a}`, refuseAngle);
+    if (!send(rotateAbout(center, a), refuseAngle)) return false;
     setAngle('');
     return true;
   };
   const resize = (): boolean => {
     const k = read(scale.replace('%', ''), 'number');
-    if (typeof k === 'string') return refuse(`Scale: ${k}`);
-    if (k <= 0) return refuse('Scale must be more than 0%');
-    if (!send(scaleAbout(center, k / 100))) return false;
+    if (typeof k === 'string') return refuse(`Scale: ${k}`, refuseScale);
+    if (k <= 0) return refuse('Scale must be more than 0%', refuseScale);
+    if (!send(scaleAbout(center, k / 100), refuseScale)) return false;
     setScale('');
     return true;
   };
@@ -90,6 +96,7 @@ export function SelectionBar({ doc, selection, count, lock, onLock, open, onClos
   const setSize = (field: SizeField, text: string) => {
     const err = typeSize(doc, ids, field, text, lock || hasText, dispatch);
     if (err) onError(err);
+    return err;
   };
   const sizeFields = sizeFieldsOf(size);
 
@@ -114,7 +121,7 @@ export function SelectionBar({ doc, selection, count, lock, onLock, open, onClos
       )}
       <span className="opts-sep" />
       {sizeFields.map(([field, label, mm]) => (
-        <SizeBox key={field} label={label} mm={mm} units={doc.units} onSet={(text) => setSize(field, text)} />
+        <SizeBox key={field + ids.join()} label={label} mm={mm} units={doc.units} onSet={(text) => setSize(field, text)} />
       ))}
       {size?.kind === 'box' && !size.even && !hasText && (
         <button className={'btn small' + (lock ? ' on' : '')} aria-pressed={lock} title="Keep proportions" onClick={() => onLock(!lock)}>
@@ -124,20 +131,20 @@ export function SelectionBar({ doc, selection, count, lock, onLock, open, onClos
       {sizeFields.length > 0 && <span className="opts-sep" />}
       <label>
         Move X
-        <input className="fld num" aria-label="Move X" value={dx.text} onChange={(e) => dx.setText(e.target.value)} onKeyDown={enter(move)} />
+        <input className="fld num" aria-label="Move X" {...redBox(wrongX)} value={dx.text} onChange={(e) => dx.setText(e.target.value)} onKeyDown={enter(move)} />
       </label>
       <label>
         Y
-        <input className="fld num" aria-label="Move Y" value={dy.text} onChange={(e) => dy.setText(e.target.value)} onKeyDown={enter(move)} />
+        <input className="fld num" aria-label="Move Y" {...redBox(wrongY)} value={dy.text} onChange={(e) => dy.setText(e.target.value)} onKeyDown={enter(move)} />
       </label>
       <span className="opts-sep" />
       <label>
         Rotate
-        <input className="fld num" aria-label="Rotate" placeholder="°" value={angle} onChange={(e) => setAngle(e.target.value)} onKeyDown={enter(rotate)} />
+        <input className="fld num" aria-label="Rotate" placeholder="°" {...redBox(wrongAngle)} value={angle} onChange={(e) => setAngle(e.target.value)} onKeyDown={enter(rotate)} />
       </label>
       <label>
         Scale
-        <input className="fld num" aria-label="Scale" placeholder="%" value={scale} onChange={(e) => setScale(e.target.value)} onKeyDown={enter(resize)} />
+        <input className="fld num" aria-label="Scale" placeholder="%" {...redBox(wrongScale)} value={scale} onChange={(e) => setScale(e.target.value)} onKeyDown={enter(resize)} />
       </label>
       <span className="opts-sep" />
       <button className="btn small" onClick={() => send(mirrorAbout(center, 'x'))}>
@@ -179,16 +186,24 @@ export function typeSize(doc: BilldDocument, ids: readonly string[], field: Size
   return typeof cmd === 'string' ? cmd : dispatch(cmd);
 }
 
-/** A box that shows the current size and sets a new one on Enter or when you leave it. */
-export function SizeBox({ label, name = label, mm, units, onSet }: { label: string; /** For screen readers, when the label is short. */ name?: string; mm: number; units: Units; onSet(text: string): void }) {
+/** A box that shows the current size and sets a new one on Enter or when you leave it. `onSet` returns why it can't be that, or null. */
+export function SizeBox({ label, name = label, mm, units, onSet }: { label: string; /** For screen readers, when the label is short. */ name?: string; mm: number; units: Units; onSet(text: string): string | null }) {
   const shown = formatLength(mm, units, false);
   const [text, setText] = useBoxText(shown);
   const dropped = useRef(false);
-  const commit = () => {
-    if (dropped.current) return;
-    // Back to the size in use; if this one is taken, it comes back as the new size.
-    setText(shown);
-    if (text.trim() && text.trim() !== shown) onSet(text);
+  const [refused, setRefused] = useRefused(text);
+  /** Returns whether the box is done with. */
+  const commit = (): boolean => {
+    const why = text.trim() && text.trim() !== shown ? onSet(text) : null;
+    if (why) setRefused(why);
+    // Back to the size in use; the one just taken comes back as the new size.
+    else setText(shown);
+    return !why;
+  };
+  const leave = (el: HTMLElement) => {
+    dropped.current = true;
+    backToDrawing(el);
+    dropped.current = false;
   };
   return (
     <label>
@@ -196,21 +211,21 @@ export function SizeBox({ label, name = label, mm, units, onSet }: { label: stri
       <input
         className="fld num"
         aria-label={name}
+        {...redBox(refused)}
         value={text}
         onChange={(e) => setText(e.target.value)}
         onFocus={(e) => e.target.select()}
-        onBlur={commit}
+        // A box that is already red has said why.
+        onBlur={() => !dropped.current && !refused && commit()}
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
             e.preventDefault();
-            // Leaving the box sets the size.
-            backToDrawing(e.currentTarget);
+            if (commit()) leave(e.currentTarget);
+            else e.currentTarget.select();
           } else if (e.key === 'Escape') {
             e.preventDefault();
-            dropped.current = true;
             setText(shown);
-            backToDrawing(e.currentTarget);
-            dropped.current = false;
+            leave(e.currentTarget);
           }
         }}
       />

@@ -9,6 +9,7 @@ import type { AddCurves } from '../core/sketchCommands';
 import { readBox } from '../core/expr';
 import { formatLength } from '../core/units';
 import { variableLookup } from '../core/variables';
+import { above, redBox, whyNot } from './fields';
 
 interface Props {
   doc: BilldDocument;
@@ -66,6 +67,7 @@ export function CloseBar({ doc, curveIds, onPreview, dispatch, onError, onClose 
           className="fld num"
           aria-label="Largest gap"
           autoFocus
+          {...redBox(whyNot(text, read, above))}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {

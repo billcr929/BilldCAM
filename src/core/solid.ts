@@ -34,6 +34,9 @@ import type { BilldDocument, BuildStep, Level, Profile, Side } from './model';
 import { withCopies } from './patterns';
 import { loopTable, type LoopTable } from './areas';
 import { shapesDependOn } from './regions';
+import { facing, partsFromAbove, standUp, type SideBody } from './sideView';
+import { sideSizes, type SideEdge } from './sides';
+import type { SideSize } from './model';
 
 /** Clipper units per mm: one micrometre. */
 export const SCALE = 1000;
@@ -170,16 +173,76 @@ class Stack {
   }
 }
 
-export function buildModel(doc: BilldDocument): BuiltModel {
-  return Object.isFrozen(doc.sketch) ? knownModel(doc) : build(doc);
+/** The job's area for a part stood on its side, µm. */
+function sideArea(s: SideSize): Paths64 {
+  const [x1, y1] = [s.x + s.w + 2 * s.margin, s.y + s.l + 2 * s.margin];
+  return [toPath([[s.x, s.y], [x1, s.y], [x1, y1], [s.x, y1]])];
 }
 
-const knownModel = remember(6, (doc: BilldDocument) => [doc.steps, doc.patterns, ...shapesDependOn(doc, true)], build);
+/** The parts as drawn, without the ones stood on their side; carved slopes are left out, as they are for CAM. */
+function drawnSlabs(doc: BilldDocument): readonly Slab[] {
+  return runSteps({ ...doc, steps: doc.steps.map((s) => (s.kind === 'carve' && s.enabled ? { ...s, enabled: false } : s)) }, 'drawn', false).stack.slabs;
+}
 
-function build(doc: BilldDocument): BuiltModel {
+/**
+ * The part a side setup shows, stood up, or null when its edge isn't on the
+ * outside of a part any more. `solid` is the form that is cut (see standUp).
+ */
+function standUpFrom(doc: BilldDocument, slabs: readonly Slab[], parts: readonly Paths64[], s: Pick<SideSize, 'edge' | 'turned'>, solid: boolean): SideBody | null {
+  const c = doc.sketch.curves[s.edge];
+  if (c?.kind !== 'line') return null;
+  const [a, b] = [doc.sketch.points[c.a]!, doc.sketch.points[c.b]!];
+  const f = facing(parts, [a.x, a.y], [b.x, b.y]);
+  return f && standUp(slabs, f, s.turned, solid);
+}
+
+/** Every side setup's part, stood up, in the order asked. */
+export function stoodUp(doc: BilldDocument, sizes: readonly Pick<SideSize, 'edge' | 'turned'>[]): (SideBody | null)[] {
+  const slabs = drawnSlabs(doc);
+  const parts = partsFromAbove(slabs);
+  return sizes.map((s) => standUpFrom(doc, slabs, parts, s, true));
+}
+
+/** The lines a side can be picked by: straight ones on the outside of a part. */
+export function sideEdges(doc: BilldDocument): SideEdge[] {
+  const parts = partsFromAbove(drawnSlabs(doc));
+  const shown = new Set(sideSizes(doc).flatMap((s) => s.curves));
+  return Object.values(doc.sketch.curves).flatMap((c) => {
+    if (c.kind !== 'line' || shown.has(c.id)) return [];
+    const [p, q] = [doc.sketch.points[c.a]!, doc.sketch.points[c.b]!];
+    const [a, b]: [Vec, Vec] = [[p.x, p.y], [q.x, q.y]];
+    return facing(parts, a, b) ? [{ id: c.id, a, b }] : [];
+  });
+}
+
+/** `forCam`: parts stood on their side keep full wood wherever a side is curved or slanted (see standUp). */
+export function buildModel(doc: BilldDocument, forCam = false): BuiltModel {
+  return Object.isFrozen(doc.sketch) ? knownModel(doc, forCam) : build(doc, forCam);
+}
+
+const knownModel = remember(6, (doc: BilldDocument, forCam: boolean) => [forCam, doc.steps, doc.patterns, ...shapesDependOn(doc, true), ...sideSizes(doc)], build);
+
+function build(doc: BilldDocument, forCam: boolean): BuiltModel {
+  const { stack, results } = runSteps(doc, 'all', forCam);
+  stack.tidy();
+  const slabs = stack.slabs;
+  return {
+    steps: results,
+    zMin: slabs.length ? slabs[0]!.z0 : null,
+    zMax: slabs.length ? slabs[slabs.length - 1]!.z1 : null,
+    slabs,
+  };
+}
+
+/**
+ * Runs the feature list. Steps drawn on a side setup work on the part standing
+ * there, so they come after all the others (`drawn` leaves them out).
+ */
+function runSteps(doc: BilldDocument, which: 'all' | 'drawn', forCam: boolean): { stack: Stack; results: StepResult[] } {
   const loops = loopTable(doc);
   const stack = new Stack();
   const results: StepResult[] = [];
+  const sides = sideSizes(doc).filter((s) => s.w > 0);
   const index = new Map(doc.steps.map((s, i) => [s.id, i]));
 
   const levelZ = (l: Level, i: number): number => {
@@ -187,13 +250,27 @@ function build(doc: BilldDocument): BuiltModel {
     const j = index.get(l.stepId);
     if (j === undefined) throw new StepError('It uses a step that was deleted');
     if (j >= i) throw new StepError(`It uses ${doc.steps[j]!.name}, which comes after it`);
-    const r = results[j]!;
+    const r = results[j];
+    if (!r) throw new StepError(`It uses ${doc.steps[j]!.name}, which is on a side setup`);
     const z = l.value === 'top' ? r.top : r.bottom;
     if (z === null) throw new StepError(`It uses ${doc.steps[j]!.name}, which has a problem`);
     return z;
   };
 
-  doc.steps.forEach((step, i) => {
+  /** On a side setup, on the drawn parts, or both. */
+  const placeOf = (step: BuildStep): 'side' | 'drawn' | 'both' => {
+    if (!sides.length) return 'drawn';
+    try {
+      const f = footprint(doc, step.profiles, loops);
+      const on = sides.reduce((sum, s) => sum + area(intersect(f, sideArea(s), FillRule.NonZero)), 0);
+      return on < MIN_AREA ? 'drawn' : area(f) - on < MIN_AREA + area(f) * 1e-6 ? 'side' : 'both';
+    } catch (e) {
+      if (e instanceof StepError) return 'drawn';
+      throw e;
+    }
+  };
+
+  const runStep = (step: BuildStep, i: number) => {
     // From underneath: the same work, done with the part upside down.
     const under = step.side === 'bottom' && step.kind !== 'extrude';
     if (under) stack.flip();
@@ -206,23 +283,35 @@ function build(doc: BilldDocument): BuiltModel {
         else if (step.kind === 'carve' && (step.wallAngle ?? 0) > 0) carveTapered(stack, f, top, bottom, step.wallAngle!);
         else stack.cut(f, bottom);
       }
-      results.push(under ? { id: step.id, top: -bottom, bottom: -top, error: null } : { id: step.id, top, bottom, error: null });
+      results[i] = under ? { id: step.id, top: -bottom, bottom: -top, error: null } : { id: step.id, top, bottom, error: null };
     } catch (e) {
       if (!(e instanceof StepError)) throw e;
-      results.push({ id: step.id, top: null, bottom: null, error: e.message });
+      results[i] = { id: step.id, top: null, bottom: null, error: e.message };
     } finally {
       if (under) stack.flip();
     }
-  });
-
-  stack.tidy();
-  const slabs = stack.slabs;
-  return {
-    steps: results,
-    zMin: slabs.length ? slabs[0]!.z0 : null,
-    zMax: slabs.length ? slabs[slabs.length - 1]!.z1 : null,
-    slabs,
   };
+
+  const later: number[] = [];
+  doc.steps.forEach((step, i) => {
+    const place = placeOf(step);
+    if (place === 'drawn') runStep(step, i);
+    else if (place === 'side') later.push(i);
+    else results[i] = { id: step.id, top: null, bottom: null, error: 'It is on two stock setups' };
+  });
+  if (which === 'drawn' || !sides.length) return { stack, results };
+
+  // Stand the parts up beside the others, then work on them.
+  const carved = doc.steps.some((s) => s.kind === 'carve' && s.enabled);
+  const slabs = carved ? drawnSlabs(doc) : stack.slabs.map((s) => ({ ...s }));
+  const parts = partsFromAbove(slabs);
+  for (const s of sides) {
+    const body = standUpFrom(doc, slabs, parts, s, forCam);
+    const [dx, dy] = [Math.round((s.x + s.margin) * SCALE), Math.round((s.y + s.margin) * SCALE)];
+    for (const b of body?.slabs ?? []) stack.add(b.paths.map((path) => path.map((p) => ({ x: p.x + dx, y: p.y + dy }))), b.z0, b.z1);
+  }
+  for (const i of later) runStep(doc.steps[i]!, i);
+  return { stack, results };
 }
 
 /** The model upside down: each height z becomes zSum - z. Seen from above, so left and right stay put. */

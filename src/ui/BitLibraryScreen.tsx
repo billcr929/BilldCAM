@@ -11,7 +11,7 @@ import { BITS_EXTENSION, readBitFile, writeBits, type BitFile } from '../cam/bit
 import { toolGroups } from '../cam/materials';
 import { BIT_TYPES, MAX_POINTS, REACH_SIZES, bitOutline, bitTypeLabel, checkBit } from '../core/bits';
 import { BitImport } from './BitImport';
-import { BoxNamesContext, CutFields, LengthField, NumField, OptLength, TextField, above, notBelow, whole } from './fields';
+import { BoxNamesContext, CutFields, LengthField, NumField, OptLength, TextField, above, errorFor, notBelow, whole } from './fields';
 import { baseName, openBytes, saveFiles } from './platform';
 import { BASIC_BITS, SectionsContext } from './sections';
 
@@ -264,7 +264,7 @@ export function BitLibraryScreen(props: Props) {
         <button className="btn" onClick={props.onCancel}>
           Cancel
         </button>
-        <button className={'btn' + (pickFor ? '' : ' pri')} disabled={!!bad} onClick={() => props.onSave(draft)}>
+        <button data-saves className={'btn' + (pickFor ? '' : ' pri')} disabled={!!bad} onClick={() => props.onSave(draft)}>
           OK
         </button>
         {pickFor && (
@@ -305,7 +305,7 @@ function BitForm(props: { units: Units; bit: Tool; lib: BitLibrary; nameBox: Ref
         REACH_SIZES.map(([k, name]) => (
           <div key={k} className="form-row">
             <span className="form-label">{name}</span>
-            <OptLength label={name} mm={t[k]} units={u} onValue={(v) => onChange({ [k]: v })} />
+            <OptLength label={name} wrong={errorFor(name, checkBit(t))} mm={t[k]} units={u} onValue={(v) => onChange({ [k]: v })} />
             <span className="muted">{u === 'in' ? 'in' : 'mm'}</span>
           </div>
         ))}
@@ -349,14 +349,14 @@ function SizeFields({ units: u, bit: t, onChange }: { units: Units; bit: Tool; o
   const length = (label: string, key: 'diameter' | 'tip' | 'radius') => (
     <div className="form-row">
       <span className="form-label">{label}</span>
-      <LengthField label={label} mm={t[key]!} units={u} accept={above} onValue={(v) => onChange({ [key]: v })} />
+      <LengthField label={label} wrong={errorFor(label, checkBit(t))} mm={t[key]!} units={u} accept={above} onValue={(v) => onChange({ [key]: v })} />
       <span className="muted">{u}</span>
     </div>
   );
   const degrees = (label: string, key: 'angle' | 'taper', unit = '°') => (
     <div className="form-row">
       <span className="form-label">{label}</span>
-      <NumField label={label} value={String(t[key])} kind="number" accept={degreesOk} onValue={(v) => onChange({ [key]: v })} />
+      <NumField label={label} wrong={errorFor(label, checkBit(t))} value={String(t[key])} kind="number" accept={degreesOk} onValue={(v) => onChange({ [key]: v })} />
       <span className="muted">{unit}</span>
     </div>
   );
@@ -424,7 +424,7 @@ function ShapeTable({ units: u, shape, onChange }: { units: Units; shape: readon
       <span />
       {shape.map((p, i) => (
         <Fragment key={i}>
-          <LengthField label={`Height ${i + 1}`} mm={p.h} units={u} disabled={i === 0} accept={notBelow} onValue={(h) => set(i, { h })} />
+          <LengthField label={`Height ${i + 1}`} mm={p.h} units={u} disabled={i === 0} wrong={i > 0 && p.h < shape[i - 1]!.h ? 'Heights must go up from the tip' : undefined} accept={notBelow} onValue={(h) => set(i, { h })} />
           <LengthField label={`Diameter ${i + 1}`} mm={p.d} units={u} accept={notBelow} onValue={(d) => set(i, { d })} />
           <button className="btn small" aria-label={`Remove point ${i + 1}`} disabled={i === 0 || shape.length <= 2} onClick={() => onChange(shape.filter((_, j) => j !== i))}>
             ×

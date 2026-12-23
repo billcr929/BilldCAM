@@ -114,7 +114,7 @@ test('cuts the coaster: stock setup, show and OK, simulate, Mach3 G-code', async
   await expect(angle).toHaveValue('');
   await angle.fill('60');
   await angle.press('Enter');
-  await expect(angle).toHaveValue('');
+  await expect(angle).toHaveAttribute('aria-invalid', 'true');
   await angle.fill('3');
   await angle.press('Enter');
   await expect(angle).toHaveValue('3');
@@ -169,7 +169,7 @@ test('cuts the coaster: stock setup, show and OK, simulate, Mach3 G-code', async
   expect(download.suggestedFilename()).toBe('job-1-1-4in-flat-end-mill.tap');
   const text = readFileSync((await download.path())!, 'utf8');
   const golden = readFileSync('src/cam/golden/coaster-inch.tap', 'utf8');
-  expect(text.replace(/^N20 O0001 \(.*\)$/m, '')).toBe(golden.replace(/^N20 O0001 \(.*\)$/m, ''));
+  expect(text.replace(/^N10 \( Job: .*\)$/m, '')).toBe(golden.replace(/^N10 \( Job: .*\)$/m, ''));
 
   // Another machine: the file follows it, and the choice is still there next time.
   await expect(cam(page).getByLabel('Machine')).toHaveValue('mach3');
@@ -291,6 +291,26 @@ test('Size from a shape: picks a shape by clicking its outline or inside it', as
   await setup.getByRole('button', { name: 'Pick shape' }).click();
   await clickAt(page, 2.5, 2.5);
   await expect(setup.getByLabel('Width')).toHaveValue('7.000');
+});
+
+test('a click as the 2D view comes back lands where it was made', async ({ page }) => {
+  await buildCoaster(page);
+  await cam(page).getByRole('button', { name: 'Set up' }).click();
+  const setup = page.getByRole('group', { name: 'Stock setup' });
+  await setup.getByRole('button', { name: 'Size' }).click();
+  await expect(setup.getByRole('button', { name: 'Draw' })).toBeVisible();
+  // Setup hid the 2D view. Shape shows it again; click it before the browser has drawn a frame.
+  await page.evaluate(() => {
+    [...document.querySelectorAll('button')].find((b) => b.textContent === 'Shape')!.click();
+    return Promise.resolve().then(() => {
+      const el = document.querySelector('[data-testid=view-2d]')!;
+      const b = el.getBoundingClientRect();
+      // 2" right of the middle, with the 12" area fitted as `fit` does.
+      const x = b.left + b.width / 2 + (2 / 12) * (Math.min(b.width, b.height) - 80);
+      el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: x, clientY: b.top + b.height / 2, button: 0, pointerId: 1 }));
+    });
+  });
+  await expect(setup.getByText('Circle 4.000" × 4.000"')).toBeVisible();
 });
 
 test('makes a toolpath by hand: pick shapes, depths, finishing, save to bit', async ({ page }) => {

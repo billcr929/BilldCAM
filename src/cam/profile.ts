@@ -8,7 +8,7 @@ import { MIN_AREA, SCALE, areaMm2, offset, pieces, simplifyLoops } from './clip'
 import { APPROACH, passDepths, type MoveList, type Pt } from './moves';
 import { insideArea, type CutParams } from './pocket';
 import { LoopPath, firstPast, rampLength } from './ramp';
-import { joinSpans, stripDistance, tabStrip, type TabStrip } from './tabs';
+import { ANCHOR, joinSpans, stripDistance, tabStrip, type TabStrip } from './tabs';
 
 export interface Tabs {
   readonly count: number;
@@ -97,10 +97,12 @@ function pointAt(g: LoopGeo, s: number): { p: Pt; dir: Pt } {
 
 /**
  * A tab holds only if the rest of the loop stays clear of its wood. Near an
- * inside corner the pass along the other side cuts it away, so such tabs
- * slide along the loop until they hold. Null if one can't be placed.
+ * inside corner the pass along the other side cuts it away, and in a narrow
+ * slot nothing is left for it to reach, so such tabs slide along the loop until
+ * they hold. Failing that, all of them are spread over the places that hold.
+ * Null if they can't be placed.
  */
-function keepOffCorners(g: LoopGeo, spans: [number, number][], region: Paths64, side: 'outside' | 'inside', r: number): [number, number][] | null {
+function keepOffCorners(g: LoopGeo, spans: [number, number][], region: Paths64, side: 'outside' | 'inside', r: number, width: number): [number, number][] | null {
   const ms = wallSide(g, region, side, r);
   // Inside corners: where the path turns sharply away from the material.
   const corners: number[] = [];
@@ -116,38 +118,65 @@ function keepOffCorners(g: LoopGeo, spans: [number, number][], region: Paths64, 
     if (turn < -0.17) corners.push(g.cum[i]!);
   }
   const circ = (x: number, y: number) => Math.min(Math.abs(x - y), g.L - Math.abs(x - y));
-  const holds = (from: number, to: number): boolean => {
+  // The part this loop goes round. One next to it may well hold a tab.
+  const { p: start, dir: ahead } = pointAt(g, g.L / 2);
+  const own = pieces(region).filter((p) => insideArea(p, start[0] - ahead[1] * ms * (r + 0.3), start[1] + ahead[0] * ms * (r + 0.3)));
+  const n = Math.max(8, Math.ceil(g.L / 0.2));
+  const step = g.L / n;
+  const path = everyStep(g, n, step);
+  const holds = (from: number, to: number, scrap: boolean): boolean => {
     for (const k of corners) if ((k >= from - r && k <= to + r) || circ(k, from) < r || circ(k, to) < r) return false;
-    const s = (from + to) / 2;
-    const { p: c, dir } = pointAt(g, s);
-    // The tab's wood, just past the wall on the material side.
-    const w: Pt = [c[0] - dir[1] * ms * (r + 0.3), c[1] + dir[0] * ms * (r + 0.3)];
-    for (let t = 0; t < g.L; t += 0.2) {
-      if (t > from - 0.05 && t < to + 0.05) continue;
-      const q = pointAt(g, t).p;
-      if (Math.hypot(q[0] - w[0], q[1] - w[1]) < r - 0.05) return false;
+    const { p: c, dir } = pointAt(g, (from + to) / 2);
+    const spot = (along: number, out: number): Pt => [c[0] + dir[0] * along + dir[1] * ms * out, c[1] + dir[1] * along - dir[0] * ms * out];
+    // The tab's wood just past the wall, and the scrap it reaches on the other side of the cut.
+    const wood = [spot(0, -r - 0.3)];
+    if (scrap) {
+      const beyond = [-width / 2, 0, width / 2].flatMap((along) => [spot(along, r + 0.3), spot(along, r + ANCHOR)]);
+      // Across a slot barely wider than the bit is the same part again, not scrap.
+      if (beyond.some(([x, y]) => (side === 'inside' ? !insideArea(region, x, y) : own.some((p) => insideArea(p, x, y))))) return false;
+      wood.push(...beyond);
     }
-    return true;
+    return !path.some((q, i) => {
+      const t = i * step;
+      if (t > from - 0.05 && t < to + 0.05) return false;
+      return wood.some((w) => Math.hypot(q[0] - w[0], q[1] - w[1]) < r - 0.05);
+    });
   };
-  const out: [number, number][] = [];
   const room = spans.length > 0 ? (0.8 * g.L) / (2 * spans.length) : 0;
-  for (const [a, b] of spans) {
-    const w = b - a;
-    let placed: [number, number] | null = null;
-    for (let k = 0; k <= room && !placed; k += 0.5) {
-      for (const d of k === 0 ? [0] : [k, -k]) {
-        const from = a + d;
-        if (from < w / 2 || from + w > g.L - w / 2) continue;
-        if (holds(from, from + w)) {
-          placed = [from, from + w];
-          break;
+  const slide = (scrap: boolean): [number, number][] | null => {
+    const out: [number, number][] = [];
+    for (const [a, b] of spans) {
+      const w = b - a;
+      let placed: [number, number] | null = null;
+      for (let k = 0; k <= room && !placed; k += 0.5) {
+        for (const d of k === 0 ? [0] : [k, -k]) {
+          const from = a + d;
+          if (from < w / 2 || from + w > g.L - w / 2) continue;
+          if (holds(from, from + w, scrap)) {
+            placed = [from, from + w];
+            break;
+          }
         }
       }
+      if (!placed) return null;
+      out.push(placed);
     }
-    if (!placed) return null;
-    out.push(placed);
-  }
-  return out;
+    return out;
+  };
+  const spread = (): [number, number][] | null => {
+    const w = spans[0]![1] - spans[0]![0];
+    const good: number[] = [];
+    for (let from = w / 2; from + w <= g.L - w / 2; from += 0.5) if (holds(from, from + w, true)) good.push(from);
+    if (good.length < spans.length) return null;
+    const out = spans.map((_, i): [number, number] => {
+      const from = good[Math.floor(((i + 0.5) * good.length) / spans.length)]!;
+      return [from, from + w];
+    });
+    return out.every(([a], i) => i === 0 || a - out[i - 1]![0] >= 1.5 * w) ? out : null;
+  };
+  if (spans.length === 0) return [];
+  // In a hole too narrow to leave any scrap, nothing is there to hold and any place will do.
+  return slide(true) ?? spread() ?? (side === 'inside' ? slide(false) : null);
 }
 
 /** Which side of a loop its wall is on: 1 for the left of the way it runs, -1 for the right. */
@@ -302,8 +331,8 @@ export function profile(
     const span = tabs.width + 2 * p.r;
     for (let li = 0; li < geo.length; li++) {
       const g = geo[li]!;
-      const sp = keepOffCorners(g, tabSpans(g.L, tabs, p.r), region, side, p.r);
-      if (sp === null) return 'A tab would land at an inside corner and be cut away. Use fewer tabs.';
+      const sp = keepOffCorners(g, tabSpans(g.L, tabs, p.r), region, side, p.r, tabs.width);
+      if (sp === null) return 'A tab would land where the bit cuts it away. Use fewer tabs.';
       if (sp.length < tabs.count) return sp.length === 0 ? 'No tabs fit on this shape. Turn tabs off.' : `Only ${sp.length} of ${tabs.count} tabs fit on this shape`;
       spansFor[li] = sp;
     }
