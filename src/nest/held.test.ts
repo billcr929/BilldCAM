@@ -97,3 +97,16 @@ it('a part off the stock isn’t called loose', () => {
   );
   expect(planCam(cut).proposals.map((r) => r.error)).toEqual([null]);
 });
+
+it('a part cleared thinner than its tabs isn’t called loose', () => {
+  // A 2 mm part at the bottom of a 12 mm board: the whole top is cleared off first.
+  let thin = run(createDocument('mm'), rectCommand(-20, -20, 20, 20));
+  thin = run(
+    thin,
+    { type: 'addStep', kind: 'extrude', profiles: [{ kind: 'shape', key: findLoops(thin, true)[0]!.key }], start: { kind: 'sketch' }, go: { kind: 'distance', d: 2 } },
+    { type: 'setStock', stock: centredStock(100, { thickness: { kind: 'custom', t: 12 }, modelAt: 'bottom' }) },
+  );
+  const outline = planCam(thin).proposals.find((r) => r.spec.op === 'profileOutside')!;
+  expect(outline.spec.tabs).toBeGreaterThan(0);
+  expect(outline.error).toBeNull();
+});
