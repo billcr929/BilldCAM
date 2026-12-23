@@ -1,7 +1,7 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { applyCommand, type Command } from '../core/commands';
 import { profilesFromSelection, selectionFromProfiles, toolpathShapes } from '../core/picks';
-import { buildModel, depthLayers, faceAt, flipModel, standsOn, stepFace, topView } from '../core/solid';
+import { buildModel, depthLayers, faceAt, flipModel, sideEdges, standsOn, stepFace, topView } from '../core/solid';
 import type { BilldDocument, Level, OpKind, Side, StepKind, TextSpec } from '../core/model';
 import type { DepthMode } from '../views/depthColors';
 import { BuildBar, type BuildHandle, type BuildState, type BuildTarget, type FaceSlot } from './BuildBar';
@@ -27,7 +27,7 @@ import { SketchMarks } from './SketchMarks';
 import { ConstrainBar, CornerBar } from './SketchToolBars';
 import { useSketchTools } from './useSketchTools';
 import { OffsetBar, type Side as OffsetSide } from './OffsetBar';
-import { TracePanel } from './TracePanel';
+import { TracePanel, type TraceBrush } from './TracePanel';
 import { isPicture, PICTURE_ACCEPT, useTrace } from './useTrace';
 import { distToCurve, resolveCurve } from '../core/sketchQuery';
 import { formatLength } from '../core/units';
@@ -56,11 +56,13 @@ import { jobMaterial, keepBit, materialFrom, type BitLibrary } from '../cam/bitL
 import { loadLibrary, loadMachine, saveEndAt, saveLibrary, saveMachine } from './library';
 import { ALL_SECTIONS, SECTIONS, SectionsContext, labelsOf, loadSections, machineFor, saveSections, sectionsUsed, startToolpath, toggleSection, withNeeds, type SectionId, type Sections } from './sections';
 import { BitLibraryScreen } from './BitLibraryScreen';
-import { BoxNamesContext, useLengthText, type BoxNames } from './fields';
+import { BoxNamesContext, stopAtRedBox, useLengthText, type BoxNames } from './fields';
 import { variableLookup } from '../core/variables';
 import { exportBoards, exportGcode, exportSheets, postJobs } from '../cam/export';
 import { allToolpaths } from '../core/setups';
-import { activeBoard, nextBoardName, setupOf, withNewBoard } from '../core/boardCommands';
+import { followSides } from '../core/followSides';
+import { nearestSide, newSide } from '../core/sides';
+import { activeBoard, nextBoardName, nextSideName, setupOf, withNewBoard } from '../core/boardCommands';
 import { boardBoxes, boardsOfShapes, makeRoom, modelOnBoard, moveBoardCommand, nextBoardSpot, partsOffBoards, settleHoles, splitCommand } from '../cam/boards';
 import { rekeyHoles } from '../cam/sheets';
 import { findParts, partsToNest, nestCommand, nestInput, partLines, pitchFor, placementMove } from '../nest/parts';
@@ -83,6 +85,8 @@ import { boxSnaps, zeroMarks, type BoardLabel, type CamOverlay, type CamPick, ty
 import type { Cam3D } from '../views/ModelView3D';
 import { askSavePath, baseName, closeWindow, installFusionAddin, onWindowClose, openBytes, openFile, saveFiles, saveTo, sentFile } from './platform';
 import { FusionDialog } from './FusionDialog';
+import { AiDialog } from './AiDialog';
+import { useAi } from './useAi';
 import { PARTS_EXTENSION, parseParts, type FusionFile } from '../fusion/read';
 import { readImport } from '../fusion/place';
 import { createDocument } from '../core/model';
@@ -236,6 +240,19 @@ export function App({ autosave }: { autosave: Autosaver }) {
   /** A job with settings this version can't read, waiting for an answer. `suggested` is where Save would put it. */
   const [partJob, setPartJob] = useState<{ doc: BilldDocument; name: string; suggested: string; unread: string[] } | null>(null);
 
+  const [aiOpen, setAiOpen] = useState(false);
+  const ai = useAi({
+    store,
+    jobCount,
+    blocked: () => (stockDraft ? 'Stock setup is open in BilldCAM. Ask the user to finish with it first' : simScreen || bitsOpen || stl || fusionFile || partJob || closing || gcodeMenu || leftCopies.length ? 'A dialog is open in BilldCAM. Ask the user to finish with it first' : null),
+    view: () => view2d.current,
+    onMessage: setToast,
+  });
+  // Switched off in the Developer menu: hang up too, not just hide the way in.
+  useEffect(() => {
+    if (!sections.has('ai')) ai.turn(false);
+  }, [sections, ai.on, ai.busy]);
+
   const show = (v: ViewMode) => {
     setView(v);
     if (v === '3d') setSeen3d(true);
@@ -314,6 +331,10 @@ export function App({ autosave }: { autosave: Autosaver }) {
   }, [nodesOn, rawNodes, doc, selectedCurves]);
 
   const showError = useCallback((message: string) => setToast(message), []);
+  useEffect(() => {
+    document.addEventListener('click', stopAtRedBox, true);
+    return () => document.removeEventListener('click', stopAtRedBox, true);
+  }, []);
   const tools = useSketchTools({ doc, store, regions, onMessage: showError });
 
   // The model, and the model with the step being built or the corners being tried, shown in both views until OK.
@@ -352,7 +373,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
   /** The job as it would be with the stock setup being edited, and the boards pushed aside to make room for it. */
   const draft = useMemo(() => {
     if (!stockDraft) return null;
-    const put = addingBoard ? withNewBoard(doc, stockDraft, nextBoardName(doc)) : { ...doc, stock: stockDraft, sheets: doc.boards && doc.sheets ? { ...doc.sheets, active: 0 } : undefined };
+    const raw: BilldDocument = addingBoard ? withNewBoard(doc, stockDraft, stockDraft.size.kind === 'side' ? nextSideName(doc, stockDraft.size.edge) : nextBoardName(doc)) : { ...doc, stock: stockDraft, sheets: doc.boards && doc.sheets ? { ...doc.sheets, active: 0 } : undefined };
+    const put = stockDraft.size.kind === 'side' ? followSides(raw) : raw;
     const open = activeBoard(put);
     const span = open && boardSpan(put, open);
     // Before the change, a new board has no size yet.
@@ -362,6 +384,11 @@ export function App({ autosave }: { autosave: Autosaver }) {
     const r = applyCommand(put, { type: 'batch', commands: pushes });
     return { doc: r.ok ? r.doc : put, pushes };
   }, [stockDraft, addingBoard, doc, library]);
+  /** A part being stood on its side shows in both views before OK. */
+  const sideDraft = stockDraft?.size.kind === 'side' && draft ? draft.doc : null;
+  const sideModel = useMemo(() => (sideDraft ? buildModel(sideDraft) : null), [sideDraft]);
+  /** What new stock is called until the user types a name. */
+  const newName = stockDraft?.size.kind === 'side' ? nextSideName(doc, stockDraft.size.edge) : nextBoardName(doc);
   const draftModel = useMemo(() => (draft ? modelOnBoard(draft.doc, camModel(draft.doc)) : null), [draft]);
   const draftBox = useMemo(() => (draft && draftModel ? resolveStock(draft.doc, draftModel) : null), [draft, draftModel]);
   /** The job as it would be with the inlay being set up, or why it can't be. */
@@ -599,8 +626,10 @@ export function App({ autosave }: { autosave: Autosaver }) {
   // Tracing a picture: view state until Trace adds the shapes.
   const { state: trace, open: openTrace } = useTrace(showError);
   const [cropping, setCropping] = useState(false);
+  const [brush, setBrush] = useState<TraceBrush | null>(null);
   const closeTrace = () => {
     setCropping(false);
+    setBrush(null);
     trace?.close();
   };
   const closeBars = () => {
@@ -702,6 +731,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
     setTool('select');
     setSelection(new Set());
     setCropping(false);
+    setBrush(null);
     closeStockSetup();
     show('2d');
     // With stock set up, the picture starts in the middle of it.
@@ -709,12 +739,12 @@ export function App({ autosave }: { autosave: Autosaver }) {
     await openTrace(file, st ? [(st.minX + st.maxX) / 2, (st.minY + st.maxY) / 2] : null);
   };
   // Show the whole picture when a new one opens or it is cropped.
-  const traceImage = trace?.overlay.image;
+  const traceArea = trace?.area;
   useEffect(() => {
     if (!trace) return;
     const { x, y, width, height, scale } = trace.overlay;
     view2d.current?.fit(x, y, x + width * scale, y + height * scale);
-  }, [traceImage]);
+  }, [traceArea]);
   const finishTrace = () => {
     const cmd = trace?.command();
     if (!trace || !cmd) return;
@@ -1087,7 +1117,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
     setBitsOpen(null);
   };
   /** Stock setup for one more board: its size is empty; zero, safe Z, end position and material start as the open board's. */
-  const addBoard = () => {
+  const addBoard = (pick: StockPick | null = null) => {
     if (!keepStockSetup()) return;
     const now = store.getDocument();
     if (!now.stock) return openStockSetup();
@@ -1095,7 +1125,12 @@ export function App({ autosave }: { autosave: Autosaver }) {
     const { x, y } = nextBoardSpot(now);
     const { zZero, xyZero, safeZ, endAt, material } = now.stock;
     startStockSetup({ ...empty, size: { kind: 'box', minX: x, minY: y, maxX: NaN, maxY: NaN }, zZero, xyZero: xyZero.kind === 'anchor' ? xyZero : empty.xyZero, safeZ, ...(endAt ? { endAt } : {}), material }, true);
+    // Picks happen in the 2D view.
+    if (pick) show('2d');
+    setStockPick(pick);
   };
+  /** Stock setup for a side of a part: the next click picks the side. */
+  const addSide = () => addBoard('side');
   /** Inlay settings: for the selected shapes, or for an inlay already in the job. */
   const openInlay = (id: string | null, picked: ReadonlySet<string> = selection) => {
     setCamOpen(true);
@@ -1316,6 +1351,20 @@ export function App({ autosave }: { autosave: Autosaver }) {
         },
       };
     }
+    if (stockPick === 'side') {
+      const edges = sideEdges(doc);
+      return {
+        kind: 'line',
+        lineAt: (p) => nearestSide(edges, p)?.id ?? null,
+        onLine: (edge) => {
+          const { size } = stockDraft;
+          const { x, y } = nextBoardSpot(doc);
+          const { twoSided: _, ...one } = withSize(stockDraft, size.kind === 'side' ? { ...size, edge } : newSide(edge, x, y));
+          setStockDraft({ ...one, thickness: size.kind === 'side' ? one.thickness : { kind: 'model' } });
+          setStockPick(null);
+        },
+      };
+    }
     if (stockPick === 'shape') {
       return {
         kind: 'shape',
@@ -1429,6 +1478,12 @@ export function App({ autosave }: { autosave: Autosaver }) {
     }
   };
   const startSaveGcode = () => {
+    // From the menu too: the file would have the number in use, not the red one that shows.
+    const red = document.querySelector<HTMLInputElement>('.panel-right input[aria-invalid="true"]');
+    if (red) {
+      red.focus();
+      return showError(`${red.getAttribute('aria-label')}: ${red.title}`);
+    }
     const { doc, plan } = planNow();
     if (!plan) return;
     // Files are per sheet and per face, so only bits that would share one matter.
@@ -1559,7 +1614,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
   // Stock setup in 3D shows the whole board as soon as it has a size, and again for another board.
   // The arrow on the picked shape, in both views.
   const arrowShown =
-    sections.has('shapeArrow') && buildProfiles.length > 0 && tool === 'select' && !stockDraft && !offsetOpen && !closeOpen && !nodesOn && !pattern && !nesting && !inlayDraft && !tools.mode && !textDraft && !camPick && !facePick;
+    buildProfiles.length > 0 && tool === 'select' && !stockDraft && !offsetOpen && !closeOpen && !nodesOn && !pattern && !nesting && !inlayDraft && !tools.mode && !textDraft && !camPick && !facePick;
   const arrowBase = useMemo(() => (arrowShown && !build ? standsOn(doc, buildProfiles, model) : null), [arrowShown, build, doc, buildProfiles, model]);
   const buildFromArrow = (kind: StepKind, d?: number) => {
     if (settingUp()) return;
@@ -1585,11 +1640,13 @@ export function App({ autosave }: { autosave: Autosaver }) {
         view={view}
         units={doc.units}
         sizes={sizeFieldsOf(selectionSize(now, ids))}
+        of={ids.join()}
         state={build && buildState}
         length={previewStep && stepFace(previewStep.step) === 'bottom' ? -far : far}
         onSize={(field, text) => {
           const err = typeSize(doc, ids, field, text, lockSize || pickedTexts.length > 0, store.dispatch);
           if (err) showError(err);
+          return err;
         }}
         onKind={(k) => (buildBar.current ? buildBar.current.setKind(k) : buildFromArrow(k))}
         onText={(text) => buildBar.current?.setText(text)}
@@ -1691,6 +1748,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
         setTextDraft(null);
       } else if (!mod && e.key === 'Escape' && cropping) {
         setCropping(false);
+      } else if (!mod && e.key === 'Escape' && brush) {
+        setBrush(null);
       } else if (!mod && e.key === 'Escape' && stockPick) {
         setStockPick(null);
       } else if (!mod && e.key === 'Escape' && inlayDraft) {
@@ -1762,6 +1821,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
         ...only('trace', { label: 'Trace picture…', shortcut: 'Ctrl+T', onSelect: () => pictureInput.current?.click() }),
         ...only('relief', { label: 'Import STL…', onSelect: () => void importStl() }),
         ...only('fusion', { label: 'Import from Fusion…', onSelect: () => void importFusion() }, { separator: true, label: '' }, { label: 'Install Fusion add-in…', onSelect: () => void installAddin() }),
+        ...only('ai', { separator: true, label: '' }, { label: 'AI control…', onSelect: () => setAiOpen(true) }),
       ],
     },
     {
@@ -1813,7 +1873,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
       items: [
         { label: 'Stock setup…', onSelect: openStockSetup },
         { label: 'Bit library…', onSelect: () => setBitsOpen({ toolpath: null }) },
-        ...only('boards', { label: 'Add stock…', disabled: !doc.stock, onSelect: addBoard }),
+        ...only('boards', { label: 'Add stock…', disabled: !doc.stock, onSelect: () => addBoard() }),
+        ...only('sides', { label: 'Add part side…', disabled: !doc.stock || model.slabs.length === 0, onSelect: addSide }),
         ...only('nesting', { label: 'Nest…', checked: nesting, onSelect: () => (nesting ? setNestDraft(null) : openNest()) }),
         { separator: true, label: '' },
         ...only('vectors', ...ops.map((op) => ({ label: `${OP_NAMES[op]}…`, onSelect: () => newToolpath(op) }))),
@@ -1879,6 +1940,13 @@ export function App({ autosave }: { autosave: Autosaver }) {
         fileName={baseName(jobPath ?? suggestedPath ?? 'Untitled.billd')}
         dirty={store.isDirty()}
         units={doc.units}
+        sign={
+          ai.on && (
+            <button className="ai-sign" onClick={() => setAiOpen(true)}>
+              AI on
+            </button>
+          )
+        }
         onUnits={(units) => store.dispatch({ type: 'setUnits', units })}
       />
       {stockDraft ? (
@@ -1887,7 +1955,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
           open={draft ? activeBoard(draft.doc)?.id ?? null : null}
           openName={boardName}
           onOpen={setUpBoard}
-          onAdd={sections.has('boards') ? addBoard : null}
+          onAdd={sections.has('boards') ? () => addBoard() : null}
           view={view}
           onView={show}
         />
@@ -1949,7 +2017,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
               offsetMode={offsetOpen}
               onOffsetDrag={offsetDrag}
               picker={tools.picker}
-              trial={tools.preview}
+              trial={sideDraft ?? tools.preview}
               free={tools.free}
               overlay={(shown, cam, size) => (
                 <>
@@ -1994,16 +2062,18 @@ export function App({ autosave }: { autosave: Autosaver }) {
                         trace.cropTo(a, b);
                       },
                     }
-                  : camPick
+                  : trace?.cutOut && brush
+                    ? { kind: 'brush', radius: (brush.size / 200) * Math.min(trace.width, trace.height), onStroke: (points) => trace.paint(brush.keep, points, (brush.size / 200) * Math.min(trace.width, trace.height)) }
+                    : camPick
               }
-              trace={trace?.overlay ?? null}
+              trace={trace ? { ...trace.overlay, under: trace.cutOut && brush ? trace.before : null } : null}
               relief={pickedRelief}
               onRelief={setPickedRelief}
             />
           </div>
           {seen3d && (
             <div className="view" style={{ display: view === '3d' ? 'block' : 'none' }}>
-              <ModelView3D doc={previewDoc ?? doc} model={shownModel} projection={projection} cam={cam3d} reliefs={reliefs3d} onZero={setZeroSpot} overlay={view === '3d' && arrowShown && !cam3d?.sim ? arrow3d : undefined} ref={view3d} />
+              <ModelView3D doc={sideDraft ?? previewDoc ?? doc} model={sideModel ?? shownModel} projection={projection} cam={cam3d} reliefs={reliefs3d} onZero={setZeroSpot} overlay={view === '3d' && arrowShown && !cam3d?.sim ? arrow3d : undefined} ref={view3d} />
             </div>
           )}
           {view === '2d' && tools.mode === 'con' && <ConstrainBar tools={tools} />}
@@ -2172,10 +2242,18 @@ export function App({ autosave }: { autosave: Autosaver }) {
           <TracePanel
             units={doc.units}
             trace={trace}
+            cleanUp={sections.has('clean')}
             cropping={cropping}
             onCropping={(on) => {
               if (on && view !== '2d') show('2d');
+              if (on) setBrush(null);
               setCropping(on);
+            }}
+            brush={brush}
+            onBrush={(b) => {
+              if (b && view !== '2d') show('2d');
+              if (b) setCropping(false);
+              setBrush(b);
             }}
             onOpen={() => pictureInput.current?.click()}
             onTrace={finishTrace}
@@ -2194,7 +2272,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
           boards={boards}
           offBoards={offBoards}
           onOpenBoard={(id) => openBoardSheet(id, null)}
-          onAddBoard={addBoard}
+          onAddBoard={() => addBoard()}
+          onAddSide={sections.has('sides') && model.slabs.length ? addSide : null}
           onSplitSheets={splitSheets}
           onNewToolpath={(op) => (isReliefOp(op) ? newCarving(op) : newToolpath(op))}
           expanded={openToolpath}
@@ -2277,8 +2356,9 @@ export function App({ autosave }: { autosave: Autosaver }) {
               setStockPick(p);
             }}
             onDraft={setStockDraft}
-            boardName={addingBoard ? boardName ?? nextBoardName(doc) : openId ? boardName ?? activeBoard(doc)!.name : null}
+            boardName={addingBoard ? boardName ?? newName : openId ? boardName ?? activeBoard(doc)!.name : null}
             onBoardName={setBoardName}
+            sides={addingBoard ? sections.has('sides') && model.slabs.length > 0 : stockDraft.size.kind === 'side'}
             existing={!!doc.stock && !addingBoard && doc.boards?.length !== 1}
             onRemove={() => {
               const err = store.dispatch(openId ? { type: 'removeBoard', id: openId } : { type: 'clearStock' });
@@ -2448,6 +2528,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
           </div>
         </div>
       )}
+      {aiOpen && sections.has('ai') && <AiDialog ai={ai} onClose={() => setAiOpen(false)} />}
       {about && (
         <div className="modal-back" onClick={() => setAbout(false)}>
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="about-title" onClick={(e) => e.stopPropagation()}>

@@ -20,7 +20,8 @@ const coaster = (sections: Sections, ...first: Command[]) => accepted(run(coaste
 const inch: Command = { type: 'setStock', stock: centredStock(5 * IN) };
 
 describe('everything off', () => {
-  // The files round 1 (PR 7) wrote, byte for byte.
+  // The files round 1 (PR 7) wrote, but for the first line: round 1 had % and a
+  // program number there, which other readers of Mach3 files refuse.
   it('cuts the coaster with the round 1 G-code (inches)', () => {
     const doc = coaster(OFF, inch);
     const [file, ...more] = exportGcode(doc, planCam(doc), 'coaster', 'perBit', machineFor(MACHINES[0]!, OFF)) as { text: string }[];
@@ -78,6 +79,13 @@ describe('a job that uses a section', () => {
     const doc = coaster(OFF, inch);
     const id = doc.toolpaths.find((t) => t.op === 'pocket')!.id;
     expect(sectionsUsed(run(doc, { type: 'setRest', id, toolId: 'em125' }))).toEqual(set('rest'));
+  });
+
+  it('finds a side setup', () => {
+    let doc = coaster(OFF, inch);
+    doc = run(doc, { type: 'addBoard', stock: { ...centredStock(5 * IN), size: { kind: 'box', minX: 200, minY: 0, maxX: 300, maxY: 100 } } });
+    const stock = { ...doc.stock!, size: { kind: 'side' as const, edge: 'C1', turned: false, margin: 0, x: 200, y: 0, w: 10, l: 10, h: 10, curves: [] } };
+    expect(sectionsUsed({ ...doc, stock })).toEqual(set('sides', 'boards'));
   });
 
   it('finds what is in use on stock that is not open', () => {

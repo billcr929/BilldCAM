@@ -22,7 +22,8 @@ export function variableNamed(doc: BilldDocument, name: string): Variable | unde
   return doc.variables.find((v) => plainName(v.name) === n);
 }
 
-function checkName(doc: BilldDocument, name: string, self?: string): string | null {
+/** Why a variable can't have this name, or null. */
+export function checkName(doc: BilldDocument, name: string, self?: string): string | null {
   if (!name) return 'Name is empty';
   if (/\s/.test(name)) return 'No spaces in names';
   if (/^\d/.test(name)) return 'Names start with a letter';

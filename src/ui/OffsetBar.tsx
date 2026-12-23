@@ -7,6 +7,7 @@ import type { BilldDocument } from '../core/model';
 import { mergeAdds, offsetSelection, type Corners } from '../core/offset';
 import type { Loop } from '../core/regions';
 import type { AddCurves } from '../core/sketchCommands';
+import { redBox } from './fields';
 
 export type Side = 'out' | 'in';
 
@@ -48,6 +49,9 @@ export function OffsetBar({ doc, distance, side, onDistance: setDistance, onSide
   }, [result, onPreview]);
   useEffect(() => () => onPreview(null), [onPreview]);
 
+  // With something picked, only the distance can be what's wrong.
+  const wrong = distance.text.trim() && (curveIds.size > 0 || areaKeys.length > 0) && typeof result === 'string' ? result : null;
+
   const apply = () => {
     if (result && typeof result !== 'string') onApply(result);
   };
@@ -63,6 +67,7 @@ export function OffsetBar({ doc, distance, side, onDistance: setDistance, onSide
           aria-label="Distance"
           autoFocus
           data-keys="box"
+          {...redBox(wrong)}
           value={distance.text}
           onChange={(e) => setDistance(e.target.value)}
           onKeyDown={(e) => {

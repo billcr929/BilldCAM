@@ -66,8 +66,8 @@ function checkCut(c: CutNumbers): string | null {
 }
 
 /** mm. Farther than any router reaches, so a slip of the keyboard is caught. */
-const FARTHEST_END = 400 * 25.4;
-const HIGHEST_END = 40 * 25.4;
+export const FARTHEST_END = 400 * 25.4;
+export const HIGHEST_END = 40 * 25.4;
 
 export function checkStock(doc: BilldDocument, s: Stock): string | null {
   const z = s.size;
@@ -80,6 +80,10 @@ export function checkStock(doc: BilldDocument, s: Stock): string | null {
     if (!Number.isFinite(z.margin) || z.margin < 0) return 'Margin can’t be less than zero';
     if (s.thickness.kind !== 'custom') return 'Enter the plug’s thickness';
     if (s.xyZero.kind !== 'anchor') return 'X/Y zero must be a corner, edge or centre';
+  } else if (z.kind === 'side') {
+    if (!Number.isFinite(z.margin) || z.margin < 0) return 'Margin can’t be less than zero';
+    if (!Number.isFinite(z.x) || !Number.isFinite(z.y)) return 'Stock place is not a number';
+    if (s.twoSided) return 'Set up the other side as stock of its own';
   } else return 'Unknown stock size';
   if (s.thickness.kind === 'custom' && !pos(s.thickness.t)) return 'Thickness must be more than zero';
   if (s.modelAt !== 'top' && s.modelAt !== 'bottom') return 'Model position must be top or bottom';
@@ -258,13 +262,16 @@ export function applyCamCommand(doc: BilldDocument, cmd: CamCommand): Result {
       if (err) return { ok: false, error: err };
       const z = cmd.stock.size;
       if ((z.kind === 'inlay') !== !!doc.boards?.some((b) => b.setup === null && b.inlay)) return { ok: false, error: 'The plug’s size follows the inlay' };
+      const now = doc.stock?.size;
+      if ((z.kind === 'side') !== (now?.kind === 'side')) return { ok: false, error: z.kind === 'side' ? 'Add a side as stock of its own' : 'The size follows the part' };
+      const stock: Stock = z.kind === 'side' && now?.kind === 'side' ? { ...cmd.stock, size: { ...z, curves: now.curves } } : cmd.stock;
       if (doc.sheets && doc.sheets.count > 1 && z.kind === 'box' && z.maxX - z.minX > doc.sheets.pitch) return { ok: false, error: 'The sheets would overlap. Nest the parts again.' };
       // A bit the new material doesn't have falls back to the material's own choice.
       const ids = new Set(cmd.stock.material.tools.map((t) => t.id));
       const toolpaths = doc.toolpaths.map((t) =>
         ids.has(t.toolId) ? t : { ...t, toolId: bitFor(t.op, cmd.stock.material) },
       );
-      return { ok: true, doc: { ...doc, stock: cmd.stock, toolpaths } };
+      return { ok: true, doc: { ...doc, stock, toolpaths } };
     }
     case 'clearStock':
       // Toolpaths stay in the job, uncut, until there is stock again.

@@ -48,6 +48,32 @@ Delaunator triangulation (npm package delaunator, used unchanged as a dependency
   Licensed under the ISC License.
   It uses robust-predicates (https://github.com/mourner/robust-predicates), public domain (Unlicense).
 
+ONNX Runtime (npm package onnxruntime-web, used unchanged as a dependency), runs
+the two models below
+  https://github.com/microsoft/onnxruntime
+  Copyright (c) Microsoft Corporation
+  Licensed under the MIT License.
+
+Picture upscaler model (src/clean/models/upscale.onnx)
+  The weights of realesr-animevideov3 from Real-ESRGAN, https://github.com/xinntao/Real-ESRGAN,
+  converted to ONNX without changing them (tools/clean-models/upscale.py)
+  Copyright (c) 2021, Xintao Wang. All rights reserved.
+  Licensed under the BSD 3-Clause License (licenses/Real-ESRGAN-BSD-3-Clause.txt).
+
+Background remover model (src/clean/models/cutout.onnx.z)
+  The layout of BiRefNet lite, https://github.com/ZhengPeng7/BiRefNet, rearranged to
+  need less memory (tools/clean-models/cutout.py). It holds no weights: those are
+  a separate file the user can choose to download, published at
+  https://github.com/danielgatis/rembg/releases/tag/v0.0.0
+  Copyright (c) 2024 ZhengPeng
+  Licensed under the MIT License (licenses/BiRefNet-MIT.txt). Its author states that
+  the released weights may be used commercially under that license.
+
+ureq (Rust crate, https://github.com/algesten/ureq) and sha2 (Rust crate,
+https://github.com/RustCrypto/hashes), used unchanged as dependencies to download
+and check that file
+  Each licensed under either the MIT License or the Apache License, Version 2.0.
+
 planegcs, FreeCAD's 2D constraint solver (npm package @salusoft89/planegcs, used
 unchanged as a dependency and shipped as its own file, planegcs.wasm)
   https://github.com/Salusoft89/planegcs, a WebAssembly build of

@@ -111,6 +111,8 @@ test('number boxes take variables, and follow them', async ({ page }) => {
   // A value the step can't take is refused.
   await fill(page, list(page).getByLabel('thick', { exact: true }), '-1');
   await expect(toast(page)).toHaveText('Extrude1: Distance must be more than zero');
+  await expect(list(page).getByLabel('thick', { exact: true })).toHaveAttribute('aria-invalid', 'true');
+  await list(page).getByLabel('thick', { exact: true }).press('Escape');
   await expect(list(page).getByLabel('thick', { exact: true })).toHaveValue('0.25');
 
   // Stock.
