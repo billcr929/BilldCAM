@@ -9,9 +9,9 @@ import { formatLength, type Units } from '../core/units';
 import { addBit, copyBit, cutOf, isLastEndMill, jobOnlyBits, keepBit, needsNumbers, removeBit, setCut, setStart, updateBit, type BitLibrary, type BitPatch } from '../cam/bitLibrary';
 import { BITS_EXTENSION, readBitFile, writeBits, type BitFile } from '../cam/bitFiles';
 import { toolGroups } from '../cam/materials';
-import { BIT_TYPES, MAX_POINTS, bitOutline, bitTypeLabel, checkBit } from '../core/bits';
+import { BIT_TYPES, MAX_POINTS, REACH_SIZES, bitOutline, bitTypeLabel, checkBit } from '../core/bits';
 import { BitImport } from './BitImport';
-import { CutFields, LengthField, NumField, TextField } from './fields';
+import { CutFields, LengthField, NumField, OptLength, TextField } from './fields';
 import { baseName, openBytes, saveFiles } from './platform';
 
 interface Props {
@@ -287,6 +287,14 @@ function BitForm(props: { units: Units; bit: Tool; lib: BitLibrary; nameBox: Ref
         </select>
       </div>
       <SizeFields units={u} bit={t} onChange={onChange} />
+      {(t.type === 'flat' || t.type === 'ball' || t.type === 'taperball') &&
+        REACH_SIZES.map(([k, name]) => (
+          <div key={k} className="form-row">
+            <span className="form-label">{name}</span>
+            <OptLength label={name} mm={t[k]} units={u} onValue={(v) => onChange({ [k]: v })} />
+            <span className="muted">{u === 'in' ? 'in' : 'mm'}</span>
+          </div>
+        ))}
       <div className="form-row">
         <span className="form-label">Flutes</span>
         <NumField label="Flutes" value={String(t.flutes)} read={whole(1, 8)} onValue={(v) => onChange({ flutes: v })} />

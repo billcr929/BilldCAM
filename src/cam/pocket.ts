@@ -1,7 +1,7 @@
 // Pocket clearing: rings offset inward from the walls, cut from the middle out
 // so the last ring of every pass runs along the walls and leaves them clean.
 //
-// Each pass: plunge in the middle, cut each ring, step out to the next ring
+// Each pass: ramp down in the middle (see ramp.ts), cut each ring, step out to the next ring
 // along a straight move that stays inside the area the tool may be in, and
 // finish on the wall ring. The next pass starts from there. Nothing ever goes
 // outside the area shrunk by the tool radius, so walls can't be gouged.
@@ -9,6 +9,7 @@
 import { PointInPolygonResult, areaPaths, pointInPolygon, type Path64, type Paths64 } from 'clipper2-ts';
 import { MIN_AREA, SCALE, areaMm2, meet, minus, offset, pieces, simplifyLoops, sweptByLoops } from './clip';
 import { APPROACH, passDepths, type MoveList, type Pt } from './moves';
+import { LoopPath, helixLoop, rampAlong, rampLength, type Ramp } from './ramp';
 
 export interface CutParams {
   /** Tool radius, mm. */
@@ -23,12 +24,16 @@ export interface CutParams {
    * around the inside of a pocket.
    */
   readonly climb: boolean;
+  /** How to get down into the material; null or left out: straight down. */
+  readonly ramp?: Ramp | null;
   /**
    * Height down to which the area is known to be clear before this cut (the
    * stock top for a first cut). Rapids never come lower than this or the
    * last finished pass.
    */
   readonly clear?: number;
+  /** Where the bit's centre may go, when that isn't just the region shrunk by its radius (3D roughing). */
+  readonly centres?: Paths64;
 }
 
 interface Loop {
@@ -87,7 +92,7 @@ function rotateTo(pts: Pt[], p: Pt): Pt[] {
 
 /** The rings of one pass, in cutting order, or why the area can't be pocketed. */
 export function pocketRings(region: Paths64, p: CutParams): { loops: Pt[][]; allowed: Paths64 } | string {
-  const allowed = offset(region, -p.r);
+  const allowed = p.centres ?? offset(region, -p.r);
   if (areaMm2(allowed) < MIN_AREA) return 'The bit is too big to fit';
   const loops: Loop[] = [];
   for (let k = 0; ; k++) {
@@ -165,6 +170,54 @@ export function pocketRings(region: Paths64, p: CutParams): { loops: Pt[][]; all
 }
 
 /**
+ * Get from the bottom of the last pass (z0) down to z at the start of a ring,
+ * by ramping along the ring, else down a helix, else straight down. The bit is
+ * brought to the ramp's start by `goTo`, at a height where nothing is left to cut.
+ */
+function enter(pts: Pt[], z0: number, z: number, p: CutParams, allowed: Paths64, goTo: (at: Pt) => void, out: MoveList) {
+  const start = pts[0]!;
+  if (p.ramp && z0 - z > 1e-9) {
+    const path = new LoopPath(pts);
+    // A tiny ring is a poor ramp: a helix nearly as wide as the bit is gentler.
+    if (path.length < Math.PI * p.r) {
+      const helix = helixFor(pts, p, allowed);
+      const len = helix && rampLength(z0 - z, helix.length, p.r, p.ramp);
+      if (helix && len) {
+        goTo(helix.at(-len));
+        out.plunge(z0);
+        rampAlong(helix, 0, len, z0, z, out);
+        // Once round flat to clear the slope, then to the ring.
+        for (const s of [...helix.stops(0, helix.length), helix.length]) out.cut(...helix.at(s), z);
+        out.cut(start[0], start[1], z);
+        return;
+      }
+    }
+    const len = rampLength(z0 - z, path.length, p.r, p.ramp);
+    if (len !== null) {
+      // Ends at the ring's start, so the flat lap that follows clears the slope.
+      goTo(path.at(-len));
+      out.plunge(z0);
+      rampAlong(path, 0, len, z0, z, out);
+      return;
+    }
+  }
+  goTo(start);
+  out.plunge(z);
+}
+
+/** The widest helix round a small ring that stays inside the area, or null. Narrower than the bit, so it leaves no core. */
+function helixFor(pts: Pt[], p: CutParams, allowed: Paths64): LoopPath | null {
+  const cx = pts.reduce((s, q) => s + q[0], 0) / pts.length;
+  const cy = pts.reduce((s, q) => s + q[1], 0) / pts.length;
+  const area = pts.reduce((s, a, i) => s + a[0] * pts[(i + 1) % pts.length]![1] - pts[(i + 1) % pts.length]![0] * a[1], 0);
+  for (const k of [0.8, 0.6, 0.4]) {
+    const h = helixLoop(cx, cy, k * p.r, area > 0, pts[0]!);
+    if (h.pts.every(([x, y]) => insideArea(allowed, x, y)) && segmentInside(allowed, h.pts[0]!, pts[0]!)) return h;
+  }
+  return null;
+}
+
+/**
  * Clear `region` from `top` down to `bottom`. `levels` replaces the evenly
  * spaced passes (a floor finish cuts only at the bottom). Returns why it
  * can't, or null.
@@ -177,27 +230,22 @@ export function pocket(region: Paths64, top: number, bottom: number, p: CutParam
   // Rapids come down to just above wood known to be gone: before the first
   // pass that is `clear` (never below the start), then the last finished pass.
   let approach = Math.max(top, p.clear ?? top) + APPROACH;
+  let above = top;
   for (const z of levels ?? passDepths(top, bottom, p.stepdown)) {
     loops.forEach((pts, i) => {
       const start = pts[0]!;
-      const here: Pt = [out.x, out.y];
-      const canLink = !Number.isNaN(out.z) && out.z < out.safe - 1e-9 && segmentInside(linkArea, here, start);
-      if (i === 0 && canLink) {
-        out.cut(start[0], start[1]);
-        out.plunge(z);
-      } else if (i === 0) {
-        out.travelTo(start[0], start[1], approach);
-        out.plunge(z);
-      } else if (canLink) {
-        out.cut(start[0], start[1], z);
-      } else {
-        out.travelTo(start[0], start[1], approach);
-        out.plunge(z);
+      const linked = (to: Pt) => !Number.isNaN(out.z) && out.z < out.safe - 1e-9 && segmentInside(linkArea, [out.x, out.y], to);
+      if (i > 0 && linked(start)) out.cut(start[0], start[1], z);
+      else {
+        // The first ring starts from the last pass's floor when it can; others come down from above.
+        const goTo = (to: Pt) => (i === 0 && linked(to) ? out.cut(to[0], to[1]) : out.travelTo(to[0], to[1], approach));
+        enter(pts, above, z, p, allowed, goTo, out);
       }
       for (let k = 1; k < pts.length; k++) out.cut(pts[k]![0], pts[k]![1], z);
       out.cut(start[0], start[1], z);
     });
     approach = Math.min(approach, z + APPROACH);
+    above = z;
   }
   out.retract();
   return null;

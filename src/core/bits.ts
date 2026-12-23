@@ -3,7 +3,7 @@
 // reader and toolpath asks here, so a new type can't slip through as a flat
 // end mill.
 
-import type { CutNumbers, Tool, ToolType } from './model';
+import type { CutNumbers, ReliefOp, Tool, ToolType } from './model';
 
 /** Types in the order the bit list groups them. `noun` is used in messages. */
 export const BIT_TYPES: readonly { readonly type: ToolType; readonly label: string; readonly noun: string }[] = [
@@ -66,10 +66,27 @@ function widest(t: Tool): number {
 const pos = (v: number | undefined): v is number => v !== undefined && Number.isFinite(v) && v > 0;
 const between = (v: number | undefined, lo: number, hi: number) => v !== undefined && Number.isFinite(v) && v > lo && v < hi;
 
+/** The sizes 3D toolpaths need to keep the shank and collet nut out of the wood, as the screens name them. */
+export const REACH_SIZES = [
+  ['cutLength', 'Cutting length'],
+  ['shank', 'Shank diameter'],
+  ['stickOut', 'Stick-out'],
+  ['nut', 'Collet nut diameter'],
+] as const;
+
+/** Why a 3D toolpath can't use this bit, or null when it can. */
+export function wrongFor3d(t: Tool, op: ReliefOp): string | null {
+  if (op === 'relief3dRough' && t.type !== 'flat') return needsEndMill(t);
+  if (op === 'relief3dFinish' && t.type !== 'ball' && t.type !== 'taperball') return `This needs a ball nose. ${t.name} is ${info(t.type).noun}.`;
+  const missing = REACH_SIZES.filter(([k]) => t[k] === undefined).map(([, name]) => name.toLowerCase());
+  return missing.length ? `Enter ${missing.join(', ')} for ${t.name}` : null;
+}
+
 /** Why the bit's sizes don't make a bit, or null. */
 export function checkBit(t: Tool): string | null {
   if (!isBitType(t.type)) return 'Unknown bit type';
   if (!pos(t.diameter)) return 'Diameter must be more than zero';
+  for (const [k, name] of REACH_SIZES) if (t[k] !== undefined && !pos(t[k])) return `${name} must be more than zero`;
   switch (t.type) {
     case 'flat':
     case 'ball':
@@ -181,7 +198,7 @@ export function readCutNumbers(raw: Record<string, unknown>): CutNumbers | null 
 export function readBit(t: unknown): Tool | null {
   if (!isObj(t) || typeof t.id !== 'string' || typeof t.name !== 'string' || !isBitType(t.type) || !num(t.diameter) || !num(t.flutes) || !num(t.number)) return null;
   const out: Record<string, unknown> = { id: t.id, name: t.name, type: t.type, diameter: t.diameter };
-  for (const k of ['angle', 'tip', 'taper', 'radius'] as const) if (num(t[k])) out[k] = t[k];
+  for (const k of ['angle', 'tip', 'taper', 'radius', 'cutLength', 'shank', 'stickOut', 'nut'] as const) if (num(t[k])) out[k] = t[k];
   if (t.shape !== undefined) {
     if (!Array.isArray(t.shape) || !t.shape.every((p) => isObj(p) && num(p.h) && num(p.d))) return null;
     out.shape = t.shape.map((p: { h: number; d: number }) => ({ h: p.h, d: p.d }));

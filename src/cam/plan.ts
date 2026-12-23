@@ -4,19 +4,20 @@
 // document every time, so it never drifts from the model.
 
 import type { BilldDocument, BuildStep, Material, Tool, ToolCut, Toolpath } from '../core/model';
-import { needsEndMill } from '../core/bits';
+import { needsEndMill, wrongFor3d } from '../core/bits';
 import type { ToolpathSpec } from '../core/camCommands';
-import { cuttingOrder } from '../core/camCommands';
+import { cuttingOrder, isReliefOp } from '../core/camCommands';
 import { FillRule, union, xor, type Paths64 } from 'clipper2-ts';
 import { findLoops } from '../core/regions';
 import { evalLength, type NameLookup } from '../core/expr';
 import type { BuiltModel } from '../core/solid';
-import { SCALE, areaMm2, meet, minus, offset, sweptByLoops, unite } from './clip';
-import { MoveList, moveLengths, type Move } from './moves';
+import { MIN_AREA, SCALE, areaMm2, meet, minus, offset, sweptByLoops, unite } from './clip';
+import { MoveList, moveSeconds, type Move } from './moves';
 import { pocket } from './pocket';
 import { profile, profileLoops, type TabPlan } from './profile';
 import { OPS_FOR, camModel, recognize, uncutSteps, type CamFeature } from './recognize';
 import { resolveStock, type StockBox } from './stock';
+import { PENDING, carveNow, planCarving, type Carver } from './relief/plan';
 
 /** Settings a toolpath actually cuts with: its own, or the material's for the bit. */
 export interface ResolvedCut {
@@ -37,6 +38,8 @@ export interface PlannedRow {
   readonly cut: ResolvedCut | null;
   readonly moves: readonly Move[];
   readonly error: string | null;
+  /** A 3D toolpath still being worked out in the background. */
+  readonly pending?: boolean;
   /** Estimated cutting time. */
   readonly seconds: number;
   /** Goes all the way through the stock, so tabs make sense. */
@@ -96,7 +99,7 @@ export function proposalFor(f: CamFeature, m: Material): ToolpathSpec {
 export function resolveCut(spec: ToolpathSpec, m: Material): { tool: Tool; cut: ResolvedCut } | string {
   const tool = m.tools.find((t) => t.id === spec.toolId);
   if (!tool) return 'Its bit is not in the material’s list';
-  const wrongBit = needsEndMill(tool);
+  const wrongBit = isReliefOp(spec.op) ? wrongFor3d(tool, spec.op) : needsEndMill(tool);
   if (wrongBit) return wrongBit;
   const base: ToolCut | undefined = m.cuts.find((c) => c.toolId === tool.id);
   const pick = (k: keyof ResolvedCut): number | undefined => spec[k] ?? base?.[k] ?? tool.start?.[k];
@@ -113,7 +116,7 @@ export function resolveCut(spec: ToolpathSpec, m: Material): { tool: Tool; cut: 
     [stepdown, 'pass depth'],
     [stepover, 'stepover'],
   ]
-    .filter(([v, name]) => v === undefined && (name !== 'stepover' || spec.op === 'pocket'))
+    .filter(([v, name]) => v === undefined && (name !== 'stepover' || spec.op === 'pocket' || isReliefOp(spec.op)))
     .map(([, name]) => name as string);
   if (missing.length) return `Enter ${missing.join(', ')} for ${tool.name}`;
   return { tool, cut: { rpm: rpm!, feed: feed!, plunge: plunge!, stepdown: stepdown!, stepover: stepover ?? 0.4 } };
@@ -202,10 +205,28 @@ function cutsIntoModel(model: BuiltModel, swept: Paths64, top: number, bottom: n
   return areaMm2(meet(swept, offset(keep, -0.05))) > 0.05;
 }
 
+/**
+ * Parts cut out by other toolpaths made from picked shapes. There may be no
+ * model to say what has to stay, so an outside profile must keep off them. A
+ * shape inside another isn't a neighbour: that is a raised part on a board.
+ */
+function neighbours(doc: BilldDocument, t: Toolpath): Paths64 {
+  const cutOut = (x: Toolpath) => x.enabled && x.op === 'profileOutside' && x.shapes !== undefined;
+  const own = cutOut(t) ? shapesRegion(doc, t.shapes!) : null;
+  let out: Paths64 = [];
+  if (!own) return out;
+  for (const o of doc.toolpaths) {
+    if (o === t || !cutOut(o)) continue;
+    const r = shapesRegion(doc, o.shapes!);
+    if (r && areaMm2(meet(own, r)) < MIN_AREA) out = unite(out, r);
+  }
+  return out;
+}
+
 /** Areas earlier toolpaths cleared, and how deep. */
 type Cleared = { area: Paths64; floor: number }[];
 
-function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | null, toolpath: Toolpath | null, spec: ToolpathSpec, m: Material, stock: StockBox, values: NameLookup, cleared: Cleared): PlannedRow {
+function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | null, toolpath: Toolpath | null, spec: ToolpathSpec, m: Material, stock: StockBox, values: NameLookup, cleared: Cleared, beside: Paths64 = []): PlannedRow {
   const target = targetOf(doc, feature, spec, stock, values);
   const known = typeof target === 'string' ? { through: false, depth: null } : { through: target.through, depth: target.top - target.bottom };
   const empty = { feature, toolpath, spec, moves: [] as Move[], seconds: 0, ...known };
@@ -218,7 +239,7 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
   const radius = tool.diameter / 2;
   const climb = spec.direction === 'climb';
   // Nothing above the stock top is wood; below it nothing is assumed cleared by other toolpaths.
-  const p = { r: radius, stepover: cut.stepover * tool.diameter, stepdown: cut.stepdown, climb, clear: stock.top };
+  const p = { r: radius, stepover: cut.stepover * tool.diameter, stepdown: cut.stepdown, climb, clear: stock.top, ramp: spec.plungeStraight ? null : { angle: spec.rampAngle } };
   const bf = spec.op === 'pocket' ? spec.bottomFinish : undefined;
   const sf = spec.sideFinish;
   if (bf && bf.stepover === undefined) return { ...empty, tool, cut, error: 'Enter the bottom finish stepover' };
@@ -270,14 +291,14 @@ function planRow(doc: BilldDocument, model: BuiltModel, feature: CamFeature | nu
     error = profile(region, from, bottom, side, fp, tabs, list, tabPlan);
   }
   if (error) return { ...empty, tool, cut, error };
-  if (cutsIntoModel(model, swept, top, bottom)) return { ...empty, tool, cut, error: 'The bit would cut into the part next to it' };
+  if (cutsIntoModel(model, swept, top, bottom) || areaMm2(meet(swept, offset(beside, -0.05))) > 0.05) return { ...empty, tool, cut, error: 'The bit would cut into the part next to it' };
   cleared.push({ area: reached, floor: bottom });
-  const len = moveLengths(list.moves);
-  const seconds = 60 * (len.cut / cut.feed + len.plunge / cut.plunge + len.rapid / RAPID);
+  const seconds = moveSeconds(list.moves, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID });
   return { feature, toolpath, spec, tool, cut, moves: list.moves, error: null, seconds, ...known };
 }
 
-export function planCam(doc: BilldDocument): CamPlan {
+/** `carver` works out 3D toolpaths; the app passes one that does it in the background. */
+export function planCam(doc: BilldDocument, carver: Carver = carveNow): CamPlan {
   const model = camModel(doc);
   const stock = resolveStock(doc, model);
   const uncut = uncutSteps(doc);
@@ -288,10 +309,17 @@ export function planCam(doc: BilldDocument): CamPlan {
   const byKey = new Map(features.map((f) => [f.key, f]));
   // Picked-shape toolpaths have no feature.
   const cleared: Cleared = [];
-  const rows = doc.toolpaths.map((t) => {
+  const carved = planCarving(doc, stock, m, values, (t) => resolveCut(t, m), carver);
+  const rows = doc.toolpaths.map((t): PlannedRow => {
+    const c = carved.get(t.id);
+    if (c) {
+      const moves = c.error || !c.result ? [] : c.result.moves;
+      const seconds = c.cut ? moveSeconds(moves, { feed: c.cut.feed, plunge: c.cut.plunge, rapid: RAPID }) : 0;
+      return { feature: null, toolpath: t, spec: t, tool: c.tool, cut: c.cut, moves, error: c.error, pending: c.error === PENDING, seconds, through: false, depth: c.depth };
+    }
     const f = t.shapes ? null : byKey.get(t.key) ?? null;
     if (!t.enabled) return { feature: f, toolpath: t, spec: t, tool: null, cut: null, moves: [], error: null, seconds: 0, through: false, depth: null };
-    return planRow(doc, model, f, t, t, m, stock, values, cleared);
+    return planRow(doc, model, f, t, t, m, stock, values, cleared, neighbours(doc, t));
   });
   const taken = new Set(doc.toolpaths.map((t) => t.key));
   const clearedBySuggestions: Cleared = [...cleared];

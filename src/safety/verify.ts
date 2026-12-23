@@ -1,0 +1,212 @@
+// One made-up job, start to finish: get the G-code the app would save, run it
+// through the checker, then compare the wood that's left with what was asked.
+
+import { exportGcode } from '../cam/export';
+import { planCam, type PlannedRow } from '../cam/plan';
+import { check, type Asked, type Danger, type Finding, type Grid, type ProgramFile } from './checker';
+import type { Job } from './jobs';
+import type { BilldDocument } from '../core/model';
+import type { StockBox } from '../cam/stock';
+
+export type Fault = Danger | 'gouge' | 'stray-cut' | 'not-cleared' | 'tabs-cut' | 'fewer-tabs';
+
+export interface Issue extends Omit<Finding, 'danger'> {
+  readonly fault: Fault;
+}
+
+export interface Verdict {
+  readonly issues: readonly Issue[];
+  readonly moves: number;
+  readonly toolpaths: number;
+  readonly files: readonly { readonly name: string; readonly text: string }[];
+}
+
+/** Position error allowed, mm: curves are cut as short lines within 0.005 mm twice over, then rounded. */
+const XY_TOL = 0.04;
+const Z_TOL = 0.02;
+
+/** What the user asked of a toolpath. Finish passes may be set to bite deeper than the pass depth. */
+function asked(row: PlannedRow): Asked {
+  const floor = row.spec.bottomFinish;
+  const carving = row.spec.op === 'relief3dFinish';
+  const { type, diameter, number, angle, tip, taper, cutLength, shank, stickOut, nut } = row.tool!;
+  if (type !== 'flat' && type !== 'ball' && type !== 'vbit' && type !== 'taperball') throw new Error(`The checker doesn’t know ${type} bits`);
+  return {
+    name: row.spec.name,
+    bit: {
+      type,
+      diameter,
+      number,
+      ...(angle === undefined ? {} : { angle }),
+      ...(type === 'taperball' ? { tip, taper } : {}),
+      ...(cutLength !== undefined && shank !== undefined && stickOut !== undefined && nut !== undefined ? { body: { cutLength, shank, stickOut, nut } } : {}),
+    },
+    rpm: row.cut!.rpm,
+    feed: row.cut!.feed,
+    plunge: row.cut!.plunge,
+    passDepth: Math.max(row.cut!.stepdown, row.spec.sideFinish?.depth ?? 0, floor ? floor.leave / floor.passes : 0) + (carving ? 0.05 : 0),
+    // 3D finishing knows the wood only on a grid, so a bite may come out a hair over.
+    // Beside the steep walls of a 3D model the last lines shave the side, as a light finishing pass does.
+    ...(carving ? { shave: Math.min(0.15, diameter * 0.08) } : {}),
+  };
+}
+
+/** The job's G-code, run through the checker. `cell` is how fine the wood is, mm. */
+export function cutJob(doc: BilldDocument, name: string, mode: 'perBit' | 'single', cellOf: (live: readonly PlannedRow[], stock: StockBox) => number) {
+  const plan = planCam(doc);
+  const stock = plan.stock;
+  if (typeof stock === 'string') throw new Error(stock);
+  const live = plan.rows.filter((r) => r.toolpath?.enabled);
+  const saved = live.length === 0 ? [] : exportGcode(doc, plan, name, mode);
+  if (typeof saved === 'string') throw new Error(saved);
+
+  let next = 0;
+  const files: ProgramFile[] = saved.map((f) => {
+    const n = (f.text.match(/\(\s*Operation \d+:/g) ?? []).length;
+    const operations = live.slice(next, next + n).map(asked);
+    next += n;
+    return { gcode: f.text, bit: operations[0]!.bit, operations };
+  });
+  if (next !== live.length) throw new Error(`${live.length} toolpaths but ${next} in the files`);
+
+  const { x: zx, y: zy, z: zz } = stock.zero;
+  const checked = check(
+    files,
+    { minX: stock.minX - zx, maxX: stock.maxX - zx, minY: stock.minY - zy, maxY: stock.maxY - zy, bottom: stock.bottom - zz, top: stock.top - zz },
+    cellOf(live, stock),
+  );
+  return { ...checked, live, stock, files: saved };
+}
+
+export function verify(job: Job): Verdict {
+  // Fine enough to see a tab beside the smallest bit; a sliver thinner than a cell can slip through.
+  const { findings, grid, moves, live, stock, files } = cutJob(job.doc, `job ${job.seed}`, job.mode, (live, s) => Math.min(...live.map((r) => r.tool!.diameter / 5), Math.max(0.25, Math.max(s.maxX - s.minX, s.maxY - s.minY) / 400)));
+  if (live.length === 0) return { issues: [], moves: 0, toolpaths: 0, files: [] };
+  const { cell } = grid;
+  const { x: zx, y: zy, z: zz } = stock.zero;
+  const issues: Issue[] = findings.map(({ danger, ...f }) => ({ fault: danger, ...f }));
+  const add = (fault: Fault, detail: string, operation = '') => issues.push({ fault, file: 0, line: 0, operation, detail });
+  const heights = (visit: (x: number, y: number, h: number, i: number, j: number) => void) => {
+    for (let j = 0; j < grid.ny; j++) for (let i = 0; i < grid.nx; i++) visit(grid.x0 + i * grid.cell + zx, grid.y0 + j * grid.cell + zy, grid.h[j * grid.nx + i]! + zz, i, j);
+  };
+
+  // Nothing cut away that should stay.
+  const surfaced = live.some((r) => r.feature?.kind === 'surface');
+  const reach = Math.max(0, ...live.filter((r) => r.spec.op === 'profileOutside').map((r) => r.tool!.diameter + (r.spec.sideFinish ? r.spec.sideFinish.passes * r.spec.sideFinish.step! : 0)));
+  let gouge = { by: 0, at: '' };
+  let inside = 0;
+  let stray = { by: 0, at: '' };
+  heights((x, y, h) => {
+    const near = Math.min(...job.parts.map((p) => p.edge(x, y)));
+    if (near < -XY_TOL) {
+      let keep = job.partTop;
+      let nearest = -near;
+      for (const c of job.cuts) {
+        const d = c.edge(x, y);
+        if (d < XY_TOL) keep = Math.min(keep, c.floor);
+        else nearest = Math.min(nearest, d);
+      }
+      if (keep - h > Z_TOL) inside = Math.max(inside, nearest);
+      if (keep - h > Math.max(Z_TOL, gouge.by)) gouge = { by: keep - h, at: `X${x.toFixed(2)} Y${y.toFixed(2)}` };
+    } else if (near > reach + XY_TOL) {
+      const keep = surfaced ? job.partTop : stock.top;
+      if (keep - h > Math.max(Z_TOL, stray.by)) stray = { by: keep - h, at: `X${x.toFixed(2)} Y${y.toFixed(2)}` };
+    }
+  });
+  if (gouge.by) add('gouge', `Part cut ${gouge.by.toFixed(2)} mm too deep at ${gouge.at} (sketch, mm), up to ${inside.toFixed(2)} mm in from the edge`);
+  if (stray.by) add('stray-cut', `Stock away from the part cut ${stray.by.toFixed(2)} mm at ${stray.at} (sketch, mm)`);
+
+  for (const row of live) {
+    const r = row.tool!.diameter / 2;
+    if (row.spec.op === 'pocket') {
+      const c = row.feature ? job.cuts.find((k) => row.feature!.stepIds.includes(k.stepId)) : job.cuts.find((k) => k.key === row.spec.shapes?.[0]);
+      if (!c || (row.feature && row.feature.stepIds.length !== 1)) continue;
+      const left = worstLeft(grid, r, (x, y) => c.edge(x + zx, y + zy), Math.max(c.floor, stock.bottom) - zz);
+      if (left.by > Z_TOL) add('not-cleared', `${left.by.toFixed(2)} mm left standing where the bit fits at ${left.at} (${left.cells} spots)`, row.spec.name);
+    } else if (row.feature) {
+      const outside = row.spec.op === 'profileOutside';
+      const edges = outside
+        ? job.parts.filter((p) => row.feature!.region[0]!.some((q) => Math.abs(p.edge(q.x / 1000, q.y / 1000)) < 0.05)).map((p) => p.edge)
+        : job.cuts.filter((c) => row.feature!.stepIds.includes(c.stepId)).map((c) => (x: number, y: number) => -c.edge(x, y));
+      if (edges.length !== 1) continue;
+      const floor = Math.max(row.feature.bottom, stock.bottom) - zz;
+      const tabs = row.through ? standing(grid, (x, y) => {
+        // Just past the bit's centre line, on the side where the bit fits.
+        const past = edges[0]!(x + zx, y + zy) - r;
+        return past > 0 && past < Math.max(1.5 * cell, 0.15 * r);
+      }, floor + Z_TOL) : null;
+      if (!tabs) continue;
+      // Where the cut runs off the block there is no wood to leave a tab in.
+      const q = outside ? row.feature.region[0]!.map((k) => [k.x / 1000, k.y / 1000] as const) : [];
+      const room = q.every(([x, y]) => x - stock.minX > reach && stock.maxX - x > reach && y - stock.minY > reach && stock.maxY - y > reach);
+      // Tabs another through-cut runs over (one made by hand, or a part right beside) are its doing.
+      const crossed = live.some((o) => o !== row && o.through && (o.spec.shapes || (outside && o.spec.op === 'profileOutside' && nearest(job) < 2 * reach)));
+      if (!room || crossed) continue;
+      if (tabs.length !== row.spec.tabs) add(row.spec.sideFinish ? 'tabs-cut' : 'fewer-tabs', `Asked for ${row.spec.tabs} tabs, ${tabs.length} left standing`, row.spec.name);
+    }
+  }
+  return { issues, moves, toolpaths: live.length, files };
+}
+
+/** Smallest gap between two parts, mm. */
+function nearest(job: Job): number {
+  return Math.min(Infinity, ...job.parts.flatMap((a) => job.parts.filter((b) => b !== a).map((b) => Math.min(...b.outline.map(([x, y]) => a.edge(x, y))))));
+}
+
+/** The most wood left above `floor` anywhere a bit of radius r can get inside an area. */
+function worstLeft(g: Grid, r: number, edge: (x: number, y: number) => number, floor: number): { by: number; at: string; cells: number } {
+  const out = { by: 0, at: '', cells: 0 };
+  const ok = new Uint8Array(g.nx * g.ny);
+  const n = Math.ceil(r / g.cell);
+  const inner = r - 0.1 - g.cell;
+  if (inner <= 0) return out;
+  const near: number[][] = [];
+  for (let b = -n; b <= n; b++) for (let a = -n; a <= n; a++) if (Math.hypot(a, b) * g.cell <= inner) near.push([a, b]);
+  for (let j = 0; j < g.ny; j++)
+    for (let i = 0; i < g.nx; i++) {
+      if (edge(g.x0 + i * g.cell, g.y0 + j * g.cell) > -(r + XY_TOL)) continue;
+      // Next to a spot already looked round, only the rim is new; the mask keeps it cheap.
+      for (const [a, b] of near) {
+        const p = i + a!;
+        const q = j + b!;
+        if (p < 0 || q < 0 || p >= g.nx || q >= g.ny || ok[q * g.nx + p]) continue;
+        ok[q * g.nx + p] = 1;
+        const by = g.h[q * g.nx + p]! - floor;
+        if (by > Z_TOL) out.cells++;
+        if (by > out.by) {
+          out.by = by;
+          out.at = `X${(g.x0 + p * g.cell).toFixed(2)} Y${(g.y0 + q * g.cell).toFixed(2)}`;
+        }
+      }
+    }
+  return out;
+}
+
+/** Separate pieces of wood standing above `floor` along a band; returns each one's size in cells. */
+function standing(g: Grid, inBand: (x: number, y: number) => boolean, floor: number): number[] {
+  const todo = new Uint8Array(g.nx * g.ny);
+  for (let j = 0; j < g.ny; j++) for (let i = 0; i < g.nx; i++) if (g.h[j * g.nx + i]! > floor && inBand(g.x0 + i * g.cell, g.y0 + j * g.cell)) todo[j * g.nx + i] = 1;
+  const out: number[] = [];
+  for (let k = 0; k < todo.length; k++) {
+    if (!todo[k]) continue;
+    let size = 0;
+    const stack = [k];
+    todo[k] = 0;
+    while (stack.length) {
+      const at = stack.pop()!;
+      size++;
+      const i = at % g.nx;
+      const j = (at - i) / g.nx;
+      for (let q = Math.max(0, j - 1); q <= Math.min(g.ny - 1, j + 1); q++)
+        for (let p = Math.max(0, i - 1); p <= Math.min(g.nx - 1, i + 1); p++) {
+          const o = q * g.nx + p;
+          if (todo[o]) {
+            todo[o] = 0;
+            stack.push(o);
+          }
+        }
+    }
+    out.push(size);
+  }
+  return out;
+}

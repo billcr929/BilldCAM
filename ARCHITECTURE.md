@@ -29,12 +29,38 @@ Stock and accepted toolpaths are part of the model (`doc.stock`, `doc.toolpaths`
 
 - `recognize.ts` reads the finished 3D model (not the steps that built it) and finds what has to be cut: stock above the model (surface), pockets, through holes and outlines. So a recess cut down into a block and one left by extruding a ring around it give the same toolpaths. Steps are only used to name what it found.
 - `plan.ts` turns those features into toolpaths: accepted ones keep their settings (anything not set follows the stock's material), features with no toolpath yet come back as proposals for the user to OK.
+- Nothing has to be built in 3D: a toolpath with `shapes` cuts closed shapes of the sketch, with its own depths, in stock of a typed thickness. Both routes use the same code from there on, and `vectors.test.ts` checks they write the same G-code.
 - `pocket.ts` and `profile.ts` make the moves. Every move stays inside the area the tool may be in, so walls can't be gouged.
+- `ramp.ts` gets the bit down into the material: a slope along the path about to be cut, a helix where the path is tiny, a straight plunge only where neither fits (or when the user turns ramping off). A move of kind `ramp` is slowed so it never sinks faster than the plunge rate.
+- `arcs.ts` turns runs of short straight moves back into arcs for the writer. Generators only ever make straight moves; nothing else needs to know about arcs.
 - `bitLibrary.ts` is the user's bit library: one list of bits, each with one set of starting values, and the user's own cutting numbers per material, kept on the computer by `src/ui/library.ts`. The job holds its own copy of the bits (`doc.stock.material`), so old jobs cut the same after the library changes. `jobMaterial` decides what a library edit does to the open job: only what was edited, and never removing a bit a toolpath uses.
 - `src/core/bits.ts` says what each bit type is: its sizes, whether they make sense, its outline, and what can cut with it. Pockets and profiles take end mills only; every other type is refused with a message, both in `plan.ts` and again in `export.ts`, and never cut as if it were flat. A toolpath that learns to cut with another type changes that rule there.
 - `bitFiles.ts` reads and writes bit library files: BilldCAM's own `.billdbits` (JSON, all types and numbers) and Fusion tool libraries (`.json`, or zipped `.tools`), import only. Bits that can't be read exactly are listed with the reason.
 - `post.ts` writes G-code from a post-processor definition (`post/mach3.json`, PureCutCNC's format).
 - `sim.ts` reads the written G-code back (with PureCutCNC's parser) and cuts a height grid with it. The tests compare that grid with the model, and `golden/` holds the exact G-code for known jobs: a change that alters a toolpath fails there. Update them on purpose with `UPDATE_GOLDEN=1 npx vitest run src/cam/post.test.ts`.
+
+### 3D carving
+
+`doc.reliefs` holds imported 3D models: their triangles (as packed text, so the job file needs nothing else), size, turn and place. Commands for them are in `src/core/reliefCommands.ts`. The cutting is in `src/cam/relief`, apart from the 2D toolpaths:
+
+- `stl.ts` reads STL files, broken ones too: it joins corners, closes cracks and holes, drops bad triangles and simplifies very large scans. It doesn't care which way faces are wound. STL has no units, so the import window guesses and asks.
+- `cutter.ts` and `drop.ts` answer one question exactly: how low can this bit go here before it touches the model? No grid is involved, so finishing can't gouge by rounding.
+- `finish.ts` follows that surface in lines with a ball nose or tapered ball nose. `rough.ts` clears layers with an end mill, using a grid of heights that always errs toward leaving wood, and reuses `pocket.ts` for each layer.
+- `heights.ts` also keeps track of the wood left. Where a finishing line would bite deeper than the pass depth, lighter passes go first.
+- `reach.ts` works out how much cutting length and stick-out a toolpath needs. A bit needs all four of its sizes (cutting length, shank, stick-out, collet nut) to carve in 3D, and a toolpath whose shank or nut would touch wood is refused.
+- `job.ts` runs all the 3D toolpaths in cutting order. It is slow for big models, so the app runs it in a web worker (`worker.ts`, `runner.ts`), and results are kept until something they depend on changes. While one is pending, no G-code can be saved.
+
+A 2D toolpath doesn't know about 3D models: it can cut into one.
+
+### The safety check
+
+`src/safety` checks the G-code a second way. It has its own reading of Mach3 G-code (`interpreter.ts`) and its own block of wood (`checker.ts`), and shares no code with `src/cam`'s toolpaths, writer or simulator, so a mistake in those can't hide itself. `jobs.ts` makes up random jobs from a seed, sends them through the app with the same commands the screen uses, and works out from the shapes themselves what the finished wood should be. `verify.ts` compares the two. It reports rapids into wood, moves made before Z is known, bites over the pass depth, cuts below the stock, plunges that are too fast, wrong feeds, speeds or bits, cuts into the part, wood left standing, and lost tabs.
+
+`carvings.ts` does the same for 3D carving: made-up models written as STL files, some damaged, brought in and carved. It works out the finished surface from the triangles with its own maths, and `checker.ts` also watches the shank and collet nut. For a long run: `CARVE_JOBS=200 SAFETY_SEED=5000 npx vitest run src/safety/carving`.
+
+A normal test run does a couple of dozen jobs. For a long one: `SAFETY_JOBS=2000 SAFETY_SEED=5000 npx vitest run src/safety`. A failure names its seed; `makeJob(seed)` builds the same job again.
+
+What it can't see: slivers thinner than its grid (0.25 mm or more), including tall splinters one grid cell wide that a bit clips on its way past, clamps, the shank and collet nut of a bit without its sizes, and anything about the machine itself.
 
 ## Units
 
@@ -46,6 +72,7 @@ The model stores every length in millimetres. Units (`in` / `mm`, default inches
 |---|---|---|
 | `src/core` | Model, commands, store, file format, units | No React, no DOM, no three.js. Fully unit-tested. |
 | `src/cam` | Smart CAM, toolpaths, G-code, simulator | No React, no DOM, no three.js. Fully unit-tested, with golden G-code. |
+| `src/safety` | Second, separate check of the G-code, with made-up jobs | Test-only. `interpreter.ts` and `checker.ts` import nothing from `src/cam`. |
 | `src/views` | 2D and 3D views and their camera maths | Read the model, send commands. |
 | `src/ui` | Panels, menus, toolbar, theme | Read the model, send commands. |
 | `src/cam/purecut` | G-code parser copied from PureCutCNC (see NOTICE) | Checked by `tsconfig.import.json` with the original code's settings. |

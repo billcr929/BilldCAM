@@ -7,6 +7,7 @@ import { movePoints, transformCurves, type MovePoints, type TransformCurves } fr
 import { addCurves, deleteCurves, withoutLayerCurves, type AddCurves, type DeleteCurves } from './sketchCommands';
 import { applyStepCommand, type StepCommand } from './stepCommands';
 import { applyCamCommand, type CamCommand } from './camCommands';
+import { applyReliefCommand, type ReliefCommand } from './reliefCommands';
 import type { Units } from './units';
 
 export type Command =
@@ -25,6 +26,7 @@ export type Command =
   | MovePoints
   | StepCommand
   | CamCommand
+  | ReliefCommand
   /** Add geometry read from a file on a new layer, as one undo step. */
   | { type: 'importSketch'; layerName: string; points: AddCurves['points']; curves: AddCurves['curves'] };
 
@@ -151,6 +153,13 @@ export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
     case 'moveToolpath':
     case 'deleteToolpath': {
       const r = applyCamCommand(doc, cmd);
+      return r.ok ? r : fail(doc, r.error);
+    }
+
+    case 'addRelief':
+    case 'updateRelief':
+    case 'deleteRelief': {
+      const r = applyReliefCommand(doc, cmd);
       return r.ok ? r : fail(doc, r.error);
     }
 

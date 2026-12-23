@@ -228,8 +228,12 @@ describe('cutting the coaster, checked by simulating the G-code', () => {
       for (let i = 0; i < grid.nx; i++) {
         const x = grid.x0 + i * grid.cell;
         const y = grid.y0 + j * grid.cell;
-        const top = modelTop(doc, x, y);
+        let top = modelTop(doc, x, y);
         if (top === null) continue;
+        // The model's circle is made of short lines, a hair inside the true one
+        // the arcs follow. Right at the pocket wall, go by the true circle.
+        const wall = Math.hypot(x, y) - 1.625 * IN;
+        if (Math.abs(wall) < 0.02) top = wall < 0 ? 0.3 * IN : 0.5 * IN;
         // The outline's edge cells straddle the wall; skip the last 0.3 mm.
         if (Math.hypot(x, y) > 2 * IN - 0.3) continue;
         worst = Math.min(worst, grid.h[j * grid.nx + i]! - top);

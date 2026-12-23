@@ -1,7 +1,7 @@
 // Stock setup, in the CAM side panel (VCarve-like, not a dialog). Changes show
 // on the canvas straight away and go into the job on OK.
 
-import { stockRect } from '../cam/stock';
+import { stockRect, stockUnfinished } from '../cam/stock';
 import type { BilldDocument, Stock, XYZero } from '../core/model';
 import { formatLength, type Units } from '../core/units';
 import { LengthField, Seg } from './fields';
@@ -52,7 +52,8 @@ export function StockPanel(props: Props) {
   const set = (patch: Partial<Stock>) => onDraft({ ...draft, ...patch });
   // The size from above doesn't need the thickness: with Model and nothing built yet it still shows.
   const r2 = stockRect(doc, draft);
-  const rect = typeof r2 === 'string' ? null : r2;
+  // A rectangle's own numbers, some maybe not entered yet; else the box around the shape.
+  const rect = draft.size.kind === 'box' ? draft.size : typeof r2 === 'string' ? null : r2;
   const thick = typeof box === 'string' ? null : box.top - box.bottom;
   // Picking a shape shows From shape straight away, before the click.
   const sizeMode = picking === 'shape' ? 'shape' : picking === 'rect' ? 'box' : draft.size.kind;
@@ -127,15 +128,18 @@ export function StockPanel(props: Props) {
       </div>
       <div className="form">
         <div className="form-row">
-          <Seg
-            label="Thickness"
-            value={draft.thickness.kind}
-            options={[
-              ['model', 'Model'],
-              ['custom', 'Custom'],
-            ]}
-            onChange={(k) => set({ thickness: k === 'model' ? { kind: 'model' } : { kind: 'custom', t: thick ?? modelHeight ?? 19.05 } })}
-          />
+          {/* With nothing built there is no model to take the thickness from. */}
+          {(modelHeight !== null || draft.thickness.kind === 'model') && (
+            <Seg
+              label="Thickness"
+              value={draft.thickness.kind}
+              options={[
+                ['model', 'Model'],
+                ['custom', 'Custom'],
+              ]}
+              onChange={(k) => set({ thickness: k === 'model' ? { kind: 'model' } : { kind: 'custom', t: thick ?? modelHeight ?? NaN } })}
+            />
+          )}
           {draft.thickness.kind === 'custom' ? (
             <LengthField label="Thickness" mm={draft.thickness.t} units={u} onValue={(v) => v > 0 && set({ thickness: { kind: 'custom', t: v } })} />
           ) : (
@@ -220,7 +224,7 @@ export function StockPanel(props: Props) {
           <LengthField label="Safe Z" mm={draft.safeZ} units={u} onValue={(v) => v > 0 && set({ safeZ: v })} />
         </div>
       </div>
-      {typeof box === 'string' && <div className="form-error">{box}</div>}
+      {typeof box === 'string' && !stockUnfinished(draft) && <div className="form-error">{box}</div>}
       <div className="cam-foot">
         {props.existing && (
           <button className="btn" onClick={props.onRemove}>

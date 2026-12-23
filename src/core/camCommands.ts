@@ -1,7 +1,7 @@
 // Commands for the CAM panel: stock setup and accepted toolpaths.
 
 import { checkBit } from './bits';
-import type { BilldDocument, CutNumbers, Material, Stock, Toolpath } from './model';
+import type { BilldDocument, CutNumbers, Material, ReliefCut, ReliefOp, Stock, Toolpath } from './model';
 
 export type ToolpathSpec = Omit<Toolpath, 'id'>;
 export type ToolpathPatch = Partial<Omit<Toolpath, 'id' | 'key'>>;
@@ -75,9 +75,14 @@ export function checkStock(doc: BilldDocument, s: Stock): string | null {
   return checkMaterial(s.material);
 }
 
+/** Steepest slope a ramp may be given, degrees. */
+export const validRampAngle = (v: number) => Number.isFinite(v) && v >= 0.5 && v <= 45;
+
 function checkToolpath(doc: BilldDocument, t: ToolpathPatch): string | null {
   if (t.name !== undefined && !t.name.trim()) return 'Name is empty';
-  if (t.op !== undefined && t.op !== 'pocket' && t.op !== 'profileOutside' && t.op !== 'profileInside') return 'Unknown operation';
+  if (t.op !== undefined && !(t.op in RANK)) return 'Unknown operation';
+  const carveErr = t.carve && checkCarve(t.carve);
+  if (carveErr) return carveErr;
   if (t.toolId !== undefined && !doc.stock?.material.tools.some((x) => x.id === t.toolId)) return 'That bit is not in the material’s list';
   if (t.direction !== undefined && t.direction !== 'climb' && t.direction !== 'conventional') return 'Direction must be climb or conventional';
   if (t.tabs !== undefined && !(Number.isInteger(t.tabs) && t.tabs >= 0 && t.tabs <= 32)) return 'Tabs must be a whole number from 0 to 32';
@@ -86,6 +91,7 @@ function checkToolpath(doc: BilldDocument, t: ToolpathPatch): string | null {
   if (t.cutDepth !== undefined && !pos(t.cutDepth)) return 'Cut depth must be more than zero';
   for (const x of [t.startDepthUnits, t.cutDepthUnits]) if (x !== undefined && x !== 'in' && x !== 'mm') return 'Unknown units';
   for (const e of [t.startDepthExpr, t.cutDepthExpr]) if (e !== undefined && (typeof e !== 'string' || !e.trim())) return 'Equation is empty';
+  if (t.rampAngle !== undefined && !validRampAngle(t.rampAngle)) return 'Ramp angle must be 0.5° to 45°';
   const bf = t.bottomFinish;
   if (bf) {
     if (!(Number.isInteger(bf.passes) && bf.passes >= 1 && bf.passes <= 10)) return 'Finish passes must be 1 to 10';
@@ -101,9 +107,21 @@ function checkToolpath(doc: BilldDocument, t: ToolpathPatch): string | null {
   return checkCut(t);
 }
 
-const RANK: Record<Toolpath['op'], number> = { pocket: 0, profileInside: 1, profileOutside: 2 };
+const RANK: Record<Toolpath['op'], number> = { pocket: 0, relief3dRough: 1, relief3dFinish: 2, profileInside: 3, profileOutside: 4 };
 
-/** Pockets first, then inside profiles, then outside profiles, so the part stays held until the end. */
+/** Is this one of the 3D toolpaths? */
+export const isReliefOp = (op: Toolpath['op']): op is ReliefOp => op === 'relief3dRough' || op === 'relief3dFinish';
+
+/** Why the 3D settings of a toolpath make no sense, or null. */
+export function checkCarve(c: ReliefCut): string | null {
+  if (typeof c.relief !== 'string') return 'Pick the 3D model to carve';
+  if (c.area !== 'outline' && c.area !== 'box') return 'Unknown carving area';
+  if (c.leave !== undefined && !(Number.isFinite(c.leave) && c.leave >= 0)) return 'Material to leave can’t be less than zero';
+  if (c.angle !== undefined && !(Number.isFinite(c.angle) && Math.abs(c.angle) <= 360)) return 'Line angle must be 360° or less';
+  return null;
+}
+
+/** Pockets first, then 3D carving, then inside profiles, then outside profiles, so the part stays held until the end. */
 export function cuttingOrder(list: readonly Toolpath[]): Toolpath[] {
   return list
     .map((t, i) => ({ t, i }))
