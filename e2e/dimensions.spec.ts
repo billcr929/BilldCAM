@@ -85,6 +85,9 @@ test('dimensions a rectangle, types new sizes, and it stays a rectangle', async 
   expect(await inches(page)).toEqual([[2, 3], [7, 3], [7, 6], [2, 6]]);
   // Esc leaves it as it was.
   await page.getByRole('button', { name: 'Dimension 5.000"' }).click();
+  await size.fill('0');
+  await size.press('Enter');
+  await expect(size).toHaveAttribute('aria-invalid', 'true');
   await size.fill('9');
   await size.press('Escape');
   await expect(page.getByRole('button', { name: 'Dimension 5.000"' })).toBeVisible();

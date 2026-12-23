@@ -6,7 +6,8 @@ import { stockRect, stockUnfinished } from '../cam/stock';
 import type { BilldDocument, Side, Stock, TwoSided, XYZero } from '../core/model';
 import { formatLength, type Units } from '../core/units';
 import { AnchorGrid, spotName } from './AnchorGrid';
-import { LengthField, Seg, TextField, above, notBelow } from './fields';
+import { LengthField, Seg, TextField, above, notBelow, type Accept } from './fields';
+import { FARTHEST_END, HIGHEST_END } from '../core/camCommands';
 import { SideFields } from './SideFields';
 import { partOfEdge } from '../core/sides';
 import { switchMaterial, type BitLibrary } from '../cam/bitLibrary';
@@ -299,6 +300,9 @@ function Under({ label, wide, children }: { label: string; wide?: boolean; child
   );
 }
 
+const endSpotOk: Accept = (v) => (Math.abs(v) <= FARTHEST_END ? v : 'Must be within 400"');
+const endHeightOk: Accept = (v) => (v > 0 && v <= HIGHEST_END ? v : 'Must be more than zero, up to 40"');
+
 /** Where the bit goes when a program is done: nowhere, or to a spot measured from X/Y zero. */
 function EndForm({ draft, units, onDraft }: { draft: Stock; units: Units; onDraft(s: Stock): void }) {
   const end = draft.endAt;
@@ -311,7 +315,7 @@ function EndForm({ draft, units, onDraft }: { draft: Stock; units: Units; onDraf
   const field = (name: string, label: string, k: 'x' | 'y' | 'z', box: string) =>
     end && (
       <Under label={name}>
-        <LengthField label={label} mm={end[k]} units={units} linked expr={draft.exprs?.[box]} {...(k === 'z' ? { accept: above } : {})} onValue={(v, e) => onDraft(withExpr({ ...draft, endAt: { ...end, [k]: v } }, box, e))} />
+        <LengthField label={label} mm={end[k]} units={units} linked expr={draft.exprs?.[box]} accept={k === 'z' ? endHeightOk : endSpotOk} onValue={(v, e) => onDraft(withExpr({ ...draft, endAt: { ...end, [k]: v } }, box, e))} />
       </Under>
     );
   return (

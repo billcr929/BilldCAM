@@ -114,7 +114,7 @@ test('cuts the coaster: stock setup, show and OK, simulate, Mach3 G-code', async
   await expect(angle).toHaveValue('');
   await angle.fill('60');
   await angle.press('Enter');
-  await expect(angle).toHaveValue('');
+  await expect(angle).toHaveAttribute('aria-invalid', 'true');
   await angle.fill('3');
   await angle.press('Enter');
   await expect(angle).toHaveValue('3');

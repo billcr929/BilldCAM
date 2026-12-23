@@ -607,7 +607,7 @@ function DepthField(props: {
   zero?: boolean;
   /** Shown in the empty box. */
   placeholder?: string;
-  onSet(v: { value?: number; expr?: string }): void;
+  onSet(v: { value?: number; expr?: string }): boolean;
 }) {
   const { lookup } = useContext(BoxNamesContext);
   const now = props.expr === undefined ? props.value ?? props.fallback : evalLength(props.expr, props.units, lookup);
@@ -616,6 +616,7 @@ function DepthField(props: {
       label={props.label}
       units={props.units}
       mm={typeof now === 'number' ? now : undefined}
+      wrong={typeof now === 'string' ? now : undefined}
       zero={props.zero}
       placeholder={props.placeholder}
       grow

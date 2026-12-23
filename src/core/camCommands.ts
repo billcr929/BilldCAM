@@ -64,8 +64,8 @@ function checkCut(c: CutNumbers): string | null {
 }
 
 /** mm. Farther than any router reaches, so a slip of the keyboard is caught. */
-const FARTHEST_END = 400 * 25.4;
-const HIGHEST_END = 40 * 25.4;
+export const FARTHEST_END = 400 * 25.4;
+export const HIGHEST_END = 40 * 25.4;
 
 export function checkStock(doc: BilldDocument, s: Stock): string | null {
   const z = s.size;

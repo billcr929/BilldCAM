@@ -31,7 +31,7 @@ import {
 } from '../core/sketchQuery';
 import { formatLength } from '../core/units';
 import { readBox } from '../core/expr';
-import { NumField, whole as wholeNumber } from '../ui/fields';
+import { NumField, whole as wholeNumber, redBox } from '../ui/fields';
 import { variableLookup } from '../core/variables';
 import { patternWith } from '../core/patterns';
 import { chooseGrid, fitBox, homeCamera, pan, screenToWorld, worldToScreen, zoomAt, type Camera2D, type Size } from './camera2d';
@@ -238,6 +238,8 @@ export function SketchView2D(props: Props) {
   const [hover, setHover] = useState<Hover | null>(null);
   const [box, setBox] = useState<{ from: Vec; to: Vec } | null>(null);
   const [fields, setFields] = useState<Record<string, string>>({});
+  /** Size boxes that were refused, with what was in them. */
+  const [refused, setRefused] = useState<Record<string, { text: string; why: string }>>({});
   /** A move or point drag in progress: the command it will send on release. */
   const [dragCmd, setDragCmd] = useState<Command | null>(null);
   /** A pan in progress. A right button that never moves opens the menu instead. */
@@ -467,7 +469,9 @@ export function SketchView2D(props: Props) {
   }, []);
 
   /** Typed sizes, in mm and degrees; blank or unreadable boxes are left out. */
-  const typedValues = (onUnread?: (why: string) => void): FieldValues => {
+  const refuse = (key: string, why: string) => setRefused((r) => ({ ...r, [key]: { text: fields[key] ?? '', why } }));
+
+  const typedValues = (onUnread?: (why: string, key: string) => void): FieldValues => {
     const out: FieldValues = {};
     const lookup = variableLookup(doc.variables);
     for (const f of toolFields) {
@@ -475,7 +479,7 @@ export function SketchView2D(props: Props) {
       if (!text) continue;
       const v = readBox(f.kind === 'angle' ? text.replace('°', '') : text, f.kind === 'angle' ? 'number' : 'length', doc.units, lookup);
       if (typeof v !== 'string') out[f.key] = v.value;
-      else onUnread?.(`${f.label}: ${v}`);
+      else onUnread?.(`${f.label}: ${v}`, f.key);
     }
     return out;
   };
@@ -644,11 +648,16 @@ export function SketchView2D(props: Props) {
     const cursor = picks.length === 0 ? p0 : (hover?.snapped?.p ?? hover?.world ?? [p0[0] + 1, p0[1]]);
     // A box that can't be read stops here, rather than drawing at some other size.
     let unread: string | null = null;
-    const typed = typedValues((why) => (unread ??= why));
+    const typed = typedValues((why, key) => {
+      unread ??= why;
+      refuse(key, why);
+    });
     if (unread) return onError(unread);
     const pick = pickFromValues(tool, p0, cursor, typed);
     if (!pick) {
-      onError('Size must be more than zero');
+      const why = 'Size must be more than zero';
+      for (const f of toolFields) if (f.kind !== 'angle' && !((typed[f.key] ?? 1) > 0)) refuse(f.key, why);
+      onError(why);
       return;
     }
     if (picks.length === 0) chain.current = { picks: [first], at: 0 };
@@ -1162,7 +1171,10 @@ export function SketchView2D(props: Props) {
                 aria-label={f.label}
                 placeholder={hint(f)}
                 disabled={picks.length > 1}
+                {...redBox(refused[f.key]?.text === fields[f.key] ? refused[f.key]?.why : null)}
                 value={fields[f.key] ?? ''}
+                // A click on the drawing would pass over a box that can't be read.
+                onBlur={() => typedValues((why, key) => key === f.key && refuse(key, why))}
                 onChange={(e) => setFields((v) => ({ ...v, [f.key]: e.target.value }))}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {

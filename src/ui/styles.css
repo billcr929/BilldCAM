@@ -205,6 +205,8 @@ select.fld { padding: 0 4px; }
 .form-error { margin: 8px 14px; color: #B4532A; font-size: 12px; }
 .fld.num.wide { width: 90px; }
 .fld:disabled { background: #F4F5F7; color: #8A929C; }
+/* A number that can't be used, in any box: see redBox in fields.tsx. */
+.fld[aria-invalid='true'], .fld[aria-invalid='true']:focus-visible { border-color: #C62828; background: #FDE7E7; color: #A31515; box-shadow: 0 0 0 1px #C62828; outline-color: #C62828; }
 .anchor-grid { display: grid; grid-template-columns: repeat(3, 22px); grid-template-rows: repeat(3, 22px); gap: 0; padding: 6px; border: 1.5px dashed #B07A3B; border-radius: 3px; background: rgba(176,122,59,.06); }
 .anchor { width: 22px; height: 22px; border: none; background: none; cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0; }
 .anchor::before { content: ''; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid #8A929C; background: #fff; }

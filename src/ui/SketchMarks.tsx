@@ -15,7 +15,7 @@ import { formatLength } from '../core/units';
 import { screenToWorld, worldToScreen, type Camera2D, type Size } from '../views/camera2d';
 import { dimensionText, formatAngle, layoutDimension } from '../views/dimensionLayout';
 import { buttonFor } from './constraintKinds';
-import { BoxNamesContext } from './fields';
+import { BoxNamesContext, redBox, useRefused } from './fields';
 import { Icon, ICONS } from './icons';
 import { theme } from './theme';
 import type { SketchTools } from './useSketchTools';
@@ -277,18 +277,22 @@ function DimensionBox({ doc, d, spot, tools, onError }: { doc: BilldDocument; d:
     input.current?.focus();
     input.current?.select();
   }, [now]);
+  const [refused, setRefused] = useRefused(text);
   const commit = (): boolean => {
     if (d.value === null || !text.trim() || text.trim() === now) return true;
     const r = readBox(text.replace('°', ''), dimensionBox(d), doc.units, lookup);
     if (typeof r === 'string') {
       onError(r);
+      setRefused(r);
       return false;
     }
-    return tools.send({ type: 'setDimension', id: d.id, ...r });
+    const taken = tools.send({ type: 'setDimension', id: d.id, ...r });
+    if (!taken) setRefused('Can’t be this size');
+    return taken;
   };
   const box = useOutside(() => {
-    commit();
-    tools.setOpen(null);
+    // A size that can't be used gets one look before a second click drops it.
+    if (commit() || refused) tools.setOpen(null);
   });
   const close = () => {
     tools.setOpen(null);
@@ -307,6 +311,7 @@ function DimensionBox({ doc, d, spot, tools, onError }: { doc: BilldDocument; d:
           ref={input}
           className="fld num"
           aria-label="Size"
+          {...redBox(refused)}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {

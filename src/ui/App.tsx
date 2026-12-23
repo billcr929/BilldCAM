@@ -56,7 +56,7 @@ import { jobMaterial, keepBit, materialFrom, type BitLibrary } from '../cam/bitL
 import { loadLibrary, loadMachine, saveEndAt, saveLibrary, saveMachine } from './library';
 import { ALL_SECTIONS, SECTIONS, SectionsContext, labelsOf, loadSections, machineFor, saveSections, sectionsUsed, startToolpath, toggleSection, withNeeds, type SectionId, type Sections } from './sections';
 import { BitLibraryScreen } from './BitLibraryScreen';
-import { BoxNamesContext, useLengthText, type BoxNames } from './fields';
+import { BoxNamesContext, stopAtRedBox, useLengthText, type BoxNames } from './fields';
 import { variableLookup } from '../core/variables';
 import { exportBoards, exportGcode, exportSheets, postJobs } from '../cam/export';
 import { allToolpaths } from '../core/setups';
@@ -331,6 +331,10 @@ export function App({ autosave }: { autosave: Autosaver }) {
   }, [nodesOn, rawNodes, doc, selectedCurves]);
 
   const showError = useCallback((message: string) => setToast(message), []);
+  useEffect(() => {
+    document.addEventListener('click', stopAtRedBox, true);
+    return () => document.removeEventListener('click', stopAtRedBox, true);
+  }, []);
   const tools = useSketchTools({ doc, store, regions, onMessage: showError });
 
   // The model, and the model with the step being built or the corners being tried, shown in both views until OK.
@@ -1474,6 +1478,12 @@ export function App({ autosave }: { autosave: Autosaver }) {
     }
   };
   const startSaveGcode = () => {
+    // From the menu too: the file would have the number in use, not the red one that shows.
+    const red = document.querySelector<HTMLInputElement>('.panel-right input[aria-invalid="true"]');
+    if (red) {
+      red.focus();
+      return showError(`${red.getAttribute('aria-label')}: ${red.title}`);
+    }
     const { doc, plan } = planNow();
     if (!plan) return;
     // Files are per sheet and per face, so only bits that would share one matter.
@@ -1630,11 +1640,13 @@ export function App({ autosave }: { autosave: Autosaver }) {
         view={view}
         units={doc.units}
         sizes={sizeFieldsOf(selectionSize(now, ids))}
+        of={ids.join()}
         state={build && buildState}
         length={previewStep && stepFace(previewStep.step) === 'bottom' ? -far : far}
         onSize={(field, text) => {
           const err = typeSize(doc, ids, field, text, lockSize || pickedTexts.length > 0, store.dispatch);
           if (err) showError(err);
+          return err;
         }}
         onKind={(k) => (buildBar.current ? buildBar.current.setKind(k) : buildFromArrow(k))}
         onText={(text) => buildBar.current?.setText(text)}

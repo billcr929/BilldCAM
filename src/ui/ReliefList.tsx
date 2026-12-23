@@ -6,7 +6,7 @@ import type { BilldDocument, Relief, ReliefUp } from '../core/model';
 import { RELIEF_UPS, lying, notFlat, type ReliefPatch } from '../core/reliefCommands';
 import { formatLength, type Units } from '../core/units';
 import { reliefBox } from '../cam/relief/place';
-import { NumField, TextField } from './fields';
+import { above, NumField, TextField, type Accept } from './fields';
 import { UP_NAMES } from './ImportStl';
 import { Icon } from './icons';
 
@@ -82,15 +82,14 @@ function ReliefForm({ relief: r, units: u, stock, patch }: { relief: Relief; uni
   const [locked, setLocked] = useState(true);
   const unit = u === 'in' ? 'in' : 'mm';
   const resize = (i: 0 | 1 | 2, v: number) => {
-    if (!(v > 0)) return;
     const k = v / r.size[i];
     const next = r.size.map((s, j) => (j === i ? v : locked ? s * k : s)) as [number, number, number];
     patch({ size: next });
   };
-  const length = (label: string, mm: number, onValue: (mm: number) => void) => (
+  const length = (label: string, mm: number, onValue: (mm: number) => void, accept?: Accept) => (
     <div className="form-row">
       <span className="form-label">{label}</span>
-      <NumField label={label} value={formatLength(mm, u, false)} kind="length" onValue={onValue} />
+      <NumField label={label} value={formatLength(mm, u, false)} kind="length" accept={accept} onValue={onValue} />
       <span className="muted">{unit}</span>
     </div>
   );
@@ -106,9 +105,9 @@ function ReliefForm({ relief: r, units: u, stock, patch }: { relief: Relief; uni
         <span className="form-label">Name</span>
         <TextField label="Model name" value={r.name} onValue={(name) => patch({ name })} />
       </div>
-      {length('Model width', r.size[0], (v) => resize(0, v))}
-      {length('Model length', r.size[1], (v) => resize(1, v))}
-      {length('Model height', r.size[2], (v) => resize(2, v))}
+      {length('Model width', r.size[0], (v) => resize(0, v), above)}
+      {length('Model length', r.size[1], (v) => resize(1, v), above)}
+      {length('Model height', r.size[2], (v) => resize(2, v), above)}
       <label className="form-row check">
         <input type="checkbox" checked={locked} onChange={(e) => setLocked(e.target.checked)} />
         <span>Keep proportions</span>
