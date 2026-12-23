@@ -243,6 +243,9 @@ export function SketchView2D(props: Props) {
   /** The clicks of the chain of lines being drawn, and which one the next line starts from. */
   const chain = useRef<{ picks: readonly Pick[]; at: number }>({ picks: [], at: 0 });
   const menuRef = useRef<HTMLDivElement>(null);
+  /** The parts of the picture that stay the same while the mouse moves. */
+  const drawing = useRef(new KeptPicture());
+  const overlay = useRef(new KeptPicture());
 
   // While dragging, draw what the model would look like after the drop.
   const shown = useMemo(() => {
@@ -269,6 +272,7 @@ export function SketchView2D(props: Props) {
     return [...ids];
   };
   const pickedIds = useMemo(selectedCurveIds, [selection, regions]);
+  const pickedSet = useMemo(() => new Set(pickedIds), [pickedIds]);
   /** The text each curve belongs to. Text is picked, moved and sized as one thing. */
   const textAt = useMemo(() => new Map(doc.texts.flatMap((t) => t.curves.map((id) => [id, t] as const))), [doc.texts]);
   const whole = (id: string): readonly string[] => textAt.get(id)?.curves ?? [id];
@@ -483,16 +487,24 @@ export function SketchView2D(props: Props) {
     const ctx = el.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawScene(ctx, cam, size, shown);
-    if (shown.reliefs) drawReliefs(ctx, cam, size, shown.reliefs, props.relief ?? null);
-    if (props.trace) drawTrace(ctx, cam, size, props.trace);
-    if (depth && depth.mode !== 'off') drawDepth(ctx, cam, size, depth.mode, depth.levels, depth.layers);
-    if (!dragCmd) {
-      const hoverKey = tool === 'select' && !picker && !hover?.curveId ? hover?.areaKey ?? null : null;
-      drawAreas(ctx, cam, size, regions, selection, hoverKey);
-    }
-    // Picked areas show their outline as picked too; the area under the cursor shows its outline as hovered.
-    const lit = new Set([...selection, ...selectedCurveIds(), ...(camOverlay?.shapeIds ?? [])]);
+    const dashed = dragCmd ? undefined : patternPreview?.dashed;
+    const points = detailed && !props.nodeMode;
+    const dragging = dragCmd !== null;
+    // The drawing itself is painted once and kept: moving the mouse over a big job only repaints what is on top.
+    const under = [cam, size, dpr, shown, props.relief, props.trace, depth, dragging ? null : regions, dragging, selection, pickedIds, camOverlay?.shapeIds, picker?.picked, points, dashed, free];
+    drawing.current.show(ctx, under, (on) => {
+      drawScene(on, cam, size, shown);
+      if (shown.reliefs) drawReliefs(on, cam, size, shown.reliefs, props.relief ?? null);
+      if (props.trace) drawTrace(on, cam, size, props.trace);
+      if (depth && depth.mode !== 'off') drawDepth(on, cam, size, depth.mode, depth.levels, depth.layers);
+      if (!dragging) drawAreas(on, cam, size, regions, (r) => (selection.has(AREA + r.key) ? 'rgba(23,114,116,0.22)' : null));
+      // Picked areas show their outline as picked too.
+      drawSketch(on, cam, size, shown, new Set([...selection, ...pickedIds, ...(camOverlay?.shapeIds ?? []), ...(picker?.picked ?? [])]), points, dashed, free);
+    });
+    const hoverKey = tool === 'select' && !dragging && !picker && !hover?.curveId ? hover?.areaKey : undefined;
+    if (hoverKey !== undefined && !selection.has(AREA + hoverKey)) drawAreas(ctx, cam, size, regions, (r) => (r.key === hoverKey ? 'rgba(23,114,116,0.08)' : null));
+    const lit = (id: string) => selection.has(id) || pickedSet.has(id) || !!camOverlay?.shapeIds?.includes(id) || !!picker?.picked.includes(id);
+    // The area under the cursor shows its outline as hovered.
     const hoverIds = new Set<string>();
     // Areas that crossing lines bound are outlined themselves, not by their whole lines.
     const outlines: { polygon: readonly Vec[]; picked: boolean }[] = (camOverlay?.outlines ?? []).map((polygon) => ({ polygon, picked: true }));
@@ -507,16 +519,15 @@ export function SketchView2D(props: Props) {
       else if (hover?.areaKey) hoverArea(regions.find((r) => r.key === hover.areaKey)?.outer);
     }
     if (!dragCmd) for (const r of regions) if (isSplit(r.key) && selection.has(AREA + r.key)) outlines.push({ polygon: r.outer.polygon, picked: true });
-    for (const id of picker?.picked ?? []) lit.add(id);
     if (picker?.hot) hoverIds.add(picker.hot);
-    const dashed = dragCmd ? undefined : patternPreview?.dashed;
-    drawSketch(ctx, cam, size, shown, lit, hoverIds, detailed && !props.nodeMode, dashed, free);
+    drawHovered(ctx, cam, size, shown, [...hoverIds].filter((id) => !lit(id) && !dashed?.has(id)));
     for (const o of outlines) drawOutline(ctx, cam, size, o.polygon, o.picked);
     if (dashed) drawGhost(ctx, cam, size, visibleCurves(shown).filter((c) => dashed.has(c.id)), false);
     if (trimTarget) drawTrim(ctx, cam, size, trimTarget.piece);
     if (camOverlay) {
       const pr = press.current;
-      drawCamOverlay(ctx, cam, size, pr?.kind === 'board' && pr.moved ? boardMoved(camOverlay, pr.label.board!, pr.by) : camOverlay);
+      const now = pr?.kind === 'board' && pr.moved ? boardMoved(camOverlay, pr.label.board!, pr.by) : camOverlay;
+      overlay.current.show(ctx, [cam, size, dpr, now], (on) => drawCamOverlay(on, cam, size, now));
     }
     if (props.nodeMode) nodes.draw(ctx);
     else if (tool === 'select') drawOpenEnds(ctx, cam, size, gaps);
@@ -1230,17 +1241,17 @@ function traceCurve(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, c:
   ctx.arc(sx, sy, r, -c.a0, -(c.a0 + c.sweep), true);
 }
 
-/** Area fills: selected areas in the accent tint, the area under the cursor fainter. */
-function drawAreas(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, regions: readonly Region[], selection: ReadonlySet<string>, hoverKey: string | null) {
+/** Fill the areas that `tint` gives a colour. */
+function drawAreas(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, regions: readonly Region[], tint: (r: Region) => string | null) {
   for (const r of regions) {
-    const picked = selection.has(AREA + r.key);
-    if (!picked && r.key !== hoverKey) continue;
+    const color = tint(r);
+    if (!color) continue;
     ctx.beginPath();
     for (const loop of [r.outer, ...r.holes]) {
       tracePath(ctx, cam, size, loop.polygon);
       ctx.closePath();
     }
-    ctx.fillStyle = picked ? 'rgba(23,114,116,0.22)' : 'rgba(23,114,116,0.08)';
+    ctx.fillStyle = color;
     ctx.fill('evenodd');
   }
 }
@@ -1272,26 +1283,94 @@ function tracePath(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, pts
   });
 }
 
-/** Sketch curves, layer by layer, skipping hidden layers. */
-function drawSketch(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, doc: BilldDocument, selection: ReadonlySet<string>, hoverIds: ReadonlySet<string>, points: boolean, leaveOut?: ReadonlySet<string>, free?: ReadonlySet<string>) {
-  const colors = new Map(doc.layers.map((l) => [l.id, l.color]));
-  const curves = visibleCurves(doc).filter((c) => !leaveOut?.has(c.id));
-  const stroke = (c: ResolvedCurve, color: string, width: number) => {
-    ctx.beginPath();
-    traceCurve(ctx, cam, size, c);
-    ctx.strokeStyle = color;
-    ctx.lineWidth = width;
-    ctx.stroke();
+/** Curves drawn with one stroke. Much longer strokes get slower again. */
+const AT_ONCE = 50;
+
+/** Whether any of a curve can be on the screen, going by a box round it. */
+function inView(cam: Camera2D, size: Size): (c: ResolvedCurve) => boolean {
+  const edge = 4;
+  const [x0, y1] = screenToWorld(cam, size, -edge, -edge);
+  const [x1, y0] = screenToWorld(cam, size, size.width + edge, size.height + edge);
+  return (c) => {
+    if (c.kind === 'circle' || c.kind === 'arc') return c.center[0] + c.r >= x0 && c.center[0] - c.r <= x1 && c.center[1] + c.r >= y0 && c.center[1] - c.r <= y1;
+    // A curve stays within its ends and handles.
+    const [p, q] = c.kind === 'line' ? [c.a, c.b] : [c.c1, c.c2];
+    return Math.max(c.a[0], c.b[0], p[0], q[0]) >= x0 && Math.min(c.a[0], c.b[0], p[0], q[0]) <= x1 && Math.max(c.a[1], c.b[1], p[1], q[1]) >= y0 && Math.min(c.a[1], c.b[1], p[1], q[1]) <= y1;
   };
+}
+
+/** The curves under the cursor. */
+function drawHovered(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, doc: BilldDocument, ids: readonly string[]) {
+  if (ids.length === 0) return;
+  const seen = new Set(doc.layers.filter((l) => l.visible).map((l) => l.id));
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
-  for (const c of curves) {
-    if (selection.has(c.id)) continue;
-    const hot = hoverIds.has(c.id);
-    stroke(c, hot ? theme.accentLine : free?.has(c.id) ? theme.free : colors.get(c.layerId) ?? theme.text, hot ? 3 : 1.5);
+  ctx.strokeStyle = theme.accentLine;
+  ctx.lineWidth = 3;
+  for (const id of ids) {
+    const c = doc.sketch.curves[id];
+    if (!c || !seen.has(c.layerId)) continue;
+    ctx.beginPath();
+    traceCurve(ctx, cam, size, resolveCurve(doc.sketch, c));
+    ctx.stroke();
   }
+}
+
+/** A picture painted once and shown again until something it is made from changes. */
+class KeptPicture {
+  private canvas: HTMLCanvasElement | null = null;
+  private of: readonly unknown[] = [];
+
+  show(ctx: CanvasRenderingContext2D, of: readonly unknown[], paint: (ctx: CanvasRenderingContext2D) => void) {
+    const { width, height } = ctx.canvas;
+    if (!this.canvas || of.length !== this.of.length || of.some((v, i) => v !== this.of[i])) {
+      this.canvas ??= document.createElement('canvas');
+      this.canvas.width = width;
+      this.canvas.height = height;
+      const on = this.canvas.getContext('2d');
+      if (!on) return paint(ctx);
+      on.setTransform(ctx.getTransform());
+      this.of = of;
+      paint(on);
+    }
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(this.canvas, 0, 0);
+    ctx.restore();
+  }
+}
+
+/** Sketch curves, layer by layer, skipping hidden layers. */
+function drawSketch(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, doc: BilldDocument, selection: ReadonlySet<string>, points: boolean, leaveOut?: ReadonlySet<string>, free?: ReadonlySet<string>) {
+  const colors = new Map(doc.layers.map((l) => [l.id, l.color]));
+  const curves = visibleCurves(doc).filter((c) => !leaveOut?.has(c.id));
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  const onScreen = inView(cam, size);
+  // Curves of one colour that follow each other go down in one stroke, a handful at a time: much quicker with thousands.
+  const strokeAll = (list: readonly ResolvedCurve[], colorOf: (c: ResolvedCurve) => string, width: number) => {
+    ctx.lineWidth = width;
+    let color: string | null = null;
+    let n = 0;
+    const flush = () => {
+      if (color === null || n === 0) return;
+      ctx.strokeStyle = color;
+      ctx.stroke();
+      n = 0;
+    };
+    for (const c of list) {
+      if (!onScreen(c)) continue;
+      const next = colorOf(c);
+      if (next !== color || n >= AT_ONCE) flush();
+      if (n++ === 0) ctx.beginPath();
+      color = next;
+      traceCurve(ctx, cam, size, c);
+    }
+    flush();
+  };
+  strokeAll(curves.filter((c) => !selection.has(c.id)), (c) => (free?.has(c.id) ? theme.free : colors.get(c.layerId) ?? theme.text), 1.5);
   // Selected on top, in the accent colour.
-  for (const c of curves) if (selection.has(c.id)) stroke(c, theme.accent, 2.5);
+  strokeAll(curves.filter((c) => selection.has(c.id)), () => theme.accent, 2.5);
 
   // Sketch points of selected curves.
   if (!points) return;
