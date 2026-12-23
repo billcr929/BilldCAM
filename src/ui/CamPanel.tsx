@@ -4,7 +4,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Command } from '../core/commands';
 import type { BilldDocument, CutNumbers, OpKind, Toolpath } from '../core/model';
-import { bitFor, validRampAngle, type ToolpathPatch } from '../core/camCommands';
+import { bitFor, clearingFor, validRampAngle, type ToolpathPatch } from '../core/camCommands';
 import { OPS_FOR } from '../cam/recognize';
 import { depthsForShapes, formatTime, needsStepover, totalSeconds, type CamPlan, type PlannedRow } from '../cam/plan';
 import { ChipLoad, CutFields, NumField, OptField, OptLength, OptPercent, Seg, TextField } from './fields';
@@ -110,7 +110,7 @@ export function CamPanel(props: Props) {
   };
   const addToolpath = (op: OpKind) => {
     if (!material) return;
-    const n = doc.toolpaths.filter((t) => t.op === op).length + 1;
+    const n = doc.toolpaths.filter((t) => t.op === op && !t.clears).length + 1;
     const before = new Set(doc.toolpaths.map((t) => t.id));
     const shapes = props.selectedShapes(op);
     const depths = op !== 'vcarve' && plan ? depthsForShapes(doc, plan, shapes) : null;
@@ -218,23 +218,27 @@ export function CamPanel(props: Props) {
             </div>
             {r.error && <div className="tp-error">{r.error}</div>}
           </div>
-          <select
-            className="fld tp-op"
-            aria-label={`Operation for ${r.spec.name}`}
-            value={op}
-            onClick={(e) => e.stopPropagation()}
-            onChange={(e) => {
-              const v = e.target.value as OpKind;
-              if (proposal) setOps({ ...ops, [key]: v });
-              else send({ type: 'updateToolpath', id: tp!.id, patch: { op: v, ...((v === 'vcarve') !== (op === 'vcarve') ? { toolId: bitFor(v, material!) } : {}) } });
-            }}
-          >
-            {choices.map((o) => (
-              <option key={o} value={o}>
-                {OP_NAMES[o]}
-              </option>
-            ))}
-          </select>
+          {tp?.clears ? (
+            <span className="muted">Clearing</span>
+          ) : (
+            <select
+              className="fld tp-op"
+              aria-label={`Operation for ${r.spec.name}`}
+              value={op}
+              onClick={(e) => e.stopPropagation()}
+              onChange={(e) => {
+                const v = e.target.value as OpKind;
+                if (proposal) setOps({ ...ops, [key]: v });
+                else send({ type: 'updateToolpath', id: tp!.id, patch: { op: v, ...((v === 'vcarve') !== (op === 'vcarve') ? { toolId: bitFor(v, material!) } : {}) } });
+              }}
+            >
+              {choices.map((o) => (
+                <option key={o} value={o}>
+                  {OP_NAMES[o]}
+                </option>
+              ))}
+            </select>
+          )}
           <button
             className="ib"
             aria-label={`Settings for ${r.spec.name}`}
@@ -477,6 +481,9 @@ function Settings(props: {
   const starting = needed.filter((k) => tp[k] === undefined && mine[k] === undefined && tool?.start?.[k] !== undefined);
   const patch = (p: ToolpathPatch) => send({ type: 'updateToolpath', id: tp.id, patch: p });
   const isCarve = tp.op === 'vcarve';
+  /** Its shapes and depths come from the V-carve it clears. */
+  const isClearing = tp.clears !== undefined;
+  const clearing = isCarve ? clearingFor(doc.toolpaths, tp.id) : undefined;
   const isProfile = tp.op !== 'pocket' && !isCarve;
   const f = row.feature;
   const own = CUT_KEYS.some((k) => tp[k] !== undefined);
@@ -502,34 +509,38 @@ function Settings(props: {
           </button>
         </div>
       )}
-      <div className="form-row">
-        <span className={'form-label' + (tp.startDepth !== undefined || tp.startDepthExpr ? ' changed' : '')}>Start depth</span>
-        <DepthField
-          label="Start depth"
-          units={u}
-          zero
-          value={tp.startDepth}
-          expr={tp.startDepthExpr}
-          fallback={f ? Math.max(0, props.stockTop - f.top) : 0}
-          check={check}
-          onError={props.onError}
-          onSet={(v) => patch({ startDepth: v.value, startDepthExpr: v.expr, startDepthUnits: v.expr ? u : undefined })}
-        />
-      </div>
-      <div className="form-row">
-        <span className={'form-label' + (tp.cutDepth !== undefined || tp.cutDepthExpr ? ' changed' : '')}>{isCarve ? 'Flat depth' : 'Cut depth'}</span>
-        <DepthField
-          label={isCarve ? 'Flat depth' : 'Cut depth'}
-          placeholder={isCarve ? 'Full' : undefined}
-          units={u}
-          value={tp.cutDepth}
-          expr={tp.cutDepthExpr}
-          fallback={f ? f.top - f.bottom : undefined}
-          check={check}
-          onError={props.onError}
-          onSet={(v) => patch({ cutDepth: v.value, cutDepthExpr: v.expr, cutDepthUnits: v.expr ? u : undefined })}
-        />
-      </div>
+      {!isClearing && (
+        <>
+          <div className="form-row">
+            <span className={'form-label' + (tp.startDepth !== undefined || tp.startDepthExpr ? ' changed' : '')}>Start depth</span>
+            <DepthField
+              label="Start depth"
+              units={u}
+              zero
+              value={tp.startDepth}
+              expr={tp.startDepthExpr}
+              fallback={f ? Math.max(0, props.stockTop - f.top) : 0}
+              check={check}
+              onError={props.onError}
+              onSet={(v) => patch({ startDepth: v.value, startDepthExpr: v.expr, startDepthUnits: v.expr ? u : undefined })}
+            />
+          </div>
+          <div className="form-row">
+            <span className={'form-label' + (tp.cutDepth !== undefined || tp.cutDepthExpr ? ' changed' : '')}>{isCarve ? 'Flat depth' : 'Cut depth'}</span>
+            <DepthField
+              label={isCarve ? 'Flat depth' : 'Cut depth'}
+              placeholder={isCarve ? 'Full' : undefined}
+              units={u}
+              value={tp.cutDepth}
+              expr={tp.cutDepthExpr}
+              fallback={f ? f.top - f.bottom : undefined}
+              check={check}
+              onError={props.onError}
+              onSet={(v) => patch({ cutDepth: v.value, cutDepthExpr: v.expr, cutDepthUnits: v.expr ? u : undefined })}
+            />
+          </div>
+        </>
+      )}
       <div className="form-row one">
         <span className="form-label">Bit</span>
         <select className="fld grow" aria-label="Bit" value={tp.toolId} onChange={(e) => patch({ toolId: e.target.value })}>
@@ -571,6 +582,24 @@ function Settings(props: {
           />
         </div>
       )}
+      {isCarve && (needsStepover(tp) || clearing) && (
+        <label className="form-row check">
+          <input type="checkbox" checked={!!clearing} onChange={(e) => send({ type: 'setClearing', id: tp.id, toolId: e.target.checked ? m.pocketTool : null })} />
+          <span>Clear with end mill</span>
+        </label>
+      )}
+      {clearing && (
+        <div className="form-row one sub">
+          <span className="form-label">Bit</span>
+          <select className="fld grow" aria-label="Clearing bit" value={clearing.toolId} onChange={(e) => send({ type: 'setClearing', id: tp.id, toolId: e.target.value })}>
+            {toolGroups(m.tools.filter((t) => t.type === 'flat' || t.id === clearing.toolId)).flatMap((g) => g.tools).map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name} (⌀ {formatLength(t.diameter, u)})
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
       {!isCarve && (
         <label className="form-row check">
           <input type="checkbox" checked={!tp.plungeStraight} onChange={(e) => patch({ plungeStraight: e.target.checked ? undefined : true })} />
@@ -593,7 +622,7 @@ function Settings(props: {
           <span className="muted">° max</span>
         </div>
       )}
-      {!isCarve && (
+      {!isCarve && !isClearing && (
         <>
           <div className="form-row">
             <span className="form-label">Leave on sides</span>
@@ -650,7 +679,7 @@ function Settings(props: {
       {advanced && (
         <div className="adv">
           <ChipLoad units={u} rpm={cut.rpm} feed={cut.feed} flutes={tool?.flutes ?? 2} onFeed={(x) => patch({ feed: x })} />
-          {tp.op === 'pocket' && (
+          {tp.op === 'pocket' && !isClearing && (
             <>
               <label className="form-row check">
                 <input type="checkbox" checked={!!bf} onChange={(e) => patch({ bottomFinish: e.target.checked ? { passes: 1, leave: 0 } : undefined })} />
@@ -676,7 +705,7 @@ function Settings(props: {
               )}
             </>
           )}
-          {!isCarve && (
+          {!isCarve && !isClearing && (
             <>
               <label className="form-row check">
                 <input type="checkbox" checked={!!sf} onChange={(e) => patch({ sideFinish: e.target.checked ? { passes: 1, reverse: false } : undefined })} />

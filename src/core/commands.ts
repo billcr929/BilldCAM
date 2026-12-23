@@ -163,6 +163,7 @@ export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
     case 'updateToolpath':
     case 'saveToBit':
     case 'moveToolpath':
+    case 'setClearing':
     case 'deleteToolpath': {
       const r = applyCamCommand(doc, cmd);
       return r.ok ? r : fail(doc, r.error);
