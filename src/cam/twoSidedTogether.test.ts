@@ -51,6 +51,22 @@ describe('two-sided stock with other features', () => {
     expect(errors(doc)).toEqual(['The bit would cut into the part next to it', 'The bit would cut into the part next to it']);
   });
 
+  it('surfaces right to the edges, whatever is to be left on the sides', () => {
+    // Half an inch drawn at the bottom of 3/4" stock: the top is surfaced first, and the board then lies on what is left.
+    let doc = run(createDocument('in'), rectCommand(2 * IN, 2 * IN, 5 * IN, 5 * IN));
+    doc = run(
+      doc,
+      { type: 'addStep', kind: 'extrude', profiles: [{ kind: 'shape', key: square(doc, 3) }], start: { kind: 'sketch' }, go: { kind: 'distance', d: 0.5 * IN } },
+      { type: 'setStock', stock: stockAt(0, { twoSided: FLIP, modelAt: 'bottom' }) },
+    );
+    doc = run(doc, { type: 'acceptToolpaths', toolpaths: planCam(doc).proposals.map((p) => p.spec) });
+    const before = planCam(doc);
+    const surface = before.rows.find((r) => r.feature?.kind === 'surface')!;
+    expect(before.two!.boxes.bottom.bottom).toBeCloseTo(0.25 * IN, 6);
+    doc = run(doc, { type: 'updateToolpath', id: surface.toolpath!.id, patch: { leaveSides: 0.1 } });
+    expect(planCam(doc).two!.boxes.bottom.bottom).toBeCloseTo(0.25 * IN, 6);
+  });
+
   it('follows variables in bottom toolpaths', () => {
     let doc = run(vectors(), { type: 'addVariable', name: 'deep', text: '0.25' });
     doc = run(doc, cut('pocket', [square(doc, 3)], { side: 'bottom', cutDepthExpr: 'deep' }));

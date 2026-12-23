@@ -817,19 +817,21 @@ function SettingsForm(props: SettingsProps) {
       )}
       {!isCarve && !isClearing && !tp.inlay && (
         <>
-          <div className="form-row">
-            <span className="form-label">Leave on sides</span>
-            <OptField
-              label="Material to leave on sides"
-              value={tp.leaveSides === undefined ? '' : formatLength(tp.leaveSides, u, false)}
-              placeholder="0"
-              kind="length"
-              accept={within}
-              {...linked('leaveSides')}
-              onValue={(v, e) => patch({ leaveSides: v === 0 && !e ? undefined : v, exprs: { leaveSides: e } })}
-            />
-            {(tp.leaveSides ?? 0) < 0 && <span className="muted">past the line</span>}
-          </div>
+          {f?.kind !== 'surface' && (
+            <div className="form-row">
+              <span className="form-label">Leave on sides</span>
+              <OptField
+                label="Material to leave on sides"
+                value={tp.leaveSides === undefined ? '' : formatLength(tp.leaveSides, u, false)}
+                placeholder="0"
+                kind="length"
+                accept={within}
+                {...linked('leaveSides')}
+                onValue={(v, e) => patch({ leaveSides: v === 0 && !e ? undefined : v, exprs: { leaveSides: e } })}
+              />
+              {(tp.leaveSides ?? 0) < 0 && <span className="muted">past the line</span>}
+            </div>
+          )}
           <div className="form-row">
             <span className="form-label">Leave on bottom</span>
             <OptField

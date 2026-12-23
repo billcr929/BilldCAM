@@ -591,9 +591,11 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
   const radius = tool.diameter / 2;
   // Surfacing runs just far enough past the stock for the round bit to clear its corners.
   const past = radius * (1 - Math.SQRT1_2) + 0.05;
-  const line = feature?.kind === 'surface' && !spec.shapes ? rectPaths(stock.minX - past, stock.minY - past, stock.maxX + past, stock.maxY + past) : target.region;
+  const surfacing = feature?.kind === 'surface' && !spec.shapes;
+  const line = surfacing ? rectPaths(stock.minX - past, stock.minY - past, stock.maxX + past, stock.maxY + past) : target.region;
   if (depthBottom === null) return { ...empty, tool, cut, error: 'Enter the cut depth' };
-  const leaveSides = spec.leaveSides ?? 0;
+  // Surfacing has no sides: a lip along the edge would be all a turned-over board rests on.
+  const leaveSides = surfacing ? 0 : (spec.leaveSides ?? 0);
   const leaveBottom = spec.leaveBottom ?? 0;
   // Material to leave moves the wall off the line (into the waste when
   // negative) and the floor off the cut depth.
