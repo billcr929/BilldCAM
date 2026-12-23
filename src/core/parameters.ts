@@ -57,6 +57,7 @@ function stockNumbers(s: Stock): Record<string, number> {
     ...(z.kind !== 'box' ? { margin: z.margin } : { width: z.maxX - z.minX, length: z.maxY - z.minY, x: z.minX, y: z.minY }),
     ...(s.thickness.kind === 'custom' ? { thickness: s.thickness.t } : {}),
     safeZ: s.safeZ,
+    ...(s.endAt ? { endX: s.endAt.x, endY: s.endAt.y, endZ: s.endAt.z } : {}),
   };
 }
 
@@ -64,6 +65,9 @@ function setStock(s: Stock, key: string, v: number, expr?: string): Command {
   const z = s.size;
   let next: Stock = { ...s, exprs: without(s.exprs, key, expr) };
   if (key === 'safeZ') next = { ...next, safeZ: v };
+  else if (s.endAt && key === 'endX') next = { ...next, endAt: { ...s.endAt, x: v } };
+  else if (s.endAt && key === 'endY') next = { ...next, endAt: { ...s.endAt, y: v } };
+  else if (s.endAt && key === 'endZ') next = { ...next, endAt: { ...s.endAt, z: v } };
   else if (key === 'thickness') next = { ...next, thickness: { kind: 'custom', t: v } };
   else if (z.kind !== 'box') next = { ...next, size: { ...z, margin: v } };
   else {

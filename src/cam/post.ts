@@ -89,6 +89,8 @@ export interface PostJob {
   readonly zero: { readonly x: number; readonly y: number; readonly z: number };
   /** Model height of safe travel. */
   readonly safe: number;
+  /** Where the bit goes at the end of every file: X and Y from the machine's zero, Z a model height, never below `safe`. */
+  readonly end?: { readonly x: number; readonly y: number; readonly z: number };
   readonly operations: readonly PostOperation[];
 }
 
@@ -248,8 +250,11 @@ export function writeProgram(job: PostJob, def: PostDefinition = MACH3, starts: 
       z = mz;
     }
   });
-  if (!Number.isNaN(z) && fmt(z) !== fmt(safeZ)) emit(`${def.motion.rapidCommand} Z${fmt(safeZ)}`);
+  const endZ = job.end ? Math.max(safeZ, job.end.z - job.zero.z) : safeZ;
+  if (!Number.isNaN(z) && fmt(z) !== fmt(endZ)) emit(`${def.motion.rapidCommand} Z${fmt(endZ)}`);
   emit(def.feedSpeed.spindleOff);
+  // Only once it is up, with the spindle told to stop, does the bit go across.
+  if (job.end && !Number.isNaN(z)) emit(`${def.motion.rapidCommand} X${fmt(job.end.x)} Y${fmt(job.end.y)}`);
   for (const h of def.program.footer) emit(fill(h, vars));
   emit(def.stop.programEndCommand);
   return lines.join('\n') + '\n';

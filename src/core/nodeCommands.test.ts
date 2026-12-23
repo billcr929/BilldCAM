@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { centredStock } from '../cam/testJobs';
+import { loopTable, splitLoops } from './areas';
 import { applyCommand, type Command } from './commands';
 import { dist, type Vec } from './geometry';
 import { createDocument, type BilldDocument } from './model';
@@ -274,5 +275,28 @@ describe('handles', () => {
     const more = run(doc, path([0, 0], [-5, 0]));
     const l = Object.values(more.sketch.curves)[1]!;
     expect(l.kind === 'line' && c.kind === 'bezier' && l.a === c.a).toBe(true);
+  });
+});
+
+describe('an area with a line drawn across it later', () => {
+  const doc = run(
+    createDocument(),
+    path([0, 0], [100, 0], [100, 60], [0, 60], [0, 0]),
+    path([50, -10], [50, 70]),
+  );
+  const left = splitLoops(doc).find((l) => l.polygon.every((p) => p[0] < 50.001))!;
+  const cut = run(
+    doc,
+    { type: 'setStock', stock: centredStock(50, { thickness: { kind: 'custom', t: 10 } }) },
+    { type: 'addToolpath', toolpath: { name: 'Cut', op: 'pocket', toolId: 'em250', direction: 'climb', tabs: 0, enabled: true, shapes: [left.key], cutDepth: 2 } },
+    // Across a corner of the area, less than a tenth of it.
+    path([-10, 40], [25, 70]),
+  );
+  const area = (d: BilldDocument) => loopTable(d).get(d.toolpaths[0]!.shapes![0]!)?.area;
+
+  it.each(Object.keys(doc.sketch.curves))('stays whole when %s gets a node or becomes a curve', (id) => {
+    expect(area(cut)).toBeCloseTo(3000);
+    expect(area(run(cut, { type: 'insertNodes', at: [{ curveId: id, t: 0.3 }] }))).toBeCloseTo(3000);
+    expect(area(run(cut, { type: 'convertCurves', ids: [id], to: 'curve' }))).toBeCloseTo(3000);
   });
 });

@@ -151,8 +151,8 @@ export interface ImportChoice {
   /** Stock size by group key; a group without one arrives with no stock. */
   readonly sheets: Readonly<Record<string, Sheet>>;
   readonly spacing: Spacing;
-  /** Zero, safe height and material for new stock. */
-  readonly stock: Pick<Stock, 'zZero' | 'xyZero' | 'safeZ' | 'material'>;
+  /** Zero, safe height, end position and material for new stock. */
+  readonly stock: Pick<Stock, 'zZero' | 'xyZero' | 'safeZ' | 'endAt' | 'material'>;
 }
 
 /** Right of everything in the job. */
@@ -242,8 +242,8 @@ export function importCommand(doc: BilldDocument, from: FusionImport, choice: Im
       if (!sheet) continue;
       const box = { minX: x0, minY: 0, maxX: x0 + sheet.width, maxY: sheet.length };
       // Only these carry over: a size from equations, or a second side, belongs to the other stock.
-      const { zZero, xyZero, safeZ, material } = choice.stock;
-      const stock: Stock = { zZero, xyZero: xyZero.kind === 'anchor' ? xyZero : { kind: 'anchor', fx: 0, fy: 0 }, safeZ, material, size: { kind: 'box', ...box }, thickness: { kind: 'custom', t: g.thickness }, modelAt: 'top' };
+      const { zZero, xyZero, safeZ, endAt, material } = choice.stock;
+      const stock: Stock = { zZero, xyZero: xyZero.kind === 'anchor' ? xyZero : { kind: 'anchor', fx: 0, fy: 0 }, safeZ, ...(endAt ? { endAt } : {}), material, size: { kind: 'box', ...box }, thickness: { kind: 'custom', t: g.thickness }, modelAt: 'top' };
       const names = [...(now.boards ?? (now.stock ? [{ id: '', name: 'Stock 1', setup: null }] : [])), ...(waiting ? [{ id: '-', name: waiting, setup: null }] : [])];
       let boardName = name;
       for (let n = 2; checkBoardName(names, boardName); n++) boardName = `${name} ${n}`;
