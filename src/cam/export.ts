@@ -37,11 +37,13 @@ export function postJob(doc: BilldDocument, plan: CamPlan, programName: string, 
   }
   const rows = live.filter((r) => r.side === side);
   const box = boxOf(plan, side) as StockBox;
+  const end = doc.stock?.endAt;
   return {
     programName,
     units: doc.units,
     zero: box.zero,
     safe: box.safe,
+    ...(end ? { end: { x: end.x, y: end.y, z: Math.max(box.safe, box.top + end.z) } } : {}),
     operations: rows.map((r) => ({ name: r.spec.name, tool: r.tool!, cut: r.cut!, moves: r.moves })),
   };
 }

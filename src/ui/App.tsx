@@ -49,7 +49,7 @@ import { plugBoard, workBoard } from '../core/inlayCommands';
 import { camModel } from '../cam/recognize';
 import { boardSpan, defaultStockSize, jobBounds, modelHeight, resolveStock, stockRect } from '../cam/stock';
 import { jobMaterial, keepBit, materialFrom, type BitLibrary } from '../cam/bitLibrary';
-import { loadLibrary, loadMachine, saveLibrary, saveMachine } from './library';
+import { loadLibrary, loadMachine, saveEndAt, saveLibrary, saveMachine } from './library';
 import { ALL_SECTIONS, SECTIONS, SectionsContext, labelsOf, loadSections, machineFor, saveSections, sectionsUsed, startToolpath, toggleSection, withNeeds, type SectionId, type Sections } from './sections';
 import { BitLibraryScreen } from './BitLibraryScreen';
 import { BoxNamesContext, useLengthText, type BoxNames } from './fields';
@@ -212,7 +212,9 @@ export function App({ autosave }: { autosave: Autosaver }) {
   /** Save G-code for the open board only, or for every board. */
   const [saveAll, setSaveAll] = useState(false);
   /** Stock setup is for a new board, not the open one. */
-  const [addingBoard, setAddingBoard] = useState(false);
+  const [adding, setAddingBoard] = useState(false);
+  // Undo can take the only stock away meanwhile; then the one being set up is the first.
+  const addingBoard = adding && doc.stock !== null;
   /** The board name being typed in stock setup; null while it is unchanged. */
   const [boardName, setBoardName] = useState<string | null>(null);
   const [pickedMachine, setMachine] = useState(loadMachine);
@@ -1036,14 +1038,14 @@ export function App({ autosave }: { autosave: Autosaver }) {
     if (next !== library) keepLibrary(next);
     setBitsOpen(null);
   };
-  /** Stock setup for one more board: its size is empty; zero, safe Z and material start as the open board's. */
+  /** Stock setup for one more board: its size is empty; zero, safe Z, end position and material start as the open board's. */
   const addBoard = () => {
     if (!doc.stock) return openStockSetup();
     openStockSetup();
     const empty = emptyStock(library);
     const { x, y } = nextBoardSpot(doc);
-    const { zZero, xyZero, safeZ, material } = doc.stock;
-    setStockDraft({ ...empty, size: { kind: 'box', minX: x, minY: y, maxX: NaN, maxY: NaN }, zZero, xyZero: xyZero.kind === 'anchor' ? xyZero : empty.xyZero, safeZ, material });
+    const { zZero, xyZero, safeZ, endAt, material } = doc.stock;
+    setStockDraft({ ...empty, size: { kind: 'box', minX: x, minY: y, maxX: NaN, maxY: NaN }, zZero, xyZero: xyZero.kind === 'anchor' ? xyZero : empty.xyZero, safeZ, ...(endAt ? { endAt } : {}), material });
     setAddingBoard(true);
     if (view !== '2d') show('2d');
   };
@@ -2137,6 +2139,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
                     : { type: 'setStock', stock: stockDraft, ...(boardName !== null ? { boardName } : {}) };
                   const err = store.dispatch(pushes.length ? { type: 'batch', commands: [cmd, ...pushes] } : cmd);
                   if (err) return showError(err);
+                  if (stockDraft.endAt) saveEndAt(stockDraft.endAt);
                   closeStockSetup();
                   // Nothing drawn yet: show the whole board to draw on.
                   if (Object.keys(doc.sketch.curves).length === 0) setTimeout(() => view2d.current?.home(), 50);
