@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 // Steps that many of the tests share.
 
@@ -22,3 +22,21 @@ export const rightPanel = (page: Page) => page.locator('.panel-right');
 
 /** Open stock setup from the CAM panel, in a job with no stock yet. */
 export const openSetup = (page: Page) => page.getByRole('complementary', { name: 'CAM panel' }).getByRole('button', { name: 'Set up' }).click();
+
+/** Press Simulate and wait until the simulator shows something. */
+export async function simulate(page: Page) {
+  await page.getByRole('complementary', { name: 'CAM panel' }).getByRole('button', { name: 'Simulate' }).click();
+  const screen = page.getByRole('region', { name: 'Simulator' });
+  await screen.getByTestId('sim-view').waitFor();
+  await screen.getByText('Working…').waitFor({ state: 'detached', timeout: 60_000 });
+  return screen;
+}
+
+/** Nothing it can't follow, no shank or nut in the wood, no rapid through it. */
+export async function noProblems(screen: Locator) {
+  await expect(screen.getByRole('alert')).toHaveCount(0);
+  await expect(screen.getByRole('list', { name: 'Problems' })).toHaveCount(0);
+  await expect(screen.locator('.form-error')).toHaveCount(0);
+}
+
+export const closeSim = (page: Page) => page.getByRole('region', { name: 'Simulator' }).getByRole('button', { name: 'Close' }).click();

@@ -16,10 +16,9 @@ import type { SimGrid } from '../cam/sim';
 import { meshOf, placeMesh } from '../cam/relief/place';
 import { meshBounds, type Mesh } from '../cam/relief/drop';
 import type { Relief } from '../core/model';
-import { Playback } from '../cam/playback';
 import { PATH_COLOR, STOCK_COLOR, type SetupMarks } from './camOverlay';
 import { spotName } from '../ui/AnchorGrid';
-import { SimView, simMesh } from './simView';
+import { cutMesh } from './simView';
 
 /** What CAM adds to the 3D view: the stock block, toolpaths, and a simulated cut. */
 export interface Cam3D {
@@ -27,8 +26,8 @@ export interface Cam3D {
   /** The other boards of the job, outlined fainter. */
   readonly others?: readonly NonNullable<Cam3D['stock']>[];
   readonly paths: readonly { readonly moves: readonly Move[]; readonly on: boolean }[];
-  /** When set, the stock being cut (with the bit) or a finished cut is shown in place of the model. */
-  readonly sim: Playback | SimGrid | null;
+  /** When set, a finished cut is shown in place of the model. */
+  readonly sim: SimGrid | null;
   /** Set while the stock is being set up. */
   readonly setup?: SetupMarks;
 }
@@ -342,53 +341,10 @@ export function buildCam(cam: Cam3D): THREE.Group {
       return line;
     };
     group.add(seg(cut, PATH_COLOR, p.on ? 1 : 0.6));
-    if (p.on && !cam.sim) group.add(seg(rapid, theme.axisX, 0.5));
+    if (p.on) group.add(seg(rapid, theme.axisX, 0.5));
   }
-  if (cam.sim && !(cam.sim instanceof Playback)) group.add(cam.sim.under ? twoSidedMesh(cam.sim, cam.sim.under) : simMesh(cam.sim));
+  if (cam.sim) group.add(cutMesh(cam.sim));
   return group;
-}
-
-/** A simulated two-sided part: its cut top and bottom, joined round the edge, open where a cut goes through. */
-export function twoSidedMesh(g: SimGrid, under: Float32Array): THREE.Mesh {
-  const { nx, ny } = g;
-  const n = nx * ny;
-  const pos = new Float32Array(n * 6);
-  const gone = new Uint8Array(n);
-  for (let j = 0; j < ny; j++)
-    for (let i = 0; i < nx; i++) {
-      const k = j * nx + i;
-      let hi = g.h[k]!;
-      let lo = under[k]!;
-      if (hi - lo < 0.01) {
-        // Nothing left: the two sheets meet here, which closes the walls of the hole.
-        gone[k] = 1;
-        hi = lo = Math.min(g.top, Math.max(g.bottom, (hi + lo) / 2));
-      }
-      pos.set([g.x0 + i * g.cell, g.y0 + j * g.cell, hi], k * 3);
-      pos.set([g.x0 + i * g.cell, g.y0 + j * g.cell, lo], (n + k) * 3);
-    }
-  const idx: number[] = [];
-  for (let j = 0; j < ny - 1; j++)
-    for (let i = 0; i < nx - 1; i++) {
-      const a = j * nx + i;
-      if (gone[a] && gone[a + 1] && gone[a + nx] && gone[a + nx + 1]) continue;
-      idx.push(a, a + 1, a + nx + 1, a, a + nx + 1, a + nx);
-      idx.push(n + a, n + a + nx + 1, n + a + 1, n + a, n + a + nx, n + a + nx + 1);
-    }
-  const wall = (a: number, b: number) => idx.push(a, n + a, n + b, a, n + b, b);
-  for (let i = 0; i < nx - 1; i++) {
-    wall(i, i + 1);
-    wall((ny - 1) * nx + i, (ny - 1) * nx + i + 1);
-  }
-  for (let j = 0; j < ny - 1; j++) {
-    wall(j * nx, (j + 1) * nx);
-    wall(j * nx + nx - 1, (j + 1) * nx + nx - 1);
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setIndex(idx);
-  geo.computeVertexNormals();
-  return new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: WOOD, roughness: 0.85, side: THREE.DoubleSide }));
 }
 
 /** Redraws only itself as the view turns, not the whole 3D view. */
@@ -571,26 +527,6 @@ export function ModelView3D({ doc, model, projection, cam, reliefs, onZero, over
     }
     s.render();
   }, [cam]);
-
-  // The simulated cut, redrawn as it plays.
-  const sim = cam?.sim instanceof Playback ? cam.sim : null;
-  useEffect(() => {
-    const s = sceneRef.current;
-    if (!s || !sim) return;
-    const view = new SimView(sim);
-    s.scene.add(view.group);
-    s.render();
-    const stop = sim.subscribe((cut) => {
-      view.update(cut);
-      s.render();
-    });
-    return () => {
-      stop();
-      s.scene.remove(view.group);
-      view.dispose();
-      s.render();
-    };
-  }, [sim]);
 
   useImperativeHandle(
     ref,

@@ -38,7 +38,7 @@ export interface Section {
 
 /** In the order they are to be tested. */
 export const SECTIONS: readonly Section[] = [
-  { id: 'simulator', label: 'Simulator playback' },
+  { id: 'simulator', label: 'Simulator' },
   { id: 'shapeArrow', label: 'Extrude from a shape' },
   { id: 'vectors', label: 'Toolpaths from shapes' },
   { id: 'leave', label: 'Material to leave' },

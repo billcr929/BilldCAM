@@ -158,6 +158,28 @@ export async function installFusionAddin(): Promise<string> {
   return invoke<string>('install_fusion_addin');
 }
 
+/** Ask for one or more G-code files, in name order; empty if cancelled. */
+export async function openGcodeFiles(): Promise<TextFile[]> {
+  const byName = (a: TextFile, b: TextFile) => a.name.localeCompare(b.name, undefined, { numeric: true });
+  if (!isTauri()) {
+    return new Promise((resolve) => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.multiple = true;
+      input.onchange = async () => resolve((await Promise.all([...(input.files ?? [])].map(async (f) => ({ name: f.name, text: await f.text() })))).sort(byName));
+      input.oncancel = () => resolve([]);
+      input.click();
+    });
+  }
+  const { invoke } = await tauri();
+  const filters = [
+    { name: 'G-code', extensions: ['tap', 'nc', 'cnc', 'ngc', 'gcode', 'gc', 'g', 'txt', 'mmg', 'eia'] },
+    { name: 'All files', extensions: ['*'] },
+  ];
+  const paths = await invoke<string[]>('ask_open', { filters, multiple: true });
+  return (await Promise.all(paths.map(async (path) => ({ name: baseName(path), text: await invoke<string>('read_gcode_file', { path }) })))).sort(byName);
+}
+
 export { baseName };
 
 /** Autosave copies: files in BilldCAM's own folder, or browser storage when it runs in a plain browser. */

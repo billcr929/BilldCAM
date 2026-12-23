@@ -59,13 +59,13 @@ test('starts as round 1, with the simulator on', async ({ page }) => {
   expect(await tools(page).locator('.tool-head').allTextContents()).toEqual(['Draw ▾', 'Edit ▾', 'Build ▾', 'Insert ▾']);
   expect(await toolMenu(page, 'Draw')).toEqual(['Line', 'Arc', 'Circle', 'Rectangle', 'Polygon', 'Curve']);
   expect(await items(page, 'File')).toEqual(['New', 'Open…', 'Save', 'Save as…', 'Import SVG or DXF…']);
-  expect(await items(page, 'CAM')).toEqual(['Stock setup…', 'Bit library…', 'Simulate', 'Save G-code…']);
+  expect(await items(page, 'CAM')).toEqual(['Stock setup…', 'Bit library…', 'Simulate', 'Simulate G-code file…', 'Save G-code…']);
   await expect(setup(page)).toHaveCount(0);
   await expect(page.getByLabel('Machine')).toHaveCount(0);
   await expect(page.getByText('Variables', { exact: true })).toHaveCount(0);
   await expect(page.getByText('3D models', { exact: true })).toHaveCount(0);
   await page.getByRole('menuitem', { name: 'Developer' }).click();
-  await expect(page.getByRole('menuitemcheckbox', { checked: true })).toHaveText([/Simulator playback/]);
+  await expect(page.getByRole('menuitemcheckbox', { checked: true })).toHaveText([/Simulator/]);
   await page.keyboard.press('Escape');
   // Keys of tools that are off do nothing.
   for (const k of ['n', 't', 'd', 'k', 'f', 'x']) await page.keyboard.press(k);
@@ -84,7 +84,7 @@ test('switches bring what they need, take what needs them, and are kept', async 
   await page.keyboard.press('Escape');
   await page.reload();
   await page.getByRole('menuitem', { name: 'Developer' }).click();
-  await expect(page.getByRole('menuitemcheckbox', { checked: true })).toHaveText([/Simulator playback/, /Ramps/, /Several stocks/]);
+  await expect(page.getByRole('menuitemcheckbox', { checked: true })).toHaveText([/Simulator/, /Ramps/, /Several stocks/]);
 });
 
 test('every section can be switched on and off by itself', async ({ page }) => {

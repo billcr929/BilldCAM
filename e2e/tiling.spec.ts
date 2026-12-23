@@ -40,7 +40,8 @@ test('a long board is cut in tiles', async ({ page }) => {
   await shot(page, '2-tiles');
 
   await cam(page).getByRole('button', { name: 'Simulate' }).click();
-  const bar = page.getByRole('group', { name: 'Simulation' });
+  const sim = page.getByRole('region', { name: 'Simulator' });
+  const bar = sim.getByRole('group', { name: 'Simulation' });
   await expect(bar).toContainText('Tile 1: Pin holes', { timeout: 60_000 });
   await bar.getByRole('button', { name: 'Pause' }).click();
   await bar.getByLabel('Time').evaluate((el: HTMLInputElement) => {
@@ -50,7 +51,8 @@ test('a long board is cut in tiles', async ({ page }) => {
   await expect(bar).toContainText('Tile 2: ');
   await expect(bar.getByRole('alert')).toHaveCount(0);
   await shot(page, '3-second-tile');
-  await cam(page).getByRole('button', { name: 'Stop' }).click();
+  await expect(sim.getByText('Cuts past the edge of the stock')).toHaveCount(0);
+  await sim.getByRole('button', { name: 'Close' }).click();
 
   const names: string[] = [];
   page.on('download', (d) => names.push(d.suggestedFilename()));

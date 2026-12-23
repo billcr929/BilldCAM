@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { binaryStl, dome } from '../src/cam/relief/testMeshes';
-import { openSetup, pickTool, rightPanel, setup } from './ui';
+import { closeSim, noProblems, openSetup, pickTool, rightPanel, setup, simulate } from './ui';
 
 // One job that uses everything at once: variables, a pattern, wood left on the
 // sides, an inlay, lettering cleared and V-carved on a second stock, and a 3D
@@ -181,25 +181,22 @@ test('a job with everything in it: made, changed, saved, opened again and cut', 
   await open(page, /^Sign/);
   await noErrors();
   await expect(page.getByTestId('toolpath-1')).toContainText('0.150"');
-  await cam(page).getByRole('button', { name: 'Simulate' }).click();
-  await expect(cam(page).getByRole('button', { name: 'Stop' })).toBeVisible({ timeout: 60_000 });
+  await simulate(page).then(noProblems);
   await page.waitForTimeout(300);
   await shot(page, '5-sign-3d');
-  await cam(page).getByRole('button', { name: 'Stop' }).click();
+  await closeSim(page);
   await open(page, /^Stock 1/);
   await noErrors();
   await expect(page.getByTestId('toolpath-0')).toContainText('0.300"');
-  await cam(page).getByRole('button', { name: 'Simulate' }).click();
-  await expect(cam(page).getByRole('button', { name: 'Stop' })).toBeVisible({ timeout: 60_000 });
+  await simulate(page).then(noProblems);
   await page.waitForTimeout(300);
   await shot(page, '6-stock1-3d');
-  await cam(page).getByRole('button', { name: 'Stop' }).click();
+  await closeSim(page);
   await open(page, /^Dome/);
-  await cam(page).getByRole('button', { name: 'Simulate' }).click();
-  await expect(cam(page).getByRole('button', { name: 'Stop' })).toBeVisible({ timeout: 60_000 });
+  await simulate(page).then(noProblems);
   await page.waitForTimeout(300);
   await shot(page, '7-dome-3d');
-  await cam(page).getByRole('button', { name: 'Stop' }).click();
+  await closeSim(page);
 
   const before = await gcode(page);
   const doc = await getDoc(page);

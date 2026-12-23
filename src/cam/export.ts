@@ -1,12 +1,13 @@
 // From the plan to G-code files: the accepted, turned-on toolpaths in cutting order.
 
 import { wrongBit } from '../core/bits';
-import type { BilldDocument, Side } from '../core/model';
+import type { BilldDocument, Side, Tool } from '../core/model';
 import { formatLength } from '../core/units';
 import { openBoard } from '../core/boardCommands';
 import { carveNow, type Carver } from './relief/plan';
 import { boxOf, planCam, type CamPlan } from './plan';
-import { MACH3, gcodeFiles, writeProgram, type GcodeFile, type PostDefinition, type PostJob } from './post';
+import { MACH3, gcodeFiles, type GcodeFile, type PostDefinition, type PostJob } from './post';
+import type { SimBit } from './bitCut';
 import type { SimProgram } from './sim';
 import type { StockBox } from './stock';
 import { cutTiles, layoutTiles } from './tiles';
@@ -120,25 +121,24 @@ export function exportBoards(doc: BilldDocument, programName: string, mode: 'per
   return out;
 }
 
-/** One program per bit, with the bit's shape and its toolpaths, for the simulator. */
+/** The bit each per-bit file runs, in the order gcodeFiles writes them. */
+const bitsOf = (job: PostJob): Tool[] => job.operations.map((op) => op.tool).filter((t, i, all) => i === 0 || all[i - 1]!.id !== t.id);
+
+/** One file per bit, with the bit it runs, for the simulator screen. 3D carving's bits aren't among the shapes it plays. */
+export function simFiles(job: PostJob, machine: PostDefinition = MACH3): { name: string; text: string; bit: SimBit }[] {
+  const bits = bitsOf(job);
+  return gcodeFiles(job, 'perBit', machine).map((f, i) => {
+    const tool = bits[i]!;
+    const { name, diameter, angle } = tool;
+    return { ...f, bit: { name, type: tool.type === 'vbit' ? 'vbit' : 'flat', diameter, tool, ...(angle ? { angle } : {}) } };
+  });
+}
+
+/** One program per bit, with the bit's shape, to work out what a whole job leaves. */
 export function simPrograms(job: PostJob, machine: PostDefinition = MACH3, tile?: number): SimProgram[] {
-  const files = gcodeFiles(job, 'perBit', machine);
-  let next = 0;
-  return files.map((f) => {
-    // The same run of operations gcodeFiles put in this file.
-    const first = next;
-    const { tool } = job.operations[first]!;
-    while (next < job.operations.length && job.operations[next]!.tool.id === tool.id) next++;
-    const ops = job.operations.slice(first, next);
-    const starts: number[] = [];
-    writeProgram({ ...job, operations: ops }, machine, starts);
-    return {
-      gcode: f.text,
-      toolRadius: tool.diameter / 2,
-      tool,
-      ...(tool.type === 'vbit' && tool.angle ? { vAngle: tool.angle } : {}),
-      ...(tile ? { zero: job.zero } : {}),
-      operations: ops.map((o, i) => ({ name: tile ? `Tile ${tile}: ${o.name}` : o.name, toolName: o.tool.name, line: starts[i]! })),
-    };
+  const bits = bitsOf(job);
+  return gcodeFiles(job, 'perBit', machine).map((f, i) => {
+    const tool = bits[i]!;
+    return { gcode: f.text, toolRadius: tool.diameter / 2, tool, ...(tile ? { zero: job.zero } : {}), ...(tool.type === 'vbit' && tool.angle ? { vAngle: tool.angle } : {}) };
   });
 }

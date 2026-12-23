@@ -8,7 +8,11 @@ import { slideTrouble } from '../safety/tiles';
 import { cutJob } from '../safety/verify';
 import { exportGcode } from './export';
 import { planCam } from './plan';
-import { simulateJob } from './simulateJob';
+import { readGcode } from './gcode';
+import { Playback } from './playback';
+import { fromZero, simFaces, simulateJob } from './simulateJob';
+import { createGrid } from './sim';
+import { cutExtent, stockSides } from './simStock';
 import { clipMoves, cutTiles, layoutTiles } from './tiles';
 import type { Move } from './moves';
 import { stockUnfinished } from './stock';
@@ -119,6 +123,31 @@ describe('what is cut', () => {
     const [a, b] = [doc, plain].map((d) => simulateJob(d, planCam(d), 'job', 1));
     if (typeof a === 'string' || typeof b === 'string') throw new Error('not simulated');
     expect(Math.max(...a!.grid.h.map((h, i) => Math.abs(h - b!.grid.h[i]!)))).toBeLessThan(0.01);
+  });
+
+  it('plays the tiles one after another on one board', () => {
+    const doc = board([{ shape: long, cuts: [{}] }], { axis: 'x', reach: 330 });
+    const plan = planCam(doc);
+    const [faces, whole] = [simFaces(doc, plan, 'job'), simulateJob(doc, plan, 'job', 1)];
+    if (typeof faces === 'string' || typeof whole === 'string') throw new Error('not simulated');
+    expect(faces).toHaveLength(1);
+    const sides = stockSides(faces[0]!.stock);
+    const files = faces[0]!.files.map((f) => ({ ...f, motion: readGcode(f.text, 'mm', f.name), bits: [f.bit] }));
+    const play = new Playback(createGrid(sides, sides.bottom, sides.top, 1), files);
+    expect(play.parts.map((p) => p.name.slice(0, 8))).toEqual(['Tile 1: ', 'Tile 2: ']);
+    expect(play.hits).toEqual([]);
+    const { step } = layoutOf(doc);
+    play.seek(play.parts[1]!.start + 1);
+    expect(Math.abs(play.now().zero.x)).toBeCloseTo(step);
+    play.seek(play.duration);
+    const done = fromZero(plan, whole).grid;
+    expect(play.grid.h.length).toBe(done.h.length);
+    expect(play.grid.h.filter((h, i) => Math.abs(h - done.h[i]!) > 0.02).length / done.h.length).toBeLessThan(0.001);
+    // And the second tile isn't taken for a cut past the first one's end.
+    const cut = cutExtent(files)!;
+    expect(cut.max[0]! - cut.min[0]!).toBeGreaterThan(step);
+    expect(cut.min[0]).toBeGreaterThan(sides.minX);
+    expect(cut.max[0]).toBeLessThan(sides.maxX);
   });
 
   it('is kept in the job file', () => {

@@ -2,11 +2,13 @@
 // lies then, and a two-sided job's bottom is turned back under the top.
 
 import type { BilldDocument, Side } from '../core/model';
-import { postJobs, simPrograms } from './export';
+import type { SimBit } from './bitCut';
+import type { SimTile } from './playback';
+import { postJobs, simFiles, simPrograms } from './export';
 import { boxOf, type CamPlan } from './plan';
-import { Playback } from './playback';
 import { MACH3, type PostDefinition } from './post';
 import { createGrid, simulate, type SimGrid, type SimHit, type SimProgram } from './sim';
+import type { SimStock } from './simStock';
 import type { StockBox } from './stock';
 
 export interface Simulated {
@@ -54,32 +56,35 @@ function joined(plan: CamPlan, done: readonly Simulated[]): Simulated {
   return { grid: { ...top!, under }, hits };
 }
 
-/** One face being cut, as the board lies on the machine then. */
-export interface PlayedFace {
+/** One face's G-code files and the board they are for, ready to play. */
+export interface SimFace {
   readonly side: Side;
-  readonly play: Playback;
-  /** The machine's zero, for the position readout. */
-  readonly zero: Run['zero'];
+  readonly files: readonly { readonly name: string; readonly text: string; readonly bit: SimBit; readonly tile?: SimTile }[];
+  readonly stock: SimStock;
 }
 
-/** A job ready to play, each face in cutting order, with the finished part. */
-export function playJob(doc: BilldDocument, plan: CamPlan, name: string, cell: number, machine: PostDefinition = MACH3): (Simulated & { readonly faces: readonly PlayedFace[] }) | string {
-  const runs = runsOf(doc, plan, name, cell, machine);
-  if (typeof runs === 'string') return runs;
-  const faces: PlayedFace[] = [];
-  const done: Simulated[] = [];
-  for (const { side, grid, programs, zero } of runs) {
-    if (programs.length === 0) {
-      done.push({ grid, hits: [] });
-      continue;
-    }
-    const play = Playback.create(grid, programs, zero);
-    if (typeof play === 'string') return play;
-    faces.push({ side, play, zero });
-    done.push({ grid: { ...grid, h: play.finished }, hits: play.bodyHits });
-  }
-  if (plan.two?.first === 'bottom') faces.reverse();
-  return { ...joined(plan, done), faces };
+/** What the simulator screen plays, each face in cutting order, or why there is nothing to. */
+export function simFaces(doc: BilldDocument, plan: CamPlan, name: string, machine: PostDefinition = MACH3): SimFace[] | string {
+  const jobs = postJobs(doc, plan, name);
+  if (typeof jobs === 'string') return jobs;
+  return [...new Set(jobs.map((j) => j.side))].map((side) => {
+    const { zero, ...st } = boxOf(plan, side) as StockBox;
+    return {
+      side,
+      // The tiles of a long board play one after another on the one board.
+      files: jobs
+        .filter((j) => j.side === side)
+        .flatMap(({ job, tile }) => simFiles(job, machine).map((f) => (tile ? { ...f, tile: { number: tile, x: job.zero.x - zero.x, y: job.zero.y - zero.y } } : f))),
+      stock: { width: st.maxX - st.minX, length: st.maxY - st.minY, thickness: st.top - st.bottom, zeroX: zero.x - st.minX, zeroY: zero.y - st.minY, zZero: Math.abs(zero.z - st.top) < 1e-6 ? 'top' : 'bottom' },
+    };
+  });
+}
+
+/** The cut stock in the coordinates of the top's G-code, for the simulator screen. */
+export function fromZero(plan: CamPlan, { grid: g, hits }: Simulated): Simulated {
+  const { zero } = boxOf(plan, 'top') as StockBox;
+  const down = (h: Float32Array) => h.map((z) => z - zero.z);
+  return { hits, grid: { ...g, x0: g.x0 - zero.x, y0: g.y0 - zero.y, top: g.top - zero.z, bottom: g.bottom - zero.z, h: down(g.h), ...(g.under ? { under: down(g.under) } : {}) } };
 }
 
 /** Simulate on the spot, or say why it can't be worked out. */

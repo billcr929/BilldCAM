@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
-import { pickTool } from './ui';
+import { closeSim, noProblems, pickTool, simulate } from './ui';
 
 // Nesting: draw two parts, nest several of each onto sheets, then cut every
 // sheet with one set of toolpaths.
@@ -122,8 +122,8 @@ test('one set of toolpaths cuts every sheet, each saved to its own file', async 
 
   await cam(page).getByRole('button', { name: 'Next sheet' }).click();
   await expect(cam(page).getByText('Sheet 2 of 2')).toBeVisible();
-  await cam(page).getByRole('button', { name: 'Simulate' }).click();
-  await expect(page.getByTestId('view-3d')).toBeVisible();
+  await simulate(page).then(noProblems);
+  await closeSim(page);
 
   const files: string[] = [];
   const texts: string[] = [];

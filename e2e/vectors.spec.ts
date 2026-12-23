@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
-import { openSetup, rightPanel, setup } from './ui';
+import { noProblems, openSetup, rightPanel, setup, simulate } from './ui';
 
 // Straight from the drawing: set up stock, draw, make toolpaths, save G-code. Nothing is extruded.
 
@@ -103,8 +103,7 @@ test('cuts the coaster from its two circles, same G-code as the built one', asyn
   // Only the names differ.
   const moves = (t: string) => t.split('\n').filter((l) => !l.includes('(')).join('\n');
   expect(moves(readFileSync((await download.path())!, 'utf8'))).toBe(moves(readFileSync('src/cam/golden/coaster-inch.tap', 'utf8')));
-  await cam(page).getByRole('button', { name: 'Simulate' }).click();
-  await expect(page.getByTestId('view-3d')).toBeVisible();
+  await simulate(page).then(noProblems);
 });
 
 test('one side of a rectangle stands for the whole shape; a ring keeps its middle', async ({ page }) => {

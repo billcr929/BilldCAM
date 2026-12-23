@@ -122,8 +122,6 @@ export interface SimProgram {
   readonly tool?: Tool;
   /** Its own machine zero, in model coordinates, when the board has been slid along; else the job's. */
   readonly zero?: { readonly x: number; readonly y: number; readonly z: number };
-  /** The toolpaths in it, in order, each with the line it starts on. Only playback needs them. */
-  readonly operations?: readonly { readonly name: string; readonly toolName: string; readonly line: number }[];
 }
 
 /** The shank or the collet nut hit wood: how long the bit would have to be, mm. */
@@ -136,16 +134,12 @@ export interface SimHit {
 export type P3 = readonly [number, number, number];
 
 /** One straight piece of a program's motion, in model coordinates. */
-export interface SimSegment {
+interface SimSegment {
   /** Index of the program it belongs to. */
   readonly program: number;
   readonly a: P3;
   readonly b: P3;
   readonly rapid: boolean;
-  /** mm/min; undefined for rapids. */
-  readonly feed: number | undefined;
-  /** One-based line of the program. */
-  readonly line: number;
 }
 
 const shapes = new WeakMap<Tool, Cutter | null>();
@@ -161,7 +155,7 @@ function shapeOf({ tool }: SimProgram): Cutter | null {
 }
 
 /** Lower the grid where the program's bit moves from a to b. The one place that knows bit shapes. */
-export function cutSegment(g: SimGrid, prog: SimProgram, a: P3, b: P3) {
+function cutSegment(g: SimGrid, prog: SimProgram, a: P3, b: P3) {
   const shaped = shapeOf(prog);
   if (prog.vAngle !== undefined) cutLineV(g, a, b, prog.toolRadius, prog.vAngle);
   else if (shaped) cutAlong(g, a, b, shaped);
@@ -173,7 +167,7 @@ export function cutSegment(g: SimGrid, prog: SimProgram, a: P3, b: P3) {
  * `start` is where the machine's zero sits in model coordinates. Returns the
  * number of moves read, or an error if a program can't be read exactly.
  */
-export function traceMotion(programs: readonly SimProgram[], start: { x: number; y: number; z: number }, visit: (s: SimSegment) => void): { moves: number } | string {
+function traceMotion(programs: readonly SimProgram[], start: { x: number; y: number; z: number }, visit: (s: SimSegment) => void): { moves: number } | string {
   let count = 0;
   for (const [program, prog] of programs.entries()) {
     const zero = prog.zero ?? start;
@@ -186,7 +180,7 @@ export function traceMotion(programs: readonly SimProgram[], start: { x: number;
       // first move of every program is the climb to safe height, so it is skipped.
       if (idx === 0 && m.kind === 'rapid') return;
       const rapid = m.kind === 'rapid';
-      const rest = { program, rapid, feed: rapid || m.feed === undefined ? undefined : m.feed * k, line: m.line ?? 0 };
+      const rest = { program, rapid };
       const p = (q: { x: number; y: number; z: number }) => [q.x * k + zero.x, q.y * k + zero.y, q.z * k + zero.z] as const;
       if (m.kind === 'arc') {
         const c = [m.center.x * k + zero.x, m.center.y * k + zero.y] as const;
@@ -255,7 +249,7 @@ function watchReach(g: SimGrid, tool: Tool) {
 }
 
 /** Watches a whole job's bits against the wood in `g`: call `before` ahead of every cut, `end` once at the end. */
-export function reachWatch(g: SimGrid, programs: readonly SimProgram[]) {
+export function reachWatch(g: SimGrid, programs: readonly { readonly tool?: Tool }[]) {
   const hits: SimHit[] = [];
   let program = -1;
   let on: ReturnType<typeof watchReach> = null;
