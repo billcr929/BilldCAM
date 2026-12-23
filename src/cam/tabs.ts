@@ -5,7 +5,7 @@
 // Last, a check on what is left: each part with tabs must still hang on to the
 // edge of the stock, through scrap or through its neighbours.
 
-import { getBoundsPaths, type Paths64 } from 'clipper2-ts';
+import { getBoundsPaths, type Paths64, type Point64 } from 'clipper2-ts';
 import { MIN_AREA, SCALE, areaMm2, meet, minus, offset, pieces, rectPaths, sweptByLines } from './clip';
 import type { Move, Pt } from './moves';
 import { insideArea } from './pocket';
@@ -71,23 +71,34 @@ export function looseParts(parts: readonly Paths64[], cuts: readonly Finished[],
   const block = rectPaths(stock.minX, stock.minY, stock.maxX, stock.maxY);
   let left = block;
   const frame = { minX: stock.minX * SCALE, minY: stock.minY * SCALE, maxX: stock.maxX * SCALE, maxY: stock.maxY * SCALE };
+  // Toolpaths with the same bit are swept together, which is much quicker with many holes.
+  const sweeps = new Map<number, { lines: Paths64; done: Set<string> }>();
   for (const { moves, r } of cuts) {
-    const lines: Paths64 = [];
+    // Deeper passes run along the same lines: each stretch counts once.
+    const { lines, done } = sweeps.get(r) ?? { lines: [], done: new Set<string>() };
+    sweeps.set(r, { lines, done });
     let on = false;
     for (let i = 1; i < moves.length; i++) {
       const a = moves[i - 1]!;
       const b = moves[i]!;
-      const low = b.kind !== 'rapid' && a.z < level && b.z < level;
-      const at = (m: Move) => ({ x: Math.round(m.x * SCALE), y: Math.round(m.y * SCALE) });
-      if (low && !on) lines.push([at(a)]);
-      if (low) lines[lines.length - 1]!.push(at(b));
-      on = low;
+      if (b.kind === 'rapid' || a.z >= level || b.z >= level) {
+        on = false;
+        continue;
+      }
+      const [p, q] = [a, b].map((m) => ({ x: Math.round(m.x * SCALE), y: Math.round(m.y * SCALE) })) as [Point64, Point64];
+      const key = p.x < q.x || (p.x === q.x && p.y <= q.y) ? `${p.x},${p.y},${q.x},${q.y}` : `${q.x},${q.y},${p.x},${p.y}`;
+      if (done.has(key)) {
+        on = false;
+        continue;
+      }
+      done.add(key);
+      if (!on) lines.push([p]);
+      lines[lines.length - 1]!.push(q);
+      on = true;
     }
-    // Deeper passes run along the same lines: once is enough.
-    const once = [...new Map(lines.map((l) => [l.map((q) => `${q.x},${q.y}`).join(' '), l])).values()];
-    // A hair wider, so a skin left by rounding holds nothing.
-    if (once.length) left = minus(left, sweptByLines(once, r + 0.02));
   }
+  // A hair wider, so a skin left by rounding holds nothing.
+  for (const [r, { lines }] of sweeps) if (lines.length) left = minus(left, sweptByLines(lines, r + 0.02));
   const onEdge = (p: Paths64) => p[0]!.some((q) => q.x <= frame.minX + 20 || q.y <= frame.minY + 20 || q.x >= frame.maxX - 20 || q.y >= frame.maxY - 20);
   const tied = pieces(left).filter(onEdge).flat();
   // Many parts are checked at once, except any that stand inside another's outline.
