@@ -4,14 +4,24 @@
 import { useEffect, useState } from 'react';
 import type { Units } from '../core/units';
 import type { TraceMode } from '../trace/trace';
+import { CUTOUT_FILE } from '../clean/model';
 import { LengthField, Seg } from './fields';
+import type { Cleaning } from './useCleaner';
 import type { TraceState } from './useTrace';
+
+/** The touch-up brush. `size` is its width, as a percentage of the picture's shorter side. */
+export interface TraceBrush {
+  readonly keep: boolean;
+  readonly size: number;
+}
 
 interface Props {
   units: Units;
   trace: TraceState;
   cropping: boolean;
   onCropping(on: boolean): void;
+  brush: TraceBrush | null;
+  onBrush(b: TraceBrush | null): void;
   onOpen(): void;
   onTrace(): void;
   onCancel(): void;
@@ -58,9 +68,70 @@ const Check = (props: { label: string; on: boolean; onChange(on: boolean): void 
   </label>
 );
 
-export function TracePanel({ units, trace, cropping, onCropping, onOpen, onTrace, onCancel }: Props) {
+const MB = (n: number) => Math.round(n / 1e6);
+
+/** How far a clean-up has got, with a way to stop it. */
+function Working({ cleaning, onStop }: { cleaning: Cleaning; onStop(): void }) {
+  // A cut-out gives no progress of its own, so the time shows it is still going.
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    setSeconds(0);
+    const t = setInterval(() => setSeconds((s) => s + 1), 1000);
+    return () => clearInterval(t);
+  }, [cleaning.step]);
+  const part = cleaning.step === 'upscale' ? cleaning.part : cleaning.step === 'download' && cleaning.bytes !== null ? cleaning.bytes / CUTOUT_FILE.bytes : null;
+  const text =
+    cleaning.step === 'upscale'
+      ? `Upscaling… ${Math.round(cleaning.part * 100)}%`
+      : cleaning.step === 'cutout'
+        ? `Removing background… ${seconds} s`
+        : cleaning.step === 'download' && cleaning.bytes !== null
+          ? `Downloading… ${MB(cleaning.bytes)} of ${MB(CUTOUT_FILE.bytes)} MB`
+          : 'Checking the file…';
+  return (
+    <div className="trace-working" role="status">
+      <span className="grow">{text}</span>
+      <button className="btn small" onClick={onStop}>
+        Stop
+      </button>
+      <progress aria-label="Progress" value={part ?? undefined} max={1} />
+    </div>
+  );
+}
+
+/** Asks before the one thing BilldCAM ever downloads. */
+function GetRemover({ canDownload, trace }: { canDownload: boolean; trace: TraceState }) {
+  return (
+    <div className="modal-back">
+      <div className="modal wide" role="dialog" aria-modal="true" aria-labelledby="remover-title" onKeyDown={(e) => e.key === 'Escape' && trace.stopCleaning()}>
+        <div id="remover-title" className="strong">
+          Get the background remover
+        </div>
+        <p>BiRefNet lite, {MB(CUTOUT_FILE.bytes)} MB, downloaded once from GitHub. It runs on this computer, and your pictures stay here.</p>
+        <p className="muted path">Already have it: {CUTOUT_FILE.name}</p>
+        <div className="modal-foot gap">
+          <button className="btn" onClick={trace.stopCleaning}>
+            Cancel
+          </button>
+          <button className="btn" autoFocus={!canDownload} onClick={trace.addFile}>
+            Choose file…
+          </button>
+          {canDownload && (
+            <button className="btn pri" autoFocus onClick={trace.download}>
+              Download
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function TracePanel({ units, trace, cropping, onCropping, brush, onBrush, onOpen, onTrace, onCancel }: Props) {
   const { settings: s, set, result } = trace;
   const palette = result?.palette ?? [];
+  const busy = trace.cleaning !== null;
+  const [size, setSize] = useState(10);
   const skip = s.skip ?? result?.skipped ?? [];
   return (
     <aside className="panel panel-right" aria-label="Trace picture">
@@ -98,11 +169,74 @@ export function TracePanel({ units, trace, cropping, onCropping, onOpen, onTrace
         </div>
 
         <div className="sec-head sec-border">
+          <span className="lbl">Clean up</span>
+        </div>
+        <div className="form">
+          <div className="form-row">
+            <span className="form-label">Background</span>
+            {trace.cutOut ? (
+              <button className="btn small" disabled={busy} onClick={() => (onBrush(null), trace.putBack())}>
+                Put back
+              </button>
+            ) : (
+              <button className="btn small" disabled={busy} onClick={trace.removeBackground}>
+                Remove
+              </button>
+            )}
+          </div>
+          {trace.cutOut && (
+            <>
+              <div className="form-row">
+                <span className="form-label">Brush</span>
+                {([true, false] as const).map((keep) => {
+                  const on = brush?.keep === keep;
+                  return (
+                    <button key={String(keep)} className={'btn small' + (on ? ' on' : '')} aria-pressed={on} onClick={() => onBrush(on ? null : { keep, size })}>
+                      {keep ? 'Keep' : 'Erase'}
+                    </button>
+                  );
+                })}
+                <button className="btn small" disabled={trace.strokeCount === 0} onClick={trace.undoPaint}>
+                  Undo
+                </button>
+              </div>
+              <Slider
+                label="Brush size"
+                min={1}
+                max={40}
+                value={size}
+                onChange={(v) => {
+                  setSize(v);
+                  if (brush) onBrush({ ...brush, size: v });
+                }}
+              />
+            </>
+          )}
+          <div className="form-row">
+            <span className="form-label">Upscale</span>
+            {trace.upscaled ? (
+              <button className="btn small" disabled={busy} onClick={trace.dropUpscale}>
+                Undo upscale
+              </button>
+            ) : (
+              <button className="btn small" disabled={busy || !trace.canUpscale} title={trace.canUpscale ? undefined : 'Already large enough'} onClick={trace.upscale}>
+                Upscale
+              </button>
+            )}
+            <span className="muted" data-testid="trace-pixels">
+              {trace.pixels[0]} × {trace.pixels[1]} px
+            </span>
+          </div>
+          {trace.cleaning && trace.cleaning.step !== 'ask' && <Working cleaning={trace.cleaning} onStop={trace.stopCleaning} />}
+          {trace.cleaning?.step === 'ask' && <GetRemover canDownload={trace.cleaning.canDownload} trace={trace} />}
+        </div>
+
+        <div className="sec-head sec-border">
           <span className="lbl">Trace</span>
         </div>
         <div className="form">
-          <Seg label="Trace mode" value={s.mode} options={MODES} onChange={(mode) => set({ mode })} />
-          {s.mode === 'colours' ? (
+          <Seg label="Trace mode" value={s.mode} options={trace.cutOut || result?.hasClear || s.mode === 'silhouette' ? [...MODES, ['silhouette', 'Silhouette'] as const] : MODES} onChange={(mode) => set({ mode })} />
+          {s.mode === 'silhouette' ? null : s.mode === 'colours' ? (
             <>
               <Slider
                 label="Colours"
@@ -115,13 +249,14 @@ export function TracePanel({ units, trace, cropping, onCropping, onOpen, onTrace
               <div className="trace-palette" role="group" aria-label="Colours to trace">
                 {palette.map((c, i) => {
                   const on = !skip.includes(i);
-                  const css = `rgb(${c.rgb.join(',')})`;
+                  const clear = i === result?.clearColour;
+                  const css = clear ? undefined : `rgb(${c.rgb.join(',')})`;
                   return (
                     <button
                       key={i}
-                      className={'trace-swatch' + (on ? ' on' : '')}
+                      className={'trace-swatch' + (on ? ' on' : '') + (clear ? ' clear' : '')}
                       style={{ background: css }}
-                      aria-label={`Colour ${i + 1}`}
+                      aria-label={clear ? 'Clear part' : `Colour ${i + 1}`}
                       aria-pressed={on}
                       title={`${(c.share * 100).toFixed(c.share < 0.1 ? 1 : 0)}%`}
                       onClick={() => set({ skip: on ? [...skip, i] : skip.filter((k) => k !== i) })}

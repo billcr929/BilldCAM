@@ -25,7 +25,7 @@ import { SketchMarks } from './SketchMarks';
 import { ConstrainBar, CornerBar } from './SketchToolBars';
 import { useSketchTools } from './useSketchTools';
 import { OffsetBar, type Side as OffsetSide } from './OffsetBar';
-import { TracePanel } from './TracePanel';
+import { TracePanel, type TraceBrush } from './TracePanel';
 import { isPicture, PICTURE_ACCEPT, useTrace } from './useTrace';
 import { distToCurve, resolveCurve } from '../core/sketchQuery';
 import { formatLength } from '../core/units';
@@ -575,8 +575,10 @@ export function App({ autosave }: { autosave: Autosaver }) {
   // Tracing a picture: view state until Trace adds the shapes.
   const { state: trace, open: openTrace } = useTrace(showError);
   const [cropping, setCropping] = useState(false);
+  const [brush, setBrush] = useState<TraceBrush | null>(null);
   const closeTrace = () => {
     setCropping(false);
+    setBrush(null);
     trace?.close();
   };
   const closeBars = () => {
@@ -662,6 +664,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
     setTool('select');
     setSelection(new Set());
     setCropping(false);
+    setBrush(null);
     closeStockSetup();
     show('2d');
     // With stock set up, the picture starts in the middle of it.
@@ -669,12 +672,12 @@ export function App({ autosave }: { autosave: Autosaver }) {
     await openTrace(file, st ? [(st.minX + st.maxX) / 2, (st.minY + st.maxY) / 2] : null);
   };
   // Show the whole picture when a new one opens or it is cropped.
-  const traceImage = trace?.overlay.image;
+  const traceArea = trace?.area;
   useEffect(() => {
     if (!trace) return;
     const { x, y, width, height, scale } = trace.overlay;
     view2d.current?.fit(x, y, x + width * scale, y + height * scale);
-  }, [traceImage]);
+  }, [traceArea]);
   const finishTrace = () => {
     const cmd = trace?.command();
     if (!trace || !cmd) return;
@@ -1491,6 +1494,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
         setTextDraft(null);
       } else if (!mod && e.key === 'Escape' && cropping) {
         setCropping(false);
+      } else if (!mod && e.key === 'Escape' && brush) {
+        setBrush(null);
       } else if (!mod && e.key === 'Escape' && stockPick) {
         setStockPick(null);
       } else if (!mod && e.key === 'Escape' && inlayDraft) {
@@ -1741,9 +1746,11 @@ export function App({ autosave }: { autosave: Autosaver }) {
                         trace.cropTo(a, b);
                       },
                     }
-                  : camPick
+                  : trace?.cutOut && brush
+                    ? { kind: 'brush', radius: (brush.size / 200) * Math.min(trace.width, trace.height), onStroke: (points) => trace.paint(brush.keep, points, (brush.size / 200) * Math.min(trace.width, trace.height)) }
+                    : camPick
               }
-              trace={trace?.overlay ?? null}
+              trace={trace ? { ...trace.overlay, under: trace.cutOut && brush ? trace.before : null } : null}
               relief={pickedRelief}
               onRelief={setPickedRelief}
             />
@@ -1920,7 +1927,14 @@ export function App({ autosave }: { autosave: Autosaver }) {
             cropping={cropping}
             onCropping={(on) => {
               if (on && view !== '2d') show('2d');
+              if (on) setBrush(null);
               setCropping(on);
+            }}
+            brush={brush}
+            onBrush={(b) => {
+              if (b && view !== '2d') show('2d');
+              if (b) setCropping(false);
+              setBrush(b);
             }}
             onOpen={() => pictureInput.current?.click()}
             onTrace={finishTrace}

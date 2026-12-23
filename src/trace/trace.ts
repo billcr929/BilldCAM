@@ -5,12 +5,12 @@ import { areaOf, evenSteps, outlines, type Field, type Polyline } from './contou
 import { centrelines } from './centreline';
 import { fitPieces, type FitOptions, type Piece } from './fit';
 import {
-  analyse, blur, evenOut, flatten, fringeOf, isHardEdged, noiseOf, paletteOf, paperColour, sortColours, splitGreys, territories, toGrey,
-  type Analysis, type Mix, type Picture, type Swatch,
+  analyse, blur, evenOut, flatten, flattenOn, fringeOf, hasClear, isHardEdged, nearestSwatch, noiseOf, paletteOf, paperColour, sortColours, sparePaper, splitGreys, territories, toGrey,
+  type Analysis, type Mix, type Picture, type Rgb, type Swatch,
 } from './image';
 
-/** `outline` traces round the ink, `colours` round each colour, `centreline` down the middle of each stroke. */
-export type TraceMode = 'outline' | 'colours' | 'centreline';
+/** `outline` traces round the ink, `colours` round each colour, `centreline` down the middle of each stroke, `silhouette` round everything that isn't clear. */
+export type TraceMode = 'outline' | 'colours' | 'centreline' | 'silhouette';
 
 export interface TraceSettings {
   readonly mode: TraceMode;
@@ -65,6 +65,10 @@ export interface TraceResult {
   readonly skipped: readonly number[];
   /** The threshold used, so the slider can show it. */
   readonly threshold: number;
+  /** Part of the picture is clear, so it has a silhouette. */
+  readonly hasClear: boolean;
+  /** The palette colour that stands for the clear part. */
+  readonly clearColour: number | null;
 }
 
 /** Edges that overshoot by more than this part of their height come from sharpening. */
@@ -75,12 +79,25 @@ export function suggest(a: Analysis): Partial<TraceSettings> {
   return { mode: a.colourful ? 'colours' : 'outline', evenLight: a.uneven, invert: a.lightInk, specks: a.uneven ? 6 : DEFAULT_SETTINGS.specks };
 }
 
+/**
+ * The same settings for a picture that has been made `times` bigger. Specks
+ * keep their size on the art, and the curves may stray by more pixels, since
+ * each is smaller: otherwise the trace gets more nodes and no closer to the art.
+ */
+export function forEnlarged(s: TraceSettings, times: number): TraceSettings {
+  return times <= 1 ? s : { ...s, specks: s.specks * times, smooth: s.smooth + 15 * Math.log2(times) };
+}
+
 /** A picture being traced. Keeps slow steps whose settings haven't changed. */
 export class Tracer {
   readonly width: number;
   readonly height: number;
   readonly analysis: Analysis;
+  /** The picture on `paper` if part of it is clear. */
   private readonly rgb: Uint8Array;
+  private readonly paper: Rgb | null;
+  /** How solid each pixel is, 0 to 255, if part of the picture is clear. */
+  private readonly solid: Float32Array | null;
   private readonly grey: Float32Array;
   private evened: Float32Array | null = null;
   private colours: { count: number | null; palette: Swatch[]; mix: Mix; paper: number | null } | null = null;
@@ -88,13 +105,18 @@ export class Tracer {
   constructor(picture: Picture) {
     this.width = picture.width;
     this.height = picture.height;
-    this.rgb = flatten(picture);
-    this.grey = toGrey(this.rgb);
-    this.analysis = analyse(this.rgb, this.grey, this.width, this.height);
+    const rgb = flatten(picture);
+    this.grey = toGrey(rgb);
+    this.analysis = analyse(rgb, this.grey, this.width, this.height);
+    const clear = hasClear(picture);
+    this.paper = clear ? sparePaper(picture) : null;
+    this.rgb = this.paper ? flattenOn(picture, this.paper) : rgb;
+    this.solid = clear ? Float32Array.from({ length: this.width * this.height }, (_, i) => picture.data[i * 4 + 3]!) : null;
   }
 
   trace(s: TraceSettings): TraceResult {
     if (s.mode === 'colours') return this.traceColours(s);
+    if (s.mode === 'silhouette' && this.solid) return this.traceSilhouette(s, this.solid);
     const grey = s.evenLight ? (this.evened ??= evenOut(this.grey, this.width, this.height)) : this.grey;
     const split = splitGreys(grey);
     const threshold = s.threshold ?? split.threshold;
@@ -106,7 +128,14 @@ export class Tracer {
     const noise = noiseOf(grey, this.width, this.height) / span;
     const hard = isHardEdged(grey, split);
     const layer = traceField({ width: this.width, height: this.height, data: blur(data, this.width, this.height, softenBy(s, noise, hard)) }, s, noise, hard);
-    return { layers: [{ rgb: null, shapes: layer }], palette: [], skipped: [], threshold };
+    return { layers: [{ rgb: null, shapes: layer }], palette: [], skipped: [], threshold, hasClear: this.solid !== null, clearColour: null };
+  }
+
+  private traceSilhouette(s: TraceSettings, solid: Float32Array): TraceResult {
+    const hard = isHardEdged(solid, { threshold: 128, dark: 0, light: 255 });
+    const data = blur(solid.map((v) => v / 255), this.width, this.height, softenBy(s, 0, hard));
+    const shapes = traceField({ width: this.width, height: this.height, data }, s, 0, hard);
+    return { layers: [{ rgb: null, shapes }], palette: [], skipped: [], threshold: 128, hasClear: true, clearColour: null };
   }
 
   private traceColours(s: TraceSettings): TraceResult {
@@ -114,7 +143,7 @@ export class Tracer {
       const sharpened = fringeOf(this.rgb, this.width, this.height) > SHARPENED;
       const palette = paletteOf(this.rgb, this.width, this.height, s.colours, sharpened);
       const mix = sortColours(this.rgb, this.width, this.height, palette, sharpened);
-      this.colours = { count: s.colours, palette, mix, paper: paperColour(mix, palette.length) };
+      this.colours = { count: s.colours, palette, mix, paper: this.paper ? nearestSwatch(palette, this.paper) : paperColour(mix, palette.length) };
     }
     const { palette, mix, paper } = this.colours;
     const skipped = s.skip ?? (paper === null ? [] : [paper]);
@@ -131,7 +160,7 @@ export class Tracer {
     const noise = noiseOf(this.grey, this.width, this.height) / 160;
     const layers: TracedLayer[] = [];
     for (const field of territories(mix, groups, skipped, softenBy(s, noise, hard))) layers.push({ rgb: palette[groups[layers.length]![0]!]!.rgb, shapes: traceField(field, s, noise, hard) });
-    return { layers, palette, skipped, threshold: 128 };
+    return { layers, palette, skipped, threshold: 128, hasClear: this.solid !== null, clearColour: this.paper ? paper : null };
   }
 }
 

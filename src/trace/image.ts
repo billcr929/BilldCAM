@@ -23,6 +23,48 @@ export interface Analysis {
   readonly lightInk: boolean;
 }
 
+/** Whether part of the picture is clear: art saved without a background, or one that was removed. */
+export function hasClear(p: Picture): boolean {
+  let clear = 0;
+  for (let i = 3; i < p.data.length; i += 4) if (p.data[i]! < 128) clear++;
+  return clear > p.width * p.height * 0.005;
+}
+
+/** Lay the picture over one colour. */
+export function flattenOn(p: Picture, paper: Rgb): Uint8Array {
+  const n = p.width * p.height;
+  const out = new Uint8Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const a = p.data[i * 4 + 3]! / 255;
+    for (let c = 0; c < 3; c++) out[i * 3 + c] = Math.round(p.data[i * 4 + c]! * a + paper[c]! * (1 - a));
+  }
+  return out;
+}
+
+const PAPERS: readonly Rgb[] = [[255, 255, 255], [0, 0, 0], [255, 0, 255], [0, 255, 0], [0, 255, 255], [255, 255, 0], [0, 0, 255], [255, 0, 0]];
+
+/** A colour for the clear parts that the picture itself doesn't use: a white shirt is not paper. White if it is free. */
+export function sparePaper(p: Picture): Rgb {
+  const bins = new Uint32Array(4096);
+  let solid = 0;
+  for (let i = 0; i < p.data.length; i += 4) {
+    if (p.data[i + 3]! < 250) continue;
+    bins[((p.data[i]! >> 4) << 8) | ((p.data[i + 1]! >> 4) << 4) | (p.data[i + 2]! >> 4)]!++;
+    solid++;
+  }
+  const used: Rgb[] = [];
+  bins.forEach((n, k) => n > solid * 0.001 && used.push(toLab([(k >> 8) * 16 + 8, ((k >> 4) & 15) * 16 + 8, (k & 15) * 16 + 8])));
+  const room = PAPERS.map((c) => Math.min(...used.map((u) => apart(u, toLab(c)))));
+  const free = room.findIndex((r) => r > 40);
+  return PAPERS[free >= 0 ? free : room.indexOf(Math.max(...room))]!;
+}
+
+/** The palette colour nearest to this one, by eye. */
+export function nearestSwatch(palette: readonly Swatch[], rgb: Rgb): number {
+  const gaps = palette.map((s) => apart(toLab(s.rgb), toLab(rgb)));
+  return gaps.indexOf(Math.min(...gaps));
+}
+
 /** Lay the picture over a plain background, so clear parts count as paper. White art goes on black. */
 export function flatten(p: Picture): Uint8Array {
   const n = p.width * p.height;

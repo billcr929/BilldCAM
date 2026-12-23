@@ -1,17 +1,19 @@
 // The native shell. All of BilldCAM's logic lives in the TypeScript app;
 // this opens the window, reads and writes the files the user picks in the
-// open and save dialogs (jobs, G-code and bit libraries), lists the installed fonts, and
-// keeps the autosave copies.
+// open and save dialogs (jobs, G-code and bit libraries), lists the installed fonts,
+// keeps the autosave copies, and fetches the background remover when asked.
 
 mod autosave;
 mod fonts;
 mod fusion;
+mod model;
 
 use autosave::{write_whole, Autosave, LeftCopy};
+use model::{Models, CUTOUT};
 use std::fs;
 use std::io;
 use std::path::Path;
-use tauri::{Manager, State};
+use tauri::{ipc::Channel, Manager, State};
 
 /// Write a text file the user chose in a save dialog.
 #[tauri::command]
@@ -78,6 +80,39 @@ fn install_fusion_addin(app: tauri::AppHandle) -> Result<String, String> {
     fusion::install(&data, &exe).map(|p| p.display().to_string())
 }
 
+// The background remover's model (see model.rs).
+
+#[tauri::command]
+fn model_ready(models: State<'_, Models>) -> bool {
+    models.has(&CUTOUT)
+}
+
+/// Download it. False if the user cancelled.
+#[tauri::command(async)]
+fn model_download(models: State<'_, Models>, on_progress: Channel<u64>) -> Result<bool, String> {
+    let turn = models.begin();
+    models.take(&CUTOUT, turn, model::fetch(&CUTOUT)?, |n| {
+        let _ = on_progress.send(n);
+    })
+}
+
+/// Take a copy the user downloaded on another computer.
+#[tauri::command(async)]
+fn model_add(models: State<'_, Models>, path: String) -> Result<bool, String> {
+    let file = fs::File::open(&path).map_err(|e| format!("Could not open {path}: {e}"))?;
+    models.take(&CUTOUT, models.begin(), file, |_| ())
+}
+
+#[tauri::command]
+fn model_cancel(models: State<'_, Models>) {
+    models.cancel();
+}
+
+#[tauri::command(async)]
+fn model_read(models: State<'_, Models>) -> Result<tauri::ipc::Response, String> {
+    fs::read(models.path(&CUTOUT)).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -90,6 +125,7 @@ pub fn run() {
                 .map_err(|e| e.to_string())
                 .and_then(|dir| Autosave::start(&dir.join("autosave")).map_err(|e| e.to_string()));
             app.manage(Session(session));
+            app.manage(Models::new(app.path().app_local_data_dir()?.join("models")));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -102,6 +138,11 @@ pub fn run() {
             autosave_discard,
             sent_file,
             install_fusion_addin,
+            model_ready,
+            model_download,
+            model_add,
+            model_cancel,
+            model_read,
             fonts::list_fonts,
             fonts::read_font
         ])

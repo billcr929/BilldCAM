@@ -162,9 +162,20 @@ An inlay is stored once in `doc.inlays`: its shapes, how deep the pocket is and 
 3. `fit.ts` turns those points into the fewest lines, arcs, circles and curves, with sharp corners put back and arcs tangent to the lines beside them. Each piece is then measured against the outline and fitted again if it strays.
 4. `toSketch.ts` makes the command that adds them (`importLayers`), as one undo step.
 
-A step that cleans up the picture first (background removal, say) goes before all this: it takes a `Picture` and gives back a `Picture`, with what it removes made clear. The settings and preview are view state (`src/ui/useTrace.ts`); the picture isn't saved in the job.
+Clear parts of a picture (saved without a background, or cleaned up as below) are laid over a colour the art doesn't use, so white art isn't taken for paper, and Silhouette traces the edge of everything that isn't clear. The settings and preview are view state (`src/ui/useTrace.ts`); the picture isn't saved in the job.
 
 The tests draw shapes of known size and check what comes back.
+
+## Cleaning up pictures
+
+`src/clean` holds two steps that come before tracing. Each takes a `Picture` and gives one back. Both are neural networks run by ONNX Runtime on the user's own processor, in a worker that is ended after each job to give its memory back (`worker.ts`, started by `src/ui/useCleaner.ts`). Nothing is sent anywhere, and nothing here touches toolpaths or G-code.
+
+- `cutout.ts`: background removal. BiRefNet lite says how much of each pixel is the subject. The user's brush strokes are applied to that mask, then the rest is made clear, and edge pixels take the subject's colour so the old background leaves no fringe.
+- `upscale.ts`: makes small pictures up to 4 times bigger with Real-ESRGAN's small drawing model, in overlapping tiles, up to the size the tracer takes. `forEnlarged` in `src/trace` then keeps the settings meaning the same on the art. On test art of known shape (drawn small, then blurred, compressed or grainy), it brought the trace several times closer to the truth; on photos it can make up detail, so it is never applied by itself.
+- The upscaler's model ships with the app. The background remover's weights are 224 MB, so they are an optional download, the only thing the app ever fetches. `src-tauri/src/model.rs` has the one fixed address and keeps the file only if its SHA-256 is right. A user without internet on that computer can pick the file instead.
+- `models/cutout.onnx.z` is BiRefNet's graph without its weights: it points into the published file by position. As published the model needs about 7 GB of memory; the rearranged graph needs 2 GB and gives the same answer. `tools/clean-models` makes both model files.
+- ONNX Runtime uses several cores only when the page is isolated from other sites, which is what the two `Cross-Origin` headers in `tauri.conf.json` and `vite.config.ts` do. Without them it works on one core.
+- `e2e-app/clean.mjs` runs both steps in the installed Windows app, in CI.
 
 ## Units
 
@@ -179,6 +190,7 @@ The model stores every length in millimetres. Units (`in` / `mm`, default inches
 | `src/safety` | Second, separate check of the G-code, with made-up jobs | Test-only. `interpreter.ts` and `checker.ts` import nothing from `src/cam`. |
 | `src/nest` | Nesting: finding parts, the search, its worker | No React, no DOM (the worker only posts messages). Fully unit-tested. |
 | `src/trace` | Pictures to shapes | No React, no DOM. Fully unit-tested. |
+| `src/clean` | Background removal and upscaling of pictures, before tracing | No React, no DOM; only `worker.ts` talks to ONNX Runtime. Unit-tested. |
 | `src/views` | 2D and 3D views and their camera maths | Read the model, send commands. |
 | `src/ui` | Panels, menus, toolbar, theme | Read the model, send commands. |
 | `src/cam/purecut` | G-code parser copied from PureCutCNC (see NOTICE) | Checked by `tsconfig.import.json` with the original code's settings. |
@@ -187,6 +199,8 @@ The model stores every length in millimetres. Units (`in` / `mm`, default inches
 | `src/fusion` | Turns what the Fusion add-in sends into flat parts, and lays them out in the job | Reads a `.billdparts` file. No React. |
 | `fusion-addin` | The add-in that runs inside Autodesk Fusion (Python), and its tests | Only reads the design and writes the file; everything worked out from it happens in `src/fusion`. The app carries a copy and installs it. |
 | `e2e` | Browser smoke tests of the whole app | |
+| `e2e-app` | Checks that need the real Windows app | Run in CI against the built program. |
+| `tools` | Scripts that made files kept in the repository | Not part of the app or its build. |
 | `src-tauri` | The native Windows window and installer | Kept thin; logic stays in TypeScript. |
 
 ## Quality rules

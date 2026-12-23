@@ -9,6 +9,8 @@ import { worldToScreen, type Camera2D, type Size } from './camera2d';
 
 export interface TraceOverlay {
   readonly image: CanvasImageSource | null;
+  /** What was cleared from the picture, shown faintly under it while the brush is out. */
+  readonly under?: CanvasImageSource | null;
   /** 0 hides the picture, 1 shows it in full. */
   readonly fade: number;
   /** The picture's size in traced pixels. */
@@ -61,9 +63,14 @@ export function drawTrace(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Si
   ctx.save();
   ctx.translate(left, top);
   ctx.scale(k, k);
+  ctx.imageSmoothingEnabled = k < 3;
+  if (o.under) {
+    ctx.globalAlpha = 0.25;
+    ctx.drawImage(o.under, 0, 0, o.width, o.height);
+    ctx.globalAlpha = 1;
+  }
   if (o.image && o.fade > 0) {
     ctx.globalAlpha = o.fade;
-    ctx.imageSmoothingEnabled = k < 3;
     ctx.drawImage(o.image, 0, 0, o.width, o.height);
     ctx.globalAlpha = 1;
   }
@@ -83,5 +90,28 @@ export function drawTrace(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Si
       for (let i = 0; i < nodes.length; i += 2) ctx.fillRect(nodes[i]! - r, nodes[i + 1]! - r, 2 * r, 2 * r);
     }
   }
+  ctx.restore();
+}
+
+/** The touch-up brush, and what it has gone over in this stroke. All in screen pixels. */
+export function drawBrush(ctx: CanvasRenderingContext2D, points: readonly (readonly [number, number])[], at: readonly [number, number], radius: number, down: boolean) {
+  ctx.save();
+  if (down) {
+    ctx.globalAlpha = 0.35;
+    ctx.strokeStyle = ctx.fillStyle = theme.accent;
+    ctx.lineWidth = 2 * radius;
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(...points[0]!);
+    // A click on the spot still leaves a dot: a line of no length draws its round ends.
+    for (const p of points) ctx.lineTo(...p);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  ctx.strokeStyle = theme.accentDark;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(at[0], at[1], radius, 0, 2 * Math.PI);
+  ctx.stroke();
   ctx.restore();
 }

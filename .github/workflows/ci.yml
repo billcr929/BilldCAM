@@ -28,7 +28,14 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npx playwright install --with-deps chromium
-      - run: npm run e2e -- --trace off
+      - uses: actions/cache@v4
+        id: model
+        with:
+          path: ~/cutout.onnx
+          key: cutout-56000243
+      - if: steps.model.outputs.cache-hit != 'true'
+        run: curl -fsSL --retry 3 -o ~/cutout.onnx https://github.com/danielgatis/rembg/releases/download/v0.0.0/BiRefNet-general-bb_swin_v1_tiny-epoch_232.onnx
+      - run: BILLDCAM_CUTOUT_MODEL=~/cutout.onnx npm run e2e -- --trace off
 
   fusion-addin:
     name: Fusion add-in
@@ -60,8 +67,11 @@ jobs:
       - run: npm ci
       - run: npx tauri build
       # File locks and replacing files work differently on Windows, so test them there.
-      - run: cargo test --release --test autosave
+      - run: cargo test --release --test autosave --test model
         working-directory: src-tauri
+      # The real program, downloading its model and cleaning up a picture.
+      - run: node e2e-app/clean.mjs
+        timeout-minutes: 12
       - uses: actions/upload-artifact@v4
         with:
           name: BilldCAM-windows-installer
