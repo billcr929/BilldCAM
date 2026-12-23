@@ -27,6 +27,7 @@ Everything drawn lives in `doc.sketch` (`src/core/model.ts`): a table of **point
 - Each curve belongs to a layer. Deleting a layer deletes its curves. Points no curve uses are removed automatically.
 - `src/core/sketchQuery.ts` answers questions about the sketch (hit testing, box select, snap points, bounds) for both views.
 - `src/views/tools.ts` turns the user's clicks into an `addCurves` command. Selection, the tool in use and snaps are view state, not saved.
+- Keys: Esc backs out one step at a time (menu or drag, shape, tool or bar, then the selection). While a bar is open, a number or Enter typed with the drawing in focus goes to the bar's `data-keys="box"` input and `data-keys="ok"` button; a new bar with a main size box should mark them too.
 
 ## Variables and equations
 

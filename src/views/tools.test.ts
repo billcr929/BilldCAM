@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { applyCommand } from '../core/commands';
 import { createDocument } from '../core/model';
 import { resolveCurve } from '../core/sketchQuery';
-import { buildCommand, preview, readout, type DrawTool, type Pick } from './tools';
+import { buildCommand, chainReach, preview, readout, type DrawTool, type Pick } from './tools';
 
 const picks = (...pts: [number, number][]): Pick[] => pts.map((p) => ({ p }));
 
@@ -146,5 +146,24 @@ describe('curve tool', () => {
     expect(cmd.curves).toHaveLength(4);
     expect(cmd.curves[3]).toMatchObject({ kind: 'bezier', b: 0 });
     expect(curveCommand(picks([1, 1]))).toBe('A curve needs two points');
+  });
+});
+
+describe('chainReach', () => {
+  const chain: [number, number][] = [[0, 0], [10, 0], [10, 10], [0, 10]];
+  const sketch = (n: number) => {
+    let doc = createDocument();
+    for (let i = 0; i < n; i++) {
+      const cmd = buildCommand('line', picks(chain[i]!, chain[i + 1]!));
+      const r = applyCommand(doc, cmd as Exclude<typeof cmd, string>);
+      if (r.ok) doc = r.doc;
+    }
+    return doc.sketch;
+  };
+  it('goes as far as the lines still drawn', () => {
+    for (const n of [0, 1, 2, 3]) expect(chainReach(sketch(n), chain)).toBe(n);
+  });
+  it('a point without its line does not count', () => {
+    expect(chainReach(sketch(1), [[10, 0], [10, 10]])).toBe(0);
   });
 });

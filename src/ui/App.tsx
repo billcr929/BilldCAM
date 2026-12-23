@@ -7,7 +7,7 @@ import type { DepthMode } from '../views/depthColors';
 import { BuildBar, type BuildTarget, type FaceSlot } from './BuildBar';
 import { DepthControl } from './DepthControl';
 import { findAreas, isSplit, loopTable, shapePicker } from '../core/areas';
-import { connectedChain, findLoops, loopsOf, loopsWithin, pointInPolygon, type Region } from '../core/regions';
+import { connectedChain, findLoops, loopsOf, loopsWithin, pointInPolygon, wholeShapes, type Region } from '../core/regions';
 import { pickableCurves } from '../core/sketchQuery';
 import { AREA } from '../views/SketchView2D';
 import { DEFAULT_OPTIONS, isDrawTool, type ToolId, type ToolOptions } from '../views/tools';
@@ -714,6 +714,11 @@ export function App({ autosave }: { autosave: Autosaver }) {
     return () => window.removeEventListener('paste', onPaste);
   });
 
+  /** Offset works on whole shapes: one line of a shape brings the rest of it. */
+  const openOffset = () => {
+    setSelection((now) => wholeShapes(loops, new Set(), now));
+    setOffsetOpen(true);
+  };
   const pickTool = (id: string) => {
     // Picks on the canvas would swallow the tool's clicks.
     setTpShapePick(null);
@@ -745,7 +750,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
     if (id === 'off') {
       if (offsetWasOpen) return;
       setTool('select');
-      setOffsetOpen(true);
+      openOffset();
       return;
     }
     if (id !== 'select' && id !== 'trim' && !isDrawTool(id)) return;
@@ -1182,7 +1187,11 @@ export function App({ autosave }: { autosave: Autosaver }) {
       return {
         kind: 'point',
         snaps: plan && typeof plan.stock !== 'string' ? boxSnaps(plan.stock) : [],
-        onPoint: (t) => changeText({ at: { x: t.p[0], y: t.p[1] } }),
+        onPoint: (t) => {
+          changeText({ at: { x: t.p[0], y: t.p[1] } });
+          // The click took the keys; typing goes on in the text box.
+          setTimeout(() => document.querySelector<HTMLElement>('.text-box')?.focus());
+        },
       };
     }
     const tp = tpShapePick && !stockDraft ? doc.toolpaths.find((t) => t.id === tpShapePick && t.shapes) : undefined;
@@ -1565,6 +1574,19 @@ export function App({ autosave }: { autosave: Autosaver }) {
         setFacePick(null);
       } else if (!mod && e.key === 'Escape' && build) {
         setBuild(null);
+      } else if (!mod && e.key === 'Escape') {
+        setSelection(new Set());
+        setPickedRelief(null);
+      } else if (!mod && !e.altKey && (e.key === 'Enter' || /^[0-9.]$/.test(e.key)) && !(at instanceof HTMLButtonElement) && document.querySelector('[data-keys]')) {
+        // With a bar open, a number typed after clicking in the drawing goes in its box, and Enter applies it.
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          document.querySelector<HTMLButtonElement>('[data-keys="ok"]')?.click();
+        } else {
+          const box = document.querySelector<HTMLInputElement>('[data-keys="box"]');
+          box?.focus();
+          box?.select();
+        }
       } else if (!mod && (e.key === 'Delete' || e.key === 'Backspace')) {
         e.preventDefault();
         if (nodesOn) deleteNodes();
@@ -1741,7 +1763,13 @@ export function App({ autosave }: { autosave: Autosaver }) {
           }
         />
         <div className="center">
-        <main className="canvas-area">
+        <main
+          className="canvas-area"
+          onAuxClick={(e) => {
+            // Double-click with the wheel: fit the view.
+            if (e.button === 1 && e.detail === 2) home();
+          }}
+        >
           <div className="view" style={{ display: view === '2d' ? 'block' : 'none' }}>
             <SketchView2D
               doc={viewDoc}
@@ -1756,7 +1784,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
               onPattern={sections.has('patterns') ? openPattern : undefined}
               ghostSolid={textDraft !== null}
               snapToGrid={snapToGrid}
-              onSelect={setSelection}
+              onSelect={offsetOpen ? (ids) => setSelection(wholeShapes(loops, selection, ids)) : setSelection}
               dispatch={store.dispatch}
               onError={showError}
               onToolDone={toolDone}
@@ -1779,7 +1807,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
               onOffset={() => {
                 closeBars();
                 setTool('select');
-                setOffsetOpen(true);
+                openOffset();
               }}
               onBuild={openBuild}
               boardLabels={
