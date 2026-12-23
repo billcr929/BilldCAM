@@ -249,7 +249,7 @@ export function splitCommand(doc: BilldDocument): BoardCommand | string {
     boxes.push(stock);
     const model = modelOnSheet(on, whole, stock);
     const here = new Map(recognize(on, model, stock).map((f) => [f.key, f]));
-    const toolpaths = doc.toolpaths.flatMap((t) => {
+    const onIt = doc.toolpaths.flatMap((t) => {
       if (!t.shapes) return featureFor(here, t.key) ? [{ id: t.id }] : [];
       const shapes = t.shapes.filter((s) => {
         const r = shapesRegion(doc, [s]);
@@ -257,6 +257,8 @@ export function splitCommand(doc: BilldDocument): BoardCommand | string {
       });
       return shapes.length ? [{ id: t.id, shapes }] : [];
     });
+    // Clearing goes where its V-carve goes.
+    const toolpaths = doc.toolpaths.flatMap((t) => onIt.filter((x) => x.id === (t.clears ?? t.id)).map((x) => (t.clears ? { id: t.id } : x)));
     for (const t of toolpaths) placed.add(t.id);
     // The sheets shared one thickness, set by the tallest part of them all.
     const tops = model.slabs.filter((s) => areaMm2(s.paths as Paths64) > MIN_AREA).map((s) => s.z1);

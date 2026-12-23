@@ -140,13 +140,17 @@ function splitSheets(doc: BilldDocument, cmd: Extract<BoardCommand, { type: 'spl
   cmd.sheets.forEach((part, k) => {
     const dx = k * sheets.pitch;
     const box = { ...sheets.box, minX: sheets.box.minX + dx, maxX: sheets.box.maxX + dx };
+    const ids = new Map(part.toolpaths.map(({ id }) => [id, k === 0 ? id : `T${next++}`]));
     const toolpaths = part.toolpaths.flatMap(({ id, shapes }): Toolpath[] => {
       const t = doc.toolpaths.find((x) => x.id === id);
       if (!t) return [];
       const own = shapes && t.shapes ? { ...t, shapes } : t;
       if (k === 0) return [own];
-      const to = `T${next++}`;
-      return [{ ...own, id: to, key: t.shapes ? to : t.key }];
+      const to = ids.get(id)!;
+      // Clearing stays with the copy of its V-carve.
+      const clears = t.clears && ids.get(t.clears);
+      if (t.clears && !clears) return [];
+      return [{ ...own, id: to, key: t.shapes || clears ? to : t.key, ...(clears ? { clears } : {}) }];
     });
     const moved = moveSetup(doc, { stock: { ...stock, thickness: part.thickness, modelAt: part.modelAt }, toolpaths }, new Set(), dx, 0, {});
     // A size read from a drawn shape is only true of the first sheet.

@@ -6,7 +6,7 @@
 import type { BilldDocument, BuildStep, Material, Side, Tool, ToolCut, Toolpath } from '../core/model';
 import { wrongBit } from '../core/bits';
 import type { ToolpathSpec } from '../core/camCommands';
-import { bitFor, cuttingOrder } from '../core/camCommands';
+import { bitFor, clearingFor, cuttingOrder } from '../core/camCommands';
 import { FillRule, xor, type Paths64 } from 'clipper2-ts';
 import { evalLength, plainName, type Named, type NameLookup } from '../core/expr';
 import { resolveToolpath } from '../core/formulas';
@@ -16,7 +16,7 @@ import { activeBoard } from '../core/boardCommands';
 import { stepPaths, type BuiltModel } from '../core/solid';
 import { MIN_AREA, SCALE, areaMm2, centre, meet, minus, offset, pieces, rectPaths, sweptByLoops, unite } from './clip';
 import { APPROACH, MoveList, moveSeconds, passDepths, type Move } from './moves';
-import { pocket } from './pocket';
+import { pocket, type CutParams } from './pocket';
 import { profile, profileLoops, type TabPlan } from './profile';
 import { OPS_FOR, camModel, featureFor, recognize, uncutSteps, type CamFeature } from './recognize';
 import { boardSpans, boardUnder, modelOnBoard } from './boards';
@@ -330,6 +330,9 @@ function inTurn(areas: readonly Paths64[], list: MoveList, fits: (area: Paths64)
 /** Areas earlier toolpaths cleared, and how deep. */
 type Cleared = { area: Paths64; floor: number }[];
 
+const OFF_STOCK = 'It’s outside the stock';
+const blockOf = (s: StockBox): Paths64 => rectPaths(s.minX, s.minY, s.maxX, s.maxY);
+
 /** True when earlier toolpaths took everything in the area down to `z`. */
 function clearedTo(area: Paths64, z: number, cleared: Cleared): boolean {
   let gone: Paths64 = [];
@@ -355,14 +358,20 @@ function carveOnce(job: VCarveJob): VCarveResult | string {
   return r;
 }
 
+/** How an end mill cuts with a toolpath's settings, before any finish passes. */
+function millParams(spec: ToolpathSpec, tool: Tool, cut: ResolvedCut, stock: StockBox): CutParams {
+  // Nothing above the stock top is wood; below it nothing is assumed cleared by other toolpaths.
+  return { r: tool.diameter / 2, stepover: cut.stepover * tool.diameter, stepdown: cut.stepdown, climb: spec.direction === 'climb', clear: stock.top, ramp: spec.plungeStraight ? null : { angle: spec.rampAngle } };
+}
+
 /** V-carve the area: to its outline at the start depth, and no deeper than the cut depth when one is set. */
-function planVCarve(target: Target, spec: ToolpathSpec, tool: Tool, cut: ResolvedCut, stock: StockBox, cleared: Cleared): Pick<PlannedRow, 'error'> & Partial<PlannedRow> {
+function carveTarget(target: Target, spec: ToolpathSpec, tool: Tool, cut: ResolvedCut, stock: StockBox, cleared: Cleared, clearing: CutParams | null): VCarveResult | string {
   const { region, top, bottom } = target;
   const angle = tool.angle!;
   let materialTop = stock.top;
   if (top < stock.top - 1e-6 && clearedTo(region, top, cleared)) {
     // Down in a cleared pocket the bit widens above the start depth, and needs that room too.
-    if (!clearedTo(offset(region, (stock.top - top) * wallSlope(angle)), top, cleared)) return { error: 'The V-bit would hit the wall above the start depth' };
+    if (!clearedTo(offset(region, (stock.top - top) * wallSlope(angle)), top, cleared)) return 'The V-bit would hit the wall above the start depth';
     materialTop = top;
   }
   const r = carveOnce({
@@ -371,11 +380,20 @@ function planVCarve(target: Target, spec: ToolpathSpec, tool: Tool, cut: Resolve
     materialTop,
     flatDepth: bottom === null ? null : top - bottom,
     cut: { bit: { angle, diameter: tool.diameter }, stepdown: cut.stepdown, stepover: cut.stepover * tool.diameter, climb: spec.direction === 'climb' },
-    clearing: null,
+    clearing,
     safe: stock.safe,
   });
+  return typeof r !== 'string' && r.bottom < stock.bottom - 1e-6 ? 'It cuts deeper than the stock' : r;
+}
+
+function planVCarve(doc: BilldDocument, target: Target, toolpath: Toolpath | null, spec: ToolpathSpec, tool: Tool, cut: ResolvedCut, m: Material, values: NameLookup, stock: StockBox, cleared: Cleared): Pick<PlannedRow, 'error'> & Partial<PlannedRow> {
+  const { top } = target;
+  // With its clearing turned off, or not ready to cut, the V-bit does the whole floor.
+  const own = toolpath && clearingFor(doc.toolpaths, toolpath.id);
+  const c = own?.enabled ? resolveToolpath(doc, own, values) : null;
+  const mill = c && typeof c !== 'string' ? { c, with: resolveCut(c, m) } : null;
+  const r = carveTarget(target, spec, tool, cut, stock, cleared, mill && typeof mill.with !== 'string' ? millParams(mill.c, mill.with.tool, mill.with.cut, stock) : null);
   if (typeof r === 'string') return { error: r };
-  if (r.bottom < stock.bottom - 1e-6) return { error: 'It cuts deeper than the stock' };
   return { error: null, moves: r.carve, depth: top - r.bottom, seconds: moveSeconds(r.carve, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID }) };
 }
 
@@ -440,6 +458,46 @@ interface TabWork {
   readonly mine: readonly TabStrip[][];
 }
 
+/** Why a V-carve can't be cut where it is, before its path is worked out, or null. Its clearing stops for the same reasons. */
+function carveBlocked(target: Target, angle: number, setup: Setup): string | null {
+  const { stock, two } = setup;
+  if (areaMm2(meet(target.region, blockOf(stock))) < MIN_AREA) return OFF_STOCK;
+  // Above the start depth the bit is wider than the area.
+  const wide = offset(target.region, (stock.top - target.top) * wallSlope(angle) + PIN_CLEAR);
+  return two && areaMm2(meet(wide, two.pins)) > 0.01 ? 'The bit would hit a pin' : null;
+}
+
+/** A toolpath ready to be planned: the feature it cuts, and its equations worked out (or why they can't be). */
+interface Ready {
+  readonly t: Toolpath;
+  readonly f: CamFeature | null;
+  readonly spec: Toolpath | string;
+}
+
+/** The end mill's share of a V-carve: its flat floor, worked out together with the V-carve so the two always match. */
+function planClearing(doc: BilldDocument, setup: Setup, toolpath: Toolpath, spec: Toolpath, carve: Ready | undefined, m: Material, values: NameLookup): PlannedRow {
+  const { stock, cleared } = setup;
+  const none = { feature: null, toolpath, spec, tool: null, cut: null, moves: [] as Move[], seconds: 0, through: false, depth: null, side: setup.side };
+  if (!carve) return { ...none, error: 'The V-carve it clears is gone' };
+  const { name } = carve.t;
+  if (carve.t.enabled && doc.toolpaths.indexOf(carve.t) < doc.toolpaths.indexOf(toolpath)) return { ...none, error: `Move it above ${name}` };
+  if (typeof carve.spec === 'string') return { ...none, error: `${name}: ${carve.spec}` };
+  const target = targetOf(doc, carve.f, carve.spec, setup, values);
+  if (typeof target === 'string') return { ...none, error: `${name}: ${target}` };
+  if (target.bottom === null) return { ...none, error: `Enter a flat depth for ${name}` };
+  const vbit = resolveCut(carve.spec, m);
+  if (typeof vbit === 'string') return { ...none, error: `${name}: ${vbit}` };
+  const mill = resolveCut(spec, m);
+  if (typeof mill === 'string') return { ...none, error: mill };
+  const { tool, cut } = mill;
+  const row = { ...none, tool, cut, depth: target.top - target.bottom };
+  const r = carveBlocked(target, vbit.tool.angle!, setup) ?? carveTarget(target, carve.spec, vbit.tool, vbit.cut, stock, cleared, millParams(spec, tool, cut, stock));
+  if (typeof r === 'string') return { ...row, error: `${name}: ${r}` };
+  if (r.clear.length === 0) return { ...row, error: 'The bit is too big to fit' };
+  cleared.push({ area: r.milled, floor: target.bottom });
+  return { ...row, moves: r.clear, error: null, seconds: moveSeconds(r.clear, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID }) };
+}
+
 function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, toolpath: Toolpath | null, spec: ToolpathSpec, m: Material, values: NameLookup, beside: Paths64, work: TabWork): PlannedRow {
   const { model, stock, cleared, two, side: face } = setup;
   const target = targetOf(doc, feature, spec, setup, values);
@@ -450,17 +508,15 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
   if (typeof r === 'string') return { ...empty, tool: null, cut: null, error: r };
   const { tool, cut } = r;
   if (feature && !spec.shapes && !OPS_FOR[feature.kind].includes(spec.op)) return { ...empty, tool, cut, error: 'That operation doesn’t fit this feature' };
-  const block = rectPaths(stock.minX, stock.minY, stock.maxX, stock.maxY);
-  if (areaMm2(meet(target.region, block)) < MIN_AREA) return { ...empty, tool, cut, error: 'It’s outside the stock' };
+  const block = blockOf(stock);
   // A hair of slack, so a shape drawn on the edge of the stock is inside it.
   const over = areaMm2(minus(target.region, offset(block, 0.02))) > 0 ? { warning: 'Part of it is outside the stock' } : {};
   if (spec.op === 'vcarve') {
-    // Above the start depth the bit is wider than the area.
-    const wide = offset(target.region, (stock.top - target.top) * wallSlope(tool.angle!) + PIN_CLEAR);
-    if (two && areaMm2(meet(wide, two.pins)) > 0.01) return { ...empty, tool, cut, error: 'The bit would hit a pin' };
-    const carve = planVCarve(target, spec, tool, cut, stock, cleared);
+    const stop = carveBlocked(target, tool.angle!, setup);
+    const carve = stop ? { error: stop } : planVCarve(doc, target, toolpath, spec, tool, cut, m, values, stock, cleared);
     return { ...empty, tool, cut, ...(carve.error ? {} : over), ...carve };
   }
+  if (areaMm2(meet(target.region, block)) < MIN_AREA) return { ...empty, tool, cut, error: OFF_STOCK };
   const { top, bottom: depthBottom, through } = target;
   const radius = tool.diameter / 2;
   // Surfacing runs just far enough past the stock for the round bit to clear its corners.
@@ -477,8 +533,7 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
   if (bottom >= top - 1e-6) return { ...empty, tool, cut, error: 'Material to leave on the bottom is as deep as the cut' };
   if (areaMm2(region) < 1e-6) return { ...empty, tool, cut, error: 'Material to leave on the sides closes up the shape' };
   const climb = spec.direction === 'climb';
-  // Nothing above the stock top is wood; below it nothing is assumed cleared by other toolpaths.
-  const p = { r: radius, stepover: cut.stepover * tool.diameter, stepdown: cut.stepdown, climb, clear: stock.top, ramp: spec.plungeStraight ? null : { angle: spec.rampAngle } };
+  const p = millParams(spec, tool, cut, stock);
   const bf = spec.op === 'pocket' ? spec.bottomFinish : undefined;
   const sf = spec.sideFinish;
   if (bf && bf.stepover === undefined) return { ...empty, tool, cut, error: 'Enter the bottom finish stepover' };
@@ -659,7 +714,7 @@ function restHeight(box: StockBox, cleared: Cleared): number {
  * takes them all; the rest have nothing left to cut.
  */
 function claim(byKey: ReadonlyMap<string, CamFeature>, taken: Set<string>, t: Toolpath): CamFeature | null {
-  if (t.shapes) return null;
+  if (t.shapes || t.clears) return null;
   const f = byKey.get(t.key);
   if (f) return f;
   const group = featureFor(byKey, t.key);
@@ -707,7 +762,7 @@ function planTwoSided(doc: BilldDocument, model: BuiltModel, full: StockBox, unc
     two: { second: side === second, pins: pinArea, more },
   });
 
-  const ready = doc.toolpaths.map((t) => ({ t, f: claim(byKey, taken, t), spec: resolveToolpath(doc, t, values) }));
+  const ready = doc.toolpaths.map((t): Ready => ({ t, f: claim(byKey, taken, t), spec: resolveToolpath(doc, t, values) }));
   const jobsOn = (setup: Setup) =>
     ready
       .filter(({ t }) => sideOf(t) === setup.side)
@@ -716,6 +771,12 @@ function planTwoSided(doc: BilldDocument, model: BuiltModel, full: StockBox, unc
         const as = (row: PlannedRow): Planned => ({ spec: row.spec, plan: () => row });
         if (!t.enabled || typeof spec === 'string') return as(unplanned(f, t, spec, setup.side));
         if (f && f.side !== setup.side) return as(unplanned(f, t, spec, setup.side, `It is cut from the ${f.side}`));
+        if (t.clears) {
+          const carve = ready.find((r) => r.t.id === t.clears && r.t.op === 'vcarve');
+          const held = carve && { ...carve, f: carve.f && on(carve.f, setup.side, setup.stock) };
+          if (held && sideOf(held.t) !== setup.side) return as(unplanned(f, t, spec, setup.side, `It is cut from the ${sideOf(held.t)}`));
+          return { spec, plan: (_work, cleared) => planClearing(doc, { ...setup, cleared }, t, spec, held, m, values) };
+        }
         const next = neighbours(doc, t);
         const beside = setup.turn ? turnPaths(next, setup.turn) : next;
         return { spec, plan: (work, cleared) => planRow(doc, { ...setup, cleared }, f, t, spec, m, values, beside, work) };
@@ -797,18 +858,21 @@ export function planCam(doc: BilldDocument): CamPlan {
   // Picked-shape toolpaths have no feature.
   const taken = new Set(doc.toolpaths.map((t) => t.key));
   const setup: Setup = { side: 'top', model, stock, turn: null, cleared: [], two: null };
-  const jobs = doc.toolpaths.map((t): Planned => {
-    const f = claim(byKey, taken, t);
-    const spec = resolveToolpath(doc, t, values);
+  const ready = doc.toolpaths.map((t): Ready => ({ t, f: claim(byKey, taken, t), spec: resolveToolpath(doc, t, values) }));
+  const jobs = ready.map(({ t, f, spec }): Planned => {
     const as = (row: PlannedRow): Planned => ({ spec: row.spec, plan: () => row });
     if (!t.enabled || typeof spec === 'string') return as(unplanned(f, t, spec, 'top'));
     if (t.side === 'bottom') return as(unplanned(f, t, spec, 'bottom', 'It cuts the bottom, but the stock is set to one side'));
+    const carve = t.clears ? ready.find((r) => r.t.id === t.clears && r.t.op === 'vcarve') : undefined;
     if (nested) {
-      const away = f || t.shapes ? undefined : featureFor(others, t.key);
-      if (away && (away.key === t.key || !taken.has(away.key))) return as(idle(t, spec, away));
-      const picked = t.shapes?.length ? pickedRegion(doc, t.shapes) : 'none';
+      // Clearing is wherever its V-carve is.
+      const lead = carve ?? { t, f };
+      const away = lead.f || lead.t.shapes ? undefined : featureFor(others, lead.t.key);
+      if (away && (away.key === lead.t.key || !taken.has(away.key))) return as(idle(t, spec, away));
+      const picked = lead.t.shapes?.length ? pickedRegion(doc, lead.t.shapes) : 'none';
       if (typeof picked !== 'string' && piecesOn(doc.sheets!, stock, picked).length === 0) return as(idle(t, spec, null));
     }
+    if (t.clears) return { spec, plan: (_work, cleared) => planClearing(doc, { ...setup, cleared }, t, spec, carve, m, values) };
     const beside = neighbours(doc, t);
     return { spec, plan: (work, cleared) => planRow(doc, { ...setup, cleared }, f, t, spec, m, values, beside, work) };
   });

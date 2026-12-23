@@ -210,9 +210,28 @@ test('carves imported artwork and cuts it out inside its outline', async ({ page
   await carve.getByLabel('Flat depth').press('Enter');
   await expect(carve).not.toContainText('too narrow');
 
+  // The end mill that clears the square is a toolpath of its own, in front of the V-carve.
+  await carve.getByLabel('Clear with end mill').click();
+  const clearing = cam.getByTestId('toolpath-0');
+  const vee = cam.getByTestId('toolpath-1');
+  await expect(clearing).toContainText('V-carve 1 clearing');
+  await expect(clearing).toContainText('1/4" Flat End Mill · 0.200"');
+  await vee.getByLabel('Clearing bit').selectOption('em125');
+  await expect(clearing).toContainText('1/8" Flat End Mill · 0.200"');
+  await clearing.getByRole('button', { name: 'Settings for V-carve 1 clearing' }).click();
+  await expect(clearing.getByLabel('Feed rate')).toBeVisible();
+  await expect(clearing.getByLabel('Cut depth')).toHaveCount(0);
+  await expect(cam.locator('.tp-error')).toHaveCount(0);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/clearing-row.png` });
+  await vee.getByRole('button', { name: 'Settings for V-carve 1', exact: true }).click();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/v-carve-row.png` });
+  await vee.getByLabel('Clear with end mill').click();
+  await expect(cam.getByTestId('toolpath-1')).toHaveCount(0);
+  await carve.getByLabel('Clear with end mill').click();
+
   await page.keyboard.press('Control+a');
   await cam.getByLabel('New toolpath').selectOption('profileOutside');
-  const cut = cam.getByTestId('toolpath-1');
+  const cut = cam.getByTestId('toolpath-2');
   await expect(cut).toContainText('1 shape');
   await cut.getByLabel('Cut depth').fill('Stock.thickness');
   await cut.getByLabel('Cut depth').press('Enter');
@@ -223,4 +242,5 @@ test('carves imported artwork and cuts it out inside its outline', async ({ page
   await expect(cam.getByRole('button', { name: 'Save G-code' })).toBeEnabled();
   await cam.getByRole('button', { name: 'Simulate' }).click();
   await expect(cam.getByRole('button', { name: 'Stop' })).toBeVisible();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/simulated.png` });
 });

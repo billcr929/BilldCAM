@@ -460,6 +460,11 @@ export interface Toolpath {
   readonly plungeStraight?: boolean;
   /** Steepest ramp, degrees. Unset: each pass ramps down over a whole lap. */
   readonly rampAngle?: number;
+  /**
+   * The id of the V-carve whose flat floor this end mill toolpath clears. Its
+   * shapes and depths are the V-carve's; only the bit and how it cuts are its own.
+   */
+  readonly clears?: string;
   /** Equations behind the other number boxes (keys in core/formulas.ts). Worked out when it is planned, as they can use the model's values. */
   readonly exprs?: Exprs;
 }

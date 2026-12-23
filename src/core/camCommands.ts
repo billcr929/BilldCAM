@@ -25,6 +25,8 @@ export type CamCommand =
    * `numbers` are what its equations work out to now; the bit keeps plain numbers.
    */
   | { readonly type: 'saveToBit'; readonly id: string; readonly numbers?: CutNumbers }
+  /** Clear a V-carve's flat floor with an end mill first, or (null) leave it all to the V-bit. */
+  | { readonly type: 'setClearing'; readonly id: string; readonly toolId: string | null }
   | { readonly type: 'deleteToolpath'; readonly id: string }
   /** Put a toolpath at another place in the cutting order (0 = first). */
   | { readonly type: 'moveToolpath'; readonly id: string; readonly to: number };
@@ -156,13 +158,27 @@ export function bitFor(op: Toolpath['op'], m: Material): string {
   return op === 'pocket' ? m.pocketTool : m.profileTool;
 }
 
+/** The toolpath that clears a V-carve's flat floor. */
+export const clearingFor = (toolpaths: readonly Toolpath[], id: string): Toolpath | undefined => toolpaths.find((t) => t.clears === id);
+
+/** The toolpath, cutting the given face. */
+function onSide(t: Toolpath, side: Toolpath['side']): Toolpath {
+  if (t.side === side) return t;
+  const { side: _old, ...rest } = t;
+  void _old;
+  return side ? { ...rest, side } : rest;
+}
+
 const RANK: Record<Toolpath['op'], number> = { pocket: 0, vcarve: 1, profileInside: 2, profileOutside: 3 };
+
+/** Clearing goes with the V-carve it is for. */
+const rankOf = (t: Toolpath): number => (t.clears ? RANK.vcarve : RANK[t.op]);
 
 /** Pockets first, then inside profiles, then outside profiles, so the part stays held until the end. */
 export function cuttingOrder(list: readonly Toolpath[]): Toolpath[] {
   return list
     .map((t, i) => ({ t, i }))
-    .sort((a, b) => RANK[a.t.op] - RANK[b.t.op] || a.i - b.i)
+    .sort((a, b) => rankOf(a.t) - rankOf(b.t) || a.i - b.i)
     .map((x) => x.t);
 }
 
@@ -176,7 +192,7 @@ function insertInOrder(list: readonly Toolpath[], added: readonly Toolpath[]): T
   for (const t of cuttingOrder(added)) {
     let at = 0;
     out.forEach((x, i) => {
-      if (RANK[x.op] <= RANK[t.op]) at = i + 1;
+      if (rankOf(x) <= rankOf(t)) at = i + 1;
     });
     out.splice(at, 0, t);
   }
@@ -252,6 +268,7 @@ export function applyCamCommand(doc: BilldDocument, cmd: CamCommand): Result {
       if (!t) return { ok: false, error: 'That toolpath is gone' };
       const err = checkToolpath(doc, cmd.patch);
       if (err) return { ok: false, error: err };
+      if (t.clears && cmd.patch.op !== undefined && cmd.patch.op !== t.op) return { ok: false, error: 'Clearing can’t be changed to another operation' };
       const patch: Record<string, unknown> = { ...cmd.patch };
       if (patch.name !== undefined) patch.name = (patch.name as string).trim();
       const replaced: Record<string, undefined> = {};
@@ -264,9 +281,24 @@ export function applyCamCommand(doc: BilldDocument, cmd: CamCommand): Result {
       // A patch value of undefined means "follow the material again".
       const updated = { ...t, ...patch } as Toolpath;
       for (const k of Object.keys(patch)) if (patch[k] === undefined) delete (updated as unknown as Record<string, unknown>)[k];
-      const list = doc.toolpaths.map((x) => (x.id === t.id ? updated : x));
+      // Only a V-carve has clearing, and it cuts the same face.
+      const list = doc.toolpaths.filter((x) => updated.op === 'vcarve' || x.clears !== t.id).map((x) => (x.id === t.id ? updated : x.clears === t.id ? onSide(x, updated.side) : x));
       // The order is the user's: changing the operation doesn't move it.
       return { ok: true, doc: { ...doc, toolpaths: list } };
+    }
+    case 'setClearing': {
+      const at = doc.toolpaths.findIndex((x) => x.id === cmd.id);
+      const t = doc.toolpaths[at];
+      if (!t) return { ok: false, error: 'That toolpath is gone' };
+      if (t.op !== 'vcarve') return { ok: false, error: 'Only a V-carve can be cleared with an end mill' };
+      const old = clearingFor(doc.toolpaths, t.id);
+      if (cmd.toolId === null) return { ok: true, doc: old ? { ...doc, toolpaths: doc.toolpaths.filter((x) => x.id !== old.id) } : doc };
+      const err = checkToolpath(doc, { toolId: cmd.toolId });
+      if (err) return { ok: false, error: err };
+      if (old) return { ok: true, doc: { ...doc, toolpaths: doc.toolpaths.map((x) => (x.id === old.id ? { ...x, toolId: cmd.toolId! } : x)) } };
+      const id = `T${doc.nextId}`;
+      const added: Toolpath = { id, key: id, name: `${t.name} clearing`, op: 'pocket', toolId: cmd.toolId, direction: 'climb', tabs: 0, enabled: true, clears: t.id, ...(t.side ? { side: t.side } : {}) };
+      return { ok: true, doc: { ...doc, toolpaths: [...doc.toolpaths.slice(0, at), added, ...doc.toolpaths.slice(at)], nextId: doc.nextId + 1 } };
     }
     case 'moveToolpath': {
       const from = doc.toolpaths.findIndex((t) => t.id === cmd.id);
@@ -280,6 +312,6 @@ export function applyCamCommand(doc: BilldDocument, cmd: CamCommand): Result {
     }
     case 'deleteToolpath':
       if (!doc.toolpaths.some((t) => t.id === cmd.id)) return { ok: false, error: 'That toolpath is gone' };
-      return { ok: true, doc: { ...doc, toolpaths: doc.toolpaths.filter((t) => t.id !== cmd.id) } };
+      return { ok: true, doc: { ...doc, toolpaths: doc.toolpaths.filter((t) => t.id !== cmd.id && t.clears !== cmd.id) } };
   }
 }
