@@ -75,6 +75,11 @@ export class BackgroundCarver {
     return out.includes(null) ? carveNow(r) : out;
   };
 
+  /** Stop, until something is asked for again. */
+  halt() {
+    this.want(null);
+  }
+
   private want(r: CarveRequest | null) {
     this.wanted = r;
     clearTimeout(this.timer);

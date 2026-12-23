@@ -9,29 +9,35 @@ import type { Rect } from './heights';
 
 const KINDS: readonly MoveKind[] = ['rapid', 'cut', 'plunge', 'ramp'];
 
-export interface PackedResult {
+export interface PackedMoves {
   readonly at: Float64Array;
   readonly kinds: Uint8Array;
-  readonly problem: CarveProblem | null;
 }
 
-export function packResult(r: CarveResult): PackedResult {
-  const at = new Float64Array(r.moves.length * 3);
-  const kinds = new Uint8Array(r.moves.length);
-  r.moves.forEach((m, i) => {
+export function packMoves(moves: readonly Move[]): PackedMoves {
+  const at = new Float64Array(moves.length * 3);
+  const kinds = new Uint8Array(moves.length);
+  moves.forEach((m, i) => {
     at[i * 3] = m.x;
     at[i * 3 + 1] = m.y;
     at[i * 3 + 2] = m.z;
     kinds[i] = KINDS.indexOf(m.kind);
   });
-  return { at, kinds, problem: r.problem };
+  return { at, kinds };
 }
 
-export function unpackResult(p: PackedResult): CarveResult {
+export function unpackMoves(p: PackedMoves): Move[] {
   const moves: Move[] = new Array(p.kinds.length);
   for (let i = 0; i < p.kinds.length; i++) moves[i] = { kind: KINDS[p.kinds[i]!]!, x: p.at[i * 3]!, y: p.at[i * 3 + 1]!, z: p.at[i * 3 + 2]! };
-  return { moves, problem: p.problem };
+  return moves;
 }
+
+export interface PackedResult extends PackedMoves {
+  readonly problem: CarveProblem | null;
+}
+
+export const packResult = (r: CarveResult): PackedResult => ({ ...packMoves(r.moves), problem: r.problem });
+export const unpackResult = (p: PackedResult): CarveResult => ({ moves: unpackMoves(p), problem: p.problem });
 
 export type ToWorker =
   | {
