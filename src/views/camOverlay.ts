@@ -78,6 +78,35 @@ export type CamPick =
 export const STOCK_COLOR = '#B07A3B';
 export const PATH_COLOR = '#177274';
 
+/** Toolpaths thinned for the 2D view, kept while their moves are. */
+const thinned = new WeakMap<readonly Move[], readonly Move[]>();
+
+/**
+ * The same path seen from above with far fewer points: moves that carry on
+ * along one line, as 3D carving makes by the thousand, become one.
+ */
+export function fromAbove(moves: readonly Move[]): readonly Move[] {
+  const old = thinned.get(moves);
+  if (old) return old;
+  const out: Move[] = [];
+  for (const m of moves) {
+    const b = out[out.length - 1];
+    const a = out[out.length - 2];
+    if (a && b && (m.kind === 'rapid') === (b.kind === 'rapid')) {
+      const [ux, uy, vx, vy] = [b.x - a.x, b.y - a.y, m.x - b.x, m.y - b.y];
+      const off = Math.abs(ux * vy - uy * vx);
+      // On the line through the last two points, and not turning back on it.
+      if (off <= 1e-4 * Math.hypot(ux, uy) && ux * vx + uy * vy >= 0) {
+        out[out.length - 1] = m;
+        continue;
+      }
+    }
+    out.push(m);
+  }
+  thinned.set(moves, out);
+  return out;
+}
+
 /** Corners, edge middles and centre of a box, for X/Y zero snapping. */
 export function boxSnaps(b: { minX: number; minY: number; maxX: number; maxY: number }): SnapTarget[] {
   const out: SnapTarget[] = [];
@@ -195,7 +224,7 @@ export function drawCamOverlay(ctx: CanvasRenderingContext2D, cam: Camera2D, siz
       ctx.lineWidth = p.on ? 1.6 : 1;
       ctx.beginPath();
       let pen = false;
-      for (const m of p.moves) {
+      for (const m of fromAbove(p.moves)) {
         const [sx, sy] = worldToScreen(cam, size, m.x, m.y);
         if (m.kind === 'rapid') {
           ctx.moveTo(sx, sy);

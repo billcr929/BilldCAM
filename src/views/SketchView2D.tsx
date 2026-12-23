@@ -56,6 +56,7 @@ import type { Shape } from '../core/solid';
 import { useNodeEdit, drawOpenEnds, type NodeMode } from './nodeEdit';
 import { openEnds } from '../core/nodes';
 import { depthColor, depthT, type DepthMode } from './depthColors';
+import { drawReliefs, onRelief } from './reliefImage';
 import { drawTrace, type TraceOverlay } from './traceOverlay';
 import { boardMoved, drawCamOverlay, labelAt, type BoardLabel, type CamOverlay, type CamPick } from './camOverlay';
 
@@ -139,6 +140,9 @@ interface Props {
   camPick?: CamPick | null;
   /** A picture being traced and the shapes found so far. */
   trace?: TraceOverlay | null;
+  /** The 3D model picked (its id): a click picks one, and a picked one can be dragged. */
+  relief?: string | null;
+  onRelief?(id: string | null): void;
   ref?: Ref<ViewHandle>;
 }
 
@@ -212,6 +216,7 @@ type Press =
   | { kind: 'resize'; screen: Vec; world: Vec; ids: string[]; box: Box; handle: Handle; even: boolean; grab: Vec; moved: boolean }
   | { kind: 'radius'; screen: Vec; world: Vec; id: string; center: Vec; r: number; moved: boolean }
   | { kind: 'offset'; screen: Vec; world: Vec; moved: boolean }
+  | { kind: 'relief'; screen: Vec; world: Vec; grab: Vec; id: string; from: Vec; moved: boolean }
   | { kind: 'camRect'; screen: Vec; world: Vec }
   | { kind: 'board'; screen: Vec; world: Vec; label: BoardLabel; by: Vec; moved: boolean };
 
@@ -442,6 +447,7 @@ export function SketchView2D(props: Props) {
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawScene(ctx, cam, size, shown);
+    if (shown.reliefs) drawReliefs(ctx, cam, size, shown.reliefs, props.relief ?? null);
     if (props.trace) drawTrace(ctx, cam, size, props.trace);
     if (depth && depth.mode !== 'off') drawDepth(ctx, cam, size, depth.mode, depth.levels, depth.layers);
     if (!dragCmd) {
@@ -602,6 +608,9 @@ export function SketchView2D(props: Props) {
   const overLabel = (screen: Vec): BoardLabel | null =>
     cam && tool === 'select' && !offsetMode && props.boardLabels && camOverlay?.labels ? labelAt(cam, size, camOverlay.labels, screen) : null;
 
+  /** The visible 3D model at a point: the last one brought in when they overlap. */
+  const reliefAt = (p: Vec) => (doc.reliefs ?? []).filter((r) => r.visible && onRelief(r, p[0], p[1])).pop() ?? null;
+
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const panButton = e.button === 1 || e.button === 2 || (e.button === 0 && spaceDown.current);
     e.currentTarget.focus();
@@ -684,7 +693,9 @@ export function SketchView2D(props: Props) {
       const ids = selection.has(hit.id) ? selectedCurveIds() : [...whole(hit.id)];
       press.current = { kind: 'move', screen, world, grab: snapAt(world).p, ids, moved: false };
     } else {
-      press.current = { kind: 'box', screen, world };
+      const r = !e.shiftKey && !e.altKey && !offsetMode && !props.picking ? reliefAt(world) : null;
+      if (r && r.id === props.relief) press.current = { kind: 'relief', screen, world, grab: snapAt(world).p, id: r.id, from: [r.x, r.y], moved: false };
+      else press.current = { kind: 'box', screen, world };
     }
   };
 
@@ -744,6 +755,14 @@ export function SketchView2D(props: Props) {
         const s = snapAt(world, targets.filter((t) => t.kind !== 'quad' && !(t.kind === 'center' && dist(t.p, pr.center) < 1e-9)));
         const r = dist(s.p, pr.center);
         if (r > 1e-3) setDragCmd({ type: 'transformCurves', ids: [pr.id], m: scaleAbout(pr.center, r / pr.r) });
+        setHover({ world, screen, snapped: s, curveId: null, areaKey: null });
+        return;
+      }
+      if (pr.kind === 'relief' && far) {
+        pr.moved = true;
+        const s = snapAt(world);
+        const [dx, dy] = sub(s.p, pr.grab);
+        setDragCmd({ type: 'updateRelief', id: pr.id, patch: { x: pr.from[0] + dx, y: pr.from[1] + dy } });
         setHover({ world, screen, snapped: s, curveId: null, areaKey: null });
         return;
       }
@@ -867,6 +886,8 @@ export function SketchView2D(props: Props) {
       const area = hit ? null : regionAt(pickableRegions, world);
       const text = textAt.get(hit?.id ?? area?.outer.curveIds[0] ?? '');
       ids = text ? [...text.curves] : hit ? [hit.id] : area ? [AREA + area.key] : [];
+      // A click on nothing drawn picks the 3D model there, or none.
+      if (!e.shiftKey && !offsetMode && !props.picking) props.onRelief?.(hit || area ? null : reliefAt(world)?.id ?? null);
     }
     if (e.shiftKey) {
       const next = new Set(selection);

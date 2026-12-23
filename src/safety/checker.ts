@@ -9,11 +9,16 @@ import { interpret, type Dialect, type Pos } from './interpreter';
 
 export interface Bit {
   readonly number: number;
-  readonly type: 'flat' | 'ball' | 'vbit';
+  readonly type: 'flat' | 'ball' | 'vbit' | 'taperball';
   /** mm */
   readonly diameter: number;
   /** V-bits: included angle, degrees. */
   readonly angle?: number;
+  /** Tapered ball noses: the ball's diameter, and the slope of each side, degrees. */
+  readonly tip?: number;
+  readonly taper?: number;
+  /** What sits above the cutting edge, mm: the shank from `cutLength` up, the collet nut from `stickOut` up. */
+  readonly body?: { readonly cutLength: number; readonly shank: number; readonly stickOut: number; readonly nut: number };
 }
 
 /** What the user asked for in one operation. */
@@ -26,6 +31,8 @@ export interface Asked {
   readonly plunge: number;
   /** Deepest bite, mm. */
   readonly passDepth: number;
+  /** Wood this thin along the bit's side isn't a bite, whatever its height, mm. */
+  readonly shave?: number;
 }
 
 export interface ProgramFile {
@@ -56,7 +63,9 @@ export type Danger =
   | 'plunge-too-fast'
   | 'wrong-feed'
   | 'spindle'
-  | 'wrong-bit';
+  | 'wrong-bit'
+  | 'shank-hit'
+  | 'nut-hit';
 
 export interface Finding {
   readonly danger: Danger;
@@ -98,6 +107,12 @@ export function bitRise(bit: Bit, d: number): number {
   const r = bit.diameter / 2;
   if (bit.type === 'ball') return r - Math.sqrt(Math.max(0, r * r - d * d));
   if (bit.type === 'vbit') return d / Math.tan(((bit.angle ?? 60) * Math.PI) / 360);
+  if (bit.type === 'taperball') {
+    // The straight side carries on from where the ball is as steep as it.
+    const [ball, side] = [bit.tip! / 2, ((90 - bit.taper!) * Math.PI) / 180];
+    const turn = ball * Math.sin(side);
+    return d <= turn ? ball - Math.sqrt(ball * ball - d * d) : ball - ball * Math.cos(side) + (d - turn) * Math.tan(side);
+  }
   return 0;
 }
 
@@ -108,10 +123,11 @@ const RIM = 0.05;
 const SPLINTER = 0.2;
 
 /** Cut with the bit at one spot. Returns how far wood stood above the bit's surface; `tall` gets the cells over `limit`. */
-function press(g: Grid, bit: Bit, x: number, y: number, z: number, limit = Infinity, tall: number[] = []): number {
+function press(g: Grid, bit: Bit, x: number, y: number, z: number, limit = Infinity, rim = RIM, tall: number[] = []): number {
   const edge = bit.diameter / 2;
   // A V-bit only touches wood where its slope is below the top of the block.
   const r = bit.type === 'vbit' ? Math.min(edge, Math.max(0, g.top - z) / bitRise(bit, 1) + g.cell) : edge;
+  const side = bit.type === 'taperball' ? (bit.tip! / 2) * Math.cos((bit.taper! * Math.PI) / 180) : edge;
   const { h, cell, nx, ny, x0, y0 } = g;
   const j0 = Math.max(0, Math.ceil((y - r - y0) / cell));
   const j1 = Math.min(ny - 1, Math.floor((y + r - y0) / cell));
@@ -126,14 +142,23 @@ function press(g: Grid, bit: Bit, x: number, y: number, z: number, limit = Infin
       const d = Math.hypot(x0 + i * cell - x, dy);
       const surface = z + bitRise(bit, d);
       const over = h[k]! - surface;
-      if (d < edge - RIM) {
-        if (over > deepest) deepest = over;
-        if (over > limit) tall.push(k);
-      }
+      if (d < edge - RIM && over > deepest) deepest = over;
+      // The straight side of a tapered bit is nearly upright: a thin layer against it is tall but no bite.
+      if (d < edge - rim && over > limit && (d < side || h[k]! - z - bitRise(bit, d + rim) > limit)) tall.push(k);
       if (over > 0) h[k] = surface;
     }
   }
   return deepest;
+}
+
+/** How far wood within r mm of a spot stands above height z. */
+function standsAbove(g: Grid, x: number, y: number, r: number, z: number): number {
+  if (z >= g.top || r <= 0) return -Infinity;
+  let most = -Infinity;
+  const [i0, i1] = [Math.max(0, Math.ceil((x - r - g.x0) / g.cell)), Math.min(g.nx - 1, Math.floor((x + r - g.x0) / g.cell))];
+  const [j0, j1] = [Math.max(0, Math.ceil((y - r - g.y0) / g.cell)), Math.min(g.ny - 1, Math.floor((y + r - g.y0) / g.cell))];
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (Math.hypot(g.x0 + i * g.cell - x, g.y0 + j * g.cell - y) <= r) most = Math.max(most, g.h[j * g.nx + i]! - z);
+  return most;
 }
 
 interface Bite {
@@ -246,12 +271,22 @@ export function check(files: readonly ProgramFile[], block: Block, cell: number,
       if (low >= block.top + RAPID_CLEAR) continue;
       a = m.from;
       for (const b of m.path) {
-        const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / (cell / 2)));
+        // Steep moves need closer steps, or the bit leaves a cell before it is seen at its lowest there.
+        const flat = Math.hypot(b.x - a.x, b.y - a.y);
+        const n = Math.max(1, Math.ceil(flat / (cell / 2)), Math.ceil(Math.min(Math.abs(b.z - a.z) / 0.1, flat / 0.004)));
         for (let i = 1; i <= n; i++) {
           const t = i / n;
           const z = a.z + (b.z - a.z) * t;
+          const [x, y] = [a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t];
+          if (bit.body) {
+            const { cutLength, shank, stickOut, nut } = bit.body;
+            const rubs = standsAbove(grid, x, y, shank / 2 - RIM, z + cutLength);
+            if (rubs > Z_TOL) report('shank-hit', m.line, op, at(`The shank is ${rubs.toFixed(2)} mm into wood`));
+            const hits = standsAbove(grid, x, y, nut / 2, z + stickOut);
+            if (hits > Z_TOL) report('nut-hit', m.line, op, at(`The collet nut is ${hits.toFixed(2)} mm into wood`));
+          }
           const tall: number[] = [];
-          const over = press(grid, bit, a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, z, asked.passDepth + Z_TOL, tall);
+          const over = press(grid, bit, x, y, z, asked.passDepth + Z_TOL, asked.shave, tall);
           if (m.kind === 'rapid') {
             // Going up out of a cut touches nothing new.
             if (over > (m.to.z < m.from.z || sideways ? -RAPID_CLEAR : Z_TOL)) report('rapid-into-wood', m.line, op, at(over > 0 ? `Rapid ${over.toFixed(2)} mm into wood` : 'Rapid almost touches the wood'));

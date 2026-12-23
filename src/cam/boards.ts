@@ -16,6 +16,7 @@ import { camModel, featureFor, recognize, type CamFeature } from './recognize';
 import { modelOnSheet, piecesOn, shapesRegion } from './sheets';
 import { twoSidedFeatures } from './sides';
 import { BOARD_GAP, boardSpan, resolveStock, type StockBox } from './stock';
+import { reliefBox } from './relief/place';
 import { turnOf } from './turn';
 
 export { BOARD_GAP };
@@ -156,12 +157,22 @@ function featuresOn(doc: BilldDocument, id: string): CamFeature[] {
   return [...own, ...through];
 }
 
+/** The 3D models that lie on a board, for moving them along with it. */
+function modelsOnBoard(doc: BilldDocument, id: string): { models?: string[] } {
+  const spans = boardSpans(doc);
+  const models = (doc.reliefs ?? []).filter((r) => {
+    const b = reliefBox(r);
+    return boardUnder(spans, rectPaths(b.minX, b.minY, b.maxX, b.maxY)) === id;
+  });
+  return models.length ? { models: models.map((r) => r.id) } : {};
+}
+
 /**
  * The command that moves a board with everything on it, or why it can't go
  * there. While it is still being dragged, `dropped` false skips the slower checks.
  */
 export function moveBoardCommand(doc: BilldDocument, id: string, dx: number, dy: number, dropped = true): MoveBoard | string {
-  const cmd: MoveBoard = { type: 'moveBoard', id, dx, dy, ids: curvesOnBoard(doc, id) };
+  const cmd: MoveBoard = { type: 'moveBoard', id, dx, dy, ids: curvesOnBoard(doc, id), ...modelsOnBoard(doc, id) };
   if (!dropped) return cmd;
   const r = applyCommand(doc, cmd);
   if (!r.ok) return r.error;
@@ -221,7 +232,7 @@ export function makeRoom(doc: BilldDocument, box: Box, skip: ReadonlySet<string>
   const out: MoveBoard[] = [];
   let at = doc;
   for (const { id, dx } of pushes.reverse()) {
-    const cmd: MoveBoard = { type: 'moveBoard', id, dx, dy: 0, ids: curvesOnBoard(at, id).filter((c) => !skip.has(c)) };
+    const cmd: MoveBoard = { type: 'moveBoard', id, dx, dy: 0, ids: curvesOnBoard(at, id).filter((c) => !skip.has(c)), ...modelsOnBoard(at, id) };
     const r = applyCommand(at, cmd);
     if (!r.ok) return r.error;
     out.push(followed(at, r.doc, cmd));
@@ -258,6 +269,10 @@ export function splitCommand(doc: BilldDocument): BoardCommand | string {
     const model = modelOnSheet(on, whole, stock);
     const here = new Map(recognize(on, model, stock).map((f) => [f.key, f]));
     const onIt = doc.toolpaths.flatMap((t) => {
+      if (t.carve) {
+        const model = doc.reliefs?.find((r) => r.id === t.carve!.relief);
+        return model && boxesOverlap(reliefBox(model), stock) ? [{ id: t.id }] : [];
+      }
       if (!t.shapes) return featureFor(here, t.key) ? [{ id: t.id }] : [];
       const shapes = t.shapes.filter((s) => {
         const r = shapesRegion(doc, [s]);

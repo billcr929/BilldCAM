@@ -306,6 +306,15 @@ describe('tabs between parts close together', () => {
     expect(rows[middle]!.moves).toEqual([]);
   });
 
+  it('hold a part that is cleared to less than a tab’s height', () => {
+    let doc = run(parts([-20, -20, 20, 20]), { type: 'setStock', stock: centredStock(160) });
+    const shapes = keys(doc);
+    doc = handMade(handMade(doc, { shapes, startDepth: 0, cutDepth: 10 }), { op: 'profileOutside', shapes, startDepth: 0, cutDepth: 12, tabs: 4 });
+    const plan = planCam(doc);
+    expect(typeof plan.stock === 'string' ? plan.stock : plan.stock.top - plan.stock.bottom).toBeCloseTo(12, 6);
+    expect(plan.rows.map((r) => r.error)).toEqual([null, null]);
+  });
+
   it('don’t matter for a part that is off the stock', () => {
     const doc = cutOut(parts([-60, -20, -20, 20], [100, -20, 140, 20]), 160);
     expect(planCam(doc).rows.map((r) => [r.error, r.warning])).toEqual([[null, 'Part of it is outside the stock']]);

@@ -13,6 +13,7 @@ import { evalLength, type NameLookup } from '../core/expr';
 import { formatLength, type Units } from '../core/units';
 import { toolGroups } from '../cam/materials';
 import { MACHINES, type PostDefinition } from '../cam/post';
+import { CarveSettings } from './CarveSettings';
 import { Icon } from './icons';
 import { KIND_NAMES } from './InlayPanel';
 import { sideZeroName, zeroName } from './StockPanel';
@@ -21,11 +22,16 @@ import { SIDES } from '../cam/turn';
 /** The operations, in the order menus list them. */
 export const ALL_OPS: readonly OpKind[] = ['pocket', 'vcarve', 'profileInside', 'profileOutside'];
 
+/** Toolpaths that carve a 3D model. */
+export const CARVE_OPS: readonly OpKind[] = ['relief3dRough', 'relief3dFinish'];
+
 export const OP_NAMES: Record<OpKind, string> = {
   pocket: 'Pocket',
   vcarve: 'V-carve',
   profileOutside: 'Profile outside',
   profileInside: 'Profile inside',
+  relief3dRough: '3D rough',
+  relief3dFinish: '3D finish',
 };
 
 interface Props {
@@ -79,6 +85,12 @@ interface Props {
   onShapePick(id: string | null): void;
   /** A toolpath's numbers were saved to its bit: keep them for later jobs. */
   onSavedToBit(toolId: string): void;
+  /** How far along the 3D toolpath being calculated is, 0 to 1. */
+  carving: number;
+  /** What the simulation found wrong. */
+  simProblems: readonly string[];
+  /** The simulation is being worked out. */
+  simBusy: boolean;
 }
 
 function depthText(row: PlannedRow, doc: BilldDocument): string {
@@ -161,12 +173,15 @@ export function CamPanel(props: Props) {
   const live = plan?.rows.filter((r) => r.toolpath?.enabled) ?? [];
   const canSave = live.length > 0 && live.every((r) => !r.error);
 
+  /** 3D toolpaths are worked out one after another: the first one waiting is the one under way. */
+  const underWay = plan?.rows.find((r) => r.pending);
+
   const row = (r: PlannedRow, proposal: boolean, index = 0) => {
     const key = r.spec.key;
     // The plan follows the document a moment behind; the boxes show what is in the document now.
     const tp = r.toolpath && (doc.toolpaths.find((t) => t.id === r.toolpath!.id) ?? r.toolpath);
     const op = proposal ? ops[key] ?? r.spec.op : tp!.op;
-    const choices = r.spec.shapes ? ALL_OPS : r.feature ? OPS_FOR[r.feature.kind] : [r.spec.op];
+    const choices = r.spec.carve ? [r.spec.op] : r.spec.shapes ? ALL_OPS : r.feature ? OPS_FOR[r.feature.kind] : [r.spec.op];
     const isOpen = !proposal && expanded === tp?.id;
     return (
       <li
@@ -174,7 +189,7 @@ export function CamPanel(props: Props) {
         className={
           'tp-row' +
           (picked === key ? ' picked' : '') +
-          (r.error ? ' bad' : '') +
+          (r.error && !r.pending ? ' bad' : '') +
           (tp && !tp.enabled ? ' off' : '') +
           (drag && dropAt === index && drag !== tp?.id ? (dropBelow ? ' drop-after' : ' drop-before') : '')
         }
@@ -241,7 +256,7 @@ export function CamPanel(props: Props) {
               {r.nothing && ' · Nothing to clear'}
               {!r.error && r.seconds > 0 && ` · ${formatTime(r.seconds)}`}
             </div>
-            {(r.error ?? r.warning) && <div className="tp-error">{r.error ?? r.warning}</div>}
+            {r.pending ? <div className="tp-sub">{r === underWay ? `Calculating ${Math.floor(props.carving * 100)}%` : 'Waiting'}</div> : (r.error ?? r.warning) && <div className="tp-error">{r.error ?? r.warning}</div>}
           </div>
           {tp?.clears ? (
             <span className="muted">Clearing</span>
@@ -454,7 +469,7 @@ export function CamPanel(props: Props) {
                   }}
                 >
                   <option value="">New toolpath…</option>
-                  {ALL_OPS.map((o) => (
+                  {[...ALL_OPS, ...(doc.reliefs ? CARVE_OPS : [])].map((o) => (
                     <option key={o} value={o}>
                       {OP_NAMES[o]}
                     </option>
@@ -517,6 +532,11 @@ export function CamPanel(props: Props) {
               </ul>
             )}
           </div>
+          {props.simProblems.map((m) => (
+            <div key={m} className="form-error" role="alert">
+              {m}
+            </div>
+          ))}
           <div className="machine-row">
             <label className="form-label" htmlFor="machine">
               Machine
@@ -541,8 +561,8 @@ export function CamPanel(props: Props) {
             <span className="grow muted" data-testid="cam-total">
               Total {formatTime(plan ? totalSeconds(plan) : 0)}
             </span>
-            <button className={'btn' + (props.simulating ? ' on' : '')} disabled={!canSave && !props.simulating} aria-pressed={props.simulating} onClick={props.onSimulate}>
-              {props.simulating ? 'Stop' : 'Simulate'}
+            <button className={'btn' + (props.simulating ? ' on' : '')} disabled={props.simBusy || (!canSave && !props.simulating)} aria-pressed={props.simulating} onClick={props.onSimulate}>
+              {props.simBusy ? 'Simulating…' : props.simulating ? 'Stop' : 'Simulate'}
             </button>
             <button className="btn pri" disabled={!canSave} onClick={props.onSave}>
               Save G-code
@@ -642,7 +662,9 @@ function SettingsForm(props: SettingsProps) {
   /** Its shapes and depths come from the V-carve it clears. */
   const isClearing = tp.clears !== undefined;
   const clearing = isCarve ? clearingFor(doc.toolpaths, tp.id) : undefined;
-  const isProfile = tp.op !== 'pocket' && !isCarve;
+  const isProfile = tp.op !== 'pocket' && !isCarve && !tp.carve;
+  const model = doc.reliefs?.find((r) => r.id === tp.carve?.relief);
+  const depthName = isCarve ? 'Flat depth' : tp.carve ? 'Max depth' : 'Cut depth';
   const f = row.feature;
   const own = CUT_KEYS.some((k) => tp[k] !== undefined);
   const bf = tp.bottomFinish;
@@ -658,7 +680,8 @@ function SettingsForm(props: SettingsProps) {
         <span className="form-label">Name</span>
         <TextField label="Toolpath name" value={tp.name} onValue={(v) => patch({ name: v })} />
       </div>
-      {tp.shapes && (
+      {tp.carve && <CarveSettings doc={doc} tp={tp} tool={tool} stepover={tp.stepover ?? base.stepover} patch={patch} />}
+      {tp.shapes && !tp.carve && (
         <div className="form-row">
           <span className="form-label">Shapes</span>
           <span className="grow">{tp.shapes.length === 0 ? 'None picked' : tp.shapes.length === 1 ? '1 shape' : `${tp.shapes.length} shapes`}</span>
@@ -683,27 +706,29 @@ function SettingsForm(props: SettingsProps) {
       )}
       {!isClearing && !tp.inlay && (
         <>
+          {!tp.carve && (
+            <div className="form-row">
+              <span className={'form-label' + (tp.startDepth !== undefined || tp.startDepthExpr ? ' changed' : '')}>Start depth</span>
+              <DepthField
+                label="Start depth"
+                units={u}
+                zero
+                value={tp.startDepth}
+                expr={tp.startDepthExpr}
+                fallback={f ? Math.max(0, props.stockTop - f.top) : 0}
+                onSet={(v) => patch({ startDepth: v.value, startDepthExpr: v.expr, startDepthUnits: undefined })}
+              />
+            </div>
+          )}
           <div className="form-row">
-            <span className={'form-label' + (tp.startDepth !== undefined || tp.startDepthExpr ? ' changed' : '')}>Start depth</span>
+            <span className={'form-label' + (tp.cutDepth !== undefined || tp.cutDepthExpr ? ' changed' : '')}>{depthName}</span>
             <DepthField
-              label="Start depth"
-              units={u}
-              zero
-              value={tp.startDepth}
-              expr={tp.startDepthExpr}
-              fallback={f ? Math.max(0, props.stockTop - f.top) : 0}
-              onSet={(v) => patch({ startDepth: v.value, startDepthExpr: v.expr, startDepthUnits: undefined })}
-            />
-          </div>
-          <div className="form-row">
-            <span className={'form-label' + (tp.cutDepth !== undefined || tp.cutDepthExpr ? ' changed' : '')}>{isCarve ? 'Flat depth' : 'Cut depth'}</span>
-            <DepthField
-              label={isCarve ? 'Flat depth' : 'Cut depth'}
+              label={depthName}
               placeholder={isCarve ? 'Full' : undefined}
               units={u}
               value={tp.cutDepth}
               expr={tp.cutDepthExpr}
-              fallback={f ? f.top - f.bottom : undefined}
+              fallback={f ? f.top - f.bottom : model && model.depth + model.size[2]}
               onSet={(v) => patch({ cutDepth: v.value, cutDepthExpr: v.expr, cutDepthUnits: undefined })}
             />
           </div>
@@ -737,7 +762,7 @@ function SettingsForm(props: SettingsProps) {
         exprs={tp.exprs ?? {}}
         onChange={(k, v, e) => patch({ [k]: v === undefined || (v === base[k] && !e) ? undefined : v, exprs: { [k]: e } })}
       />
-      {(!isCarve || needsStepover(tp)) && (
+      {tp.op !== 'relief3dFinish' && (!isCarve || needsStepover(tp)) && (
         <div className="form-row">
           <span className="form-label">Direction</span>
           <Seg
@@ -769,13 +794,13 @@ function SettingsForm(props: SettingsProps) {
           </select>
         </div>
       )}
-      {!isCarve && (
+      {!isCarve && tp.op !== 'relief3dFinish' && (
         <label className="form-row check">
           <input type="checkbox" checked={!tp.plungeStraight} onChange={(e) => patch({ plungeStraight: e.target.checked ? undefined : true })} />
           <span>Ramp in</span>
         </label>
       )}
-      {!isCarve && !tp.plungeStraight && (
+      {!isCarve && tp.op !== 'relief3dFinish' && !tp.plungeStraight && (
         <div className="form-row sub">
           <span className="form-label">Angle</span>
           <OptField
@@ -879,7 +904,7 @@ function SettingsForm(props: SettingsProps) {
               )}
             </>
           )}
-          {!isCarve && !isClearing && (
+          {!isCarve && !isClearing && !tp.carve && (
             <>
               <label className="form-row check">
                 <input type="checkbox" checked={!!sf} onChange={(e) => patch({ sideFinish: e.target.checked ? { passes: 1, reverse: false } : undefined })} />

@@ -13,8 +13,8 @@ import { AREA } from '../views/SketchView2D';
 import { DEFAULT_OPTIONS, isDrawTool, type ToolId, type ToolOptions } from '../views/tools';
 import { ModelView3D, type Projection, type View3DHandle } from '../views/ModelView3D';
 import { SketchView2D, type ViewHandle } from '../views/SketchView2D';
-import { bitFor } from '../core/camCommands';
-import { ALL_OPS, CamPanel, OP_NAMES } from './CamPanel';
+import { bitFor, isReliefOp } from '../core/camCommands';
+import { ALL_OPS, CARVE_OPS, CamPanel, OP_NAMES } from './CamPanel';
 import { Icon } from './icons';
 import { ParameterTable } from './ParameterTable';
 import { PatternBar, type PickedCenter } from './PatternBar';
@@ -64,14 +64,19 @@ import { NestPanel, TURN_ANGLES, draftBox as nestBox, type NestDraft } from './N
 import { InlayPanel, inlayCommand, newInlay, type InlayDraft } from './InlayPanel';
 import { useNest } from './useNest';
 import { Seg } from './fields';
-import { simulateJob as runSimulation } from '../cam/simulateJob';
+import { simulateJob as runSimulation, simulateJobWith, type Simulated } from '../cam/simulateJob';
 import type { SimGrid } from '../cam/sim';
 import { pinCentres, sideBoxes, turnMoves, turnOf, turnXY } from '../cam/turn';
+import { BackgroundCarver, loadStl, simulateInBackground } from '../cam/relief/runner';
+import { cellFor } from '../cam/relief/rough';
+import type { Mesh } from '../cam/relief/drop';
+import { ImportStl } from './ImportStl';
+import { ReliefList } from './ReliefList';
 import { MM_PER_INCH } from '../core/units';
 import { StockPanel, withSize, zeroName, type StockPick } from './StockPanel';
 import { boxSnaps, type BoardLabel, type CamOverlay, type CamPick, type SheetBox } from '../views/camOverlay';
 import type { Cam3D } from '../views/ModelView3D';
-import { askSavePath, baseName, closeWindow, installFusionAddin, onWindowClose, openFile, saveFiles, saveTo, sentFile } from './platform';
+import { askSavePath, baseName, closeWindow, installFusionAddin, onWindowClose, openBytes, openFile, saveFiles, saveTo, sentFile } from './platform';
 import { FusionDialog } from './FusionDialog';
 import { PARTS_EXTENSION, parseParts, type FusionFile } from '../fusion/read';
 import { readImport } from '../fusion/place';
@@ -179,6 +184,17 @@ export function App({ autosave }: { autosave: Autosaver }) {
   /** Inlay settings while their panel is open, and whether its shapes are being clicked. */
   const [inlayDraft, setInlayDraft] = useState<InlayDraft | null>(null);
   const [inlayPick, setInlayPick] = useState(false);
+  /** The simulation being worked out, and what the last one found wrong. */
+  const [simBusy, setSimBusy] = useState(false);
+  const [simProblems, setSimProblems] = useState<readonly string[]>([]);
+  const simRun = useRef(0);
+  /** The STL file being read or waiting in the import window, and the 3D model picked. */
+  const [stl, setStl] = useState<{ name: string; read: { mesh: Mesh; notes: readonly string[] } | null } | null>(null);
+  const [pickedRelief, setPickedRelief] = useState<string | null>(null);
+  // 3D toolpaths are worked out in the background; `carved` counts the ones that came back.
+  const [carved, setCarved] = useState(0);
+  const [carving, setCarving] = useState(0);
+  const [{ carver, atOnce }] = useState(() => new BackgroundCarver(() => setCarved((n) => n + 1), setCarving));
   const [gcodeMenu, setGcodeMenu] = useState(false);
   /** Save G-code for the open board only, or for every board. */
   const [saveAll, setSaveAll] = useState(false);
@@ -303,11 +319,11 @@ export function App({ autosave }: { autosave: Autosaver }) {
   }, [previewDoc, buildPreview, shownModel]);
   // CAM: worked out from the document (a frame late, so editing stays smooth).
   const camDoc = useDeferredValue(doc);
-  const plan = useMemo(() => (camDoc.stock ? planCam(camDoc) : null), [camDoc]);
+  const plan = useMemo(() => (camDoc.stock ? planCam(camDoc, carver) : null), [camDoc, carver, carved]);
   /** The document and its plan right now. The plan on screen may still be behind the last edit; G-code must never be. */
   const planNow = () => {
     const now = store.getDocument();
-    return { doc: now, plan: now === camDoc ? plan : now.stock ? planCam(now) : null };
+    return { doc: now, plan: now === camDoc ? plan : now.stock ? planCam(now, carver) : null };
   };
   /** The job as it would be with the stock setup being edited, and the boards pushed aside to make room for it. */
   const draft = useMemo(() => {
@@ -379,7 +395,12 @@ export function App({ autosave }: { autosave: Autosaver }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [newBoardBox]);
   // The simulation shows one moment of the job; any change to the job ends it.
-  useEffect(() => setSim(null), [doc]);
+  useEffect(() => {
+    setSim(null);
+    setSimBusy(false);
+    setSimProblems([]);
+    simRun.current++;
+  }, [doc]);
   const nesting = nestDraft !== null;
   const nestParts = useMemo(() => (nesting ? partsToNest(doc, selectedCurves) : null), [nesting, doc, selectedCurves]);
   const nestAsk = useMemo(() => {
@@ -447,6 +468,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
       ? []
       : [...plan.rows, ...plan.proposals]
           .filter((r) => (!r.toolpath || r.toolpath.enabled) && (!plan.two || r.side === camSide || r.spec.key === pickedRow))
+          // 3D toolpaths cover the whole model with lines, so they show only while picked.
+          .filter((r) => !r.spec.carve || r.spec.key === pickedRow)
           .map((r) => ({ moves: r.side === 'bottom' && plan.two ? turnMoves(r.moves, plan.two.turn) : r.moves, on: r.spec.key === pickedRow }));
     // Where the machine's zero is on the board: for the face listed, or the first one during setup.
     const two = stockDraft ? stockDraft.twoSided : plan?.two ? doc.stock?.twoSided : undefined;
@@ -493,6 +516,11 @@ export function App({ autosave }: { autosave: Autosaver }) {
     const all = stockDraft || !plan ? [] : [...plan.rows, ...plan.proposals].filter((r) => !r.toolpath || r.toolpath.enabled);
     return { stock: box, others, paths: sim ? [] : turn ? all.map((r) => ({ moves: r.side === 'bottom' ? turnMoves(r.moves, turn) : r.moves, on: r.spec.key === pickedRow })) : camOverlay.paths, sim };
   }, [camOverlay, boards, stockDraft, draftBox, plan, sim, pickedRow]);
+
+  const shownStock = stockDraft ? (typeof draftBox === 'string' ? null : draftBox) : plan && typeof plan.stock !== 'string' ? plan.stock : null;
+  const reliefs = doc.reliefs;
+  // Models sit below the stock top, or on the sketch plane until there is stock.
+  const reliefs3d = useMemo(() => (reliefs ?? []).map((relief) => ({ relief, top: shownStock ? shownStock.top - relief.depth : relief.size[2] })), [reliefs, shownStock?.top]);
 
   // While a face is being picked, shade depths so the faces can be told apart.
   const shownDepth: DepthMode = facePick && depthMode === 'off' ? 'grey' : depthMode;
@@ -661,7 +689,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
   };
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
-      if (partJob || closing || leftCopies.length || bitsOpen || fromFusion) return;
+      if (partJob || closing || leftCopies.length || bitsOpen || fromFusion || stl) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       const file = [...(e.clipboardData?.files ?? [])].find(isPicture);
       if (!file) return;
@@ -752,6 +780,11 @@ export function App({ autosave }: { autosave: Autosaver }) {
       tools.send({ type: 'deleteConstraints', ids: [tools.open] });
       return;
     }
+    if (selectedCurves.size === 0 && pickedRelief && doc.reliefs?.some((r) => r.id === pickedRelief)) {
+      const err = store.dispatch({ type: 'deleteRelief', id: pickedRelief });
+      if (err) showError(err);
+      return;
+    }
     if (selectedCurves.size === 0) return;
     const err = store.dispatch({ type: 'deleteCurves', ids: [...selectedCurves] });
     if (err) showError(err);
@@ -824,6 +857,23 @@ export function App({ autosave }: { autosave: Autosaver }) {
     sentFile().then((f) => f && readFusion(f.text), (e) => showError(String(e)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const importStl = async () => {
+    try {
+      const f = await openBytes({ name: 'STL model', extensions: ['stl'] });
+      if (!f) return;
+      const name = baseName(f.path).replace(/\.stl$/i, '');
+      setStl({ name, read: null });
+      const read = await loadStl(f.data.buffer);
+      if (typeof read === 'string') {
+        setStl(null);
+        return showError(read);
+      }
+      setStl({ name, read });
+    } catch (e) {
+      setStl(null);
+      showError(e instanceof Error ? e.message : String(e));
+    }
+  };
 
   // For the browser tests: show a known area so they can click at known spots.
   useEffect(() => {
@@ -1044,6 +1094,40 @@ export function App({ autosave }: { autosave: Autosaver }) {
     if (shapes.length === 0 && view !== '2d') show('2d');
     setTpShapePick(shapes.length === 0 ? id : null);
   };
+  /** A toolpath that carves the picked 3D model, or the newest one. */
+  const newCarving = (op: OpKind) => {
+    const list = doc.reliefs ?? [];
+    const relief = list.find((r) => r.id === pickedRelief) ?? list[list.length - 1];
+    if (!relief) return showError('Import an STL file first');
+    const material = doc.stock?.material;
+    setCamOpen(true);
+    if (!material) {
+      if (!stockDraft) openStockSetup();
+      return showError('Set up stock first');
+    }
+    if (stockDraft) return showError('Stock setup is still open');
+    const rough = op === 'relief3dRough';
+    // The bit the last toolpath of this kind used, else the first that fits.
+    const last = [...doc.toolpaths].reverse().find((t) => t.op === op);
+    const fits = material.tools.find((t) => (rough ? t.id === material.pocketTool : t.type === 'ball' || t.type === 'taperball'));
+    const toolId = last?.toolId ?? fits?.id;
+    if (!toolId) return showError('The bit library has no ball nose');
+    const id = `T${doc.nextId}`;
+    const n = doc.toolpaths.filter((t) => t.op === op).length + 1;
+    const err = store.dispatch({
+      type: 'addToolpath',
+      toolpath: { name: `${OP_NAMES[op]} ${n}`, op, toolId, direction: 'climb', tabs: 0, enabled: true, carve: { relief: relief.id, area: 'outline', ...(rough ? { leave: 0.02 * MM_PER_INCH } : {}) } },
+    });
+    if (err) return showError(err);
+    closeTrace();
+    closeBars();
+    setTool('select');
+    setTpShapePick(null);
+    // Models are carved from the top.
+    setCamSide('top');
+    setOpenToolpath(id);
+    setPickedRow(id);
+  };
   const camPick = useMemo((): CamPick | null => {
     if (centerPick) {
       return {
@@ -1181,11 +1265,25 @@ export function App({ autosave }: { autosave: Autosaver }) {
     const { doc, plan } = planNow();
     if (!plan || typeof plan.stock === 'string') return;
     const st = plan.stock;
-    const cell = Math.max(0.2, Math.max(st.maxX - st.minX, st.maxY - st.minY) / 700);
-    const grid = runSimulation(doc, plan, jobName(), cell, machine);
-    if (typeof grid === 'string') return showError(grid);
-    setSim(grid);
-    show('3d');
+    const done = (res: Simulated | string) => {
+      if (typeof res === 'string') return showError(res);
+      setSim(res.grid);
+      setSimProblems(res.hits.map((h) => (h.part === 'nut' ? `The collet nut hits the wood. ${h.tool.name} has to stick out ${formatLength(h.need, doc.units)}` : `The shank hits the wood. ${h.tool.name} needs a cutting length of ${formatLength(h.need, doc.units)}`)));
+      show('3d');
+    };
+    if (plan.rows.some((r) => r.toolpath?.enabled && isReliefOp(r.spec.op))) {
+      // 3D carving has finer detail and far more moves.
+      const run = ++simRun.current;
+      setSimBusy(true);
+      void simulateJobWith(simulateInBackground, doc, plan, jobName(), cellFor(st, 0.15, 1.5e6), machine).then((res) => {
+        // The job changed meanwhile: what was simulated no longer counts.
+        if (run !== simRun.current) return;
+        setSimBusy(false);
+        done(res);
+      });
+      return;
+    }
+    done(runSimulation(doc, plan, jobName(), Math.max(0.2, Math.max(st.maxX - st.minX, st.maxY - st.minY) / 700), machine));
   };
   /** What this board's G-code files start with: the job, and the board when there are several. */
   const programName = () => [jobName(), activeBoard(store.getDocument())?.name].filter(Boolean).join(' ');
@@ -1193,7 +1291,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
     setGcodeMenu(false);
     const { doc, plan } = planNow();
     if (!plan) return;
-    const files = all && doc.boards ? exportBoards(doc, jobName(), mode, machine) : doc.sheets && doc.sheets.count > 1 ? exportSheets(doc, programName(), mode, machine) : exportGcode(doc, plan, programName(), mode, machine);
+    const files = all && doc.boards ? exportBoards(doc, jobName(), mode, machine, atOnce) : doc.sheets && doc.sheets.count > 1 ? exportSheets(doc, programName(), mode, machine, atOnce) : exportGcode(doc, plan, programName(), mode, machine);
     if (typeof files === 'string') return showError(files);
     try {
       const where = await saveFiles(files, { name: `${machine.name} G-code`, extensions: [...new Set([machine.fileExtension, 'tap', 'nc', 'txt'])] }, 'Folder for the G-code files');
@@ -1246,6 +1344,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
     setBitsOpen(null);
     setTpShapePick(null);
     setPickedRow(null);
+    setPickedRelief(null);
     setTool('select');
     setJobCount((n) => n + 1);
   };
@@ -1333,7 +1432,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // The bit library covers the app: no drawing, deleting or undoing behind it.
-      if (bitsOpen) return;
+      if (bitsOpen || stl) return;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
       const at = e.target;
@@ -1444,6 +1543,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
         { separator: true, label: '' },
         { label: 'Import SVG or DXF…', shortcut: 'Ctrl+I', onSelect: () => importInput.current?.click() },
         { label: 'Trace picture…', shortcut: 'Ctrl+T', onSelect: () => pictureInput.current?.click() },
+        { label: 'Import STL…', onSelect: () => void importStl() },
         { label: 'Import from Fusion…', onSelect: () => void importFusion() },
         { separator: true, label: '' },
         { label: 'Install Fusion add-in…', onSelect: () => void installAddin() },
@@ -1456,7 +1556,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
         { label: 'Redo', shortcut: 'Ctrl+Y', disabled: !store.canRedo(), onSelect: store.redo },
         { separator: true, label: '' },
         { label: 'Select all', shortcut: 'Ctrl+A', onSelect: selectAll },
-        { label: 'Delete', shortcut: 'Del', disabled: selectedCurves.size === 0, onSelect: deleteSelection },
+        { label: 'Delete', shortcut: 'Del', disabled: selectedCurves.size === 0 && !pickedRelief, onSelect: deleteSelection },
       ],
     },
     {
@@ -1504,8 +1604,9 @@ export function App({ autosave }: { autosave: Autosaver }) {
         { separator: true, label: '' },
         ...ALL_OPS.map((op) => ({ label: `${OP_NAMES[op]}…`, onSelect: () => newToolpath(op) })),
         { label: 'Inlay…', checked: inlayDraft?.id === null, onSelect: () => openInlay(null) },
+        ...CARVE_OPS.map((op) => ({ label: `${OP_NAMES[op]}…`, disabled: !doc.reliefs, onSelect: () => newCarving(op) })),
         { separator: true, label: '' },
-        { label: 'Simulate', checked: !!sim, disabled: !plan?.rows.some((r) => r.toolpath?.enabled), onSelect: simulateJob },
+        { label: 'Simulate', checked: !!sim, disabled: simBusy || !plan?.rows.some((r) => r.toolpath?.enabled), onSelect: simulateJob },
         { label: 'Save G-code…', disabled: !plan?.rows.some((r) => r.toolpath?.enabled), onSelect: startSaveGcode },
       ],
     },
@@ -1561,6 +1662,17 @@ export function App({ autosave }: { autosave: Autosaver }) {
           onToggle={() => setLeftOpen((o) => !o)}
           dispatch={store.dispatch}
           onError={showError}
+          models={
+            <ReliefList
+              doc={doc}
+              stock={shownStock}
+              picked={pickedRelief}
+              onPick={setPickedRelief}
+              onImport={() => void importStl()}
+              dispatch={store.dispatch}
+              onError={showError}
+            />
+          }
         />
         <div className="center">
         <main className="canvas-area">
@@ -1631,11 +1743,13 @@ export function App({ autosave }: { autosave: Autosaver }) {
                   : camPick
               }
               trace={trace?.overlay ?? null}
+              relief={pickedRelief}
+              onRelief={setPickedRelief}
             />
           </div>
           {seen3d && (
             <div className="view" style={{ display: view === '3d' ? 'block' : 'none' }}>
-              <ModelView3D doc={previewDoc ?? doc} model={shownModel} projection={projection} cam={cam3d} ref={view3d} />
+              <ModelView3D doc={previewDoc ?? doc} model={shownModel} projection={projection} cam={cam3d} reliefs={reliefs3d} ref={view3d} />
             </div>
           )}
           {view === '2d' && tools.mode === 'con' && <ConstrainBar tools={tools} />}
@@ -1826,7 +1940,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
           onOpenBoard={(id) => openBoardSheet(id, null)}
           onAddBoard={addBoard}
           onSplitSheets={splitSheets}
-          onNewToolpath={newToolpath}
+          onNewToolpath={(op) => (isReliefOp(op) ? newCarving(op) : newToolpath(op))}
           expanded={openToolpath}
           onExpand={setOpenToolpath}
           picked={pickedRow}
@@ -1834,6 +1948,9 @@ export function App({ autosave }: { autosave: Autosaver }) {
           dispatch={store.dispatch}
           onError={showError}
           simulating={!!sim}
+          carving={carving}
+          simProblems={simProblems}
+          simBusy={simBusy}
           onSimulate={simulateJob}
           onSave={startSaveGcode}
           machine={machine}
@@ -1998,6 +2115,34 @@ export function App({ autosave }: { autosave: Autosaver }) {
             </div>
           </div>
         </div>
+      )}
+      {stl && !stl.read && (
+        <div className="modal-back">
+          <div className="modal" role="status">
+            Reading {stl.name}…
+          </div>
+        </div>
+      )}
+      {stl?.read && (
+        <ImportStl
+          units={doc.units}
+          name={stl.name}
+          mesh={stl.read.mesh}
+          notes={stl.read.notes}
+          onCancel={() => setStl(null)}
+          onImport={(spec) => {
+            const at = shownStock ? { x: (shownStock.minX + shownStock.maxX) / 2, y: (shownStock.minY + shownStock.maxY) / 2 } : { x: 0, y: 0 };
+            const id = `R${doc.nextId}`;
+            const err = store.dispatch({ type: 'addRelief', relief: { ...spec, ...at } });
+            if (err) return showError(err);
+            setStl(null);
+            setTool('select');
+            setSelection(new Set());
+            setLeftOpen(true);
+            setPickedRelief(id);
+            setTimeout(() => view2d.current?.home(), 50);
+          }}
+        />
       )}
       {gcodeMenu && (
         <div className="modal-back" onClick={() => setGcodeMenu(false)}>

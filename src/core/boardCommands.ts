@@ -35,6 +35,8 @@ export type BoardCommand =
       readonly dx: number;
       readonly dy: number;
       readonly ids: readonly string[];
+      /** The 3D models on it (Relief.id). */
+      readonly models?: readonly string[];
       /** New feature keys, by toolpath id, for toolpaths whose feature is known by its place. */
       readonly rekey?: Readonly<Record<string, string>>;
     };
@@ -152,7 +154,7 @@ function splitSheets(doc: BilldDocument, cmd: Extract<BoardCommand, { type: 'spl
       // Clearing stays with the copy of its V-carve.
       const clears = t.clears && ids.get(t.clears);
       if (t.clears && !clears) return [];
-      return [{ ...own, id: to, key: t.shapes || clears ? to : t.key, ...(clears ? { clears } : {}) }];
+      return [{ ...own, id: to, key: t.shapes || t.carve || clears ? to : t.key, ...(clears ? { clears } : {}) }];
     });
     const moved = moveSetup(doc, { stock: { ...stock, thickness: part.thickness, modelAt: part.modelAt }, toolpaths }, new Set(), dx, 0, {});
     // A size read from a drawn shape is only true of the first sheet.
@@ -218,7 +220,8 @@ export function applyBoardCommand(doc: BilldDocument, cmd: BoardCommand): Result
       const moved = new Set(Object.keys(doc.sketch.points).filter((id) => sketch.points[id] !== doc.sketch.points[id]));
       const next = moveSetup(doc, setup, moved, cmd.dx, cmd.dy, cmd.rekey ?? {});
       // Dimensions from this board's shapes to anything that stays behind go.
-      const out = rulesAfterMove({ ...loose, sketch, patterns }, new Set([...cmd.ids, ...moved]));
+      const ruled = rulesAfterMove({ ...loose, sketch, patterns }, new Set([...cmd.ids, ...moved]));
+      const out = cmd.models?.length ? { ...ruled, reliefs: ruled.reliefs?.map((r) => (cmd.models!.includes(r.id) ? { ...r, x: r.x + cmd.dx, y: r.y + cmd.dy } : r)) } : ruled;
       if (board.setup === null) return { ok: true, doc: withSetup(out, next, loose.boards!) };
       return { ok: true, doc: { ...out, boards: loose.boards!.map((b) => (b.id === cmd.id ? { ...b, setup: next } : b)) } };
     }

@@ -14,6 +14,7 @@ import { loopTable } from '../core/areas';
 import { sketchBounds } from '../core/sketchQuery';
 import { MIN_AREA, areaMm2, meet } from './clip';
 import { discs, pinCentres } from './turn';
+import { reliefBox } from './relief/place';
 
 export interface StockBox {
   readonly minX: number;
@@ -72,10 +73,11 @@ export function boardSpan(doc: BilldDocument, board: Board): Box | string {
   return typeof r === 'string' || !sheets ? r : { ...r, maxX: r.maxX + (sheets.count - 1) * sheets.pitch };
 }
 
-/** The box around the visible drawing and every board, or null when there is neither. */
+/** The box around the visible drawing, 3D models and every board, or null when there is nothing. */
 export function jobBounds(doc: BilldDocument): Box | null {
   const boards = doc.boards ? doc.boards.map((b) => boardSpan(doc, b)) : doc.stock ? [stockRect(doc, doc.stock)] : [];
-  return [sketchBounds(doc), ...boards].reduce<Box | null>((b, s) => {
+  const models = (doc.reliefs ?? []).filter((r) => r.visible).map(reliefBox);
+  return [sketchBounds(doc), ...models, ...boards].reduce<Box | null>((b, s) => {
     if (!s || typeof s === 'string') return b;
     if (!b) return s;
     return { minX: Math.min(b.minX, s.minX), minY: Math.min(b.minY, s.minY), maxX: Math.max(b.maxX, s.maxX), maxY: Math.max(b.maxY, s.maxY) };

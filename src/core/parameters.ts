@@ -152,7 +152,7 @@ export function listParameters(doc: BilldDocument, resolved?: (t: Toolpath) => {
   if (stock) add('stock', doc.boards?.find((b) => b.setup === null)?.name ?? 'Stock', STOCK_BOXES, stockNumbers(stock), stock.exprs, false, (key, v, expr) => setStock(stock, key, v, expr));
   for (const t of doc.toolpaths) {
     const r = resolved?.(t);
-    for (const [key, label] of [['startDepth', 'Start depth'], ['cutDepth', t.op === 'vcarve' ? 'Flat depth' : 'Cut depth']] as const) {
+    for (const [key, label] of [['startDepth', 'Start depth'], ['cutDepth', t.op === 'vcarve' ? 'Flat depth' : t.carve ? 'Max depth' : 'Cut depth']] as const) {
       const expr = t[`${key}Expr`];
       const value = expr === undefined ? t[key] : r?.[key];
       if (value === undefined && expr === undefined) continue;

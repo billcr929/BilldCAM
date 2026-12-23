@@ -7,6 +7,8 @@ import { check, type Asked, type Danger, type Finding, type Grid, type ProgramFi
 import { MACH3, type PostDefinition } from '../cam/post';
 import type { Dialect } from './interpreter';
 import type { Job } from './jobs';
+import type { BilldDocument } from '../core/model';
+import type { StockBox } from '../cam/stock';
 
 export type Fault = Danger | 'gouge' | 'stray-cut' | 'not-cleared' | 'tabs-cut' | 'fewer-tabs';
 
@@ -28,26 +30,36 @@ const Z_TOL = 0.02;
 /** What the user asked of a toolpath. Finish passes may be set to bite deeper than the pass depth. */
 export function asked(row: PlannedRow): Asked {
   const floor = row.spec.bottomFinish;
-  const { type, diameter, number, angle } = row.tool!;
-  if (type !== 'flat' && type !== 'ball' && type !== 'vbit') throw new Error(`The checker doesn’t know this bit: ${type}`);
+  const carving = row.spec.op === 'relief3dFinish';
+  const { type, diameter, number, angle, tip, taper, cutLength, shank, stickOut, nut } = row.tool!;
+  if (type !== 'flat' && type !== 'ball' && type !== 'vbit' && type !== 'taperball') throw new Error(`The checker doesn’t know this bit: ${type}`);
   return {
     name: row.spec.name,
-    bit: { type, diameter, number, ...(angle === undefined ? {} : { angle }) },
+    bit: {
+      type,
+      diameter,
+      number,
+      ...(angle === undefined ? {} : { angle }),
+      ...(type === 'taperball' ? { tip, taper } : {}),
+      ...(cutLength !== undefined && shank !== undefined && stickOut !== undefined && nut !== undefined ? { body: { cutLength, shank, stickOut, nut } } : {}),
+    },
     rpm: row.cut!.rpm,
     feed: row.cut!.feed,
     plunge: row.cut!.plunge,
-    passDepth: Math.max(row.cut!.stepdown, row.spec.sideFinish?.depth ?? 0, floor ? floor.leave / floor.passes : 0),
+    passDepth: Math.max(row.cut!.stepdown, row.spec.sideFinish?.depth ?? 0, floor ? floor.leave / floor.passes : 0) + (carving ? 0.05 : 0),
+    // 3D finishing knows the wood only on a grid, so a bite may come out a hair over.
+    // Beside the steep walls of a 3D model the last lines shave the side, as a light finishing pass does.
+    ...(carving ? { shave: Math.min(0.15, diameter * 0.08) } : {}),
   };
 }
 
-export function verify(job: Job, machine: PostDefinition = MACH3): Verdict {
-  const { doc } = job;
+/** The job's G-code, run through the checker. `cell` is how fine the wood is, mm. */
+export function cutJob(doc: BilldDocument, name: string, mode: 'perBit' | 'single', cellOf: (live: readonly PlannedRow[], stock: StockBox) => number, machine: PostDefinition = MACH3) {
   const plan = planCam(doc);
   const stock = plan.stock;
   if (typeof stock === 'string') throw new Error(stock);
   const live = plan.rows.filter((r) => r.toolpath?.enabled);
-  if (live.length === 0) return { issues: [], moves: 0, toolpaths: 0, files: [] };
-  const saved = exportGcode(doc, plan, `job ${job.seed}`, job.mode, machine);
+  const saved = live.length === 0 ? [] : exportGcode(doc, plan, name, mode, machine);
   if (typeof saved === 'string') throw new Error(saved);
 
   let next = 0;
@@ -60,15 +72,21 @@ export function verify(job: Job, machine: PostDefinition = MACH3): Verdict {
   if (next !== live.length) throw new Error(`${live.length} toolpaths but ${next} in the files`);
 
   const { x: zx, y: zy, z: zz } = stock.zero;
-  // Fine enough to see a tab beside the smallest bit; a sliver thinner than a cell can slip through.
-  const thinnest = Math.min(...live.map((r) => r.tool!.diameter));
-  const cell = Math.min(thinnest / 5, Math.max(0.25, Math.max(stock.maxX - stock.minX, stock.maxY - stock.minY) / 400));
-  const { findings, grid, moves } = check(
+  const checked = check(
     files,
     { minX: stock.minX - zx, maxX: stock.maxX - zx, minY: stock.minY - zy, maxY: stock.maxY - zy, bottom: stock.bottom - zz, top: stock.top - zz },
-    cell,
+    cellOf(live, stock),
     machine.id as Dialect,
   );
+  return { ...checked, live, stock, files: saved };
+}
+
+export function verify(job: Job, machine: PostDefinition = MACH3): Verdict {
+  // Fine enough to see a tab beside the smallest bit; a sliver thinner than a cell can slip through.
+  const { findings, grid, moves, live, stock, files } = cutJob(job.doc, `job ${job.seed}`, job.mode, (live, s) => Math.min(...live.map((r) => r.tool!.diameter / 5), Math.max(0.25, Math.max(s.maxX - s.minX, s.maxY - s.minY) / 400)), machine);
+  if (live.length === 0) return { issues: [], moves: 0, toolpaths: 0, files: [] };
+  const { cell } = grid;
+  const { x: zx, y: zy, z: zz } = stock.zero;
   const issues: Issue[] = findings.map(({ danger, ...f }) => ({ fault: danger, ...f }));
   const add = (fault: Fault, detail: string, operation = '') => issues.push({ fault, file: 0, line: 0, operation, detail });
   const heights = (visit: (x: number, y: number, h: number, i: number, j: number) => void) => {
@@ -131,7 +149,7 @@ export function verify(job: Job, machine: PostDefinition = MACH3): Verdict {
       if (tabs.length < row.spec.tabs) add(row.spec.sideFinish ? 'tabs-cut' : 'fewer-tabs', `Asked for ${row.spec.tabs} tabs, ${tabs.length} left standing`, row.spec.name);
     }
   }
-  return { issues, moves, toolpaths: live.length, files: saved };
+  return { issues, moves, toolpaths: live.length, files };
 }
 
 /** Smallest gap between two parts, mm. */

@@ -20,6 +20,7 @@ import { applyNest, setActiveSheet, type ApplyNest, type SetActiveSheet } from '
 import { activeBoard, applyBoardCommand, shareMaterial, type BoardCommand } from './boardCommands';
 import { applyTextCommand, keepTexts, lettersIn, type TextCommand } from './textCommands';
 import { applyInlayCommand, matchBits, type InlayCommand } from './inlayCommands';
+import { applyReliefCommand, type ReliefCommand } from './reliefCommands';
 import type { Units } from './units';
 
 export type Command =
@@ -51,6 +52,7 @@ export type Command =
   /** Several commands as one undo step; all of them or none. */
   | { type: 'batch'; commands: readonly Command[] }
   | TextCommand
+  | ReliefCommand
   /** Add geometry read from a file on a new layer, as one undo step. */
   | { type: 'importSketch'; layerName: string; points: AddCurves['points']; curves: AddCurves['curves'] }
   /** The same for several layers at once, the first on top. */
@@ -338,6 +340,13 @@ function run(doc: BilldDocument, cmd: Command): CommandResult {
     case 'applyNest':
     case 'setActiveSheet': {
       const r = cmd.type === 'applyNest' ? applyNest(doc, cmd) : setActiveSheet(doc, cmd);
+      return r.ok ? r : fail(doc, r.error);
+    }
+
+    case 'addRelief':
+    case 'updateRelief':
+    case 'deleteRelief': {
+      const r = applyReliefCommand(doc, cmd);
       return r.ok ? r : fail(doc, r.error);
     }
 

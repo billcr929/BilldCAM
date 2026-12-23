@@ -6,7 +6,7 @@
 import type { BilldDocument, BuildStep, Material, Side, Tool, ToolCut, Toolpath } from '../core/model';
 import { wrongBit } from '../core/bits';
 import type { ToolpathSpec } from '../core/camCommands';
-import { bitFor, clearingFor, cuttingOrder } from '../core/camCommands';
+import { bitFor, clearingFor, cuttingOrder, isReliefOp } from '../core/camCommands';
 import { FillRule, xor, type Paths64 } from 'clipper2-ts';
 import { evalLength, plainName, type Named, type NameLookup } from '../core/expr';
 import { resolveToolpath } from '../core/formulas';
@@ -30,6 +30,9 @@ import { vcarve, wallSlope, type VCarveJob, type VCarveResult } from './vcarve';
 import { discs, otherSide, pinCentres, sideBoxes, turnModel, turnMoves, turnOf, turnPaths, type Turn } from './turn';
 import { twoSidedFeatures } from './sides';
 import { looseParts, type Finished, type TabStrip } from './tabs';
+import { boxesOverlap } from './boards';
+import { reliefBox } from './relief/place';
+import { PENDING, carveNow, planCarving, type Carver } from './relief/plan';
 
 /** Settings a toolpath actually cuts with: its own, or the material's for the bit. */
 export interface ResolvedCut {
@@ -56,6 +59,8 @@ export interface PlannedRow {
   readonly warning?: string;
   /** The area it cuts, or cuts round. Clipper units. */
   readonly region?: Paths64;
+  /** A 3D toolpath still being worked out in the background. */
+  readonly pending?: boolean;
   /** Estimated cutting time. */
   readonly seconds: number;
   /** Goes all the way through the stock, so tabs make sense. */
@@ -152,7 +157,7 @@ export function proposalFor(f: CamFeature, m: Material): ToolpathSpec {
 }
 
 /** A V-carve only steps over on a flat floor. */
-export const needsStepover = (t: Pick<ToolpathSpec, 'op' | 'cutDepth' | 'cutDepthExpr' | 'inlay'>): boolean => t.op === 'pocket' || (t.op === 'vcarve' && (t.inlay !== undefined || t.cutDepth !== undefined || t.cutDepthExpr !== undefined));
+export const needsStepover = (t: Pick<ToolpathSpec, 'op' | 'cutDepth' | 'cutDepthExpr' | 'inlay'>): boolean => t.op === 'pocket' || isReliefOp(t.op) || (t.op === 'vcarve' && (t.inlay !== undefined || t.cutDepth !== undefined || t.cutDepthExpr !== undefined));
 
 export function resolveCut(spec: ToolpathSpec, m: Material): { tool: Tool; cut: ResolvedCut } | string {
   const tool = m.tools.find((t) => t.id === spec.toolId);
@@ -828,7 +833,26 @@ function unplanned(feature: CamFeature | null, toolpath: Toolpath, spec: Toolpat
   return { feature, toolpath, spec: typeof spec === 'string' ? toolpath : spec, tool: null, cut: null, moves: [], error: why, seconds: 0, through: false, depth: null, side };
 }
 
-function planTwoSided(doc: BilldDocument, model: BuiltModel, full: StockBox, uncut: readonly BuildStep[]): CamPlan {
+/** The 3D toolpaths, by id. Asks the carver once. */
+function carvedRows(doc: BilldDocument, stock: StockBox, ready: readonly Ready[], m: Material, values: NameLookup, carver: Carver): Map<string, PlannedRow> {
+  const list = ready.flatMap(({ t, spec }) => (isReliefOp(t.op) && t.enabled && t.side !== 'bottom' && typeof spec !== 'string' ? [{ ...spec, id: t.id }] : []));
+  const rows = new Map<string, PlannedRow>();
+  if (list.length === 0) {
+    // Nothing is wanted any more: a background carver can stop.
+    carver({ stock, reliefs: [], tops: [], ops: [] });
+    return rows;
+  }
+  const carved = planCarving({ ...doc, toolpaths: list }, stock, m, values, (t) => resolveCut(t, m), carver);
+  for (const spec of list) {
+    const c = carved.get(spec.id)!;
+    const moves = c.error || !c.result ? [] : c.result.moves;
+    const seconds = c.cut ? moveSeconds(moves, { feed: c.cut.feed, plunge: c.cut.plunge, rapid: RAPID }) : 0;
+    rows.set(spec.id, { feature: null, toolpath: doc.toolpaths.find((t) => t.id === spec.id)!, spec, tool: c.tool, cut: c.cut, moves, error: c.error, ...(c.error === PENDING ? { pending: true } : {}), seconds, through: false, depth: c.depth, side: 'top' });
+  }
+  return rows;
+}
+
+function planTwoSided(doc: BilldDocument, model: BuiltModel, full: StockBox, uncut: readonly BuildStep[], carver: Carver): CamPlan {
   const stock = doc.stock!;
   const m = stock.material;
   const two = stock.twoSided!;
@@ -852,6 +876,8 @@ function planTwoSided(doc: BilldDocument, model: BuiltModel, full: StockBox, unc
   });
 
   const ready = doc.toolpaths.map((t): Ready => ({ t, f: claim(byKey, taken, t), spec: resolveToolpath(doc, t, values) }));
+  // One question for all 3D toolpaths: the carver drops older ones. They are the same whatever is suggested.
+  let models: Map<string, PlannedRow> | null = null;
   const jobsOn = (setup: Setup) =>
     ready
       .filter(({ t }) => sideOf(t) === setup.side)
@@ -859,6 +885,11 @@ function planTwoSided(doc: BilldDocument, model: BuiltModel, full: StockBox, unc
         const f = found && on(found, setup.side, setup.stock);
         const as = (row: PlannedRow): Planned => ({ spec: row.spec, plan: () => row });
         if (!t.enabled || typeof spec === 'string') return as(unplanned(f, t, spec, setup.side));
+        if (isReliefOp(t.op)) {
+          if (setup.side === 'bottom') return as(unplanned(null, t, spec, 'bottom', '3D models are carved from the top'));
+          models ??= carvedRows(doc, setup.stock, ready, m, values, carver);
+          return as(models.get(t.id)!);
+        }
         if (f && f.side !== setup.side) return as(unplanned(f, t, spec, setup.side, `It is cut from the ${f.side}`));
         if (t.clears) {
           const carve = ready.find((r) => r.t.id === t.clears && r.t.op === 'vcarve');
@@ -945,12 +976,13 @@ export function inlayProblem(doc: BilldDocument, id: string): string | null {
   return null;
 }
 
-export function planCam(doc: BilldDocument): CamPlan {
+/** `carver` works out 3D toolpaths; the app passes one that does it in the background. */
+export function planCam(doc: BilldDocument, carver: Carver = carveNow): CamPlan {
   const whole = modelOnBoard(doc, camModel(doc));
   const stock = resolveStock(doc, whole);
   const uncut = uncutSteps(doc);
   if (typeof stock === 'string' || !doc.stock) return { stock, features: [], rows: [], proposals: [], uncut, values: camValues(doc, whole, null), two: null };
-  if (doc.stock.twoSided) return planTwoSided(doc, whole, stock, uncut);
+  if (doc.stock.twoSided) return planTwoSided(doc, whole, stock, uncut, carver);
   uncut.push(...bottomCutsHere(doc));
   const m = doc.stock.material;
   const nested = !!doc.sheets && doc.sheets.count > 1;
@@ -966,10 +998,15 @@ export function planCam(doc: BilldDocument): CamPlan {
   const taken = new Set(doc.toolpaths.map((t) => t.key));
   const setup: Setup = { side: 'top', model, stock, turn: null, cleared: [], two: null };
   const ready = doc.toolpaths.map((t): Ready => ({ t, f: claim(byKey, taken, t), spec: resolveToolpath(doc, t, values) }));
+  const models = carvedRows(doc, stock, ready, m, values, carver);
   const jobs = ready.map(({ t, f, spec }): Planned => {
     const as = (row: PlannedRow): Planned => ({ spec: row.spec, plan: () => row });
     if (!t.enabled || typeof spec === 'string') return as(unplanned(f, t, spec, 'top'));
     if (t.side === 'bottom') return as(unplanned(f, t, spec, 'bottom', 'It cuts the bottom, but the stock is set to one side'));
+    if (isReliefOp(t.op)) {
+      const on = doc.reliefs?.find((r) => r.id === t.carve?.relief);
+      return as(nested && on && !boxesOverlap(reliefBox(on), stock) ? idle(t, spec, null) : models.get(t.id)!);
+    }
     const carve = t.clears ? ready.find((r) => r.t.id === t.clears && r.t.op === 'vcarve') : undefined;
     if (nested) {
       // Clearing is wherever its V-carve is.

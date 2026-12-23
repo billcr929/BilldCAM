@@ -4,7 +4,12 @@
 // each line lowers every cell it passes over to the lowest height it reaches
 // there. The result can be drawn in 3D and compared with the model in tests.
 
+import type { Tool } from '../core/model';
 import { MM_PER_INCH } from '../core/units';
+import type { Move } from './moves';
+import { Cutter } from './relief/cutter';
+import { cutAlong } from './relief/heights';
+import { reachFor } from './relief/reach';
 import { parseGcodeMotion } from './purecut/gcodeMotionParser';
 
 export interface SimGrid {
@@ -113,6 +118,15 @@ export interface SimProgram {
   readonly toolRadius: number;
   /** The included angle in degrees when the bit is a V-bit; a flat end mill otherwise. */
   readonly vAngle?: number;
+  /** The bit itself: its shape when it isn't flat, and what the shank and collet nut are checked with. */
+  readonly tool?: Tool;
+}
+
+/** The shank or the collet nut hit wood: how long the bit would have to be, mm. */
+export interface SimHit {
+  readonly tool: Tool;
+  readonly part: 'shank' | 'nut';
+  readonly need: number;
 }
 
 /**
@@ -120,14 +134,21 @@ export interface SimProgram {
  * coordinates. Returns the number of moves read, or an error if a program
  * can't be read exactly.
  */
-export function simulate(g: SimGrid, programs: readonly SimProgram[], zero: { x: number; y: number; z: number }): { moves: number } | string {
+export function simulate(g: SimGrid, programs: readonly SimProgram[], zero: { x: number; y: number; z: number }): { moves: number; hits: SimHit[] } | string {
   let count = 0;
+  const hits: SimHit[] = [];
   for (const prog of programs) {
-    const cut = (a: readonly [number, number, number], b: readonly [number, number, number]) =>
-      prog.vAngle === undefined ? cutLine(g, a, b, prog.toolRadius) : cutLineV(g, a, b, prog.toolRadius, prog.vAngle);
     const inch = /\bG20\b/.test(prog.gcode);
     const k = inch ? MM_PER_INCH : 1;
     const parsed = parseGcodeMotion(prog.gcode);
+    const cutter = (prog.tool && Cutter.of(prog.tool)) ?? Cutter.flat(prog.toolRadius);
+    const reach = prog.tool && watchReach(g, prog.tool);
+    const cut = (a: readonly [number, number, number], b: readonly [number, number, number], rapid: boolean) => {
+      reach?.before(a, b, rapid);
+      if (prog.vAngle !== undefined) cutLineV(g, a, b, prog.toolRadius, prog.vAngle);
+      else if (cutter.tip === 0) cutLine(g, a, b, cutter.r);
+      else cutAlong(g, a, b, cutter);
+    };
     if (parsed.status !== 'verified') return `G-code could not be read: ${parsed.warnings[0] ?? parsed.status}`;
     parsed.moves.forEach((m, idx) => {
       // The parser starts from 0,0,0, which is not where the machine is; the
@@ -150,14 +171,55 @@ export function simulate(g: SimGrid, programs: readonly SimProgram[], zero: { x:
           const t = i / n;
           const ang = a0 + (a1 - a0) * t;
           const q = [c[0] + R * Math.cos(ang), c[1] + R * Math.sin(ang), a[2] + (b[2] - a[2]) * t] as const;
-          cut(prev, q);
+          cut(prev, q, false);
           prev = q;
         }
-      } else cut(p(m.from), p(m.to));
+      } else cut(p(m.from), p(m.to), m.kind === 'rapid');
       count++;
     });
+    if (reach) hits.push(...reach.end());
   }
-  return { moves: count };
+  return { moves: count, hits };
+}
+
+/**
+ * Watches for the shank and collet nut reaching the wood. Moves are gathered
+ * into batches and each batch is checked against the wood as it stood before
+ * it; a new one starts after every lift and every step down, so wood a bit has
+ * already cleared isn't held against it.
+ */
+function watchReach(g: SimGrid, tool: Tool) {
+  const { cutLength, shank, stickOut, nut } = tool;
+  if (cutLength === undefined || shank === undefined || stickOut === undefined || nut === undefined) return null;
+  const body = { diameter: tool.diameter, cutLength, shank, stickOut, nut };
+  const need = { cutLength: 0, stickOut: 0 };
+  /** Higher than this nothing but the cutting edge is below the stock top. */
+  const deep = g.top - Math.min(cutLength, stickOut);
+  let batch: Move[] = [];
+  let wood: SimGrid | null = null;
+  let lowest = Infinity;
+  const flush = () => {
+    if (wood) reachFor(batch, wood, body, need);
+    batch = [];
+    wood = null;
+    lowest = Infinity;
+  };
+  return {
+    before(a: readonly [number, number, number], b: readonly [number, number, number], rapid: boolean) {
+      if (rapid || Math.min(a[2], b[2]) < lowest - 1) flush();
+      if (Math.min(a[2], b[2]) >= deep) return;
+      lowest = Math.min(lowest, a[2], b[2]);
+      wood ??= { ...g, h: g.h.slice() };
+      batch.push({ kind: 'rapid', x: a[0], y: a[1], z: a[2] }, { kind: 'cut', x: b[0], y: b[1], z: b[2] });
+    },
+    end(): SimHit[] {
+      flush();
+      const out: SimHit[] = [];
+      if (need.stickOut > stickOut + 0.05) out.push({ tool, part: 'nut', need: need.stickOut });
+      if (need.cutLength > cutLength + 0.05) out.push({ tool, part: 'shank', need: need.cutLength });
+      return out;
+    },
+  };
 }
 
 /** Height of the grid at a model point, or null outside it. */

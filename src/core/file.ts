@@ -19,6 +19,7 @@ import {
   type PatternLayout,
   type Profile,
   type Sheets,
+  type Relief,
   type Sketch,
   type SketchCurve,
   type SketchPoint,
@@ -34,13 +35,14 @@ import { isDimension, orderRefs } from './constraints';
 import { dist } from './geometry';
 import { isBitType, readBit, readCutNumbers } from './bits';
 import { checkText } from './textCommands';
-import { checkStock, validRampAngle } from './camCommands';
+import { checkCarve, checkStock, isReliefOp, validRampAngle } from './camCommands';
 import { depthUnitsWritten, drawnValues, settleValues } from './formulas';
 import { checkLayout, repeatPatterns, slimPicks } from './patterns';
 import { applyVariableCommand } from './variables';
 import { checkBoardName } from './boardCommands';
 import { checkSheets } from './nestCommand';
 import { checkInlay } from './inlayCommands';
+import { checkRelief } from './reliefCommands';
 
 export const FILE_EXTENSION = 'billd';
 const FORMAT = 'billdcam';
@@ -111,12 +113,13 @@ export function parseDocument(text: string): BilldDocument {
   const varHighest = Math.max(0, ...variables.map((v) => Number(/^[A-Z](\d+)$/.exec(v.id)?.[1] ?? 0)));
   const sheets = parseSheets(raw.sheets);
   const boards = parseBoards(raw.boards, base, stock);
+  const reliefs = parseReliefs(raw.reliefs);
   const inlays = parseInlays(raw.inlays, stock, toolpaths, boards);
-  const later = [...toolpaths, ...(inlays ?? []), ...(boards ?? []).flatMap((b) => [b, ...(b.setup?.toolpaths ?? [])])].map((t) => t.id);
+  const later = [...toolpaths, ...reliefs, ...(inlays ?? []), ...(boards ?? []).flatMap((b) => [b, ...(b.setup?.toolpaths ?? [])])].map((t) => t.id);
   if (new Set(later).size !== later.length) throw new BilldFileError('Stock list is damaged: a toolpath is in two places');
   const laterHighest = Math.max(0, ...later.map((id) => Number(/^[A-Z](\d+)$/.exec(id)?.[1] ?? 0)));
   // Equations are worked out again, so a file edited by hand opens with the numbers its equations give.
-  const settled = settleValues(depthUnitsWritten({ ...base, stock, ...(sheets ? { sheets } : {}), toolpaths, ...(boards ? { boards } : {}), ...(inlays ? { inlays } : {}), variables, patterns, nextId: Math.max(nextId, laterHighest + 1, varHighest + 1, patHighest + 1) }));
+  const settled = settleValues(depthUnitsWritten({ ...base, stock, ...(sheets ? { sheets } : {}), toolpaths, ...(boards ? { boards } : {}), ...(inlays ? { inlays } : {}), ...(reliefs.length ? { reliefs } : {}), variables, patterns, nextId: Math.max(nextId, laterHighest + 1, varHighest + 1, patHighest + 1) }));
   if (typeof settled === 'string') throw new BilldFileError(settled);
   const sizes = drawnValues(settled);
   if (typeof sizes === 'string') throw new BilldFileError(sizes);
@@ -223,6 +226,38 @@ function parseInlays(raw: unknown, open: Stock | null, toolpaths: readonly Toolp
   }
   for (const id of ids) if (setups.filter((s) => s.inlay === id).length !== 1 || !setups.some((s) => s.inlay === undefined && s.toolpaths.some((t) => t.inlay === id))) throw bad();
   return list.length ? list : null;
+}
+
+/** 3D models. Jobs from before 3D carving have none. */
+function parseReliefs(raw: unknown): Relief[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) throw new BilldFileError('3D model list is damaged');
+  const ids = new Set<string>();
+  return raw.map((r, i) => {
+    const bad = () => new BilldFileError(`3D model ${i + 1} is damaged`);
+    const three = (v: unknown): v is [number, number, number] => Array.isArray(v) && v.length === 3 && v.every(num);
+    if (!isObject(r) || typeof r.id !== 'string' || ids.has(r.id) || typeof r.name !== 'string' || !isObject(r.mesh)) throw bad();
+    ids.add(r.id);
+    const { verts, tris } = r.mesh;
+    if (typeof verts !== 'string' || typeof tris !== 'string' || !verts || !tris) throw bad();
+    if (!num(r.triangles) || !three(r.natural) || !three(r.size) || !num(r.angle) || !num(r.x) || !num(r.y) || !num(r.depth)) throw bad();
+    const relief: Relief = {
+      id: r.id,
+      name: r.name,
+      mesh: { verts, tris },
+      triangles: r.triangles,
+      natural: [r.natural[0], r.natural[1], r.natural[2]],
+      up: r.up as Relief['up'],
+      size: [r.size[0], r.size[1], r.size[2]],
+      angle: r.angle,
+      x: r.x,
+      y: r.y,
+      depth: r.depth,
+      visible: r.visible !== false,
+    };
+    if (checkRelief(relief) || !r.natural.every((v) => (v as number) >= 0)) throw bad();
+    return relief;
+  });
 }
 
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -474,7 +509,7 @@ function parseSheets(raw: unknown): Sheets | null {
   return s;
 }
 
-const OPS = new Set(['pocket', 'vcarve', 'profileOutside', 'profileInside']);
+const OPS = new Set(['pocket', 'vcarve', 'profileOutside', 'profileInside', 'relief3dRough', 'relief3dFinish']);
 
 /**
  * Accepted toolpaths. Files from before stage 5 have none. A job whose stock was
@@ -542,6 +577,19 @@ function parseToolpaths(raw: unknown, stock: Stock | null): Toolpath[] {
       Object.assign(extra, {
         sideFinish: { passes: sf.passes, reverse: sf.reverse === true, ...(num(sf.step) ? { step: sf.step } : {}), ...(num(sf.depth) ? { depth: sf.depth } : {}) },
       });
+    }
+    if (isReliefOp(t.op as Toolpath['op'])) {
+      const c = t.carve;
+      if (!isObject(c) || typeof c.relief !== 'string') throw bad();
+      const carve = {
+        relief: c.relief,
+        area: c.area === 'box' ? 'box' : 'outline',
+        ...(num(c.leave) ? { leave: c.leave } : {}),
+        ...(num(c.angle) ? { angle: c.angle } : {}),
+        ...(c.cross === true ? { cross: true } : {}),
+      } as const;
+      if (checkCarve(carve)) throw bad();
+      Object.assign(extra, { carve });
     }
     return {
       id: t.id,

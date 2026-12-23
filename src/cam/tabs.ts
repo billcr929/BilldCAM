@@ -63,11 +63,12 @@ export interface Finished {
 }
 
 /**
- * Which of `parts` have come loose once everything is cut: nothing at tab
- * height ties them to the edge of the stock any more.
+ * Which of `parts` have come loose once everything is cut: nothing half a tab
+ * high ties them to the edge of the stock any more. Half, as a part cleared to
+ * less than a tab's height is still held by its tabs.
  */
 export function looseParts(parts: readonly Paths64[], cuts: readonly Finished[], stock: StockBox, tabHeight: number): boolean[] {
-  const level = stock.bottom + tabHeight - 1e-4;
+  const level = stock.bottom + tabHeight / 2;
   const block = rectPaths(stock.minX, stock.minY, stock.maxX, stock.maxY);
   let left = block;
   const frame = { minX: stock.minX * SCALE, minY: stock.minY * SCALE, maxX: stock.maxX * SCALE, maxY: stock.maxY * SCALE };

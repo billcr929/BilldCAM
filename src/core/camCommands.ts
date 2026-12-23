@@ -2,7 +2,7 @@
 
 import { checkBit } from './bits';
 import { changeSetups } from './setups';
-import type { BilldDocument, CutNumbers, Exprs, Material, Stock, Toolpath } from './model';
+import type { BilldDocument, CutNumbers, Exprs, Material, ReliefCut, ReliefOp, Stock, Toolpath } from './model';
 
 export type ToolpathSpec = Omit<Toolpath, 'id'>;
 /**
@@ -124,6 +124,8 @@ export const validRampAngle = (v: number) => Number.isFinite(v) && v >= 0.5 && v
 export function checkToolpath(doc: BilldDocument, t: ToolpathPatch): string | null {
   if (t.name !== undefined && !t.name.trim()) return 'Name is empty';
   if (t.op !== undefined && !Object.hasOwn(RANK, t.op)) return 'Unknown operation';
+  const carveErr = t.carve && checkCarve(t.carve);
+  if (carveErr) return carveErr;
   if (t.toolId !== undefined && !doc.stock?.material.tools.some((x) => x.id === t.toolId)) return 'That bit is not in the material’s list';
   if (t.direction !== undefined && t.direction !== 'climb' && t.direction !== 'conventional') return 'Direction must be climb or conventional';
   if (t.tabs !== undefined && !(Number.isInteger(t.tabs) && t.tabs >= 0 && t.tabs <= 32)) return 'Tabs must be a whole number from 0 to 32';
@@ -156,10 +158,11 @@ function patchExprs(old: Exprs | undefined, patch: Readonly<Record<string, strin
   return next.length ? Object.fromEntries(next) : undefined;
 }
 
-/** The bit a new toolpath starts with. A V-carve takes the first V-bit; without one it takes the pocket bit, and says so when planned. */
+/** The bit a new toolpath starts with. A V-carve takes the first V-bit and 3D finishing the first ball nose; without one it takes the pocket bit, and says so when planned. */
 export function bitFor(op: Toolpath['op'], m: Material): string {
   if (op === 'vcarve') return m.tools.find((t) => t.type === 'vbit')?.id ?? m.pocketTool;
-  return op === 'pocket' ? m.pocketTool : m.profileTool;
+  if (op === 'relief3dFinish') return m.tools.find((t) => t.type === 'ball' || t.type === 'taperball')?.id ?? m.profileTool;
+  return op === 'pocket' || op === 'relief3dRough' ? m.pocketTool : m.profileTool;
 }
 
 /** The toolpath that clears a V-carve's flat floor. */
@@ -173,12 +176,24 @@ function onSide(t: Toolpath, side: Toolpath['side']): Toolpath {
   return side ? { ...rest, side } : rest;
 }
 
-const RANK: Record<Toolpath['op'], number> = { pocket: 0, vcarve: 1, profileInside: 2, profileOutside: 3 };
+const RANK: Record<Toolpath['op'], number> = { pocket: 0, relief3dRough: 1, relief3dFinish: 2, vcarve: 3, profileInside: 4, profileOutside: 5 };
 
 /** Clearing goes with the V-carve it is for. */
 const rankOf = (t: Toolpath): number => (t.clears ? RANK.vcarve : RANK[t.op]);
 
-/** Pockets first, then inside profiles, then outside profiles, so the part stays held until the end. */
+/** Is this one of the 3D toolpaths? */
+export const isReliefOp = (op: Toolpath['op']): op is ReliefOp => op === 'relief3dRough' || op === 'relief3dFinish';
+
+/** Why the 3D settings of a toolpath make no sense, or null. */
+export function checkCarve(c: ReliefCut): string | null {
+  if (typeof c.relief !== 'string') return 'Pick the 3D model to carve';
+  if (c.area !== 'outline' && c.area !== 'box') return 'Unknown carving area';
+  if (c.leave !== undefined && !(Number.isFinite(c.leave) && c.leave >= 0)) return 'Material to leave can’t be less than zero';
+  if (c.angle !== undefined && !(Number.isFinite(c.angle) && Math.abs(c.angle) <= 360)) return 'Line angle must be 360° or less';
+  return null;
+}
+
+/** Pockets first, then 3D carving, then inside profiles, then outside profiles, so the part stays held until the end. */
 export function cuttingOrder(list: readonly Toolpath[]): Toolpath[] {
   return list
     .map((t, i) => ({ t, i }))

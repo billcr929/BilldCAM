@@ -230,8 +230,9 @@ describe('pins', () => {
 describe('the simulation', () => {
   it.each(['leftRight', 'frontBack'] as const)('puts the bottom back under the top, turned %s', (turn) => {
     const doc = suggested(block({ twoSided: { turn, first: 'top' } }).doc);
-    const g = simulateJob(doc, planCam(doc), 'x', 0.5);
-    if (typeof g === 'string') throw new Error(g);
+    const res = simulateJob(doc, planCam(doc), 'x', 0.5);
+    if (typeof res === 'string') throw new Error(res);
+    const g = res.grid;
     const at = (x: number, y: number) => [heightAt({ ...g, h: g.under! }, x * IN, y * IN)! / IN, heightAt(g, x * IN, y * IN)! / IN].map((v) => Math.round(v * 1000) / 1000);
     expect(at(2, 3)).toEqual([0, 0.5]); // Pocket1, from the top
     expect(at(5, 2)).toEqual([0.3, 0.75]); // Pocket2, from underneath
