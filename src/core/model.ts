@@ -532,6 +532,12 @@ export interface Toolpath {
    * shapes and depths are the V-carve's; only the bit and how it cuts are its own.
    */
   readonly clears?: string;
+  /**
+   * Rest machining: the id of the pocket toolpath this one follows with a
+   * smaller bit. Shapes, depths and material to leave are that pocket's. What
+   * is left to cut is worked out from everything cut before it, not only that.
+   */
+  readonly rest?: string;
   /** Equations behind the other number boxes (keys in core/formulas.ts). Worked out when it is planned, as they can use the model's values. */
   readonly exprs?: Exprs;
   /**

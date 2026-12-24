@@ -329,6 +329,7 @@ function run(doc: BilldDocument, cmd: Command): CommandResult {
     case 'saveToBit':
     case 'moveToolpath':
     case 'setClearing':
+    case 'setRest':
     case 'deleteToolpath': {
       const r = applyCamCommand(doc, cmd);
       if (!r.ok) return fail(doc, r.error);

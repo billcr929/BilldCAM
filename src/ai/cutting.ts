@@ -68,7 +68,7 @@ function cuttingOf(doc: BilldDocument): Cutting {
       for (const [key, b] of Object.entries(TOOLPATH_BOXES)) put(own, t.id, key, b.label, b.kind, typeof r === 'string' ? r : at(r, key));
       const f = features?.get(t.key);
       put(follows, t.id, 'start', 'Start depth', 'length', depth(on, t, 'start', values) ?? (f && stock ? stock.top - f.top : undefined));
-      const byHand = t.shapes || t.inlay || t.clears || t.carve;
+      const byHand = t.shapes || t.inlay || t.clears || t.rest || t.carve;
       const found = f ? f.top - f.bottom : features && !byHand ? 'nothing to cut' : undefined;
       put(follows, t.id, 'cut', 'Cut depth', 'length', depth(on, t, 'cut', values) ?? found);
     }

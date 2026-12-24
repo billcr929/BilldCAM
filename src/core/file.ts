@@ -572,6 +572,10 @@ function parseToolpaths(raw: unknown, stock: Stock | null): Toolpath[] {
       if (typeof t.clears !== 'string') throw bad();
       Object.assign(extra, { clears: t.clears });
     }
+    if (t.rest !== undefined) {
+      if (typeof t.rest !== 'string') throw bad();
+      Object.assign(extra, { rest: t.rest });
+    }
     const bf = t.bottomFinish;
     if (bf !== undefined) {
       if (!isObject(bf) || !num(bf.leave) || bf.leave < 0 || (bf.stepover !== undefined && !num(bf.stepover))) throw bad();

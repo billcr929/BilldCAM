@@ -34,6 +34,8 @@ export interface CutParams {
   readonly clear?: number;
   /** Where the bit's centre may go, when that isn't just the region shrunk by its radius (3D roughing). */
   readonly centres?: Paths64;
+  /** The wood there is to clear, when some is already gone (rest machining). */
+  readonly wood?: Paths64;
 }
 
 interface Loop {
@@ -107,7 +109,7 @@ export function pocketRings(region: Paths64, p: CutParams): { loops: Pt[][]; all
   // Wood the rings miss (corners where an offset pinches off, or strips
   // between rings when the stepover is over half the bit) is cleared with
   // rings of its own, until nothing the tool can reach is left standing.
-  const reach = offset(allowed, p.r);
+  const reach = p.wood ? meet(offset(allowed, p.r), p.wood) : offset(allowed, p.r);
   const toPaths = (ls: readonly Loop[]) => ls.map((l) => l.pts.map(([x, y]) => ({ x: Math.round(x * SCALE), y: Math.round(y * SCALE) })));
   for (let round = 0; ; round++) {
     const left = pieces(minus(reach, sweptByLoops(toPaths(loops), p.r))).filter((piece) => areaMm2(piece) > 0.01 && areaMm2(offset(piece, -HAIRLINE)) > 0);

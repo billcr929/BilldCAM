@@ -54,6 +54,7 @@ export function sectionsUsed(doc: BilldDocument): Sections {
   mark('ramps', toolpaths.some((t) => ramps(t.op) && !t.plungeStraight));
   mark('vcarve', toolpaths.some((t) => t.op === 'vcarve'));
   mark('clearing', toolpaths.some((t) => t.clears !== undefined));
+  mark('rest', toolpaths.some((t) => t.rest !== undefined));
   mark('variables', doc.variables.length > 0);
   mark('patterns', doc.patterns.length > 0);
   mark('nesting', doc.sheets !== undefined || (doc.boards ?? []).some((b) => b.setup?.sheets));

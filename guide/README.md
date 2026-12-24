@@ -47,6 +47,7 @@ To download a job from GitHub, open it and click the download button. To get the
 | 23 | [Two-sided parts](#23-two-sided-parts) | Block | [two-sided-block](practice/two-sided-block.billd) |
 | 24 | [3D carving](#24-3d-carving) | Dome | [dome](practice/dome.billd), [dome.stl](practice/dome.stl) |
 | 25 | [End position](#25-end-position) | Park the bit | [coaster-end-position](practice/coaster-end-position.billd) |
+| 26 | [Rest machining](#26-rest-machining) | Tight-cornered tray | [rest-tray](practice/rest-tray.billd) |
 
 ## 1. Simulator playback
 
@@ -379,6 +380,21 @@ Pick a spot your machine can reach. X and Y are measured from your zero, and the
 **Look for:** the simulation ends at X 0, Y 12, Z 2, and the bit goes up before it goes across.
 
 ![Coaster, bit parked](images/coaster-end-position.webp)
+
+## 26. Rest machining
+
+**A tray with tighter corners.** Switch on Toolpaths from shapes and Rest machining.
+
+1. Stock 5 × 4 × 0.5. Draw a rectangle from 1, 1 to 4, 3.
+2. Click it, then **Pocket**. Cut depth 0.25, bit 1/4" end mill.
+3. Tick **Rest machining** and choose the 1/8" end mill.
+4. Simulate and play the second file.
+
+The 1/8" bit takes its shape and depth from the pocket. Change the pocket or its bit and the small bit's path is worked out again. Cut the files in order: the 1/4" bit first.
+
+**Look for:** a second toolpath, "Pocket 1 rest", that only visits the four corners. Untick the pocket and it says that it clears the whole pocket; tick it again.
+
+![Tray](images/rest-tray.webp)
 
 ## When something is wrong
 

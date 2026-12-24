@@ -46,6 +46,8 @@ const EXPECTED: Record<string, Record<string, Spots>> = {
   'two-sided-block': { top: [[2, 2.5, 0.25], [4, 2.5, 0]], bottom: [[2, 2.5, 0.25], [4, 2.5, 0]] },
   dome: { '': [[1.5, 1.5, 0], [2.9, 1.5, 0], [0.55, 0.55, 0.3]] },
   'coaster-end-position': { '': coaster },
+  // The first spot is one only the small bit reaches.
+  'rest-tray': { '': [[1.03, 1.03, 0.25], [3.97, 2.97, 0.25], [2.5, 2, 0.25], [0.95, 2, 0]] },
 };
 
 /** Every way a job is put on the machine: one of its stocks, sheets and sides. */
