@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { makeCarvedJob, makeTiledJob, slideTrouble, unlikeWhole } from './tiles';
 import { MACHINES } from '../cam/post';
+import { makeRestJob } from './rest';
 import { sideJob } from './sides';
 import { verify } from './verify';
 
@@ -11,6 +12,15 @@ const SEED = Number(process.env.SAFETY_SEED ?? 1);
 describe(`${JOBS} made-up jobs longer than the machine`, () => {
   it.each(Array.from({ length: JOBS }, (_, i) => SEED + i))('job %i is safe to run', (seed) => {
     const job = makeTiledJob(seed);
+    if (!job) return;
+    const { issues, files } = verify(job);
+    expect([...issues, ...slideTrouble(job, files)], job.notes.join('\n')).toEqual([]);
+  }, 60_000);
+});
+
+describe('rest machining across the seams', () => {
+  it.each(Array.from({ length: Math.ceil(JOBS / 2) }, (_, i) => SEED + i))('job %i is safe to run', (seed) => {
+    const job = makeTiledJob(seed, makeRestJob);
     if (!job) return;
     const { issues, files } = verify(job);
     expect([...issues, ...slideTrouble(job, files)], job.notes.join('\n')).toEqual([]);

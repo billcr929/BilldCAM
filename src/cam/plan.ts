@@ -321,9 +321,11 @@ function cutsIntoModel(model: BuiltModel, swept: Paths64, top: number, bottom: n
   let keep: Paths64 = [];
   for (const sl of model.slabs) if (sl.z1 > bottom + 1e-4 && sl.z0 < top - 1e-4) keep = unite(keep, sl.paths as Paths64);
   if (keep.length === 0) return false;
-  // A hair of slack for curves turned into short lines.
-  return areaMm2(meet(swept, offset(keep, -0.05))) > 0.05;
+  return cutsInto(swept, keep);
 }
+
+/** A hair of slack for curves turned into short lines. Past that it is a line cut in the edge, however short. */
+const cutsInto = (swept: Paths64, keep: Paths64) => areaMm2(meet(swept, offset(keep, -0.05))) > 0.001;
 
 /**
  * Parts cut out by other toolpaths made from picked shapes. There may be no
@@ -746,7 +748,7 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
     if (areaMm2(meet(sweptByLoops(loops, radius), offset(region, -0.05))) > 0.05) return { ...empty, tool, cut, error: 'The bit doesn’t fit between the parts' };
   }
   // Parts beside it are checked against the real path: leaving wood on the sides moves the bit closer to them.
-  const hitsNext = areaMm2(meet(swept, offset(beside, -0.05))) > 0.05;
+  const hitsNext = cutsInto(swept, beside);
   // An inlay is meant to go into the part it is on.
   if (hitsNext || (!target.inlay && cutsIntoModel(model, sweptAsDrawn, top, Math.max(bottom, depthBottom)))) return { ...empty, tool, cut, error: 'The bit would cut into the part next to it' };
   if (two && feature?.kind !== 'surface' && areaMm2(meet(offset(swept, PIN_CLEAR), two.pins)) > 0.01) return { ...empty, tool, cut, error: 'The bit would hit a pin' };
