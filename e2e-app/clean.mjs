@@ -32,11 +32,12 @@ async function connect() {
 }
 
 let failed = false;
+let page;
 try {
   const browser = await connect();
   // It answers before its window has a page.
   const context = browser.contexts()[0];
-  const page = context.pages()[0] ?? (await context.waitForEvent('page', { timeout: 60_000 }));
+  page = context.pages()[0] ?? (await context.waitForEvent('page', { timeout: 60_000 }));
   page.on('console', (m) => m.type() === 'error' && console.log('page:', m.text()));
   const button = (name) => page.getByRole('button', { name, exact: true });
   await page.getByTestId('view-2d').waitFor({ timeout: 60_000 });
@@ -93,6 +94,7 @@ try {
 } catch (e) {
   failed = true;
   console.error(e);
+  if (page) console.log('On screen:', await page.evaluate(() => document.body.innerText).catch(String));
 } finally {
   app.kill();
 }
