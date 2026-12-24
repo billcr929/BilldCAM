@@ -219,7 +219,7 @@ The tests draw shapes of known size and check what comes back.
 - `upscale.ts`: makes small pictures up to 4 times bigger with Real-ESRGAN's small drawing model, in overlapping tiles, up to the size the tracer takes. `forEnlarged` in `src/trace` then keeps the settings meaning the same on the art. On test art of known shape (drawn small, then blurred, compressed or grainy), it brought the trace several times closer to the truth; on photos it can make up detail, so it is never applied by itself.
 - The upscaler's model ships with the app. The background remover's weights are 224 MB, so they are an optional download, the only thing the app ever fetches. `src-tauri/src/model.rs` has the one fixed address and keeps the file only if its SHA-256 is right. A user without internet on that computer can pick the file instead.
 - `models/cutout.onnx.z` is BiRefNet's graph without its weights: it points into the published file by position. As published the model needs about 7 GB of memory; the rearranged graph needs 2 GB and gives the same answer. `tools/clean-models` makes both model files.
-- ONNX Runtime uses several cores only when the page is isolated from other sites, which is what the two `Cross-Origin` headers in `tauri.conf.json` and `vite.config.ts` do. Without them it works on one core.
+- ONNX Runtime uses several cores only when the page is isolated from other sites, which is what the two `Cross-Origin` headers in `tauri.conf.json` and `vite.config.ts` do. Without them it works on one core. The runtime's script is handed over from memory (`setUp` in `worker.ts`), because WebView2 can't start a worker from inside a worker at the installed app's address.
 - `e2e-app/clean.mjs` runs both steps in the installed Windows app, in CI.
 
 ## AI control
@@ -284,7 +284,7 @@ Stock setup is a screen of its own: while `stockDraft` in `App.tsx` is set, `Sto
 | `src/fusion` | Turns what the Fusion add-in sends into flat parts, and lays them out in the job | Reads a `.billdparts` file. No React. |
 | `fusion-addin` | The add-in that runs inside Autodesk Fusion (Python), and its tests | Only reads the design and writes the file; everything worked out from it happens in `src/fusion`. The app carries a copy and installs it. |
 | `e2e` | Browser smoke tests of the whole app | |
-| `e2e-app` | Checks that need the real Windows app | Run in CI against the built program. |
+| `e2e-app` | Checks that need the real Windows app | Run in CI against the installed program. |
 | `tools` | Scripts that made files kept in the repository | Not part of the app or its build. |
 | `src-tauri` | The native Windows window and installer | Kept thin; logic stays in TypeScript. |
 
