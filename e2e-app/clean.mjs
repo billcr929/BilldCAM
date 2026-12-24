@@ -32,9 +32,10 @@ async function connect() {
 }
 
 let failed = false;
+let page;
 try {
   const browser = await connect();
-  const page = browser.contexts()[0].pages()[0];
+  page = browser.contexts()[0].pages()[0];
   page.on('console', (m) => m.type() === 'error' && console.log('page:', m.text()));
   const button = (name) => page.getByRole('button', { name, exact: true });
   await page.getByTestId('view-2d').waitFor({ timeout: 60_000 });
@@ -91,6 +92,7 @@ try {
 } catch (e) {
   failed = true;
   console.error(e);
+  if (page) console.log('On screen:', await page.evaluate(() => document.body.innerText).catch(String));
 } finally {
   app.kill();
 }
