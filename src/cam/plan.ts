@@ -804,6 +804,25 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
 }
 
 /**
+ * A pocket goes round the holes through its floor and leaves them to their own
+ * toolpaths. With none on, the wood in the hole stays standing: say so.
+ */
+function sayPlugs(rows: readonly PlannedRow[], features: ReadonlyMap<string, CamFeature>, doc: BilldDocument): PlannedRow[] {
+  const cut = new Set(rows.filter((r) => r.toolpath?.enabled && r.feature).map((r) => r.feature!.key));
+  const uncut = [...features.values()].filter((f) => f.kind === 'hole' && !cut.has(f.key));
+  if (!uncut.length) return [...rows];
+  // One cut by a toolpath made from picked shapes is no plug.
+  const drawn = doc.toolpaths.flatMap((t) => (t.enabled && t.shapes && !leaderOf(t) ? (shapesRegion(doc, t.shapes) ?? []) : []));
+  const plugs = uncut.filter((f) => areaMm2(minus(f.region, drawn)) > MIN_AREA);
+  return rows.map((r) => {
+    const f = r.feature && features.get(r.feature.key);
+    if (f?.kind !== 'pocket' || r.error || r.warning || !r.moves.length) return r;
+    const inIt = plugs.filter((h) => areaMm2(meet(offset(h.region, 0.05), f.region)) > 0.01);
+    return inIt.length ? { ...r, warning: `Leaves the wood in ${inIt.map((h) => h.name).join(', ')} standing: no toolpath cuts it` } : r;
+  });
+}
+
+/**
  * Where the planning has got to. It hands one back before each toolpath, so a
  * background worker can say how far it is, and stop when nobody wants the
  * answer any more. `survey` comes first, once: the plan with no toolpaths in it.
@@ -1066,7 +1085,7 @@ function* planTwoSided(doc: BilldDocument, model: BuiltModel, full: StockBox, un
   return {
     stock: { ...full, zero: boxes.top.zero },
     features: [...own, ...through],
-    rows: doc.toolpaths.map((t) => rows.get(t.id)!),
+    rows: sayPlugs(doc.toolpaths.map((t) => rows.get(t.id)!), byKey, doc),
     proposals,
     uncut,
     values,
@@ -1161,7 +1180,7 @@ export function* planSteps(doc: BilldDocument, carver: Carver = carveNow): Gener
     count.more(jobs.length + suggested.length);
     proposals = (yield* planTogether([...jobs, ...suggested], count, [], stock, m)).slice(jobs.length);
   }
-  return { stock, features, rows, proposals, uncut, values, two: null };
+  return { stock, features, rows: sayPlugs(rows, byKey, doc), proposals, uncut, values, two: null };
 }
 
 /** Total estimated time of the accepted toolpaths. */

@@ -403,3 +403,36 @@ describe('tabs beside a narrow slot in the part itself', () => {
     });
   }
 });
+
+describe('a hole through a pocket’s floor that nothing cuts', () => {
+  const pocket = rectCommand(-30, -20, 30, 20);
+  const hole = rectCommand(-5, -5, 5, 5);
+  let doc = run(createDocument('mm'), rectCommand(-50, -40, 50, 40), pocket, hole);
+  const [part, open, through] = findLoops(doc, true).map((l) => l.key);
+  doc = run(
+    doc,
+    { type: 'addStep', kind: 'extrude', profiles: [{ kind: 'shape', key: part! }], start: { kind: 'sketch' }, go: { kind: 'distance', d: 12 } },
+    { type: 'addStep', kind: 'cut', profiles: [{ kind: 'shape', key: open! }], start: { kind: 'top' }, go: { kind: 'distance', d: 5 } },
+    { type: 'addStep', kind: 'cut', profiles: [{ kind: 'shape', key: through! }], start: { kind: 'top' }, go: { kind: 'through' } },
+    { type: 'setStock', stock: centredStock(170) },
+  );
+  doc = run(doc, { type: 'acceptToolpaths', toolpaths: planCam(doc).proposals.map((p) => p.spec) });
+  const warnings = (d: BilldDocument) => planCam(d).rows.filter((r) => r.spec.enabled).map((r) => [r.spec.name, r.error, r.warning]);
+  const cutout = doc.toolpaths.find((t) => t.name === 'Cutout1')!;
+  const says = 'Leaves the wood in Cutout1 standing: no toolpath cuts it';
+
+  it('says nothing while the hole has its toolpath', () => {
+    expect(warnings(doc)).toEqual([['Pocket1', null, undefined], ['Cutout1', null, undefined], ['Extrude1 outline', null, undefined]]);
+  });
+  it('is said on the pocket when that toolpath is off, or gone', () => {
+    const rest = [['Pocket1', null, says], ['Extrude1 outline', null, undefined]];
+    expect(warnings(run(doc, { type: 'updateToolpath', id: cutout.id, patch: { enabled: false } }))).toEqual(rest);
+    expect(warnings(run(doc, { type: 'deleteToolpath', id: cutout.id }))).toEqual(rest);
+  });
+  it('isn’t said when a toolpath made from the shape cuts it', () => {
+    const { id: _id, key: _key, ...spec } = cutout;
+    void [_id, _key];
+    const d = run(doc, { type: 'deleteToolpath', id: cutout.id }, { type: 'addToolpath', toolpath: { ...spec, name: 'By hand', shapes: [through!], cutDepth: 12 } });
+    expect(warnings(d).map((w) => w[2])).toEqual([undefined, undefined, undefined]);
+  });
+});
