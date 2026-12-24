@@ -93,6 +93,7 @@ test('says when a part is too big, and Escape leaves the job alone', async ({ pa
 });
 
 test('one set of toolpaths cuts every sheet, each saved to its own file', async ({ page }) => {
+  test.slow(); // The simulator is slow without a graphics card.
   await drawParts(page);
   await clickAt(page, -2, 0);
   await clickAt(page, 1, 0, true);
