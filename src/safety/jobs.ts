@@ -6,7 +6,7 @@ import { applyCommand, type Command } from '../core/commands';
 import { createDocument, type BilldDocument, type Material, type Stock, type Tool, type Toolpath } from '../core/model';
 import { findLoops } from '../core/regions';
 import { planCam } from '../cam/plan';
-import { Rand, randomShape, type Shape } from './shapes';
+import { Rand, circle, randomShape, type Shape } from './shapes';
 
 export interface Cut {
   /** The step that made it; empty for a part's outline. */
@@ -17,6 +17,8 @@ export interface Cut {
   readonly edge: (x: number, y: number) => number;
   /** Model height of its floor; -Infinity when it goes through. */
   readonly floor: number;
+  /** For a round hole a bit's own size: that bit. */
+  readonly bit?: Tool;
 }
 
 export interface Job {
@@ -56,7 +58,8 @@ function randomBits(r: Rand): Tool[] {
   return Array.from({ length: 3 }, (_, i) => ({ id: `b${i}`, name: `Bit ${i + 1}`, type: 'flat' as const, diameter: r.pick(sizes), flutes: 2, number: i + 1 }));
 }
 
-export function makeJob(seed: number): Job {
+/** `drill`: also put in round holes the size of one of the bits, in the part and in its pockets, cut with that bit. */
+export function makeJob(seed: number, { drill = false } = {}): Job {
   const r = new Rand(seed * 7919 + 13);
   const notes: string[] = [];
   let doc = createDocument(r.chance(0.6) ? 'in' : 'mm');
@@ -81,7 +84,9 @@ export function makeJob(seed: number): Job {
   const parts: { key: string; edge: Shape['edge']; outline: Shape['outline'] }[] = [];
   const steps: Command[] = [];
   const cuts: Cut[] = [];
-  const cutKeys: { key: string; holes: string[]; depth: number | null; edge: Shape['edge']; floor: number }[] = [];
+  // Its own numbers, so the rest of the job comes out the same with and without.
+  const own = new Rand(seed * 104729 + 7);
+  const cutKeys: { bit?: Tool; key: string; holes: string[]; depth: number | null; edge: Shape['edge']; floor: number }[] = [];
   for (const s of shapes) {
     const d = draw(doc, s);
     doc = d.doc;
@@ -123,6 +128,30 @@ export function makeJob(seed: number): Job {
         break;
       }
     }
+    const plain = cutKeys.filter((c) => c.depth !== null && !c.holes.length);
+    for (let k = drill ? own.int(1, 5) : 0; k > 0; k--) {
+      for (let tries = 0; tries < 40; tries++) {
+        const bit = own.pick(bits);
+        const [px, py] = own.pick(s.outline);
+        const [qx, qy] = own.pick(s.outline);
+        const t = own.num(0.2, 0.8);
+        // The size typed is seldom exactly the bit's: rounding, or metric against inches.
+        const hole = circle(px + (qx - px) * t, py + (qy - py) * t, bit.diameter / 2 + own.pick([0, 0, 0.005, -0.005, 0.01]));
+        if (!fits(hole, s.edge, 1)) continue;
+        // In a pocket's floor, or clear of everything.
+        const under = plain.find((c) => fits(hole, c.edge, 1));
+        if (cutKeys.some((c) => c !== under && hole.outline.some(([x, y]) => c.edge(x, y) < 1))) continue;
+        const top = under ? under.floor : height;
+        const depth = own.chance(0.5) ? null : own.num(0.3, top * 0.8);
+        // A pocket goes round a hole right through its floor, so wood too narrow for its bit stays between that hole and the wall.
+        if (under && depth === null && !fits(hole, under.edge, 1 + Math.max(...bits.map((b) => b.diameter)))) continue;
+        const a = draw(doc, hole);
+        doc = a.doc;
+        cutKeys.push({ bit, key: a.key, holes: [], depth, edge: hole.edge, floor: depth === null ? -Infinity : top - depth });
+        notes.push(`${hole.what} for a ${bit.diameter} bit, ${depth === null ? 'through' : `${depth.toFixed(1)} deep`}${under ? ', in a pocket' : ''}`);
+        break;
+      }
+    }
   }
   doc = run(doc, ...steps);
   for (const c of cutKeys) {
@@ -133,7 +162,7 @@ export function makeJob(seed: number): Job {
       start: { kind: 'top' },
       go: c.depth === null ? { kind: 'through' } : { kind: 'distance', d: c.depth },
     });
-    cuts.push({ stepId: doc.steps[doc.steps.length - 1]!.id, key: c.key, edge: c.edge, floor: c.floor });
+    cuts.push({ stepId: doc.steps[doc.steps.length - 1]!.id, key: c.key, edge: c.edge, floor: c.floor, ...(c.bit ? { bit: c.bit } : {}) });
   }
 
   // Stock, bits and numbers.
@@ -189,6 +218,8 @@ export function makeJob(seed: number): Job {
     if (r.chance(0.2)) patch.plungeStraight = true;
     else if (r.chance(0.4)) patch.rampAngle = r.num(0.5, 45);
     if (r.chance(0.08)) patch.enabled = false;
+    const hole = cuts.find((c) => c.bit && t.key.split(/[^\w]/).includes(c.stepId));
+    if (hole) patch.toolId = hole.bit!.id;
     if (Object.keys(patch).length) doc = run(doc, { type: 'updateToolpath', id: t.id, patch: patch as Partial<Toolpath> });
   }
   if (cutKeys.length && r.chance(0.2)) {

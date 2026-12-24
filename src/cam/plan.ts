@@ -491,6 +491,20 @@ export const PIN_FIT = 0.025;
 /** Bits stay this far off the pins, mm. */
 export const PIN_CLEAR = 0.5;
 
+/**
+ * A round hole the bit's own size: the bit goes straight down it, as there is
+ * no room to go round. One it could go round inside, or is too big for, isn't.
+ */
+function sameSize(area: Paths64, d: number): boolean {
+  if (area.length !== 1) return false;
+  const width = 2 * Math.sqrt(areaMm2(area) / Math.PI);
+  if (width <= d - PIN_FIT || width > d + 1) return false;
+  const [cx, cy] = centre(area);
+  // Every corner is as far from the middle; a square fails on its area.
+  if (!area[0]!.every((q) => Math.abs(Math.hypot(q.x / SCALE - cx, q.y / SCALE - cy) - width / 2) < PIN_FIT)) return false;
+  return areaMm2(offset(area, -d / 2)) < MIN_AREA;
+}
+
 /** Straight down in steps of `stepdown`, lifting out each time to clear the chips. */
 export function drill(region: Paths64, from: number, bottom: number, stepdown: number, list: MoveList) {
   for (const path of region) {
@@ -657,6 +671,8 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
   const tabs = through && spec.op !== 'pocket' && spec.tabs > 0 ? { count: spec.tabs, width: m.tabWidth, height: m.tabHeight + Math.max(0, stock.bottom - bottom) } : null;
   const side = spec.op === 'profileOutside' ? 'outside' : 'inside';
   const areas = pieces(region);
+  const drills = tool.type === 'flat' && spec.op !== 'profileOutside' ? areas.filter((a) => sameSize(a, tool.diameter)) : [];
+  const isDrill = (area: Paths64) => drills.length > 0 && (areas.length === 1 || drills.includes(area));
   // Never cut into what the model keeps: a neighbouring part closer than the
   // bit, or a part standing inside a hole.
   const sweptOf = (reg: Paths64): Paths64 => {
@@ -670,6 +686,7 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
       });
       if (loops.length) out = unite(out, sweptByLoops(toPaths(loops), radius));
     }
+    if (reg === region) for (const a of drills) out = unite(out, a);
     return out;
   };
   const swept = sweptOf(region);
@@ -677,7 +694,11 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
   // check is on what the toolpath would cut without it.
   const sweptAsDrawn = leaveSides < 0 ? sweptOf(line) : swept;
   // What the bit really reaches: a pocket's sharp inside corners keep their wood.
-  const reachedIn = (area: Paths64) => (spec.op === 'pocket' ? offset(offset(area, -radius), radius) : meet(swept, area));
+  const reachedIn = (area: Paths64) => {
+    if (spec.op !== 'pocket') return meet(swept, area);
+    const open = offset(offset(area, -radius), radius);
+    return drills.reduce<Paths64>((all, a) => (a === area || area === region ? unite(all, a) : all), open);
+  };
   const reached = spec.op === 'pocket' ? reachedIn(region) : swept;
   // Wood still standing above the start depth: the bit has to go through it
   // anyway, so it's cut in passes from the stock top, unless earlier toolpaths
@@ -687,6 +708,11 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
   const tabCentres: TabPlan['centres'] = [];
   // Separate areas are finished one at a time, nearest next, instead of hopping between them on every pass.
   const cutWith = (region: Paths64, tabs: Tabs | null, list: MoveList): string | null => {
+    if (isDrill(region)) {
+      // The hole comes out whole: no loose middle to hold, and no wall left to finish.
+      drill(region, from, bottom, cut.stepdown, list);
+      return null;
+    }
     const k = Math.max(0, areas.indexOf(region));
     // Pieces of one toolpath lift over each other's tabs, like separate toolpaths do.
     const others = [...work.others, ...work.mine.filter((_, i) => i !== k).flat()];

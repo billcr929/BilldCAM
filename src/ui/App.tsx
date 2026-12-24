@@ -2007,6 +2007,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
               onPattern={sections.has('patterns') ? openPattern : undefined}
               ghostSolid={textDraft !== null}
               snapToGrid={snapToGrid}
+              keepSizes={sections.has('dimensions')}
               onSelect={offsetOpen ? (ids) => setSelection(wholeShapes(loops, selection, ids)) : setSelection}
               dispatch={store.dispatch}
               onError={showError}

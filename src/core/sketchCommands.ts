@@ -17,6 +17,25 @@ export interface AddCurves {
   readonly type: 'addCurves';
   readonly points: readonly PointInput[];
   readonly curves: readonly CurveInput[];
+  /**
+   * Sizes that were typed while drawing, kept as dimensions. The shape also
+   * keeps its level, upright and square lines, as does one joined to a shape
+   * that has dimensions already (then also with an empty list). Left out:
+   * the curves stay free.
+   */
+  readonly sizes?: readonly DrawnSize[];
+}
+
+/** A typed size: a line's length or its angle from the X axis, or a circle's diameter. */
+export interface DrawnSize {
+  readonly kind: 'distance' | 'angle' | 'diameter';
+  /** Index into the command's `curves`. */
+  readonly curve: number;
+  /** mm, or degrees. */
+  readonly value: number;
+  readonly expr?: string;
+  /** Where the number goes on the drawing, mm. */
+  readonly at: Vec;
 }
 
 export interface DeleteCurves {

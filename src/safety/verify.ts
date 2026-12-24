@@ -140,6 +140,17 @@ export function verify(job: Job, machine: PostDefinition = MACH3): Verdict {
 
   for (const row of live) {
     const r = row.tool!.diameter / 2;
+    // A hole the bit's own size: nothing is left in it, whatever the operation.
+    const hole = job.cuts.find((c) => c.bit?.diameter === row.tool!.diameter && (row.feature ? row.feature.stepIds.includes(c.stepId) : c.key === row.spec.shapes?.[0]));
+    if (hole && row.spec.op !== 'profileOutside') {
+      const floor = Math.max(hole.floor, stock.bottom) + (row.spec.leaveBottom ?? 0) - zz;
+      let left = 0;
+      heights((x, y, h) => {
+        if (hole.edge(x, y) < -0.05) left = Math.max(left, h - zz - floor);
+      });
+      if (left > Z_TOL) add('not-cleared', `${left.toFixed(2)} mm left standing in a hole the bit's size`, row.spec.name);
+      continue;
+    }
     if (row.spec.op === 'pocket') {
       // With rest machining the small bit answers for the whole pocket: what it can reach must be gone, whichever bit took it.
       const lead = row.spec.rest ? rows.find((r) => r.toolpath?.id === row.spec.rest) : row;
@@ -147,7 +158,9 @@ export function verify(job: Job, machine: PostDefinition = MACH3): Verdict {
       if (!c || (lead?.feature && lead.feature.stepIds.length !== 1)) continue;
       // One made by hand may stop short of the pocket's floor.
       const own = row.spec.shapes ? stock.top - (row.spec.startDepth ?? 0) - row.depth! : -Infinity;
-      const left = worstLeft(grid, r, (x, y) => c.edge(x + zx, y + zy), Math.max(c.floor, own, stock.bottom) - zz);
+      // A drilled hole may be drawn a hair wider than its bit; what that leaves between hole and pocket is thinner than paper.
+      const skin = (x: number, y: number) => job.cuts.some((k) => k.bit && Math.abs(k.edge(x + zx, y + zy)) < 0.02);
+      const left = worstLeft(grid, r, (x, y) => c.edge(x + zx, y + zy), Math.max(c.floor, own, stock.bottom) - zz, skin);
       if (left.by > Z_TOL) add('not-cleared', `${left.by.toFixed(2)} mm left standing where the bit fits at ${left.at} (${left.cells} spots)`, row.spec.name);
     } else if (row.feature) {
       const outside = row.spec.op === 'profileOutside';
@@ -189,7 +202,7 @@ function nearest(job: Job): number {
 }
 
 /** The most wood left above `floor` anywhere a bit of radius r can get inside an area. */
-function worstLeft(g: Grid, r: number, edge: (x: number, y: number) => number, floor: number): { by: number; at: string; cells: number } {
+function worstLeft(g: Grid, r: number, edge: (x: number, y: number) => number, floor: number, skip: (x: number, y: number) => boolean): { by: number; at: string; cells: number } {
   const out = { by: 0, at: '', cells: 0 };
   const ok = new Uint8Array(g.nx * g.ny);
   const n = Math.ceil(r / g.cell);
@@ -207,7 +220,8 @@ function worstLeft(g: Grid, r: number, edge: (x: number, y: number) => number, f
         if (p < 0 || q < 0 || p >= g.nx || q >= g.ny || ok[q * g.nx + p]) continue;
         ok[q * g.nx + p] = 1;
         const by = g.h[q * g.nx + p]! - floor;
-        if (by > Z_TOL) out.cells++;
+        if (by <= Z_TOL || skip(g.x0 + p * g.cell, g.y0 + q * g.cell)) continue;
+        out.cells++;
         if (by > out.by) {
           out.by = by;
           out.at = `X${(g.x0 + p * g.cell).toFixed(2)} Y${(g.y0 + q * g.cell).toFixed(2)}`;
