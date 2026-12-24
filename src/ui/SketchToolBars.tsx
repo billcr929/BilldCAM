@@ -5,6 +5,7 @@ import type { CornerKind } from '../core/model';
 import { CONSTRAINT_BUTTONS } from './constraintKinds';
 import { Icon } from './icons';
 import type { SketchTools } from './useSketchTools';
+import { redBox } from './fields';
 
 export function ConstrainBar({ tools }: { tools: SketchTools }) {
   return (
@@ -57,6 +58,7 @@ export function CornerBar({ tools }: { tools: SketchTools }) {
           autoFocus
           data-keys="box"
           onFocus={(e) => e.target.select()}
+          {...redBox(tools.cornerError)}
           value={form.size}
           onChange={(e) => setForm((f) => ({ ...f, size: e.target.value }))}
           onKeyDown={(e) => {

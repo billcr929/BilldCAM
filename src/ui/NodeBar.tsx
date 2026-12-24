@@ -33,12 +33,13 @@ export function NodeBar({ doc, curveIds, nodes, onNodes, dispatch, onError }: Pr
     if (err) onError(err);
     return !err;
   };
-  const moveTo = (axis: 'x' | 'y', text: string) => {
-    if (!only) return;
+  const moveTo = (axis: 'x' | 'y', text: string): string | null => {
+    if (!only) return null;
     const read = readBox(text, 'length', doc.units, variableLookup(doc.variables));
-    if (typeof read === 'string') return onError(read);
-    const mm = read.value;
-    send({ type: 'movePoints', moves: [{ id: only.id, x: axis === 'x' ? mm : only.x, y: axis === 'y' ? mm : only.y }] });
+    const mm = typeof read === 'string' ? 0 : read.value;
+    const err = typeof read === 'string' ? read : dispatch({ type: 'movePoints', moves: [{ id: only.id, x: axis === 'x' ? mm : only.x, y: axis === 'y' ? mm : only.y }] });
+    if (err) onError(err);
+    return err;
   };
   const button = (label: string, enabled: boolean, run: () => void) => (
     <button className="btn small" disabled={!enabled} onClick={run}>
@@ -52,8 +53,8 @@ export function NodeBar({ doc, curveIds, nodes, onNodes, dispatch, onError }: Pr
       {only && (
         <>
           <span className="opts-sep" />
-          <SizeBox label="X" mm={only.x} units={doc.units} onSet={(t) => moveTo('x', t)} />
-          <SizeBox label="Y" mm={only.y} units={doc.units} onSet={(t) => moveTo('y', t)} />
+          <SizeBox key={`x ${only.id}`} label="X" mm={only.x} units={doc.units} onSet={(t) => moveTo('x', t)} />
+          <SizeBox key={`y ${only.id}`} label="Y" mm={only.y} units={doc.units} onSet={(t) => moveTo('y', t)} />
         </>
       )}
       <span className="opts-sep" />

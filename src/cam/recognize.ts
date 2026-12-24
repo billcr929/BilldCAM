@@ -59,8 +59,8 @@ const Z_TOL = 1e-6;
 
 /** The model as CAM sees it: carves are not cut yet in this stage. */
 export function camModel(doc: BilldDocument): BuiltModel {
-  if (!doc.steps.some((s) => s.kind === 'carve' && s.enabled)) return buildModel(doc);
-  return buildModel({ ...doc, steps: doc.steps.map((s) => (s.kind === 'carve' ? { ...s, enabled: false } : s)) });
+  if (!doc.steps.some((s) => s.kind === 'carve' && s.enabled)) return buildModel(doc, true);
+  return buildModel({ ...doc, steps: doc.steps.map((s) => (s.kind === 'carve' ? { ...s, enabled: false } : s)) }, true);
 }
 
 /** Steps CAM doesn't cut yet, for the panel to list. */
@@ -287,7 +287,9 @@ export function recognize(doc: BilldDocument, model: BuiltModel, stock: StockBox
       out.push({ ...h, name: `${h.name} (${n})` });
     }
   }
-  out.push(...outlines);
+  // A part stood on its side has its outline already, unless there is stock left around it.
+  const cutOut = doc.stock?.size.kind === 'side' && areaMm2(minus(rectPaths(stock.minX, stock.minY, stock.maxX, stock.maxY), offset(unite(pieces(footprint).map((p) => p[0]!)), 0.01))) < MIN_AREA;
+  if (!cutOut) out.push(...outlines);
   return out;
 }
 

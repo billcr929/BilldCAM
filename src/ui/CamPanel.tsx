@@ -59,6 +59,8 @@ interface Props {
   offBoards: number;
   onOpenBoard(id: string): void;
   onAddBoard(): void;
+  /** Set up a side of a part; null while nothing is built. */
+  onAddSide: (() => void) | null;
   /** Make every nested sheet a board of its own. */
   onSplitSheets(): void;
   /** Make a toolpath from the selected shapes, or start picking them. */
@@ -333,9 +335,16 @@ export function CamPanel(props: Props) {
           <div className="sec-head">
             <span className="lbl">Stock</span>
             {stock && sections.has('boards') && (
-              <button className="btn small" onClick={props.onAddBoard}>
-                Add stock
-              </button>
+              <div className="sec-actions">
+                {props.onAddSide && (
+                  <button className="btn small" onClick={props.onAddSide}>
+                    Add side
+                  </button>
+                )}
+                <button className="btn small" onClick={props.onAddBoard}>
+                  Add stock
+                </button>
+              </div>
             )}
           </div>
           {props.boards.length > 0 && (
@@ -598,7 +607,7 @@ function DepthField(props: {
   zero?: boolean;
   /** Shown in the empty box. */
   placeholder?: string;
-  onSet(v: { value?: number; expr?: string }): void;
+  onSet(v: { value?: number; expr?: string }): boolean;
 }) {
   const { lookup } = useContext(BoxNamesContext);
   const now = props.expr === undefined ? props.value ?? props.fallback : evalLength(props.expr, props.units, lookup);
@@ -607,6 +616,7 @@ function DepthField(props: {
       label={props.label}
       units={props.units}
       mm={typeof now === 'number' ? now : undefined}
+      wrong={typeof now === 'string' ? now : undefined}
       zero={props.zero}
       placeholder={props.placeholder}
       grow

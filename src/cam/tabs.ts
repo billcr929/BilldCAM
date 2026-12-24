@@ -12,7 +12,7 @@ import { insideArea } from './pocket';
 import type { StockBox } from './stock';
 
 /** How far (mm) a tab reaches past the far side of a neighbour's cut, so scrap thinner than this isn't relied on. */
-const ANCHOR = 3;
+export const ANCHOR = 3;
 
 /** Wood thinner than this (mm) at the bottom of the stock holds nothing. */
 const SKIN = 0.5;
