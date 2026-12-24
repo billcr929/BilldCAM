@@ -29,10 +29,9 @@ export function DepthControl({ mode, onMode, levels, units, under }: Props) {
   const rows = zs.length <= MAX_ROWS ? zs : [top, low];
   return (
     <div className="depth-box" role="group" aria-label="Depth shading">
-      {mode !== 'off' && (
+      {mode !== 'off' && zs.length > 0 && (
         <div className="depth-legend" aria-label="Depth legend">
           <div className="lbl">{under ? 'Depth from bottom' : 'Depth'}</div>
-          {zs.length === 0 && <div className="muted">No model</div>}
           {zs.length > MAX_ROWS && (
             <div className="depth-scale" style={{ background: `linear-gradient(to right, ${depthColor(mode, 0)}, ${depthColor(mode, 0.5)}, ${depthColor(mode, 1)})` }} />
           )}

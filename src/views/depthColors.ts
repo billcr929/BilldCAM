@@ -7,8 +7,8 @@ export type DepthMode = 'off' | 'grey' | 'heat';
 export function depthColor(mode: Exclude<DepthMode, 'off'>, t: number): string {
   const k = Math.min(1, Math.max(0, Number.isFinite(t) ? t : 0));
   if (mode === 'grey') {
-    // Darker is deeper: from a light grey at the top to a dark grey at the bottom.
-    const l = Math.round(88 - k * 58);
+    // Darker is deeper: from a light grey at the top to a mid grey at the bottom, on which lines still show.
+    const l = Math.round(88 - k * 36);
     return `hsl(0 0% ${l}%)`;
   }
   // Heat map: blue at the top, through green and yellow, to red at the deepest.

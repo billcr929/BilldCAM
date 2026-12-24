@@ -1,5 +1,5 @@
-// The parts of the app that can be switched on one at a time from the
-// Developer menu while they are being tested. Switches only show or hide the
+// The parts of the app that can be switched on one at a time in Settings
+// while they are being tested. Switches only show or hide the
 // way in to a part and choose what new work starts with. They never touch a
 // job: whatever a job already uses stays available in it.
 

@@ -9,7 +9,7 @@ import { verify } from './verify';
 const JOBS = Number(process.env.SAFETY_JOBS ?? 12);
 const SEED = Number(process.env.SAFETY_SEED ?? 1);
 
-/** A made-up job as it comes out with every section of the Developer menu off: no ramps, nothing left on, arcs as lines. */
+/** A made-up job as it comes out with every section switched off in Settings: no ramps, nothing left on, arcs as lines. */
 function plain(job: Job): Job {
   const patch = { plungeStraight: true, rampAngle: undefined, leaveSides: undefined, leaveBottom: undefined } as const;
   return { ...job, doc: run(job.doc, ...job.doc.toolpaths.map((t): Command => ({ type: 'updateToolpath', id: t.id, patch }))) };

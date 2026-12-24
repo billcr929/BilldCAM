@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { SECTIONS } from '../src/ui/sectionList';
-import { openSetup, pickTool, setup } from './ui';
+import { closeSettings, flip, openSettings, openSetup, pickTool, settings, setup } from './ui';
 
-// The Developer menu: what shows with everything off, switching sections on
+// The switches in Settings: what shows with everything off, switching sections on
 // and off, and that no switch ever changes a job.
 
 const FONTS = 'node_modules/@expo-google-fonts';
@@ -31,16 +31,14 @@ type Doc = { toolpaths: { op: string; plungeStraight?: boolean; clears?: string 
 const getDoc = (page: Page) => page.evaluate(() => (window as unknown as { billdcam: { getDocument(): unknown } }).billdcam.getDocument()) as Promise<Doc>;
 const tools = (page: Page) => page.getByRole('toolbar', { name: 'Tools' });
 const toast = (page: Page) => page.locator('.toast');
-const item = (page: Page, name: string) => page.getByRole('menu').getByRole('menuitemcheckbox', { name, exact: false });
 
-async function developer(page: Page, ...names: string[]) {
-  await page.getByRole('menuitem', { name: 'Developer' }).click();
-  for (const n of names) {
-    const button = n.startsWith('All ') ? page.getByRole('menu').getByRole('menuitem', { name: n }) : page.getByRole('menuitemcheckbox', { name: n, exact: true });
-    await button.click();
-  }
-  await page.keyboard.press('Escape');
+/** Turn switches over in Settings; `All on` and `All off` are its buttons. */
+async function switches(page: Page, ...names: string[]) {
+  await openSettings(page);
+  for (const n of names) await (n.startsWith('All ') ? settings(page).getByRole('button', { name: n }).click() : flip(page, n));
+  await closeSettings(page);
 }
+const switchedOn = (page: Page) => settings(page).getByTestId('settings-page').locator('.seg-group').filter({ has: page.locator('button[aria-pressed="true"]', { hasText: 'On' }) }).evaluateAll((all) => all.map((g) => g.getAttribute('aria-label')));
 async function toolMenu(page: Page, group: string) {
   await tools(page).getByRole('button', { name: `${group} tools` }).click();
   const out = await page.getByRole('menu').locator('.label').allTextContents();
@@ -64,9 +62,10 @@ test('starts as round 1, with the simulator on', async ({ page }) => {
   await expect(page.getByLabel('Machine')).toHaveCount(0);
   await expect(page.getByText('Variables', { exact: true })).toHaveCount(0);
   await expect(page.getByText('3D models', { exact: true })).toHaveCount(0);
-  await page.getByRole('menuitem', { name: 'Developer' }).click();
-  await expect(page.getByRole('menuitemcheckbox', { checked: true })).toHaveText([/Simulator/]);
+  await openSettings(page);
+  expect(await switchedOn(page)).toEqual(['Simulator']);
   await page.keyboard.press('Escape');
+  await expect(settings(page)).toHaveCount(0);
   // Keys of tools that are off do nothing.
   for (const k of ['n', 't', 'd', 'k', 'f', 'x']) await page.keyboard.press(k);
   await expect(tools(page).getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'true');
@@ -74,36 +73,36 @@ test('starts as round 1, with the simulator on', async ({ page }) => {
 });
 
 test('switches bring what they need, take what needs them, and are kept', async ({ page }) => {
-  await page.getByRole('menuitem', { name: 'Developer' }).click();
-  await item(page, 'Inlays').click();
-  // The menu stays open, for the next one.
-  for (const n of ['Inlays', 'V-carve clearing', 'Ramps', 'Several stocks']) await expect(page.getByRole('menuitemcheckbox', { name: n, exact: true })).toBeChecked();
-  await expect(toast(page)).toHaveText('Also on: Ramps, V-carve, V-carve clearing, Several stocks');
-  await page.getByRole('menuitemcheckbox', { name: 'V-carve', exact: true }).click();
-  await expect(toast(page)).toHaveText('Also off: V-carve clearing, Inlays');
-  await page.keyboard.press('Escape');
+  const says = settings(page).getByRole('status');
+  await openSettings(page);
+  await flip(page, 'Inlays');
+  expect((await switchedOn(page)).sort()).toEqual(['Inlays', 'Ramps', 'Several stocks', 'Simulator', 'V-carve', 'V-carve clearing']);
+  await expect(says).toHaveText('Also on: Ramps, V-carve, V-carve clearing, Several stocks');
+  await flip(page, 'V-carve');
+  await expect(says).toHaveText('Also off: V-carve clearing, Inlays');
+  await closeSettings(page);
   await page.reload();
-  await page.getByRole('menuitem', { name: 'Developer' }).click();
-  await expect(page.getByRole('menuitemcheckbox', { checked: true })).toHaveText([/Simulator/, /Ramps/, /Several stocks/]);
+  await openSettings(page);
+  expect((await switchedOn(page)).sort()).toEqual(['Ramps', 'Several stocks', 'Simulator']);
 });
 
 test('every section can be switched on and off by itself', async ({ page }) => {
   const before = await getDoc(page);
   for (const s of SECTIONS) {
-    await developer(page, 'All off', s.label);
+    await switches(page, 'All off', s.label);
     await expect(tools(page)).toBeVisible();
     await expect(page.getByRole('complementary', { name: 'CAM panel' })).toBeVisible();
   }
-  await developer(page, 'All on');
+  await switches(page, 'All on');
   await expect(tools(page).locator('.tb')).toHaveCount(20);
-  await developer(page, 'All off');
+  await switches(page, 'All off');
   await expect(tools(page).locator('.tb')).toHaveCount(11);
   expect(await getDoc(page)).toEqual(before);
 });
 
 test('a saved job with V-carving and text opens, cuts and saves the same with everything off', async ({ page }) => {
   // Make the job with everything on.
-  await developer(page, 'All on');
+  await switches(page, 'All on');
   await page.getByRole('menuitem', { name: 'File', exact: true }).click();
   await page.getByRole('menuitem', { name: 'New' }).click();
   const cam = page.getByRole('complementary', { name: 'CAM panel' });
@@ -132,13 +131,17 @@ test('a saved job with V-carving and text opens, cuts and saves the same with ev
   };
   const job = await save('File', 'Save as…');
   // Arcs belong to the machine, not the job, and follow their own switch.
-  await developer(page, 'Arc moves (G2, G3)');
-  await expect(toast(page)).toHaveText('Arcs go out as short lines');
+  await openSettings(page);
+  await flip(page, 'Arc moves (G2, G3)');
+  await expect(settings(page).getByRole('status')).toHaveText('Arcs go out as short lines');
+  await closeSettings(page);
   const gcode = await save('CAM', 'Save G-code…');
   expect(gcode.split('\n').length).toBeGreaterThan(50);
 
-  await developer(page, 'All off');
-  await expect(toast(page)).toContainText('Still used by this job: V-carve');
+  await openSettings(page);
+  await settings(page).getByRole('button', { name: 'All off' }).click();
+  await expect(settings(page).getByRole('status')).toContainText('Still used by this job: V-carve');
+  await closeSettings(page);
   const same = async () => {
     // What the job uses is still there to edit.
     expect(await toolMenu(page, 'Draw')).toContain('Text');
@@ -156,12 +159,12 @@ test('a saved job with V-carving and text opens, cuts and saves the same with ev
   await (await chooser).setFiles({ name: 'job.billd', mimeType: 'application/json', buffer: Buffer.from(job) });
   await expect(toast(page)).toContainText('This job uses V-carve');
   await same();
-  await page.getByRole('menuitem', { name: 'Developer' }).click();
-  await expect(page.getByRole('menuitemcheckbox', { name: /^Text/ })).toContainText('In this job');
+  await openSettings(page);
+  await expect(settings(page).getByRole('listitem').filter({ has: page.getByRole('group', { name: 'Text', exact: true }) })).toContainText('In this job');
 });
 
 test('with everything off, the coaster made on screen gives the round 1 G-code', async ({ page }) => {
-  await developer(page, 'All off');
+  await switches(page, 'All off');
   await page.evaluate(() => (window as unknown as { billdcam: { fitView(...b: number[]): void } }).billdcam.fitView(-152.4, -152.4, 152.4, 152.4));
   const box = (await page.getByTestId('view-2d').boundingBox())!;
   const scale = Math.min(box.width - 80, box.height - 80) / 12;

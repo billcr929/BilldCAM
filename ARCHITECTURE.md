@@ -221,7 +221,9 @@ An AI app on the user's own computer can read the open job, draw in it and build
 - `src-tauri/src/ai.rs` has both halves of the connection. The window listens on this computer only, on a port and with a secret that are new each time, kept in a file in the user's own data folder. `--mcp` speaks MCP to the AI app and passes the calls on. One window at a time can have AI control on.
 - `src/ui/useAi.ts` runs the calls one after another, waits for the user to finish a drag, and shows what was done.
 
-## Sections (Developer menu)
+## Settings and sections
+
+The Settings window (`src/ui/SettingsScreen.tsx`) has a tree on the left and one page on the right. What is set there (`settings.ts`) is kept on the computer, never in a job. Its phase checklist is `src/ui/phases.ts`: every part by the phase it is tried in, with what it does and a test project. A new section goes in there too; a part still being worked on goes under Being built until it has one.
 
 `src/ui/sectionList.ts` lists the parts that can be switched on one at a time
 while they are tested, with what each needs; `sections.ts` works out what is

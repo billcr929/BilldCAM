@@ -23,6 +23,15 @@ export const rightPanel = (page: Page) => page.locator('.panel-right');
 /** Open stock setup from the CAM panel, in a job with no stock yet. */
 export const openSetup = (page: Page) => page.getByRole('complementary', { name: 'CAM panel' }).getByRole('button', { name: 'Set up' }).click();
 
+/** The Settings window. */
+export const settings = (page: Page) => page.getByRole('dialog', { name: 'Settings' });
+export const openSettings = (page: Page) => page.getByRole('menuitem', { name: 'Settings' }).click();
+export const closeSettings = (page: Page) => settings(page).getByRole('button', { name: 'Close', exact: true }).click();
+/** A part's switch in the phase checklist. */
+const partSwitch = (page: Page, name: string) => settings(page).getByRole('group', { name, exact: true });
+/** In the open Settings window: turn a part's switch over. */
+export const flip = (page: Page, name: string) => partSwitch(page, name).locator('button[aria-pressed="false"]').click();
+
 /** Press Simulate and wait until the simulator shows something. */
 export async function simulate(page: Page) {
   await page.getByRole('complementary', { name: 'CAM panel' }).getByRole('button', { name: 'Simulate' }).click();

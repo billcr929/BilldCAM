@@ -1,6 +1,6 @@
 # BilldCAM user guide
 
-One small practice project for each section of the Developer menu, in the order they are to be tested. Each can be made in a few minutes, and each builds on what came before.
+One small practice project for each section that has a switch in Settings. Each can be made in a few minutes, and each builds on what came before.
 
 ## Before you cut
 
@@ -12,7 +12,7 @@ One small practice project for each section of the Developer menu, in the order 
 
 ## How to use it
 
-1. Click **Developer** and switch on the sections named under each project. **Simulator playback** stays on. A section switches on the others it needs.
+1. Click **Settings** and switch on the sections named under each project. **Simulator** stays on. A section switches on the others it needs.
 2. Make the project from the steps, or open the finished job from [practice](practice) and compare.
 3. Click **Simulate** and compare with the picture and with "Look for". Drag the time slider to see any moment.
 
