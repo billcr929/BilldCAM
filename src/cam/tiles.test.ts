@@ -8,6 +8,7 @@ import { slideTrouble } from '../safety/tiles';
 import { cutJob } from '../safety/verify';
 import { exportGcode } from './export';
 import { planCam } from './plan';
+import { cuttingChange } from '../ai/cutting';
 import { readGcode } from './gcode';
 import { Playback } from './playback';
 import { fromZero, simFaces, simulateJob } from './simulateJob';
@@ -148,6 +149,12 @@ describe('what is cut', () => {
     expect(cut.max[0]! - cut.min[0]!).toBeGreaterThan(step);
     expect(cut.min[0]).toBeGreaterThan(sides.minX);
     expect(cut.max[0]).toBeLessThan(sides.maxX);
+  });
+
+  it('is not for an AI to change', () => {
+    const doc = board([{ shape: long, cuts: [{}] }], { axis: 'x', reach: 330 });
+    const longer = run(doc, { type: 'setStock', stock: { ...doc.stock!, tiling: { axis: 'x', reach: 400 } } });
+    expect(cuttingChange(doc, longer).own).toEqual([expect.stringContaining('Machine travel')]);
   });
 
   it('is kept in the job file', () => {

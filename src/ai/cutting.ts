@@ -50,8 +50,10 @@ function cuttingOf(doc: BilldDocument): Cutting {
     const box = resolveStock(on, model);
     const stock = typeof box === 'string' ? null : box;
     if (on.stock) {
-      const { safeZ, endAt } = on.stock;
+      const { safeZ, endAt, tiling } = on.stock;
       for (const [key, value] of Object.entries({ safeZ, endX: endAt?.x, endY: endAt?.y, endZ: endAt?.z })) put(own, '', key, STOCK_BOXES[key]!.label, 'length', value);
+      const pins = tiling?.pins;
+      for (const [label, value] of Object.entries({ 'Machine travel': tiling?.reach, 'Pin diameter': pins?.diameter, 'Pins from end': pins?.end, 'Pins from near side': pins?.near, 'Pins from far side': pins?.far, 'Pins into table': pins?.into })) put(own, '', label, label, 'length', value);
       const why = typeof box === 'string' ? box : undefined;
       put(follows, '', 'thickness', 'Thickness', 'length', stock ? stock.top - stock.bottom : why);
       put(follows, '', 'width', 'Width', 'length', stock ? stock.maxX - stock.minX : why);

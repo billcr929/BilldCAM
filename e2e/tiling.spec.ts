@@ -30,7 +30,10 @@ test('a long board is cut in tiles', async ({ page }) => {
   await setup(page).getByRole('button', { name: 'Along X' }).click();
   // Nothing is known about the machine until it is typed.
   await expect(setup(page).getByRole('button', { name: 'OK' })).toBeDisabled();
+  await type(page, 'Machine travel', '0');
+  await expect(setup(page).getByLabel('Machine travel')).toHaveAttribute('aria-invalid', 'true');
   await type(page, 'Machine travel', '32');
+  await expect(setup(page).getByLabel('Machine travel')).not.toHaveAttribute('aria-invalid', 'true');
   await setup(page).getByRole('button', { name: 'Pins' }).click();
   await type(page, 'From end', '0.5');
   await shot(page, '1-stock-setup');
