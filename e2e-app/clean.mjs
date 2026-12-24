@@ -34,7 +34,9 @@ async function connect() {
 let failed = false;
 try {
   const browser = await connect();
-  const page = browser.contexts()[0].pages()[0];
+  // It answers before its window has a page.
+  const context = browser.contexts()[0];
+  const page = context.pages()[0] ?? (await context.waitForEvent('page', { timeout: 60_000 }));
   page.on('console', (m) => m.type() === 'error' && console.log('page:', m.text()));
   const button = (name) => page.getByRole('button', { name, exact: true });
   await page.getByTestId('view-2d').waitFor({ timeout: 60_000 });
