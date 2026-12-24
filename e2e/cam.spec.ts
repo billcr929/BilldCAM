@@ -132,7 +132,8 @@ test('cuts the coaster: stock setup, show and OK, simulate, Mach3 G-code', async
   await expect(screen.getByTestId('sim-view')).toBeVisible();
   const time = sim.getByRole('slider', { name: 'Time' });
   const now = async () => Number(await time.inputValue());
-  await expect(sim.getByText('Pocket1')).toBeVisible();
+  // The bar comes once the job has been worked out, which takes a slow computer a while.
+  await expect(sim.getByText('Pocket1')).toBeVisible({ timeout: 60_000 });
   const length = Number(await time.getAttribute('max'));
   await expect.poll(now).toBeGreaterThan(0);
   await sim.getByRole('button', { name: 'Pause' }).click();
