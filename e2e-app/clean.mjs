@@ -1,50 +1,12 @@
-// Starts the Windows program and uses the picture clean-up in it: the
-// download, the file it is kept in, and both models running in WebView2.
+// Uses the picture clean-up in the real Windows program: the download, the
+// file it is kept in, and both models running in WebView2.
 // Usage (Windows): node e2e-app/clean.mjs [path to billdcam.exe]
-// Without a path it takes the one `npx tauri build` made.
-// As an administrator, WebView2 ignores the environment variable below: set the
-// policy that .github/workflows/ci.yml sets.
 
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { chromium } from '@playwright/test';
+import { inTheApp } from './app.mjs';
 
-const PORT = 9333;
-const app = spawn(process.argv[2] ?? 'src-tauri/target/release/billdcam.exe', [], {
-  env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` },
-  stdio: 'inherit',
-});
-let ended = false;
-app.on('exit', (code) => {
-  ended = true;
-  if (code) console.log(`The program ended with ${code}`);
-});
-
-async function connect() {
-  for (let i = 0; ; i++) {
-    try {
-      return await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`);
-    } catch (e) {
-      if (ended || i > 60) throw e;
-      await new Promise((r) => setTimeout(r, 1000));
-    }
-  }
-}
-
-let failed = false;
-let page;
-try {
-  const browser = await connect();
-  // It answers before its window has a page.
-  const context = browser.contexts()[0];
-  page = context.pages()[0] ?? (await context.waitForEvent('page', { timeout: 60_000 }));
-  page.on('console', (m) => m.type() === 'error' && console.log('page:', m.text()));
+await inTheApp(['trace', 'clean'], async (page) => {
   const button = (name) => page.getByRole('button', { name, exact: true });
-  await page.getByTestId('view-2d').waitFor({ timeout: 60_000 });
-  // As the Developer menu does it.
-  await page.evaluate(() => localStorage.setItem('billdcam.sections.v1', JSON.stringify(['trace', 'clean'])));
-  await page.reload();
-  await page.getByTestId('view-2d').waitFor({ timeout: 60_000 });
   console.log(await page.evaluate(() => `isolated: ${crossOriginIsolated}, cores: ${navigator.hardwareConcurrency}, ${navigator.userAgent}`));
   assert(await page.evaluate(() => crossOriginIsolated), 'the page is not isolated, so the models would run on one core');
 
@@ -91,11 +53,4 @@ try {
   await button('Remove').click();
   await button('Put back').waitFor({ timeout: 240_000 });
   took('background again');
-} catch (e) {
-  failed = true;
-  console.error(e);
-  if (page) console.log('On screen:', await page.evaluate(() => document.body.innerText).catch(String));
-} finally {
-  app.kill();
-}
-process.exit(failed ? 1 : 0);
+});

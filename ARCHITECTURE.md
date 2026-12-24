@@ -229,7 +229,7 @@ The tests draw shapes of known size and check what comes back.
 - The upscaler's model ships with the app. The background remover's weights are 224 MB, so they are an optional download, the only thing the app ever fetches. `src-tauri/src/model.rs` has the one fixed address and keeps the file only if its SHA-256 is right. A user without internet on that computer can pick the file instead.
 - `models/cutout.onnx.z` is BiRefNet's graph without its weights: it points into the published file by position. As published the model needs about 7 GB of memory; the rearranged graph needs 2 GB and gives the same answer. `tools/clean-models` makes both model files.
 - ONNX Runtime uses several cores only when the page is isolated from other sites, which is what the two `Cross-Origin` headers in `tauri.conf.json` and `vite.config.ts` do. Without them it works on one core. The runtime's script is handed over from memory (`setUp` in `worker.ts`), because WebView2 can't start a worker from inside a worker at the installed app's address.
-- `e2e-app/clean.mjs` runs both steps in the installed Windows app, in CI.
+- `e2e-app/clean.mjs` runs both steps in the installed Windows app, in CI. `e2e-app/cut.mjs` does the same for toolpaths and the simulator, which have workers of their own.
 
 ## AI control
 
