@@ -820,3 +820,79 @@ describe('material to leave', () => {
     expect(back.toolpaths[0]!.leaveBottom).toBe(0.25);
   });
 });
+
+describe('a round hole the bit’s own size', () => {
+  /** A 100 mm square, 18 thick, with holes cut in it by one step, each a circle of diameter `d`. */
+  function shelf(d: number, at: readonly (readonly [number, number])[], depth: number | null, patch: object = {}): BilldDocument {
+    let doc = run(createDocument('in'), rectCommand(-50, -50, 50, 50));
+    for (const [x, y] of at) doc = run(doc, { type: 'addCurves', points: [{ x, y }], curves: [{ kind: 'circle', center: 0, r: d / 2 }] });
+    const [part, ...holes] = findLoops(doc, true).sort((a, b) => b.area - a.area);
+    doc = run(
+      doc,
+      { type: 'addStep', kind: 'extrude', profiles: [{ kind: 'shape', key: part!.key }], start: { kind: 'sketch' }, go: { kind: 'distance', d: 18 } },
+      { type: 'addStep', kind: 'cut', profiles: holes.map((h) => ({ kind: 'shape' as const, key: h.key })), start: { kind: 'top' }, go: depth === null ? { kind: 'through' } : { kind: 'distance', d: depth } },
+      { type: 'setStock', stock: centredStock(130) },
+    );
+    const plan = planCam(doc);
+    doc = run(doc, { type: 'acceptToolpaths', toolpaths: plan.proposals.map((p) => ({ ...p.spec, toolId: 'em250' })) });
+    const t = doc.toolpaths.find((x) => x.op !== 'profileOutside')!;
+    return Object.keys(patch).length ? run(doc, { type: 'updateToolpath', id: t.id, patch }) : doc;
+  }
+  const row = (doc: BilldDocument) => planCam(doc).rows.find((r) => r.spec.op !== 'profileOutside')!;
+
+  it('is drilled straight down in passes, lifting out between them', () => {
+    const r = row(shelf(0.25 * IN, [[10, 20]], 10));
+    expect(r.error).toBeNull();
+    expect(new Set(r.moves.map((m) => `${r4(m.x)},${r4(m.y)}`))).toEqual(new Set(['10,20']));
+    expect(new Set(r.moves.map((m) => m.kind))).toEqual(new Set(['rapid', 'plunge']));
+    const downs = r.moves.filter((m) => m.kind === 'plunge').map((m) => r4(m.z));
+    expect(downs.at(-1)).toBe(8);
+    downs.forEach((z, i) => expect((downs[i - 1] ?? 18) - z).toBeLessThanOrEqual(0.125 * IN + 1e-9));
+    // Out of the wood after every pass.
+    r.moves.forEach((m, i) => m.kind === 'plunge' && expect(r.moves[i + 1]).toMatchObject({ kind: 'rapid', x: m.x, y: m.y }));
+  });
+
+  it('goes for every hole of the step, through or not, pocketed or profiled, tabs or not', () => {
+    const at = [[-30, 0], [0, 0], [30, 0]] as const;
+    for (const op of ['pocket', 'profileInside'] as const) {
+      // One toolpath for a step's holes when they stop short, one each when they go through.
+      for (const [depth, spots] of [[10, 3], [null, 1]] as const) {
+        const r = row(shelf(0.25 * IN, at, depth, { op, tabs: 0 }));
+        expect([r.error, new Set(r.moves.map((m) => r4(m.x))).size]).toEqual([null, spots]);
+      }
+    }
+    const tabbed = row(shelf(0.25 * IN, [[0, 0]], null, { op: 'profileInside', tabs: 3, sideFinish: { passes: 1, step: 0.3, reverse: false } }));
+    expect(tabbed.error).toBeNull();
+    expect(r4(Math.min(...tabbed.moves.map((m) => m.z)))).toBe(0);
+  });
+
+  it('still refuses a bit bigger than the hole, and goes round a hole bigger than the bit', () => {
+    expect(row(shelf(6, [[0, 0]], 10)).error).toBe('The bit is too big to fit');
+    expect(row(shelf(6.3, [[0, 0]], 10)).error).toBe('The bit is too big to fit');
+    expect(row(shelf(6.6, [[0, 0]], 10)).moves.some((m) => m.kind === 'cut' || m.kind === 'ramp')).toBe(true);
+  });
+
+  it('follows material to leave on the sides', () => {
+    // 0.2 a side off a 6.75 hole leaves 6.35.
+    expect(row(shelf(6.75, [[0, 0]], 10, { leaveSides: 0.2 })).moves.every((m) => m.kind === 'rapid' || m.kind === 'plunge')).toBe(true);
+    expect(row(shelf(0.25 * IN, [[0, 0]], 10, { leaveSides: 0.2 })).error).toBe('The bit is too big to fit');
+  });
+
+  it('only for round holes', () => {
+    const doc = run(createDocument('in'), rectCommand(-50, -50, 50, 50), rectCommand(0, 0, 0.25 * IN, 0.25 * IN));
+    const [part, slot] = findLoops(doc, true).sort((a, b) => b.area - a.area);
+    const d2 = run(
+      doc,
+      { type: 'addStep', kind: 'extrude', profiles: [{ kind: 'shape', key: part!.key }], start: { kind: 'sketch' }, go: { kind: 'distance', d: 18 } },
+      { type: 'addStep', kind: 'cut', profiles: [{ kind: 'shape', key: slot!.key }], start: { kind: 'top' }, go: { kind: 'distance', d: 5 } },
+      { type: 'setStock', stock: centredStock(130) },
+    );
+    expect(planCam(d2).proposals.find((p) => p.spec.op === 'pocket')!.error).toBe('The bit is too big to fit');
+  });
+
+  it('starts from the stock top when wood is still standing above the start depth', () => {
+    const r = row(shelf(0.25 * IN, [[0, 0]], 10, { startDepth: 6, cutDepth: 4 }));
+    expect(r.error).toBeNull();
+    expect(Math.min(...r.moves.slice(0, r.moves.findIndex((m) => m.kind === 'plunge')).map((m) => m.z))).toBeGreaterThan(18);
+  });
+});

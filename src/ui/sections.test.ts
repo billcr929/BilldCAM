@@ -75,6 +75,12 @@ describe('a job that uses a section', () => {
     expect(write(sections)).toEqual(write(toggleSection(ALL_SECTIONS, 'arcs')));
   });
 
+  it('marks rest machining', () => {
+    const doc = coaster(OFF, inch);
+    const id = doc.toolpaths.find((t) => t.op === 'pocket')!.id;
+    expect(sectionsUsed(run(doc, { type: 'setRest', id, toolId: 'em125' }))).toEqual(set('rest'));
+  });
+
   it('finds a side setup', () => {
     let doc = coaster(OFF, inch);
     doc = run(doc, { type: 'addBoard', stock: { ...centredStock(5 * IN), size: { kind: 'box', minX: 200, minY: 0, maxX: 300, maxY: 100 } } });

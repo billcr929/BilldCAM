@@ -6,6 +6,8 @@ import { applyCommand, type Command } from '../../core/commands';
 import type { BilldDocument } from '../../core/model';
 import { DocumentStore } from '../../core/store';
 import { makeJob } from '../../safety/jobs';
+import { makeRestJob } from '../../safety/rest';
+import { makeTiledJob } from '../../safety/tiles';
 import { exportGcode } from '../export';
 import { planCam, type CamPlan } from '../plan';
 import { MACH3 } from '../post';
@@ -85,8 +87,12 @@ describe('the background planner', () => {
   it('gives the plan and the G-code that working it out on the spot gives', async () => {
     const line = near();
     const planner = new Planner(line.connect);
-    for (const seed of [5001, 5002, 5003, 5004]) {
-      const doc = new DocumentStore(makeJob(seed).doc).getDocument();
+    const jobs = [5001, 5002, 5003, 5004].map((s) => makeJob(s));
+    // Finish passes, rest machining, and files for each tile of a long board.
+    const tiled = [5001, 5002, 5003].flatMap((s) => makeTiledJob(s) ?? []);
+    expect(tiled.flatMap((j) => planCam(j.doc).rows.flatMap((r) => r.moves)).some((m) => m.stage)).toBe(true);
+    for (const [seed, job] of [...jobs, ...tiled, makeRestJob(5001), makeRestJob(5002)].entries()) {
+      const doc = new DocumentStore(job.doc).getDocument();
       planner.want(doc, seed);
       const plan = (await planner.current())!;
       const own = planCam(doc);

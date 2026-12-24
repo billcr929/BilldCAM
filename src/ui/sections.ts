@@ -1,5 +1,5 @@
-// The parts of the app that can be switched on one at a time from the
-// Developer menu while they are being tested. Switches only show or hide the
+// The parts of the app that can be switched on one at a time in Settings
+// while they are being tested. Switches only show or hide the
 // way in to a part and choose what new work starts with. They never touch a
 // job: whatever a job already uses stays available in it.
 
@@ -54,6 +54,7 @@ export function sectionsUsed(doc: BilldDocument): Sections {
   mark('ramps', toolpaths.some((t) => ramps(t.op) && !t.plungeStraight));
   mark('vcarve', toolpaths.some((t) => t.op === 'vcarve'));
   mark('clearing', toolpaths.some((t) => t.clears !== undefined));
+  mark('rest', toolpaths.some((t) => t.rest !== undefined));
   mark('variables', doc.variables.length > 0);
   mark('patterns', doc.patterns.length > 0);
   mark('nesting', doc.sheets !== undefined || (doc.boards ?? []).some((b) => b.setup?.sheets));
@@ -63,6 +64,7 @@ export function sectionsUsed(doc: BilldDocument): Sections {
   mark('text', doc.texts.length > 0);
   mark('inlays', (doc.inlays?.length ?? 0) > 0);
   mark('twoSided', stocks.some((s) => s.twoSided) || doc.steps.some((s) => s.side === 'bottom') || toolpaths.some((t) => t.side === 'bottom'));
+  mark('tiling', stocks.some((s) => s.tiling));
   mark('endAt', stocks.some((s) => s.endAt));
   mark('relief', (doc.reliefs?.length ?? 0) > 0);
   mark('bits', stocks.some((s) => s.material.tools.some((t) => cuts.has(t.id) && !BASIC_BITS.has(t.type))));

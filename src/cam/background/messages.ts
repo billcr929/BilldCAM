@@ -9,7 +9,7 @@ import { camValues, type CamPlan, type PlannedRow } from '../plan';
 import { modelOnBoard } from '../boards';
 import type { GcodeFile, PostDefinition } from '../post';
 import type { Move } from '../moves';
-import { packMoves, unpackMoves, type PackedMoves } from '../relief/messages';
+import { buffersOf, packMoves, unpackMoves, type PackedMoves } from '../relief/messages';
 import type { Patch } from './patch';
 
 /** Which G-code files to make. */
@@ -132,7 +132,7 @@ export class PlanPacker {
       if (send) {
         const packed = packMoves(list);
         moves.push([n, packed]);
-        hand.push(packed.at.buffer, packed.kinds.buffer);
+        hand.push(...buffersOf(packed));
       }
       return { rest, feature: f && feature(f), toolpath: toolpath?.id ?? null, spec: spec === toolpath ? null : spec, moves: n, area: region ? area(region) : null };
     };

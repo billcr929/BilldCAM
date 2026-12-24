@@ -4,14 +4,16 @@ import '@fontsource-variable/inter';
 import './ui/styles.css';
 import solverUrl from '@salusoft89/planegcs/dist/planegcs_dist/planegcs.wasm?url';
 import { loadSolver, solverReady } from './core/solver';
+import { createDocument } from './core/model';
 import { DocumentStore } from './core/store';
 import { App } from './ui/App';
 import { Autosaver } from './ui/autosave';
 import { CrashScreen } from './ui/CrashScreen';
 import { autosaveBackend } from './ui/platform';
+import { loadSettings } from './ui/settings';
 import { StoreContext } from './ui/useStore';
 
-const store = new DocumentStore();
+const store = new DocumentStore(createDocument(loadSettings().units));
 // Drawing works without it; dimensions and constraints say so if it didn't load.
 void loadSolver(solverUrl).catch((e: unknown) => console.error('Constraint solver did not load', e));
 const autosave = new Autosaver(store, autosaveBackend());

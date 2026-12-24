@@ -2,7 +2,8 @@
 // plain number arrays, which can be handed over without copying.
 
 import type { MoveKind, Move } from '../moves';
-import type { PostDefinition, PostJob } from '../post';
+import type { FaceJob } from '../export';
+import type { PostDefinition } from '../post';
 import type { SimGrid, SimHit } from '../sim';
 import type { Mesh } from './drop';
 import type { CarveOp, CarveProblem, CarveResult } from './job';
@@ -13,7 +14,12 @@ const KINDS: readonly MoveKind[] = ['rapid', 'cut', 'plunge', 'ramp'];
 export interface PackedMoves {
   readonly at: Float64Array;
   readonly kinds: Uint8Array;
+  /** Absent when every move is roughing. */
+  readonly stages?: Uint8Array;
 }
+
+/** What can be handed over without copying. */
+export const buffersOf = (p: PackedMoves): ArrayBufferLike[] => [p.at.buffer, p.kinds.buffer, ...(p.stages ? [p.stages.buffer] : [])];
 
 export function packMoves(moves: readonly Move[]): PackedMoves {
   const at = new Float64Array(moves.length * 3);
@@ -24,12 +30,16 @@ export function packMoves(moves: readonly Move[]): PackedMoves {
     at[i * 3 + 2] = m.z;
     kinds[i] = KINDS.indexOf(m.kind);
   });
-  return { at, kinds };
+  return moves.some((m) => m.stage) ? { at, kinds, stages: Uint8Array.from(moves, (m) => m.stage ?? 0) } : { at, kinds };
 }
 
 export function unpackMoves(p: PackedMoves): Move[] {
   const moves: Move[] = new Array(p.kinds.length);
-  for (let i = 0; i < p.kinds.length; i++) moves[i] = { kind: KINDS[p.kinds[i]!]!, x: p.at[i * 3]!, y: p.at[i * 3 + 1]!, z: p.at[i * 3 + 2]! };
+  for (let i = 0; i < p.kinds.length; i++) {
+    const [kind, x, y, z] = [KINDS[p.kinds[i]!]!, p.at[i * 3]!, p.at[i * 3 + 1]!, p.at[i * 3 + 2]!];
+    const stage = p.stages?.[i];
+    moves[i] = stage ? { kind, x, y, z, stage } : { kind, x, y, z };
+  }
   return moves;
 }
 
@@ -42,15 +52,15 @@ export const unpackResult = (p: PackedResult): CarveResult => ({ moves: unpackMo
 
 /** A job for the G-code writer, with each operation's moves beside it. */
 export interface PackedJob {
-  readonly job: PostJob;
+  readonly face: FaceJob;
   readonly moves: readonly PackedMoves[];
 }
 
-export const packJob = (job: PostJob): PackedJob => ({
-  job: { ...job, operations: job.operations.map((o) => ({ ...o, moves: [] })) },
-  moves: job.operations.map((o) => packMoves(o.moves)),
+export const packJob = (face: FaceJob): PackedJob => ({
+  face: { ...face, job: { ...face.job, operations: face.job.operations.map((o) => ({ ...o, moves: [] })) } },
+  moves: face.job.operations.map((o) => packMoves(o.moves)),
 });
-export const unpackJob = ({ job, moves }: PackedJob): PostJob => ({ ...job, operations: job.operations.map((o, i) => ({ ...o, moves: unpackMoves(moves[i]!) })) });
+export const unpackJob = ({ face, moves }: PackedJob): FaceJob => ({ ...face, job: { ...face.job, operations: face.job.operations.map((o, i) => ({ ...o, moves: unpackMoves(moves[i]!) })) } });
 
 export type ToWorker =
   | {
@@ -61,7 +71,7 @@ export type ToWorker =
       readonly known: readonly (readonly [string, PackedResult])[];
     }
   | { readonly kind: 'stl'; readonly data: ArrayBuffer }
-  | { readonly kind: 'simulate'; readonly grid: SimGrid; readonly job: PackedJob | null; readonly machine: PostDefinition; readonly zero: { x: number; y: number; z: number } };
+  | { readonly kind: 'simulate'; readonly grid: SimGrid; readonly jobs: readonly PackedJob[]; readonly machine: PostDefinition; readonly zero: { x: number; y: number; z: number } };
 
 export type FromWorker =
   | { readonly kind: 'progress'; readonly key: string; readonly done: number }

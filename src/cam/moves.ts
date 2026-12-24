@@ -9,6 +9,8 @@ export interface Move {
   readonly x: number;
   readonly y: number;
   readonly z: number;
+  /** Which stage of its toolpath it belongs to: absent while roughing, then 1, 2 … for each finish that relies on the wood before it being gone. */
+  readonly stage?: number;
 }
 
 export type Pt = readonly [number, number];
@@ -30,12 +32,14 @@ export class MoveList {
   x = NaN;
   y = NaN;
   z = NaN;
+  /** Stage the next moves belong to (see Move). */
+  stage = 0;
 
   constructor(readonly safe: number) {}
 
   private push(kind: MoveKind, x: number, y: number, z: number) {
     if (Math.abs(x - this.x) < 1e-7 && Math.abs(y - this.y) < 1e-7 && Math.abs(z - this.z) < 1e-7) return;
-    this.moves.push({ kind, x, y, z });
+    this.moves.push(this.stage ? { kind, x, y, z, stage: this.stage } : { kind, x, y, z });
     this.x = x;
     this.y = y;
     this.z = z;
@@ -66,7 +70,13 @@ export class MoveList {
   /** Go on with moves worked out on their own, which start and end at safe height. */
   append(o: MoveList) {
     this.retract();
-    for (const m of o.moves) this.push(m.kind, m.x, m.y, m.z);
+    for (const m of o.moves) this.add(m);
+  }
+
+  /** One move as it is, stage and all. */
+  add(m: Move) {
+    this.stage = m.stage ?? 0;
+    this.push(m.kind, m.x, m.y, m.z);
   }
 
   retract() {

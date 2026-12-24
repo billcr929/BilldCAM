@@ -5,7 +5,7 @@ import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from
 import type { Command } from '../core/commands';
 import type { BoardBox } from '../cam/boards';
 import type { BilldDocument, CutNumbers, OpKind, Side, Toolpath } from '../core/model';
-import { CUT_KEYS, bitFor, clearingFor, validRampAngle, type ToolpathPatch } from '../core/camCommands';
+import { CUT_KEYS, bitFor, clearingFor, restBit, restFor, takesRest, validRampAngle, type ToolpathPatch } from '../core/camCommands';
 import { OPS_FOR } from '../cam/recognize';
 import { formatTime, needsStepover, totalSeconds, type CamPlan, type PlannedRow } from '../cam/plan';
 import { BoxNamesContext, ChipLoad, CutFields, NumField, OptField, OptLength, OptPercent, Seg, TextField, whole, type Accept } from './fields';
@@ -20,6 +20,8 @@ import { SectionsContext, startToolpath } from './sections';
 import { KIND_NAMES } from './InlayPanel';
 import { sideZeroName, zeroName } from './StockPanel';
 import { SIDES } from '../cam/turn';
+import type { TileLayout } from '../cam/tiles';
+import { tileLines } from './TilingForm';
 
 /** The operations, in the order menus list them. */
 export const ALL_OPS: readonly OpKind[] = ['pocket', 'vcarve', 'profileInside', 'profileOutside'];
@@ -74,6 +76,8 @@ interface Props {
   onPick(key: string | null): void;
   dispatch(cmd: Command): string | null;
   onError(message: string): void;
+  /** How a job longer than the machine is split, or why it can't be. */
+  tiles: TileLayout | string | null;
   simulating: boolean;
   onSimulate(): void;
   onSave(): void;
@@ -181,13 +185,15 @@ export function CamPanel(props: Props) {
   const shown = plan ? plan.rows.filter((r) => !two || r.side === props.side) : [];
   const u = doc.units;
   const material = stock?.material;
-  /** How a two-sided board is turned over and lined up. */
+  /** How a two-sided board is turned over and lined up, or a long one slid along. */
   const turning = stock?.twoSided
     ? [
         `${SIDE_NAMES[stock.twoSided.first]} first · turn ${stock.twoSided.turn === 'leftRight' ? 'left to right' : 'front to back'}`,
         ...(two?.pinLength != null ? [`Pins up to ${formatLength(two.pinLength, u)} long`] : []),
       ]
-    : [];
+    : props.tiles && typeof props.tiles !== 'string'
+      ? tileLines(props.tiles, u)
+      : [];
   const accept = () => {
     if (!plan) return;
     const specs = plan.proposals.filter((p) => !skip[p.spec.key]).map((p) => {
@@ -211,7 +217,7 @@ export function CamPanel(props: Props) {
     onPick(r.spec.key);
   };
   const live = plan?.rows.filter((r) => r.toolpath?.enabled) ?? [];
-  const canSave = live.length > 0 && live.every((r) => !r.error);
+  const canSave = live.length > 0 && live.every((r) => !r.error) && typeof props.tiles !== 'string';
 
   /** 3D toolpaths are worked out one after another: the first one waiting is the one under way. */
   const underWay = plan?.rows.find((r) => r.pending);
@@ -295,13 +301,15 @@ export function CamPanel(props: Props) {
               {proposal && two && `${SIDE_NAMES[r.side]} · `}
               {r.tool?.name ?? material?.tools.find((t) => t.id === r.spec.toolId)?.name ?? '—'} · {depthText(r, doc)}
               {r.elsewhere && ' · Not on this sheet'}
-              {r.nothing && ' · Nothing to clear'}
+              {r.nothing && (r.spec.rest ? ' · Nothing left to cut' : ' · Nothing to clear')}
               {!r.error && r.seconds > 0 && ` · ${formatTime(r.seconds)}`}
             </div>
             {r.pending ? <div className="tp-sub">{r === underWay ? `Calculating ${Math.floor(props.planning.carving * 100)}%` : 'Waiting'}</div> : (r.error ?? r.warning) && <div className="tp-error">{r.error ?? r.warning}</div>}
           </div>
           {tp?.clears ? (
             <span className="muted">Clearing</span>
+          ) : tp?.rest ? (
+            <span className="muted">Rest</span>
           ) : tp?.inlay ? (
             <span className="muted">Inlay</span>
           ) : (
@@ -582,6 +590,11 @@ export function CamPanel(props: Props) {
             )}
           </div>
           <Calculating state={props.planning} carving={underWay !== undefined} onStop={props.onStopPlanning} onGo={props.onPlan} />
+          {typeof props.tiles === 'string' && (
+            <div className="form-error" role="alert">
+              {props.tiles}
+            </div>
+          )}
           {props.simProblems.map((m) => (
             <div key={m} className="form-error" role="alert">
               {m}
@@ -711,8 +724,9 @@ function SettingsForm(props: SettingsProps) {
   const starting = needed.filter((k) => tp[k] === undefined && mine[k] === undefined && tool?.start?.[k] !== undefined);
   const patch = (p: ToolpathPatch) => send({ type: 'updateToolpath', id: tp.id, patch: p });
   const isCarve = tp.op === 'vcarve';
-  /** Its shapes and depths come from the V-carve it clears. */
-  const isClearing = tp.clears !== undefined;
+  /** Its shapes and depths come from the V-carve it clears, or the pocket it follows. */
+  const isClearing = tp.clears !== undefined || tp.rest !== undefined;
+  const rest = restFor(doc.toolpaths, tp.id);
   const clearing = isCarve ? clearingFor(doc.toolpaths, tp.id) : undefined;
   const isProfile = tp.op !== 'pocket' && !isCarve && !tp.carve;
   const model = doc.reliefs?.find((r) => r.id === tp.carve?.relief);
@@ -844,6 +858,25 @@ function SettingsForm(props: SettingsProps) {
           <span className="form-label">Bit</span>
           <select className="fld grow" aria-label="Clearing bit" value={clearing.toolId} onChange={(e) => send({ type: 'setClearing', id: tp.id, toolId: e.target.value })}>
             {toolGroups(m.tools.filter((t) => t.type === 'flat' || t.id === clearing.toolId)).flatMap((g) => g.tools).map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name} (⌀ {formatLength(t.diameter, u)})
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {takesRest(tp) && f?.kind !== 'surface' && f?.kind !== 'pins' && sections.has('rest') && (
+        <label className="form-row check">
+          <input type="checkbox" checked={!!rest} disabled={!rest && !restBit(tp, m)} onChange={(e) => send({ type: 'setRest', id: tp.id, toolId: e.target.checked ? restBit(tp, m) : null })} />
+          <span>Rest machining</span>
+          {!rest && !restBit(tp, m) && <span className="muted">no smaller end mill</span>}
+        </label>
+      )}
+      {rest && (
+        <div className="form-row one sub">
+          <span className="form-label">Bit</span>
+          <select className="fld grow" aria-label="Rest bit" value={rest.toolId} onChange={(e) => send({ type: 'setRest', id: tp.id, toolId: e.target.value })}>
+            {toolGroups(m.tools.filter((t) => (t.type === 'flat' && t.diameter < (tool?.diameter ?? Infinity) - 1e-6) || t.id === rest.toolId)).flatMap((g) => g.tools).map((t) => (
               <option key={t.id} value={t.id}>
                 {t.name} (⌀ {formatLength(t.diameter, u)})
               </option>

@@ -417,6 +417,31 @@ export interface EndAt {
   readonly z: number;
 }
 
+/**
+ * The job is longer than the machine: cut one length of the board, slide it
+ * along, cut the next. Zero stays put on the table each time (see cam/tiles.ts).
+ */
+export interface Tiling {
+  /** The way the board slides. */
+  readonly axis: 'x' | 'y';
+  /** How far the machine can move that way, mm. */
+  readonly reach: number;
+  /** Dowels that line the board up after each slide. Absent: it is slid by measure. */
+  readonly pins?: TilePins;
+}
+
+export interface TilePins {
+  /** mm */
+  readonly diameter: number;
+  /** mm from the end of the board cut first to the first pair of pins. */
+  readonly end: number;
+  /** mm from the front (or left) edge to the first pin's centre, and from the back (or right) edge to the second's. */
+  readonly near: number;
+  readonly far: number;
+  /** mm the holes go into the table. */
+  readonly into: number;
+}
+
 export interface Stock {
   readonly size: StockSize;
   /** `model` is the height of the tallest part of the model. */
@@ -434,6 +459,8 @@ export interface Stock {
   readonly endAt?: EndAt;
   /** Absent: everything is cut from the top. */
   readonly twoSided?: TwoSided;
+  /** Absent: the whole job is cut without moving the board. */
+  readonly tiling?: Tiling;
 }
 
 /** What a toolpath does. */
@@ -532,6 +559,12 @@ export interface Toolpath {
    * shapes and depths are the V-carve's; only the bit and how it cuts are its own.
    */
   readonly clears?: string;
+  /**
+   * Rest machining: the id of the pocket toolpath this one follows with a
+   * smaller bit. Shapes, depths and material to leave are that pocket's. What
+   * is left to cut is worked out from everything cut before it, not only that.
+   */
+  readonly rest?: string;
   /** Equations behind the other number boxes (keys in core/formulas.ts). Worked out when it is planned, as they can use the model's values. */
   readonly exprs?: Exprs;
   /**

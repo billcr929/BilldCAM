@@ -1,33 +1,41 @@
-// Starts the built Windows program and uses the picture clean-up in it: the
+// Starts the Windows program and uses the picture clean-up in it: the
 // download, the file it is kept in, and both models running in WebView2.
-// Usage (Windows, after `npx tauri build`): node e2e-app/clean.mjs
+// Usage (Windows): node e2e-app/clean.mjs [path to billdcam.exe]
+// Without a path it takes the one `npx tauri build` made.
+// As an administrator, WebView2 ignores the environment variable below: set the
+// policy that .github/workflows/ci.yml sets.
 
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { chromium } from '@playwright/test';
 
 const PORT = 9333;
-const app = spawn('src-tauri/target/release/billdcam.exe', [], {
+const app = spawn(process.argv[2] ?? 'src-tauri/target/release/billdcam.exe', [], {
   env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` },
   stdio: 'inherit',
 });
-app.on('exit', (code) => code && console.log(`The program ended with ${code}`));
+let ended = false;
+app.on('exit', (code) => {
+  ended = true;
+  if (code) console.log(`The program ended with ${code}`);
+});
 
 async function connect() {
   for (let i = 0; ; i++) {
     try {
       return await chromium.connectOverCDP(`http://127.0.0.1:${PORT}`);
     } catch (e) {
-      if (i > 60) throw e;
+      if (ended || i > 60) throw e;
       await new Promise((r) => setTimeout(r, 1000));
     }
   }
 }
 
 let failed = false;
+let page;
 try {
   const browser = await connect();
-  const page = browser.contexts()[0].pages()[0];
+  page = browser.contexts()[0].pages()[0];
   page.on('console', (m) => m.type() === 'error' && console.log('page:', m.text()));
   const button = (name) => page.getByRole('button', { name, exact: true });
   await page.getByTestId('view-2d').waitFor({ timeout: 60_000 });
@@ -84,6 +92,7 @@ try {
 } catch (e) {
   failed = true;
   console.error(e);
+  if (page) console.log('On screen:', await page.evaluate(() => document.body.innerText).catch(String));
 } finally {
   app.kill();
 }

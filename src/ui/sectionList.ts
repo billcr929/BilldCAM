@@ -1,4 +1,4 @@
-// The switches of the Developer menu, in the order the parts are to be tested.
+// The switches in Settings. phases.ts puts them in the order they are to be tested.
 // No imports, so the browser tests' settings can read it too.
 
 export type SectionId =
@@ -28,6 +28,8 @@ export type SectionId =
   | 'twoSided'
   | 'relief'
   | 'endAt'
+  | 'rest'
+  | 'tiling'
   | 'ai';
 
 export interface Section {
@@ -37,7 +39,6 @@ export interface Section {
   readonly needs?: readonly SectionId[];
 }
 
-/** In the order they are to be tested. */
 export const SECTIONS: readonly Section[] = [
   { id: 'simulator', label: 'Simulator' },
   { id: 'vectors', label: 'Toolpaths from shapes' },
@@ -65,5 +66,7 @@ export const SECTIONS: readonly Section[] = [
   { id: 'twoSided', label: 'Two-sided parts' },
   { id: 'relief', label: '3D carving', needs: ['bits'] },
   { id: 'endAt', label: 'End position' },
+  { id: 'rest', label: 'Rest machining' },
+  { id: 'tiling', label: 'Tiling (jobs longer than the machine)' },
   { id: 'ai', label: 'AI control' },
 ];

@@ -4,8 +4,8 @@
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { SimBit } from '../cam/bitCut';
-import { type BitShape, type GcodeMotion } from '../cam/gcode';
-import type { Playback } from '../cam/playback';
+import type { BitShape, GcodeMotion } from '../cam/gcode';
+import type { Playback, SimTile } from '../cam/playback';
 import { playInBackground, readInBackground } from '../cam/simRunner';
 import { createGrid, type SimHit } from '../cam/sim';
 import { type SimFace, type Simulated } from '../cam/simulateJob';
@@ -46,6 +46,8 @@ interface Loaded {
   readonly assume: Units;
   readonly motion: GcodeMotion;
   readonly bits: readonly DraftBit[];
+  /** The open job's, when it is longer than the machine. */
+  readonly tile?: SimTile;
 }
 
 const SHAPES: readonly (readonly [BitShape, string])[] = [
@@ -61,11 +63,12 @@ interface ToLoad {
   readonly assume: Units;
   /** The job says which bit it is. */
   readonly bit?: SimBit;
+  readonly tile?: SimTile;
 }
 
 async function load(list: readonly ToLoad[], at: (done: number) => void, signal: AbortSignal): Promise<Loaded[]> {
   const motions = await readInBackground(list.map((f) => ({ text: f.text, assume: f.assume, name: f.name.replace(/\.[^.]+$/, '') })), at, signal);
-  return list.map(({ name, text, assume, bit }, i) => ({ id: nextId++, name, text, assume, motion: motions[i]!, bits: motions[i]!.tools.map((t) => bit ?? t.hint) }));
+  return list.map(({ name, text, assume, bit, tile }, i) => ({ id: nextId++, name, text, assume, tile, motion: motions[i]!, bits: motions[i]!.tools.map((t) => bit ?? t.hint) }));
 }
 
 const complete = (b: DraftBit) => !!b.type && !!b.diameter && (b.type !== 'vbit' || !!b.angle);
@@ -173,7 +176,7 @@ export function SimScreen({ job, units: jobUnits, openFirst, onClose }: Props) {
     setStopped(false);
     setBusy({ what: 'Simulating', done: 0 });
     const grid = createGrid(sides, sides.bottom, sides.top, gridCell(sides));
-    const list = files.map((f) => ({ name: f.name, motion: f.motion, bits: f.bits.map((b, i) => ({ ...(b as SimBit), name: bitName(b, f, i, units) })) }));
+    const list = files.map((f) => ({ name: f.name, motion: f.motion, tile: f.tile, bits: f.bits.map((b, i) => ({ ...(b as SimBit), name: bitName(b, f, i, units) })) }));
     playInBackground(grid, list, (done) => !signal.aborted && setBusy({ what: 'Simulating', done }), signal).then(
       (p) => {
         if (signal.aborted) return;

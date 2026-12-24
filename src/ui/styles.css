@@ -446,3 +446,32 @@ select.fld { padding: 0 4px; }
 .sim-note progress { display: block; width: 200px; height: 4px; margin: 8px 0; }
 .sim-note .btn { margin-left: 8px; }
 .sim-note progress + .btn { margin-left: 0; }
+
+/* Settings window */
+.set-tree { width: 300px; flex: none; overflow: auto; padding: 8px 8px 12px; border-right: 1px solid #E1E4E8; background: #FAFBFC; }
+.set-tree ul { list-style: none; margin: 0; padding: 0; }
+.set-tree ul ul { padding-left: 34px; }
+.set-tree > .lbl { padding: 10px 8px 4px; }
+.set-branch { display: flex; align-items: center; }
+.set-fold { width: 20px; height: 28px; flex: none; padding: 0; border: none; background: none; cursor: pointer; color: #5B6470; }
+.set-node { flex: 1; min-width: 0; width: 100%; display: flex; align-items: center; gap: 8px; padding: 5px 8px; border: none; border-radius: 5px; background: none; cursor: pointer; text-align: left; }
+.set-node:hover { background: #F1F3F5; }
+.set-node.on { background: #E3F1F1; }
+.set-node .muted { font-size: 12px; font-variant-numeric: tabular-nums; }
+.set-page { flex: 1; min-width: 0; overflow: auto; padding: 18px 24px; }
+.set-page h2 { margin: 0 0 12px; font-size: 16px; }
+.set-page h3 { display: flex; align-items: baseline; gap: 12px; margin: 16px 0 2px; font-size: 13px; }
+.set-page h3 .btn.link { font-weight: 700; color: inherit; }
+.set-page h3 .muted { font-weight: 400; }
+.set-page p { margin: 0 0 14px; line-height: 1.5; }
+.set-head { display: flex; align-items: flex-start; justify-content: space-between; }
+.set-all { display: flex; gap: 8px; }
+.set-fact { display: flex; align-items: center; gap: 12px; min-height: 36px; }
+.set-fact > .muted:first-child { width: 110px; flex: none; }
+.set-fact .btn.link { align-self: center; }
+.set-rows { list-style: none; margin: 0; padding: 0; }
+.set-rows li { display: flex; align-items: center; gap: 12px; min-height: 36px; border-bottom: 1px solid #EEF0F2; }
+.set-rows .btn.link { align-self: center; }
+.set-cols { display: flex; gap: 12px; padding: 6px 0; border-bottom: 1px solid #E1E4E8; }
+.set-tick { width: 56px; flex: none; text-align: center; }
+.set-foot { flex: none; display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-top: 1px solid #E1E4E8; }

@@ -27,10 +27,15 @@ async function bytes(url: string): Promise<Response> {
   return r;
 }
 
-function setUp() {
-  ort.env.wasm.wasmPaths = { mjs: new URL(runtimeJs, self.location.href).href, wasm: new URL(runtimeWasm, self.location.href).href };
+async function setUp() {
+  // WebView2 can't load a worker's own workers, which are the runtime's threads, from the installed
+  // app's pages. From a copy in memory it can.
+  const code = new Blob([await (await bytes(runtimeJs)).arrayBuffer()], { type: 'text/javascript' });
+  ort.env.wasm.wasmPaths = { mjs: URL.createObjectURL(code), wasm: new URL(runtimeWasm, self.location.href).href };
   // Threads need a page that is isolated from other sites (see the headers in tauri.conf.json); without that it still works, slower.
   ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(8, navigator.hardwareConcurrency || 4) : 1;
+  // A thread that doesn't start would otherwise leave it waiting for ever.
+  ort.env.wasm.initTimeout = 60_000;
 }
 
 async function cutOut(picture: Picture, weights: ArrayBuffer): Promise<Mask> {
@@ -57,7 +62,7 @@ async function enlarge(picture: Picture): Promise<Picture> {
 
 self.onmessage = async (e: MessageEvent<ToCleaner>) => {
   try {
-    setUp();
+    await setUp();
     if (e.data.kind === 'cutout') {
       const mask = await cutOut(e.data.picture, e.data.weights);
       reply({ kind: 'mask', mask }, [mask.data.buffer as ArrayBuffer]);

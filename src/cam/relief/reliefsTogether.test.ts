@@ -95,7 +95,7 @@ describe('3D carving', { timeout: 60000 }, () => {
     expect(now.grid.h[cell(3.45, 3)]!).toBeLessThan(0.75 * IN - 1);
     const later = await simulateJobWith(
       // The way it goes to the worker and back.
-      (r) => Promise.resolve(simulateRun({ ...r, job: r.job && unpackJob(packJob(r.job)) })),
+      (r) => Promise.resolve(simulateRun({ ...r, jobs: r.jobs.map((j) => unpackJob(packJob(j))) })),
       doc,
       plan,
       'x',

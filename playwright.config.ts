@@ -3,7 +3,7 @@ import { SECTIONS } from './src/ui/sectionList';
 
 // Smoke tests of the app shell in a browser (the same web page Tauri shows).
 
-/** Every section of the Developer menu switched on; e2e/sections.spec.ts tests the switches. */
+/** Every section switched on; e2e/sections.spec.ts tests the switches. */
 export const allSections = (origin: string) => ({ cookies: [], origins: [{ origin, localStorage: [{ name: 'billdcam.sections.v1', value: JSON.stringify(SECTIONS.map((s) => s.id)) }] }] });
 
 export default defineConfig({

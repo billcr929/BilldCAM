@@ -53,12 +53,15 @@ import { plugBoard, workBoard } from '../core/inlayCommands';
 import { camModel } from '../cam/recognize';
 import { boardSpan, defaultStockSize, jobBounds, modelHeight, resolveStock, stockRect, type StockBox } from '../cam/stock';
 import { jobMaterial, keepBit, materialFrom, type BitLibrary } from '../cam/bitLibrary';
-import { loadLibrary, loadMachine, saveEndAt, saveLibrary, saveMachine } from './library';
-import { ALL_SECTIONS, SECTIONS, SectionsContext, labelsOf, loadSections, machineFor, saveSections, sectionsUsed, startToolpath, toggleSection, withNeeds, type SectionId, type Sections } from './sections';
+import { loadLibrary, loadMachine, saveEndAt, saveTravel, saveLibrary, saveMachine } from './library';
+import { SectionsContext, labelsOf, loadSections, machineFor, saveSections, sectionsUsed, startToolpath, withNeeds, type SectionId, type Sections } from './sections';
+import { SettingsScreen } from './SettingsScreen';
+import { loadSettings, saveSettings } from './settings';
 import { BitLibraryScreen } from './BitLibraryScreen';
 import { BoxNamesContext, stopAtRedBox, useLengthText, type BoxNames } from './fields';
 import { variableLookup } from '../core/variables';
 import { postJobs } from '../cam/export';
+import { layoutTiles } from '../cam/tiles';
 import { allToolpaths } from '../core/setups';
 import { followSides } from '../core/followSides';
 import { nearestSide, newSide } from '../core/sides';
@@ -98,7 +101,7 @@ import { copyPath, unreadSettings } from '../core/unread';
 
 declare const __APP_VERSION__: string;
 /** Which joined test build this is: they share one version number. */
-const TEST_BUILD = 'Test build 1';
+const TEST_BUILD = 'Test build 2';
 
 /**
  * Stock setup with nothing to go by: the sizes are empty, for the user to enter. The
@@ -160,7 +163,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const [centerPick, setCenterPick] = useState(false);
   const [pickedCenter, setPickedCenter] = useState<PickedCenter | null>(null);
   const [tableOpen, setTableOpen] = useState(false);
-  const [depthMode, setDepthMode] = useState<DepthMode>('off');
+  const [depthMode, setDepthMode] = useState<DepthMode>(() => loadSettings().depth);
   /** The build bar box waiting for a face click, and the last face clicked. */
   const [facePick, setFacePick] = useState<FaceSlot | null>(null);
   const [pickedFace, setPickedFace] = useState<{ slot: FaceSlot; level: Level; n: number } | null>(null);
@@ -172,7 +175,10 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const view3d = useRef<View3DHandle>(null);
   /** The user's bits and their numbers, kept on this computer. */
   const [library, setLibrary] = useState(loadLibrary);
-  /** Developer switches, and what there is to use: what is switched on and what the job already has. */
+  /** What is set in the Settings window, kept on this computer. */
+  const [settings, setSettings] = useState(loadSettings);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  /** The switches in Settings, and what there is to use: what is switched on and what the job already has. */
   const [switched, setSwitched] = useState(loadSections);
   const used = useMemo(() => sectionsUsed(doc), [doc]);
   const sections = useMemo(() => withNeeds([...switched, ...used]), [switched, used]);
@@ -241,11 +247,11 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const ai = useAi({
     store,
     jobCount,
-    blocked: () => (stockDraft ? 'Stock setup is open in BilldCAM. Ask the user to finish with it first' : simScreen || bitsOpen || stl || fusionFile || partJob || closing || gcodeMenu || leftCopies.length ? 'A dialog is open in BilldCAM. Ask the user to finish with it first' : null),
+    blocked: () => (stockDraft ? 'Stock setup is open in BilldCAM. Ask the user to finish with it first' : simScreen || settingsOpen || bitsOpen || stl || fusionFile || partJob || closing || gcodeMenu || leftCopies.length ? 'A dialog is open in BilldCAM. Ask the user to finish with it first' : null),
     view: () => view2d.current,
     onMessage: setToast,
   });
-  // Switched off in the Developer menu: hang up too, not just hide the way in.
+  // Switched off in Settings: hang up too, not just hide the way in.
   useEffect(() => {
     if (!sections.has('ai')) ai.turn(false);
   }, [sections, ai.on, ai.busy]);
@@ -503,6 +509,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
     const [a, b, c, d] = nestView.split(',').map(Number) as [number, number, number, number];
     view2d.current?.fit(a, b, c, d);
   }, [nestView]);
+  /** How a job longer than the machine is split, or why it can't be. */
+  const tiles = useMemo(() => (plan ? layoutTiles(doc, plan) : null), [doc, plan]);
   const camOverlay = useMemo((): CamOverlay | null => {
     if (nestOverlay) return { stock: null, zero: null, paths: [], nest: nestOverlay };
     const box = stockDraft ? (typeof draftBox === 'string' ? null : draftBox) : plan && typeof plan.stock !== 'string' ? plan.stock : null;
@@ -544,7 +552,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
     const two = stockDraft ? stockDraft.twoSided : plan?.two ? doc.stock?.twoSided : undefined;
     // During setup they show even where they can't stay, so it's plain which way to move them.
     const rect = stockDraft ? stockRect(doc, stockDraft) : box;
-    const pins = two?.pins && rect && typeof rect !== 'string' ? { at: pinCentres(stockDraft ?? doc.stock!, rect), diameter: two.pins.diameter } : undefined;
+    const split = stockDraft || !tiles || typeof tiles === 'string' ? null : tiles;
+    const pins = two?.pins && rect && typeof rect !== 'string' ? { at: pinCentres(stockDraft ?? doc.stock!, rect), diameter: two.pins.diameter } : split?.pins ? { at: split.pins.pairs.flat(), diameter: split.pins.diameter } : undefined;
     // The plan's stock has the top's zero; work from the one the user set.
     const set = !two || stockDraft ? box : resolveStock(doc, modelOnBoard(doc, camModel(doc)));
     const on = box && two && set && typeof set !== 'string' ? zeroOnBoard(stockDraft ?? doc.stock!, set, stockDraft ? two.first : camSide) : null;
@@ -564,8 +573,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
       const l = table.get(k);
       return l ? [l.polygon] : [];
     });
-    return { stock: outline, zero: zero ? [zero.x, zero.y] : null, mirrored, pins, paths, shapeIds: idsOf(shapes), outlines, sheets, labels, art };
-  }, [nestOverlay, doc, draft, inlayDraft, inlayJob, openId, boardName, stockDraft, draftBox, plan, pickedRow, tpShapePick, camSide]);
+    return { stock: outline, zero: zero ? [zero.x, zero.y] : null, mirrored, pins, seams: split ? { axis: split.axis, at: split.seams } : undefined, paths, shapeIds: idsOf(shapes), outlines, sheets, labels, art };
+  }, [nestOverlay, doc, draft, inlayDraft, inlayJob, openId, boardName, stockDraft, draftBox, plan, tiles, pickedRow, tpShapePick, camSide]);
   const cam3d = useMemo((): Cam3D | null => {
     if (!camOverlay) return null;
     if (stockDraft) {
@@ -776,7 +785,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
   };
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
-      if (!sections.has('trace') || partJob || closing || leftCopies.length || bitsOpen || fromFusion || stl || simScreen) return;
+      if (!sections.has('trace') || partJob || closing || leftCopies.length || bitsOpen || settingsOpen || fromFusion || stl || simScreen) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       const file = [...(e.clipboardData?.files ?? [])].find(isPicture);
       if (!file) return;
@@ -864,13 +873,13 @@ export function App({ autosave }: { autosave: Autosaver }) {
     setOffsetSide(inside ? 'in' : 'out');
   };
   const previewText = useCallback((cmd: SetText | null) => setGhost(cmd && { type: 'addCurves', points: cmd.points, curves: cmd.curves }), []);
-  /** Switch sections on or off. The job stays as it is, with everything it uses still there. */
-  const switchSections = (next: Sections, asked?: SectionId) => {
+  /** Switch sections on or off, and say what that did besides. The job stays as it is, with everything it uses still there. */
+  const switchSections = (next: Sections, asked: readonly SectionId[]): string => {
     setSwitched(next);
     saveSections(next);
     const off = [...switched].filter((id) => !next.has(id));
-    const also = [...next].filter((id) => !switched.has(id) && id !== asked);
-    const alsoOff = off.filter((id) => id !== asked);
+    const also = [...next].filter((id) => !switched.has(id) && !asked.includes(id));
+    const alsoOff = off.filter((id) => !asked.includes(id));
     const kept = off.filter((id) => used.has(id));
     if (off.length > 0) {
       // Nothing may stay open that can no longer be reached.
@@ -879,14 +888,15 @@ export function App({ autosave }: { autosave: Autosaver }) {
       setTool('select');
       setNodes(new Set());
     }
-    const says = [
-      asked && also.length ? `Also on: ${labelsOf(also)}` : '',
-      asked && alsoOff.length ? `Also off: ${labelsOf(alsoOff)}` : '',
+    return [
+      also.length ? `Also on: ${labelsOf(also)}` : '',
+      alsoOff.length ? `Also off: ${labelsOf(alsoOff)}` : '',
       kept.length ? `Still used by this job: ${labelsOf(kept)}` : '',
       off.includes('machines') && machineFor(pickedMachine, next).id !== pickedMachine.id ? 'G-code is now for Mach3' : '',
       off.includes('arcs') ? 'Arcs go out as short lines' : '',
-    ].filter(Boolean);
-    if (says.length) setToast(says.join('. '));
+    ]
+      .filter(Boolean)
+      .join('. ');
   };
   const toolDone = useCallback(() => setTool('select'), []);
 
@@ -1084,6 +1094,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
       : { type: 'setStock', stock: stockDraft!, ...(boardName !== null ? { boardName } : {}) };
     const err = store.dispatch(pushes.length ? { type: 'batch', commands: [cmd, ...pushes] } : cmd);
     if (!err && stockDraft!.endAt) saveEndAt(stockDraft!.endAt);
+    if (!err && stockDraft!.tiling) saveTravel(stockDraft!.tiling);
     return err;
   };
   /** Another of the job's stocks, from the tabs of the setup screen. */
@@ -1593,7 +1604,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
   };
   const newJob = () => {
     if (!confirmDiscard()) return;
-    store.replace(createDocument());
+    store.replace(createDocument(settings.units));
     setJobFile(null);
     startAfresh();
     setCamOpen(true);
@@ -1726,8 +1737,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
   // Set before the screen is drawn, so a key pressed the moment a dialog shows finds it open.
   useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      // The bit library and the simulator cover the app: no drawing, deleting or undoing behind them.
-      if (bitsOpen || stl || simScreen) return;
+      // The bit library, Settings and the simulator cover the app: no drawing, deleting or undoing behind them.
+      if (bitsOpen || settingsOpen || stl || simScreen) return;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
       const at = e.target;
@@ -1923,21 +1934,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
         { label: 'Save G-code…', disabled: !plan?.rows.some((r) => r.toolpath?.enabled), onSelect: () => void startSaveGcode() },
       ],
     },
-    {
-      label: 'Developer',
-      items: [
-        ...SECTIONS.map((s) => ({
-          label: s.label,
-          checked: switched.has(s.id),
-          shortcut: used.has(s.id) && !switched.has(s.id) ? 'In this job' : undefined,
-          stay: true,
-          onSelect: () => switchSections(toggleSection(switched, s.id), s.id),
-        })),
-        { separator: true, label: '' },
-        { label: 'All on', stay: true, disabled: switched.size === SECTIONS.length, onSelect: () => switchSections(ALL_SECTIONS) },
-        { label: 'All off', stay: true, disabled: switched.size === 0, onSelect: () => switchSections(new Set()) },
-      ],
-    },
+    { label: 'Settings', onSelect: () => setSettingsOpen(true) },
     { label: 'Help', items: [{ label: 'About BilldCAM', onSelect: () => setAbout(true) }] },
   ];
 
@@ -2047,6 +2044,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
               onPattern={sections.has('patterns') ? openPattern : undefined}
               ghostSolid={textDraft !== null}
               snapToGrid={snapToGrid}
+              keepSizes={sections.has('dimensions')}
               onSelect={offsetOpen ? (ids) => setSelection(wholeShapes(loops, selection, ids)) : setSelection}
               dispatch={store.dispatch}
               onError={showError}
@@ -2319,6 +2317,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
           onPick={setPickedRow}
           dispatch={store.dispatch}
           onError={showError}
+          tiles={tiles}
           simulating={!!sim}
           planning={planning}
           onStopPlanning={planner.cancel}
@@ -2566,6 +2565,22 @@ export function App({ autosave }: { autosave: Autosaver }) {
             </div>
           </div>
         </div>
+      )}
+      {settingsOpen && (
+        <SettingsScreen
+          settings={settings}
+          onSettings={(next) => {
+            setSettings(next);
+            saveSettings(next);
+            if (next.depth !== settings.depth) setDepthMode(next.depth);
+          }}
+          units={doc.units}
+          onUnits={(units) => store.dispatch({ type: 'setUnits', units })}
+          switched={switched}
+          used={used}
+          onSwitch={switchSections}
+          onClose={() => setSettingsOpen(false)}
+        />
       )}
       {aiOpen && sections.has('ai') && <AiDialog ai={ai} onClose={() => setAiOpen(false)} />}
       {about && (

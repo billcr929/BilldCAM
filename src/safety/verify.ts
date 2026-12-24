@@ -9,6 +9,7 @@ import type { Dialect } from './interpreter';
 import type { Job } from './jobs';
 import type { BilldDocument } from '../core/model';
 import type { StockBox } from '../cam/stock';
+import { layoutTiles, type TileLayout } from '../cam/tiles';
 
 export type Fault = Danger | 'gouge' | 'stray-cut' | 'not-cleared' | 'tabs-cut' | 'fewer-tabs';
 
@@ -58,9 +59,13 @@ export function cutJob(doc: BilldDocument, name: string, mode: 'perBit' | 'singl
   const plan = planCam(doc);
   const stock = plan.stock;
   if (typeof stock === 'string') throw new Error(stock);
-  const live = plan.rows.filter((r) => r.toolpath?.enabled);
+  const live = plan.rows.filter((r) => r.toolpath?.enabled && !r.nothing);
   const saved = live.length === 0 ? [] : exportGcode(doc, plan, name, mode, machine);
   if (typeof saved === 'string') throw new Error(saved);
+
+  const tiles = layoutTiles(doc, plan);
+  if (typeof tiles === 'string') throw new Error(tiles);
+  if (tiles && tiles.count > 1) return { ...checkTiles(doc, saved, live, tiles, stock, cellOf(live, stock), machine), live, rows: plan.rows, stock, files: saved };
 
   let next = 0;
   const files: ProgramFile[] = saved.map((f) => {
@@ -71,19 +76,31 @@ export function cutJob(doc: BilldDocument, name: string, mode: 'perBit' | 'singl
   });
   if (next !== live.length) throw new Error(`${live.length} toolpaths but ${next} in the files`);
 
-  const { x: zx, y: zy, z: zz } = stock.zero;
-  const checked = check(
-    files,
-    { minX: stock.minX - zx, maxX: stock.maxX - zx, minY: stock.minY - zy, maxY: stock.maxY - zy, bottom: stock.bottom - zz, top: stock.top - zz },
-    cellOf(live, stock),
-    machine.id as Dialect,
-  );
-  return { ...checked, live, stock, files: saved };
+  return { ...check(files, blockOf(stock), cellOf(live, stock), machine.id as Dialect), live, rows: plan.rows, stock, files: saved };
+}
+
+/** The stock in the machine's coordinates. */
+const blockOf = ({ zero: { x, y, z }, ...s }: StockBox) => ({ minX: s.minX - x, maxX: s.maxX - x, minY: s.minY - y, maxY: s.maxY - y, bottom: s.bottom - z, top: s.top - z });
+
+/** A tiled job's files over one block that slides as the user is told to slide it. */
+function checkTiles(doc: BilldDocument, saved: readonly { readonly name: string; readonly text: string }[], live: readonly PlannedRow[], tiles: TileLayout, stock: StockBox, cell: number, machine: PostDefinition) {
+  const files = saved.map((f): ProgramFile => {
+    const k = Number(/-tile-(\d+)-of-/.exec(f.name)![1]) - 1;
+    const operations = [...f.text.matchAll(/\( Operation \d+: (.*) \)/g)].map(([, name]): Asked => {
+      if (name === 'Pin holes') return { ...asked({ ...live[0]!, spec: { ...live[0]!.spec, name, op: 'pocket', bottomFinish: undefined, sideFinish: undefined }, tool: tiles.pins!.tool, cut: tiles.pins!.cut }), into: doc.stock!.tiling!.pins!.into };
+      const row = live.find((r) => r.spec.name === name);
+      if (!row) throw new Error(`No toolpath called ${name}`);
+      return asked(row);
+    });
+    const slid = k * tiles.step * tiles.dir;
+    return { gcode: f.text, bit: operations[0]!.bit, operations, at: tiles.axis === 'x' ? { x: slid, y: 0 } : { x: 0, y: slid } };
+  });
+  return check(files, blockOf(stock), cell, machine.id as Dialect);
 }
 
 export function verify(job: Job, machine: PostDefinition = MACH3): Verdict {
   // Fine enough to see a tab beside the smallest bit; a sliver thinner than a cell can slip through.
-  const { findings, grid, moves, live, stock, files } = cutJob(job.doc, `job ${job.seed}`, job.mode, (live, s) => Math.min(...live.map((r) => r.tool!.diameter / 5), Math.max(0.25, Math.max(s.maxX - s.minX, s.maxY - s.minY) / 400)), machine);
+  const { findings, grid, moves, live, rows, stock, files } = cutJob(job.doc, `job ${job.seed}`, job.mode, (live, s) => Math.min(...live.map((r) => r.tool!.diameter / 5), Math.max(0.25, Math.max(s.maxX - s.minX, s.maxY - s.minY) / 400)), machine);
   if (live.length === 0) return { issues: [], moves: 0, toolpaths: 0, files: [] };
   const { cell } = grid;
   const { x: zx, y: zy, z: zz } = stock.zero;
@@ -99,7 +116,9 @@ export function verify(job: Job, machine: PostDefinition = MACH3): Verdict {
   let gouge = { by: 0, at: '' };
   let inside = 0;
   let stray = { by: 0, at: '' };
+  const holes = tiledPins(job.doc);
   heights((x, y, h) => {
+    if (holes(x, y)) return;
     const near = Math.min(...job.parts.map((p) => p.edge(x, y)));
     if (near < -XY_TOL) {
       let keep = job.partTop;
@@ -121,10 +140,27 @@ export function verify(job: Job, machine: PostDefinition = MACH3): Verdict {
 
   for (const row of live) {
     const r = row.tool!.diameter / 2;
+    // A hole the bit's own size: nothing is left in it, whatever the operation.
+    const hole = job.cuts.find((c) => c.bit?.diameter === row.tool!.diameter && (row.feature ? row.feature.stepIds.includes(c.stepId) : c.key === row.spec.shapes?.[0]));
+    if (hole && row.spec.op !== 'profileOutside') {
+      const floor = Math.max(hole.floor, stock.bottom) + (row.spec.leaveBottom ?? 0) - zz;
+      let left = 0;
+      heights((x, y, h) => {
+        if (hole.edge(x, y) < -0.05) left = Math.max(left, h - zz - floor);
+      });
+      if (left > Z_TOL) add('not-cleared', `${left.toFixed(2)} mm left standing in a hole the bit's size`, row.spec.name);
+      continue;
+    }
     if (row.spec.op === 'pocket') {
-      const c = row.feature ? job.cuts.find((k) => row.feature!.stepIds.includes(k.stepId)) : job.cuts.find((k) => k.key === row.spec.shapes?.[0]);
-      if (!c || (row.feature && row.feature.stepIds.length !== 1)) continue;
-      const left = worstLeft(grid, r, (x, y) => c.edge(x + zx, y + zy), Math.max(c.floor, stock.bottom) - zz);
+      // With rest machining the small bit answers for the whole pocket: what it can reach must be gone, whichever bit took it.
+      const lead = row.spec.rest ? rows.find((r) => r.toolpath?.id === row.spec.rest) : row;
+      const c = lead?.feature ? job.cuts.find((k) => lead.feature!.stepIds.includes(k.stepId)) : job.cuts.find((k) => k.key === lead?.spec.shapes?.[0]);
+      if (!c || (lead?.feature && lead.feature.stepIds.length !== 1)) continue;
+      // One made by hand may stop short of the pocket's floor.
+      const own = row.spec.shapes ? stock.top - (row.spec.startDepth ?? 0) - row.depth! : -Infinity;
+      // A drilled hole may be drawn a hair wider than its bit; what that leaves between hole and pocket is thinner than paper.
+      const skin = (x: number, y: number) => job.cuts.some((k) => k.bit && Math.abs(k.edge(x + zx, y + zy)) < 0.02);
+      const left = worstLeft(grid, r, (x, y) => c.edge(x + zx, y + zy), Math.max(c.floor, own, stock.bottom) - zz, skin);
       if (left.by > Z_TOL) add('not-cleared', `${left.by.toFixed(2)} mm left standing where the bit fits at ${left.at} (${left.cells} spots)`, row.spec.name);
     } else if (row.feature) {
       const outside = row.spec.op === 'profileOutside';
@@ -152,13 +188,21 @@ export function verify(job: Job, machine: PostDefinition = MACH3): Verdict {
   return { issues, moves, toolpaths: live.length, files };
 }
 
+/** Says whether a spot is in a hole for a pin that lines the board up. */
+export function tiledPins(doc: BilldDocument): (x: number, y: number) => boolean {
+  const tiles = layoutTiles(doc, planCam(doc));
+  const pins = tiles && typeof tiles !== 'string' ? tiles.pins : null;
+  const at = pins?.pairs.flat() ?? [];
+  return (x, y) => at.some((p) => Math.hypot(p.x - x, p.y - y) < pins!.diameter / 2 + XY_TOL);
+}
+
 /** Smallest gap between two parts, mm. */
 function nearest(job: Job): number {
   return Math.min(Infinity, ...job.parts.flatMap((a) => job.parts.filter((b) => b !== a).map((b) => Math.min(...b.outline.map(([x, y]) => a.edge(x, y))))));
 }
 
 /** The most wood left above `floor` anywhere a bit of radius r can get inside an area. */
-function worstLeft(g: Grid, r: number, edge: (x: number, y: number) => number, floor: number): { by: number; at: string; cells: number } {
+function worstLeft(g: Grid, r: number, edge: (x: number, y: number) => number, floor: number, skip: (x: number, y: number) => boolean): { by: number; at: string; cells: number } {
   const out = { by: 0, at: '', cells: 0 };
   const ok = new Uint8Array(g.nx * g.ny);
   const n = Math.ceil(r / g.cell);
@@ -176,7 +220,8 @@ function worstLeft(g: Grid, r: number, edge: (x: number, y: number) => number, f
         if (p < 0 || q < 0 || p >= g.nx || q >= g.ny || ok[q * g.nx + p]) continue;
         ok[q * g.nx + p] = 1;
         const by = g.h[q * g.nx + p]! - floor;
-        if (by > Z_TOL) out.cells++;
+        if (by <= Z_TOL || skip(g.x0 + p * g.cell, g.y0 + q * g.cell)) continue;
+        out.cells++;
         if (by > out.by) {
           out.by = by;
           out.at = `X${(g.x0 + p * g.cell).toFixed(2)} Y${(g.y0 + q * g.cell).toFixed(2)}`;

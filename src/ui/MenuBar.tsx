@@ -13,10 +13,8 @@ export interface MenuItem {
   stay?: boolean;
 }
 
-export interface Menu {
-  label: string;
-  items: MenuItem[];
-}
+/** A drop-down, or a button that does one thing. */
+export type Menu = { label: string; items: MenuItem[]; onSelect?: undefined } | { label: string; items?: undefined; onSelect(): void };
 
 interface Props {
   menus: Menu[];
@@ -45,14 +43,17 @@ export function MenuBar({ menus, fileName, dirty, units, sign, onUnits }: Props)
             <button
               className={'menu-btn' + (open === i ? ' open' : '')}
               role="menuitem"
-              aria-haspopup="menu"
-              aria-expanded={open === i}
-              onClick={() => setOpen(open === i ? null : i)}
+              aria-haspopup={m.items ? 'menu' : 'dialog'}
+              aria-expanded={m.items && open === i}
+              onClick={() => {
+                setOpen(m.items && open !== i ? i : null);
+                m.onSelect?.();
+              }}
               onMouseEnter={() => open !== null && setOpen(i)}
             >
               {m.label}
             </button>
-            {open === i && (
+            {m.items && open === i && (
               <div className="menu" role="menu">
                 {m.items.map((it, j) =>
                   it.separator ? (

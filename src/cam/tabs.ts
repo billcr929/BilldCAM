@@ -87,6 +87,8 @@ export function looseParts(parts: readonly Paths64[], cuts: readonly Finished[],
       const b = moves[i]!;
       if (b.kind === 'rapid' || a.z >= level || b.z >= level) {
         on = false;
+        // Straight down and out again: a drilled hole.
+        if (b.kind === 'plunge' && b.z < level && moves[i + 1]?.kind === 'rapid') lines.push([{ x: Math.round(b.x * SCALE), y: Math.round(b.y * SCALE) }]);
         continue;
       }
       const [p, q] = [a, b].map((m) => ({ x: Math.round(m.x * SCALE), y: Math.round(m.y * SCALE) })) as [Point64, Point64];

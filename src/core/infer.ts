@@ -36,6 +36,14 @@ export function inferred(doc: BilldDocument, refs: readonly string[]): Inferred[
   return out;
 }
 
+/** What holds on curves just drawn: on their own and where they meet others. Constraints between the others are left alone. */
+export function inferredFor(doc: BilldDocument, made: readonly string[]): Inferred[] {
+  const own = new Set(made);
+  const ends = new Set(made.flatMap((id) => curvePointIds(doc.sketch.curves[id]!)));
+  const near = Object.values(doc.sketch.curves).filter((c) => own.has(c.id) || curvePointIds(c).some((p) => ends.has(p)));
+  return made.length > MAX_CURVES ? [] : holding(doc, near).filter((c) => c.refs.some((id) => own.has(id)));
+}
+
 function joined(at: ReadonlyMap<string, readonly SketchCurve[]>, from: readonly string[]): SketchCurve[] {
   const curves = new Map<string, SketchCurve>();
   const todo = [...from];

@@ -5,7 +5,7 @@
 
 import { transformCurves, translate } from './editCommands';
 import { withoutInlay } from './inlayCommands';
-import { bitFor, checkStock } from './camCommands';
+import { bitFor, checkStock, leaderOf } from './camCommands';
 import { carryPatterns, loosenPatterns } from './patterns';
 import { partOfEdge } from './sides';
 import { pruneOrphans } from './sketchCommands';
@@ -164,10 +164,11 @@ function splitSheets(doc: BilldDocument, cmd: Extract<BoardCommand, { type: 'spl
       const own = shapes && t.shapes ? { ...t, shapes } : t;
       if (k === 0) return [own];
       const to = ids.get(id)!;
-      // Clearing stays with the copy of its V-carve.
-      const clears = t.clears && ids.get(t.clears);
-      if (t.clears && !clears) return [];
-      return [{ ...own, id: to, key: t.shapes || t.carve || clears ? to : t.key, ...(clears ? { clears } : {}) }];
+      // Clearing stays with the copy of its V-carve, rest machining with that of its pocket.
+      const first = leaderOf(t);
+      const lead = first && ids.get(first);
+      if (first && !lead) return [];
+      return [{ ...own, id: to, key: t.shapes || t.carve || lead ? to : t.key, ...(lead ? (t.clears ? { clears: lead } : { rest: lead }) : {}) }];
     });
     const moved = moveSetup(doc, { stock: { ...stock, thickness: part.thickness, modelAt: part.modelAt }, toolpaths }, new Set(), dx, 0, {});
     // A size read from a drawn shape is only true of the first sheet.

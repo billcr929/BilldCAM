@@ -27,6 +27,7 @@ Everything drawn lives in `doc.sketch` (`src/core/model.ts`): a table of **point
 - Each curve belongs to a layer. Deleting a layer deletes its curves. Points no curve uses are removed automatically.
 - `src/core/sketchQuery.ts` answers questions about the sketch (hit testing, box select, snap points, bounds) for both views.
 - `src/views/tools.ts` turns the user's clicks into an `addCurves` command. Selection, the tool in use and snaps are view state, not saved.
+- Sizes typed while drawing go along in the same `addCurves` command (`sizes`) and stay as dimensions, so it is one step to undo. The app sends them only while the "Dimensions, constraints, fillets" section is on.
 - Keys: Esc backs out one step at a time (menu or drag, shape, tool or bar, then the selection). While a bar is open, a number or Enter typed with the drawing in focus goes to the bar's `data-keys="box"` input and `data-keys="ok"` button; a new bar with a main size box should mark them too.
 
 ## The arrow on a shape
@@ -77,8 +78,9 @@ Stock and accepted toolpaths are part of the model (`doc.stock`, `doc.toolpaths`
 - `recognize.ts` reads the finished 3D model (not the steps that built it) and finds what has to be cut: stock above the model (surface), pockets, through holes and outlines. So a recess cut down into a block and one left by extruding a ring around it give the same toolpaths. Steps are only used to name what it found.
 - `plan.ts` turns those features into toolpaths: accepted ones keep their settings (anything not set follows the stock's material), features with no toolpath yet come back as proposals for the user to OK.
 - Nothing has to be built in 3D: a toolpath with `shapes` cuts closed shapes of the sketch, with its own depths, in stock of a typed thickness. Both routes use the same code from there on, and `vectors.test.ts` checks they write the same G-code.
-- `pocket.ts` and `profile.ts` make the moves. Every move stays inside the area the tool may be in, so walls can't be gouged.
+- `pocket.ts` and `profile.ts` make the moves. Every move stays inside the area the tool may be in, so walls can't be gouged. A round hole the end mill's own size leaves no such area, so `plan.ts` drills it: straight down in passes, lifting out between them, with no ramp, tabs or finish passes.
 - `medial.ts` finds the centre lines of an area and how far each point on them is from the edge. `vcarve.ts` runs a V-bit along them, with an optional flat floor cleared by an end mill first. `inlay.ts` makes both halves of an inlay from one shape: the plug is the V-carve of everything around the mirrored shape, so the two always match. `plan.ts` uses `vcarve.ts` for the V-carve operation. The end mill that clears a V-carve's flat floor is a toolpath of its own, in front of the V-carve and tied to it by `clears`; it has its own bit and numbers, and takes its area and depths from the V-carve; inlays are not connected to the panels yet.
+- Rest machining is a smaller end mill behind a pocket: a toolpath of its own, tied to the pocket by `rest`, with the pocket's shapes, depths and material to leave. `rest.ts` works out what is left from the moves of the end mill pockets planned before it, never from settings, so a bigger bit's toolpath that is changed, turned off or moved simply stops counting and the small bit cuts that wood itself, in passes. Each pass clears everything still standing above its own height, so no pass finds wood taller than the one before left. Only pocketing counts as cut; profiles, V-carves, 3D carving and a two-sided job's other face don't.
 - `ramp.ts` gets the bit down into the material: a slope along the path about to be cut, a helix where the path is tiny, a straight plunge only where neither fits (or when the user turns ramping off). A move of kind `ramp` is slowed so it never sinks faster than the plunge rate.
 - `arcs.ts` turns runs of short straight moves back into arcs for the writer. Generators only ever make straight moves; nothing else needs to know about arcs.
 - `bitLibrary.ts` is the user's bit library: one list of bits, each with one set of starting values, and the user's own cutting numbers per material, kept on the computer by `src/ui/library.ts`. The job holds its own copy of the bits (`doc.stock.material`), so old jobs cut the same after the library changes. `jobMaterial` decides what a library edit does to the open job: only what was edited, and never removing a bit a toolpath uses.
@@ -126,6 +128,8 @@ A 2D toolpath doesn't know about 3D models: it can cut into one.
 
 `carvings.ts` does the same for 3D carving: made-up models written as STL files, some damaged, brought in and carved. It works out the finished surface from the triangles with its own maths, and `checker.ts` also watches the shank and collet nut. For a long run: `CARVE_JOBS=200 SAFETY_SEED=5000 npx vitest run src/safety/carving`.
 
+`rest.ts` puts rest machining behind the pockets of those jobs, then changes, moves or turns off what it relied on.
+
 `practice.test.ts` opens the practice jobs of the user guide (`guide/practice`), checks every stock, sheet and side the same way, and measures the wood where the guide says what to find. A job added to the guide needs its spots there. When a section or a label changes, change `guide/README.md` too.
 
 A normal test run does a couple of dozen jobs. For a long one: `SAFETY_JOBS=2000 SAFETY_SEED=5000 npx vitest run src/safety`. A failure names its seed; `makeJob(seed)` builds the same job again.
@@ -141,6 +145,17 @@ A cut or carve step can be made from the bottom (`BuildStep.side`), and `doc.sto
 - Holes and outlines wait for the second face. If the first face is cut down all over, the second one is planned on the thinner board.
 - Each face gets its own G-code files. Bottom features have keys starting `under/`.
 - `src/safety/twoSided.ts` cuts made-up jobs on both faces and puts them back together, with its own turning maths.
+
+### Tiles
+
+A job longer than the machine (`doc.stock.tiling`) is cut one length at a time, with the board slid along in between. `src/cam/tiles.ts` splits the finished toolpaths, not the shapes, so the bit goes everywhere it would have gone in one go.
+
+- `layoutTiles` works out how many tiles, how far the board slides and where the seams go. The machine's zero stays put on the table; each tile's G-code is written from a zero one slide further along the board. Everything the bit does in a tile, the zero and the end position included, has to fit in the travel typed.
+- Seams go where they cross the fewest cuts. A toolpath that crosses an earlier one, or a finish pass (`Move.stage`), stops short of the earlier one's seam by both radii, because up to that seam the wood it relies on being gone is still there on the far side.
+- A path cut at a seam goes on in the next tile where the wood is already gone. Going back into the wood at a seam ramps, as it would anywhere else.
+- Pins stand in the table. The first tile drills two pairs of holes one slide apart, right through and into the table; every tile but the last drills the pair for the next slide.
+- `src/safety/tiles.ts` cuts made-up jobs in tiles, sliding the block, and also checks the travel used, that the pins' holes meet, and that V-carves come out as they do in one go.
+- Not for two-sided boards or 3D carving.
 
 ## Nesting
 
@@ -213,7 +228,7 @@ The tests draw shapes of known size and check what comes back.
 - `upscale.ts`: makes small pictures up to 4 times bigger with Real-ESRGAN's small drawing model, in overlapping tiles, up to the size the tracer takes. `forEnlarged` in `src/trace` then keeps the settings meaning the same on the art. On test art of known shape (drawn small, then blurred, compressed or grainy), it brought the trace several times closer to the truth; on photos it can make up detail, so it is never applied by itself.
 - The upscaler's model ships with the app. The background remover's weights are 224 MB, so they are an optional download, the only thing the app ever fetches. `src-tauri/src/model.rs` has the one fixed address and keeps the file only if its SHA-256 is right. A user without internet on that computer can pick the file instead.
 - `models/cutout.onnx.z` is BiRefNet's graph without its weights: it points into the published file by position. As published the model needs about 7 GB of memory; the rearranged graph needs 2 GB and gives the same answer. `tools/clean-models` makes both model files.
-- ONNX Runtime uses several cores only when the page is isolated from other sites, which is what the two `Cross-Origin` headers in `tauri.conf.json` and `vite.config.ts` do. Without them it works on one core.
+- ONNX Runtime uses several cores only when the page is isolated from other sites, which is what the two `Cross-Origin` headers in `tauri.conf.json` and `vite.config.ts` do. Without them it works on one core. The runtime's script is handed over from memory (`setUp` in `worker.ts`), because WebView2 can't start a worker from inside a worker at the installed app's address.
 - `e2e-app/clean.mjs` runs both steps in the installed Windows app, in CI.
 
 ## AI control
@@ -230,7 +245,9 @@ An AI app on the user's own computer can read the open job, draw in it and build
 - `src-tauri/src/ai.rs` has both halves of the connection. The window listens on this computer only, on a port and with a secret that are new each time, kept in a file in the user's own data folder. `--mcp` speaks MCP to the AI app and passes the calls on. One window at a time can have AI control on.
 - `src/ui/useAi.ts` runs the calls one after another, waits for the user to finish a drag, and shows what was done.
 
-## Sections (Developer menu)
+## Settings and sections
+
+The Settings window (`src/ui/SettingsScreen.tsx`) has a tree on the left and one page on the right. What is set there (`settings.ts`) is kept on the computer, never in a job. Its phase checklist is `src/ui/phases.ts`: every part by the phase it is tried in, with what it does and a test project. A new section goes in there too; a part still being worked on goes under Being built until it has one.
 
 `src/ui/sectionList.ts` lists the parts that can be switched on one at a time
 while they are tested, with what each needs; `sections.ts` works out what is
@@ -276,7 +293,7 @@ Stock setup is a screen of its own: while `stockDraft` in `App.tsx` is set, `Sto
 | `src/fusion` | Turns what the Fusion add-in sends into flat parts, and lays them out in the job | Reads a `.billdparts` file. No React. |
 | `fusion-addin` | The add-in that runs inside Autodesk Fusion (Python), and its tests | Only reads the design and writes the file; everything worked out from it happens in `src/fusion`. The app carries a copy and installs it. |
 | `e2e` | Browser smoke tests of the whole app | |
-| `e2e-app` | Checks that need the real Windows app | Run in CI against the built program. |
+| `e2e-app` | Checks that need the real Windows app | Run in CI against the installed program. |
 | `tools` | Scripts that made files kept in the repository | Not part of the app or its build. |
 | `src-tauri` | The native Windows window and installer | Kept thin; logic stays in TypeScript. |
 

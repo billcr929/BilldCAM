@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { closeSettings, flip, openSettings } from './ui';
 
 // AI control as the user sees it. In the real program calls arrive from the AI
 // app (src-tauri/tests/ai.rs); here an event stands in for them.
@@ -128,9 +129,9 @@ test('waits for a drag to end, and for an open dialog to be closed', async ({ pa
 
 test('switching the section off ends it', async ({ page }) => {
   await turnOn(page);
-  await page.getByRole('menuitem', { name: 'Developer' }).click();
-  await page.getByRole('menuitemcheckbox', { name: 'AI control', exact: true }).click();
-  await page.keyboard.press('Escape');
+  await openSettings(page);
+  await flip(page, 'AI control');
+  await closeSettings(page);
   await expect(sign(page)).toBeHidden();
   expect(await call(page, 'draw', circle)).toBeNull();
   await page.getByRole('menuitem', { name: 'File', exact: true }).click();

@@ -4,7 +4,7 @@
 import type { Simulated, SimRun } from '../simulateJob';
 import type { CarveResult } from './job';
 import type { Mesh } from './drop';
-import { packJob, packResult, unpackResult, type FromWorker, type ToWorker } from './messages';
+import { buffersOf, packJob, packResult, unpackResult, type FromWorker, type ToWorker } from './messages';
 import { carveNow, damaged, type CarveRequest, type Carver } from './plan';
 import { meshOf, placeMesh } from './place';
 
@@ -33,9 +33,9 @@ export async function loadStl(data: ArrayBuffer): Promise<{ mesh: Mesh; notes: r
 }
 
 /** Its G-code is written over there too: a large carving's runs to a million lines. */
-export async function simulateInBackground({ grid, job, machine, zero }: SimRun): Promise<Simulated | string> {
-  const packed = job && packJob(job);
-  return ask({ kind: 'simulate', grid, job: packed, machine, zero }, 'simulated', [grid.h.buffer, ...(packed?.moves.flatMap((m) => [m.at.buffer, m.kinds.buffer]) ?? [])]);
+export async function simulateInBackground({ grid, jobs, machine, zero }: SimRun): Promise<Simulated | string> {
+  const packed = jobs.map(packJob);
+  return ask({ kind: 'simulate', grid, jobs: packed, machine, zero }, 'simulated', [grid.h.buffer, ...(packed.flatMap((p) => p.moves).flatMap(buffersOf))]);
 }
 
 const KEEP = 12;

@@ -3,7 +3,7 @@
 
 import { simulateRun } from '../simulateJob';
 import { carve } from './job';
-import { packResult, unpackJob, unpackResult, type FromWorker, type ToWorker } from './messages';
+import { buffersOf, packResult, unpackJob, unpackResult, type FromWorker, type ToWorker } from './messages';
 import { readStl } from './stl';
 
 const say = (m: FromWorker, hand: Transferable[] = []) => (self as unknown as { postMessage(m: FromWorker, t: Transferable[]): void }).postMessage(m, hand);
@@ -16,7 +16,7 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
       if (typeof r === 'string') say({ kind: 'failed', text: r });
       else say({ kind: 'stl', ...r }, [r.mesh.verts.buffer, r.mesh.tris.buffer]);
     } else if (m.kind === 'simulate') {
-      const r = simulateRun({ ...m, job: m.job && unpackJob(m.job) });
+      const r = simulateRun({ ...m, jobs: m.jobs.map(unpackJob) });
       if (typeof r === 'string') say({ kind: 'failed', text: r });
       else say({ kind: 'simulated', grid: m.grid, hits: r.hits }, [m.grid.h.buffer]);
     } else {
@@ -26,7 +26,7 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
         new Map(m.known.map(([k, p]) => [k, unpackResult(p)])),
         (op, r) => {
           const p = packResult(r);
-          say({ kind: 'carved', key: op.key, result: p }, [p.at.buffer, p.kinds.buffer]);
+          say({ kind: 'carved', key: op.key, result: p }, buffersOf(p));
         },
         (op, done) => {
           if (Date.now() - last < 150) return;

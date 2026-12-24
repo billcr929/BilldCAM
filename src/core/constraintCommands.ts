@@ -3,8 +3,10 @@
 import { angleFlip, isDimension, measure, orderRefs, placementOf, refPoints, ruleFor } from './constraints';
 import { addsAnything } from './freedom';
 import { cross, type Vec } from './geometry';
-import { inferred } from './infer';
+import { labelAt } from './dimensionPlace';
+import { inferred, inferredFor, type Inferred } from './infer';
 import {
+  X_AXIS,
   curvePointIds,
   findLayer,
   type BilldDocument,
@@ -15,7 +17,7 @@ import {
   type SketchCurve,
   type SketchPoint,
 } from './model';
-import { MIN_LENGTH, pruneOrphans } from './sketchCommands';
+import { MIN_LENGTH, pruneOrphans, type DrawnSize } from './sketchCommands';
 import { CONFLICT, constrainedGroups, flipped, lockedPoints, settle, type SettleResult } from './settle';
 import { solverReady } from './solver';
 
@@ -40,6 +42,8 @@ export type ConstraintCommand =
       readonly flip?: readonly [boolean, boolean];
       readonly label?: readonly [number, number];
       readonly infer?: boolean;
+      /** The equation `value` comes from. */
+      readonly expr?: string;
     }
   /** `expr` is the equation the value comes from; without it the dimension keeps none. */
   | { readonly type: 'setDimension'; readonly id: string; readonly value: number; readonly expr?: string }
@@ -86,7 +90,7 @@ export function applyConstraintCommand(doc: BilldDocument, cmd: ConstraintComman
       const value = cmd.value ?? now;
       const bad = badValue(cmd.kind, value) ?? badValue(cmd.kind, now);
       if (bad) return fail(bad);
-      const r = addDriving(doc, { ...base, value: now }, value);
+      const r = addDriving(doc, { ...base, value: now, ...(cmd.expr ? { expr: cmd.expr } : {}) }, value);
       if (!r.ok && r.error === DEFINED && cmd.orReference) return { ok: true, doc: withConstraint(doc, { ...base, value: null }) };
       return !r.ok && r.error === DEFINED && Math.abs(value - now) > 1e-6 ? fail(CONFLICT) : r;
     }
@@ -155,8 +159,10 @@ function without(doc: BilldDocument, ids: readonly string[]): BilldDocument {
   return { ...doc, constraints: Object.fromEntries(Object.entries(doc.constraints).filter(([id]) => !gone.has(id))) };
 }
 
-function withInferred(doc: BilldDocument, refs: readonly string[]): BilldDocument {
-  for (const c of inferred(doc, refs)) {
+const withInferred = (doc: BilldDocument, refs: readonly string[]): BilldDocument => withAll(doc, inferred(doc, refs));
+
+function withAll(doc: BilldDocument, list: readonly Inferred[]): BilldDocument {
+  for (const c of list) {
     const r = add(doc, { id: `K${doc.nextId}`, ...c });
     if (r.ok) doc = r.doc; // the last corner of a square follows from the others
   }
@@ -177,6 +183,29 @@ function add(doc: BilldDocument, c: Constraint): SettleResult {
   const rule = (k: Constraint) => ruleFor(r.doc.sketch, k, at, at, group.constraints);
   const others = group.constraints.filter((k) => k.id !== c.id).map(rule);
   return addsAnything(group.curves, at, others, rule(c), lockedPoints(r.doc, group)) ? r : fail(DEFINED);
+}
+
+/**
+ * Dimensions for the sizes typed while drawing `made` (the command's curves, in
+ * order). They are drawn at those sizes, so nothing moves; a size that can't be
+ * kept is left out rather than losing the shape.
+ */
+export function keepSizes(doc: BilldDocument, made: readonly string[], sizes: readonly DrawnSize[]): BilldDocument {
+  const joinsHeld = constrainedGroups(doc).some((g) => g.curves.some((c) => made.includes(c.id)));
+  if (!joinsHeld && sizes.length === 0) return doc;
+  doc = withAll(doc, joinsHeld ? inferredFor(doc, made) : inferred(doc, made));
+  for (const s of sizes) {
+    const id = made[s.curve]!;
+    const refs = s.kind === 'angle' ? [id, X_AXIS] : [id];
+    // A level or upright line already keeps its angle.
+    if (s.kind === 'angle' && s.value % 90 === 0) continue;
+    // Read from the end drawn first, whichever end is nearer the axis.
+    const flip = s.kind === 'angle' ? { flip: [false, false] as const } : {};
+    const label = labelAt(doc.sketch, { kind: s.kind, refs, ...flip }, s.at);
+    const r = applyConstraintCommand(doc, { type: 'addDimension', kind: s.kind, refs, value: s.value, ...flip, label, orReference: true, ...(s.expr ? { expr: s.expr } : {}) });
+    if (r.ok) doc = r.doc;
+  }
+  return doc;
 }
 
 /** Add a dimension at the size it has now, then bring it to `value`. */
