@@ -51,10 +51,10 @@ export function makeRestJob(seed: number): Job {
         doc = run(
           doc,
           { type: 'updateToolpath', id: t.id, patch: { enabled: false } },
-          { type: 'addToolpath', toolpath: { name: 'Shallow', op: 'pocket', toolId: r.pick(bits).id, direction: 'climb', tabs: 0, enabled: true, shapes: [cut.key], cutDepth: (box.top - cut.floor) * r.num(0.2, 0.9) } },
+          { type: 'addToolpath', toolpath: { name: `Shallow ${doc.toolpaths.length}`, op: 'pocket', toolId: r.pick(bits).id, direction: 'climb', tabs: 0, enabled: true, shapes: [cut.key], cutDepth: (box.top - cut.floor) * r.num(0.2, 0.9) } },
         );
         // It would take an island standing in the pocket too.
-        if (planCam(doc).rows.some((x) => x.spec.name === 'Shallow' && x.error)) notes.push('shallow one refused');
+        if (planCam(doc).rows.some((x) => x.spec.name.startsWith('Shallow') && x.error)) notes.push('shallow one refused');
       }
     }
   }
