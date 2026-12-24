@@ -223,7 +223,7 @@ test('typed sizes become dimensions only with that section on', async ({ page })
     return [Object.keys(d.sketch.curves).length, Object.keys(d.constraints).length > 0];
   };
   expect(await draw(200)).toEqual([4, false]);
-  await developer(page, 'Dimensions, constraints, fillets');
+  await switches(page, 'Dimensions, constraints, fillets');
   await page.waitForFunction(() => (window as unknown as { billdcam: { solverReady(): boolean } }).billdcam.solverReady());
   expect(await draw(500)).toEqual([8, true]);
 });
