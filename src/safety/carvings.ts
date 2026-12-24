@@ -7,7 +7,7 @@ import type { BilldDocument, Material, ReliefUp, Stock, Tool } from '../core/mod
 import { createDocument } from '../core/model';
 import { planCam } from '../cam/plan';
 import { importedRelief } from '../cam/relief/place';
-import { readStl } from '../cam/relief/stl';
+import { LEFT_OPEN, readStl } from '../cam/relief/stl';
 import type { Fault, Issue } from './verify';
 import { cutJob } from './verify';
 import { bitRise, type Bit, type Grid } from './checker';
@@ -111,8 +111,10 @@ export function makeCarving(seed: number): Carving {
     const { soup, what } = makeModel(r);
     const units = r.chance(0.25) ? 'in' : 'mm';
     const own = units === 'in' ? soup.map((v) => v / 25.4) : soup;
-    const holes = r.chance(0.25) ? r.int(1, 3) : 0;
-    const read = readStl(toFile(r, own, holes));
+    let holes = r.chance(0.25) ? r.int(1, 3) : 0;
+    let read = readStl(toFile(r, own, holes));
+    // With a large part gone the user is told so, and there is no saying what the model should be.
+    if (typeof read !== 'string' && holes && read.notes.includes(LEFT_OPEN)) [read, holes] = [readStl(toFile(r, own, 0)), 0];
     if (typeof read === 'string') throw new Error(read);
     const up = r.chance(0.5) ? 'z' : r.pick(['-z', 'x', '-x', 'y', '-y'] as const);
     const spec = importedRelief(`Model ${k + 1}`, read.mesh, units, up);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { meshBounds, type Mesh } from './drop';
-import { fillHoles, openEdges, packMesh, readStl, unpackMesh, type StlResult } from './stl';
+import { LEFT_OPEN, fillHoles, openEdges, packMesh, readStl, unpackMesh, type StlResult } from './stl';
 import { binaryStl, dome, reliefMesh, textStl } from './testMeshes';
 
 const ok = (r: StlResult | string): StlResult => {
@@ -93,7 +93,7 @@ describe('STL files', () => {
     const sheet = without(bowl, (i) => i >= 4 * 400 || i % 4 > 1);
     const r = fillHoles(sheet);
     expect(r.filled).toBe(0);
-    expect(ok(readStl(binaryStl(sheet))).notes).toEqual([]);
+    expect(ok(readStl(binaryStl(sheet))).notes).toEqual([LEFT_OPEN]);
   });
 
   it('closes hairline cracks between corners that nearly meet', () => {

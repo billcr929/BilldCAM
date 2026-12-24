@@ -120,8 +120,12 @@ export function readStl(data: ArrayBuffer, limit = MAX_TRIANGLES): StlResult | s
   const filled = fillHoles(mesh);
   mesh = filled.mesh;
   if (filled.filled) notes.push(`${count(filled.filled, 'hole')} filled`);
+  if (filled.left) notes.push(LEFT_OPEN);
   return { mesh: centred(mesh), notes };
 }
+
+/** Said of a sheet with no back, and of a model with a large part of its surface gone: the bit goes down where there is none. */
+export const LEFT_OPEN = 'The model is open; check it in 3D';
 
 /** Move the model's middle to 0, 0, 0, so its numbers stay small and exact. */
 function centred(m: Mesh): Mesh {
@@ -302,13 +306,14 @@ const areaOf = (v: Float32Array, t: ArrayLike<number>): number => {
  * sheet (a terrain, or a carving with no back), and closing it would bury the
  * model. A long thin one is a missing triangle or two.
  */
-export function fillHoles(m: Mesh): { mesh: Mesh; filled: number } {
+export function fillHoles(m: Mesh): { mesh: Mesh; filled: number; /** Openings that large, left as they are. */ left: number } {
   const open = openEdges(m.tris);
-  if (open.length === 0) return { mesh: m, filled: 0 };
+  if (open.length === 0) return { mesh: m, filled: 0, left: 0 };
   const b = meshBounds(m);
   const whole = Math.hypot(b.maxX - b.minX, b.maxY - b.minY, b.maxZ - b.minZ);
   const added: number[] = [];
   let filled = 0;
+  let left = 0;
   let area = -1;
   for (const loop of rings(open)) {
     let [x0, y0, z0, x1, y1, z1] = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
@@ -318,16 +323,19 @@ export function fillHoles(m: Mesh): { mesh: Mesh; filled: number } {
     }
     if (Math.hypot(x1 - x0, y1 - y0, z1 - z0) > whole * 0.6) {
       if (area < 0) area = areaOf(m.verts, m.tris);
-      if (areaOf(m.verts, patch(m.verts, loop)) > area * 0.1) continue;
+      if (areaOf(m.verts, patch(m.verts, loop)) > area * 0.1) {
+        left++;
+        continue;
+      }
     }
     added.push(...patch(m.verts, loop));
     filled++;
   }
-  if (!filled) return { mesh: m, filled };
+  if (!filled) return { mesh: m, filled, left };
   const tris = new Uint32Array(m.tris.length + added.length);
   tris.set(m.tris);
   tris.set(added, m.tris.length);
-  return { mesh: { verts: m.verts, tris }, filled };
+  return { mesh: { verts: m.verts, tris }, filled, left };
 }
 
 /** Closed rings of open edges. */
