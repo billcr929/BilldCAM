@@ -186,3 +186,29 @@ test('stock covers both parts, and a toolpath off the stock says so', async ({ p
   await expect(cam(page).getByText('Extrude1 outline')).toHaveCount(1);
   await expect(cam(page).getByText('Part of it is outside the stock')).toBeVisible();
 });
+
+test('keys leave the drawing alone behind a small dialog, and Esc closes it', async ({ page }) => {
+  await circle(page, 0, 2);
+  await clickAt(page, 2, 0);
+  await page.getByRole('menuitem', { name: 'Help' }).click();
+  await page.getByRole('menuitem', { name: 'About BilldCAM' }).click();
+  const about = page.getByRole('dialog');
+  await expect(about).toBeVisible();
+  await page.keyboard.press('Delete');
+  await page.keyboard.press('Control+z');
+  expect(Object.keys((await getDoc(page)).sketch.curves)).toHaveLength(1);
+  await page.keyboard.press('Escape');
+  await expect(about).toHaveCount(0);
+  await page.keyboard.press('Delete');
+  expect(Object.keys((await getDoc(page)).sketch.curves)).toHaveLength(0);
+});
+
+test('Delete leaves the shapes alone during stock setup', async ({ page }) => {
+  await circle(page, 0, 2);
+  await clickAt(page, 2, 0);
+  await openSetup(page);
+  await page.getByTestId('view-2d').focus();
+  await page.keyboard.press('Delete');
+  await expect(page.getByRole('status')).toHaveText('Stock setup is still open');
+  expect(Object.keys((await getDoc(page)).sketch.curves)).toHaveLength(1);
+});

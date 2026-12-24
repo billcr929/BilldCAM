@@ -280,12 +280,6 @@ export function shapeAndInside(doc: BilldDocument, loops: readonly Loop[], curve
 }
 
 /**
- * The chain a curve is part of: curves joined end to end, following each
- * shared point only where exactly two curves meet. Where more meet (a square
- * touching another, a line branching off) the chain stops, so clicking one of
- * two connected squares picks just that square.
- */
-/**
  * Picks that stand for whole shapes: a curve added on its own brings the closed
  * shape it is on, and one taken away takes that shape with it. A curve two
  * shapes share is left as it is.
@@ -301,6 +295,12 @@ export function wholeShapes(loops: readonly Loop[], before: ReadonlySet<string>,
   return out;
 }
 
+/**
+ * The chain a curve is part of: curves joined end to end, following each
+ * shared point only where exactly two curves meet. Where more meet (a square
+ * touching another, a line branching off) the chain stops, so clicking one of
+ * two connected squares picks just that square.
+ */
 export function connectedChain(doc: BilldDocument, curveId: string): string[] {
   return chainFinder(doc)(curveId);
 }

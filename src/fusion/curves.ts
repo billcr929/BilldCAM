@@ -4,6 +4,7 @@
 
 import { dist, distToSegment, type Vec } from '../core/geometry';
 import type { AddCurves, CurveInput } from '../core/sketchCommands';
+import { splineBeziers } from '../import/spline';
 import type { FusionCurve } from './read';
 
 export type Curve =
@@ -53,51 +54,6 @@ export const isRing = (c: Curve): c is Extract<Curve, { kind: 'circle' }> => c.k
 
 // --- Splines ---------------------------------------------------------------
 
-type Nurbs = Extract<FusionCurve, { t: 'nurbs' }>;
-
-/** Position and direction at u, using the piece between knots i and i + 1. */
-function evalNurbs(n: Nurbs, u: number, i: number): { p: Vec; d: Vec } {
-  const { d: deg, k } = n;
-  // Weighted points, so curves with weights need no special case.
-  const h = Array.from({ length: deg + 1 }, (_, j) => {
-    const at = i - deg + j;
-    const w = n.w?.[at] ?? 1;
-    return [n.p[at]![0] * w, n.p[at]![1] * w, w];
-  });
-  let slope = [0, 0, 0];
-  for (let r = 1; r <= deg; r++) {
-    if (r === deg) {
-      const s = deg / (k[i + 1]! - k[i]!);
-      slope = h[deg]!.map((v, x) => (v - h[deg - 1]![x]!) * s);
-    }
-    for (let j = deg; j >= r; j--) {
-      const lo = k[i - deg + j]!;
-      const f = (u - lo) / (k[j + 1 + i - r]! - lo);
-      h[j] = h[j]!.map((v, x) => h[j - 1]![x]! * (1 - f) + v * f);
-    }
-  }
-  const [x, y, w] = h[deg] as [number, number, number];
-  const p: Vec = [x / w, y / w];
-  return { p, d: [(slope[0]! - p[0] * slope[2]!) / w, (slope[1]! - p[1] * slope[2]!) / w] };
-}
-
-function beziers(n: Nurbs): Curve[] {
-  const out: Curve[] = [];
-  const fit = (i: number, u0: number, u1: number, depth: number) => {
-    const [s, e] = [evalNurbs(n, u0, i), evalNurbs(n, u1, i)];
-    const h = (u1 - u0) / 3;
-    const c: Curve = { kind: 'bezier', a: s.p, c1: [s.p[0] + s.d[0] * h, s.p[1] + s.d[1] * h], c2: [e.p[0] - e.d[0] * h, e.p[1] - e.d[1] * h], b: e.p };
-    const off = [0.2, 0.4, 0.5, 0.6, 0.8].some((t) => dist(pointOn(c, t), evalNurbs(n, u0 + (u1 - u0) * t, i).p) > FIT);
-    if (off && depth < 12) {
-      const mid = (u0 + u1) / 2;
-      fit(i, u0, mid, depth + 1);
-      fit(i, mid, u1, depth + 1);
-    } else out.push(c);
-  };
-  for (let i = n.d; i < n.p.length; i++) if (n.k[i + 1]! - n.k[i]! > 1e-12) fit(i, n.k[i]!, n.k[i + 1]!, 0);
-  return out;
-}
-
 /** A Bézier with no bend in it, as splines seen edge-on have. */
 function straight(c: Curve): boolean {
   if (c.kind !== 'bezier') return false;
@@ -123,8 +79,9 @@ export function convert(c: FusionCurve): Curve[] {
       return dist(c.a, c.b) < JOIN && dist(c.a, c.m) < JOIN ? [] : [arc];
     }
     case 'nurbs':
-      return beziers(c).flatMap((b): Curve[] => {
-        if (b.kind !== 'bezier' || !straight(b)) return [b];
+      return splineBeziers(c.d, c.k, c.p, c.w, FIT).flatMap((p): Curve[] => {
+        const b: Curve = { kind: 'bezier', ...p };
+        if (!straight(b)) return [b];
         return dist(b.a, b.b) < JOIN ? [] : [{ kind: 'line', a: b.a, b: b.b }];
       });
   }

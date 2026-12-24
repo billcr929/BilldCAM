@@ -18,11 +18,10 @@
 
 import { dist, distToSegment, inBox, type Vec } from './geometry';
 import { closePairs, contacts, curvePart, curvePoint, curveSpan, JOIN, pointsBox, selfCrossing, type Contact } from './intersect';
-import type { BilldDocument } from './model';
 import { remember } from './memo';
 import { findLoops, shapesDependOn, insidePoint, pointInPolygon, signedArea, type Loop, type Region } from './regions';
 import { finishedSketch, type FinishedSketch } from './fillets';
-import { curveEnds } from './model';
+import { curveEnds, type BilldDocument } from './model';
 import { curvePolyline, resolveCurve, visibleCurves, type ResolvedCurve } from './sketchQuery';
 
 const TOL = 0.005; // mm, outline accuracy, as in regions.ts

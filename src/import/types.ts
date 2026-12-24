@@ -17,14 +17,7 @@
 
 import type { SketchProfile, Units } from './profile'
 
-export type ImportSourceType = 'svg' | 'dxf' | 'stl' | 'obj' | 'step' | '3dclip' | 'camj'
-
-/** Accepted file extensions; `stp` is the other spelling of `step`. */
-export const SUPPORTED_IMPORT_EXTENSIONS = ['svg', 'dxf', 'stl', 'obj', 'step', 'stp', '3dclip', 'camj'] as const
-export const SUPPORTED_IMPORT_ACCEPT = '.' + SUPPORTED_IMPORT_EXTENSIONS.join(',.')
-
-/** Geometry import mode — how the importer assigns feature roles. */
-export type ImportGeometryMode = 'auto' | 'paths' | 'solid-regions'
+export type ImportSourceType = 'svg' | 'dxf'
 
 export interface ImportedShape {
   name: string
@@ -64,12 +57,4 @@ export interface ImportContext {
    * Shapes with a null layerName are always included regardless of this filter.
    */
   layerFilter?: string[] | null
-}
-
-export function detectImportSourceType(fileName: string): ImportSourceType | null {
-  const lowerName = fileName.toLowerCase()
-  for (const ext of SUPPORTED_IMPORT_EXTENSIONS) {
-    if (lowerName.endsWith('.' + ext)) return ext === 'stp' ? 'step' : ext
-  }
-  return null
 }

@@ -242,8 +242,8 @@ export function check(files: readonly ProgramFile[], block: Block, cell: number,
           report('unknown-position', m.line, op, 'Moves sideways before Z is known');
           continue;
         }
-        const alone = m.to.x === m.from.x || (Number.isNaN(m.to.x) && Number.isNaN(m.from.x));
-        if (!alone || m.to.z < block.top) report('unknown-position', m.line, op, at('Doesn’t lift straight up first'));
+        const still = (['x', 'y'] as const).every((k) => Object.is(m.to[k], m.from[k]));
+        if (!still || m.to.z < block.top) report('unknown-position', m.line, op, at('Doesn’t lift straight up first'));
         continue;
       }
       if (Number.isNaN(m.to.x) || Number.isNaN(m.to.y)) {

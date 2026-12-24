@@ -38,7 +38,10 @@ export class MoveList {
   constructor(readonly safe: number) {}
 
   private push(kind: MoveKind, x: number, y: number, z: number) {
-    if (Math.abs(x - this.x) < 1e-7 && Math.abs(y - this.y) < 1e-7 && Math.abs(z - this.z) < 1e-7) return;
+    // The same spot worked out twice can differ in the last digit, and then round to another number in the file.
+    if (Math.abs(x - this.x) < 1e-7) x = this.x;
+    if (Math.abs(y - this.y) < 1e-7) y = this.y;
+    if (x === this.x && y === this.y && Math.abs(z - this.z) < 1e-7) return;
     this.moves.push(this.stage ? { kind, x, y, z, stage: this.stage } : { kind, x, y, z });
     this.x = x;
     this.y = y;

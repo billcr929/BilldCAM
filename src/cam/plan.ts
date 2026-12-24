@@ -12,7 +12,7 @@ import { evalLength, plainName, type Named, type NameLookup } from '../core/expr
 import { resolveToolpath } from '../core/formulas';
 import { variableLookup } from '../core/variables';
 import { loopTable } from '../core/areas';
-import { activeBoard } from '../core/boardCommands';
+import { activeBoard, openBoard } from '../core/boardCommands';
 import { stepPaths, type BuiltModel } from '../core/solid';
 import { MIN_AREA, SCALE, areaMm2, centre, meet, minus, offset, pieces, rectPaths, sweptByLoops, unite } from './clip';
 import { RAPID_SPEED } from './gcode';
@@ -21,10 +21,9 @@ import { pocket, type CutParams } from './pocket';
 import { restPocket, type EarlierCut } from './rest';
 import { profile, profileLoops, type TabPlan, type Tabs } from './profile';
 import { OPS_FOR, camModel, featureFor, recognize, uncutSteps, type CamFeature } from './recognize';
-import { boardSpans, boardUnder, modelOnBoard } from './boards';
+import { boardSpans, boardUnder, boxesOverlap, modelOnBoard } from './boards';
 import { modelOnSheet, piecesOn, shapesRegion } from './sheets';
 import { floorStep } from './inlay';
-import { openBoard } from '../core/boardCommands';
 import { plugBoard, workBoard } from '../core/inlayCommands';
 import { inlayTarget, plugOnce, moved, type InlayHalf } from './inlayPlan';
 import { resolveStock, type StockBox } from './stock';
@@ -32,7 +31,6 @@ import { vcarve, wallSlope, type VCarveJob, type VCarveResult } from './vcarve';
 import { discs, otherSide, pinCentres, sideBoxes, turnModel, turnMoves, turnOf, turnPaths, type Turn } from './turn';
 import { twoSidedFeatures } from './sides';
 import { looseParts, type Finished, type TabStrip } from './tabs';
-import { boxesOverlap } from './boards';
 import { reliefBox } from './relief/place';
 import { PENDING, carveNow, planCarving, type Carver } from './relief/plan';
 
@@ -785,7 +783,7 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
   // Parts beside it are checked against the real path: leaving wood on the sides moves the bit closer to them.
   const hitsNext = cutsInto(swept, beside);
   // An inlay is meant to go into the part it is on.
-  if (hitsNext || (!target.inlay && cutsIntoModel(model, sweptAsDrawn, top, Math.max(bottom, depthBottom)))) return { ...empty, tool, cut, error: 'The bit would cut into the part next to it' };
+  if (hitsNext || (!target.inlay && cutsIntoModel(model, sweptAsDrawn, stock.top, Math.max(bottom, depthBottom)))) return { ...empty, tool, cut, error: 'The bit would cut into the part next to it' };
   if (two && feature?.kind !== 'surface' && areaMm2(meet(offset(swept, PIN_CLEAR), two.pins)) > 0.01) return { ...empty, tool, cut, error: 'The bit would hit a pin' };
   // Wood left on the sides stands between the tabs and the part.
   if (two && tabs && side === 'outside' && !tabsHold(setup, tabCentres, Math.max(radius, radius + sideLeave + leaveSides), Math.max(bottom, stock.bottom), m.tabHeight)) {
@@ -799,7 +797,7 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
     ...(spec.op === 'pocket' ? { cut: { moves: list.moves, r: radius } } : {}),
   });
   const seconds = moveSeconds(list.moves, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID_SPEED });
-  const note = left?.whole ? { warning: 'Nothing cuts this deep first: it clears the whole pocket' } : rest ? { after: rest } : {};
+  const note = left?.whole ? { warning: 'Nothing cuts this deep first: it clears the whole pocket' } : rest ? { after: rest } : skipped ? { warning: 'The bit doesn’t fit in part of it' } : {};
   return { feature, toolpath, spec, tool, cut, moves: list.moves, region, error: null, ...note, ...over, seconds, ...known };
 }
 

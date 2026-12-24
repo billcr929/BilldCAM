@@ -6,13 +6,12 @@ import { isDimension, measure } from '../core/constraints';
 import { byDiameter, finishedSketch } from '../core/fillets';
 import { CORNER_NAMES } from '../core/formulas';
 import { distToSegment, type Vec } from '../core/geometry';
-import type { BilldDocument, BuildStep, Level, SketchCurve, StartFrom } from '../core/model';
+import { curveEnds, type BilldDocument, type BuildStep, type Level, type SketchCurve, type StartFrom } from '../core/model';
 import { copyOf } from '../core/patterns';
 import { chainFinder, insidePoint, regionArea, regionContains, type Region } from '../core/regions';
 import { boundsOf, resolveCurve } from '../core/sketchQuery';
 import { buildModel } from '../core/solid';
 import { fromMm } from '../core/units';
-import { curveEnds } from '../core/model';
 
 /** Shapes with more curves than this are summed up unless asked for by id. */
 const FULL = 12;

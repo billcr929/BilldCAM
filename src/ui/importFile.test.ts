@@ -164,4 +164,82 @@ describe('DXF import', () => {
     const c = Object.values(doc.sketch.curves).find((x) => x.kind === 'circle')!;
     expect(c.kind === 'circle' && c.r).toBeCloseTo(25, 9);
   });
+
+  /** One entity in mm: its type, then code, value, code, value... */
+  const entity = (type: string, ...pairs: (string | number)[]) => ['0', type, '8', '0', ...pairs].join('\n');
+  const box = (doc: BilldDocument) => {
+    const b = sketchBounds(doc)!;
+    return [b.minX, b.minY, b.maxX, b.maxY].map((v) => Number(v.toFixed(2)) + 0);
+  };
+  const oneOf = (...entities: string[]) => load(dxf(4, entities.join('\n')), 'a.dxf');
+
+  it('the right way up, where the file has it', () => {
+    const doc = oneOf(line(10, 20, 40, 20), line(40, 20, 40, 60), entity('ARC', 10, 0, 20, 100, 40, 5, 50, 0, 51, 90));
+    expect(box(doc)).toEqual([0, 20, 40, 105]);
+    const arc = Object.values(doc.sketch.curves).find((c) => c.kind === 'arc')!;
+    expect(arc.kind === 'arc' && [doc.sketch.points[arc.start]!.x, doc.sketch.points[arc.end]!.y]).toEqual([5, 105]);
+    // A half circle bulging to the right of a line going up.
+    expect(box(oneOf(entity('LWPOLYLINE', 90, 2, 70, 0, 10, 0, 20, 0, 42, 1, 10, 0, 20, 10)))).toEqual([0, 0, 5, 10]);
+  });
+
+  it('ellipses, whole and in part', () => {
+    const whole = oneOf(entity('ELLIPSE', 10, 50, 20, 20, 11, 0, 21, 30, 40, 0.5, 41, 0, 42, 6.283185307179586));
+    expect(box(whole)).toEqual([35, -10, 65, 50]);
+    expect(findLoops(whole)[0]!.area).toBeCloseTo(Math.PI * 30 * 15, 0);
+    const part = entity('ELLIPSE', 10, 0, 20, 0, 11, 20, 21, 0, 40, 0.5, 41, 0, 42, Math.PI / 2);
+    expect(box(oneOf(part))).toEqual([0, 0, 20, 10]);
+    expect(box(oneOf(part + '\n230\n-1'))).toEqual([0, -10, 20, 0]);
+  });
+
+  it('splines as smooth curves, not short lines', () => {
+    const spline = entity('SPLINE', 70, 8, 71, 3, ...[0, 0, 0, 0, 1, 1, 1, 1].flatMap((k) => [40, k]), 10, 0, 20, 0, 10, 0, 20, 80, 10, 100, 20, 80, 10, 100, 20, 0);
+    const doc = oneOf(spline, line(100, 0, 0, 0));
+    expect(kinds(doc)).toEqual(['bezier', 'line']);
+    expect(box(doc)).toEqual([0, 0, 100, 60]);
+    expect(findLoops(doc)).toHaveLength(1);
+    // A quarter circle by weights.
+    const w = Math.SQRT1_2;
+    const round = oneOf(entity('SPLINE', 70, 4, 71, 2, ...[0, 0, 0, 1, 1, 1].flatMap((k) => [40, k]), 41, 1, 41, w, 41, 1, 10, 50, 20, 0, 10, 50, 20, 50, 10, 0, 20, 50));
+    for (const p of Object.values(round.sketch.curves).flatMap((c) => (c.kind === 'bezier' ? [round.sketch.points[c.a]!, round.sketch.points[c.b]!] : []))) expect(Math.hypot(p.x, p.y)).toBeCloseTo(50, 3);
+    // Only the points it goes through.
+    expect(kinds(oneOf(entity('SPLINE', 70, 0, 71, 3, 11, 0, 21, 0, 11, 5, 21, 5, 11, 9, 21, 0)))).toEqual(['line', 'line']);
+  });
+
+  it('parts mirrored in the drawing program', () => {
+    const back = [230, -1] as const;
+    expect(box(oneOf(entity('CIRCLE', 10, 50, 20, 20, 40, 5, ...back)))).toEqual([-55, 15, -45, 25]);
+    expect(box(oneOf(entity('ARC', 10, 0, 20, 0, 40, 10, 50, 0, 51, 90, ...back)))).toEqual([-10, 0, 0, 10]);
+    expect(box(oneOf(entity('LWPOLYLINE', 90, 2, 70, 0, 10, 0, 20, 0, 42, 1, 10, 0, 20, 10, ...back)))).toEqual([-5, 0, 0, 10]);
+  });
+
+  const withBlock = (inside: string, insert: string) =>
+    load(['0', 'SECTION', '2', 'HEADER', '9', '$INSUNITS', '70', '4', '0', 'ENDSEC', '0', 'SECTION', '2', 'BLOCKS', '0', 'BLOCK', '2', 'B', '10', '0', '20', '0', inside, '0', 'ENDBLK', '0', 'ENDSEC', '0', 'SECTION', '2', 'ENTITIES', insert, '0', 'ENDSEC', '0', 'EOF'].join('\n'), 'a.dxf');
+
+  it('blocks stretched one way, and in rows and columns', () => {
+    const circle = entity('CIRCLE', 10, 0, 20, 0, 40, 10);
+    const oval = withBlock(circle, entity('INSERT', 2, 'B', 10, 100, 20, 0, 41, 2, 42, 1));
+    expect(box(oval)).toEqual([80, -10, 120, 10]);
+    expect(findLoops(oval)[0]!.area).toBeCloseTo(Math.PI * 20 * 10, 0);
+    const half = entity('ARC', 10, 0, 20, 0, 40, 10, 50, 0, 51, 180);
+    expect(box(withBlock(half, entity('INSERT', 2, 'B', 10, 0, 20, 0, 41, 1, 42, 3)))).toEqual([-10, 0, 10, 30]);
+    expect(box(withBlock(half, entity('INSERT', 2, 'B', 10, 0, 20, 0, 41, 1, 42, -3)))).toEqual([-10, -30, 10, 0]);
+    const grid = withBlock(circle, entity('INSERT', 2, 'B', 10, 0, 20, 0, 70, 3, 71, 2, 44, 30, 45, 40));
+    expect(kinds(grid)).toEqual(Array(6).fill('circle'));
+    expect(box(grid)).toEqual([-10, -10, 70, 50]);
+  });
+
+  it('stops at a small file that asks for endless copies', () => {
+    const many = entity('INSERT', 2, 'B', 10, 0, 20, 0, 70, 30000, 71, 30000, 44, 1, 45, 1);
+    expect(() => withBlock(entity('CIRCLE', 10, 0, 20, 0, 40, 1), many)).toThrow('The drawing has too many shapes.');
+    expect(() => withBlock([entity('CIRCLE', 10, 0, 20, 0, 40, 1), ...Array(20).fill(entity('INSERT', 2, 'B', 10, 1, 20, 0))].join('\n'), entity('INSERT', 2, 'B', 10, 0, 20, 0))).toThrow('The drawing has too many shapes.');
+  });
+
+  it('keeps two circles that touch where they start', () => {
+    expect(kinds(oneOf(entity('CIRCLE', 10, 0, 20, 0, 40, 10), entity('CIRCLE', 10, 5, 20, 0, 40, 5), entity('CIRCLE', 10, 5, 20, 0, 40, 5)))).toEqual(['circle', 'circle']);
+  });
+
+  it('says what it left out, and when the file has no units', () => {
+    const out = importCommand(dxf(0, [line(0, 0, 5, 0), entity('TEXT', 1, 'Lid'), entity('HATCH', 2, 'SOLID')].join('\n')), 'a.dxf');
+    expect(typeof out !== 'string' && out.notes).toEqual(['No units in the file: read as mm. Check the size.', 'Left out: text, hatch.']);
+  });
 });

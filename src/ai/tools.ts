@@ -582,7 +582,6 @@ async function writeText(d: Draft, a: TextArgs, host: Host): Promise<string> {
 
 const say = (text: string, isError = false): Answer => ({ content: [{ type: 'text', text }], ...(isError ? { isError } : {}) });
 
-/** One AI at work on the job in `store`. */
 const some = (list: readonly string[], most = 10) => (list.length > most ? [...list.slice(0, most), `and ${list.length - most} more`] : list);
 const cuttingLines = (follows: readonly string[]) => (follows.length ? ['This also changed what will be cut. Tell the user:', ...some(follows).map((f) => `- ${f}`)] : []);
 
@@ -594,6 +593,7 @@ function inShort(text: string): string {
   return named.length > 1 ? `${first}, and ${named.length - 1} more` : first;
 }
 
+/** One AI at work on the job in `store`. */
 export class AiTools {
   private readonly store: DocumentStore;
   private readonly host: Host;

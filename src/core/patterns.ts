@@ -286,7 +286,6 @@ export function repeatPatterns(doc: BilldDocument): BilldDocument | string {
 
 // ---- Steps and toolpaths follow the pattern ----
 
-
 /**
  * Picks widened to the copies of what was picked. An outline that a pattern
  * repeats brings its copies; a hole in an area that isn't repeated itself

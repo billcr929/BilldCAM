@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BilldDocument, PatternLayout } from '../core/model';
 import { createDocument } from '../core/model';
-import { findLoops } from '../core/regions';
+import { findLoops, type Loop } from '../core/regions';
 import { postJob, simPrograms } from './export';
 import { planCam } from './plan';
 import { createGrid, heightAt, simulate } from './sim';
@@ -125,6 +125,26 @@ describe('several shapes in one toolpath', () => {
     // The first plunge takes one pass from the top, not all 5 mm at once.
     const first = rows[1]!.moves.find((m) => m.kind === 'plunge')!;
     expect(first.z).toBeGreaterThan(stock.top - rows[1]!.cut!.stepdown - 1e-6);
+  });
+
+  it('says so when the bit doesn’t fit in one of them', () => {
+    const { doc, big, spec } = twoCircles();
+    const warnings = (shapes: string[]) => planCam(run(doc, { type: 'addToolpath', toolpath: { ...spec, toolId: quarter, shapes } })).rows.map((r) => r.warning);
+    expect(warnings(spec.shapes)).toEqual(['The bit doesn’t fit in part of it']);
+    expect(warnings([big])).toEqual([undefined]);
+  });
+
+  it('is refused under wood the model keeps, however deep it starts', () => {
+    // A 10 mm board standing on nothing, 10 mm up: the bit can't get under it.
+    const drawn = run(createDocument('in'), rectCommand(-40, -40, 40, 40), rectCommand(-20, -20, 20, 20));
+    const [outer, inner] = findLoops(drawn).sort((a, b) => b.area - a.area) as [Loop, Loop];
+    const doc = run(
+      drawn,
+      { type: 'addStep', kind: 'extrude', profiles: [{ kind: 'shape', key: outer.key }], start: { kind: 'height', z: 10 }, go: { kind: 'distance', d: 10 } },
+      { type: 'setStock', stock: { ...centredStock(6 * IN), thickness: { kind: 'custom', t: 20 } } },
+      { type: 'addToolpath', toolpath: { name: 'Under', op: 'pocket', toolId: quarter, tabs: 0, direction: 'climb', enabled: true, shapes: [inner.key], startDepth: 10, cutDepth: 5 } },
+    );
+    expect(planCam(doc).rows[0]!.error).toBe('The bit would cut into the part next to it');
   });
 
   it('one with no room for its tabs is an error, not left out', () => {

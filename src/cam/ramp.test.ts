@@ -71,6 +71,15 @@ const jobs: [string, (p: CutParams, out: MoveList) => string | null][] = [
   ['inside profile', (p, o) => profile(circle(9), TOP, 0, 'inside', p, null, o)],
 ];
 
+it('a spot worked out twice stays the very same spot, so it can’t round two ways in the file', () => {
+  const out = new MoveList(SAFE);
+  out.travelTo(44.8625, 1, TOP + 1);
+  out.cut(50, 1, TOP);
+  out.cut(44.8625 + 1e-9, 1);
+  out.travelTo(44.8625 - 1e-9, 1, TOP + 1);
+  expect(out.moves.slice(-2).map((m) => m.x)).toEqual([44.8625 + 1e-9, 44.8625 + 1e-9]);
+});
+
 describe('ramping in', () => {
   for (const [name, cut] of jobs)
     for (const angle of [undefined, 2, 12]) {

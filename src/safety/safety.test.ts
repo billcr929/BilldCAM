@@ -47,6 +47,7 @@ describe('the checker catches bad moves', () => {
 
   it('a sideways move before lifting, at the start', () => {
     expect(names(dangers(['G0 X20 Y20'], { head: HEAD.slice(0, -1) }))).toContain('unknown-position');
+    for (const l of ['G0 X20 Z5', 'G0 Y20 Z5']) expect(names(dangers([l], { head: HEAD.slice(0, -1) }))).toContain('unknown-position');
   });
 
   it('a sideways move after a bit change, until it lifts again', () => {

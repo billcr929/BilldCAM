@@ -163,8 +163,7 @@ export function verify(job: Job, machine: PostDefinition = MACH3): Verdict {
       const off = job.cuts.filter((k) => k !== c && rows.some((r) => !live.includes(r) && r.feature?.stepIds.includes(k.stepId)));
       const skin = (x: number, y: number) => job.cuts.some((k) => k.bit && Math.abs(k.edge(x + zx, y + zy)) < 0.02) || off.some((k) => k.edge(x + zx, y + zy) < 0.02);
       const left = worstLeft(grid, r, (x, y) => c.edge(x + zx, y + zy), Math.max(c.floor, own, stock.bottom) - zz, skin);
-      // One lone spot is a whisker between passes set wide apart, thinner than the grid.
-      if (left.by > Z_TOL && left.cells > 1) add('not-cleared', `${left.by.toFixed(2)} mm left standing where the bit fits at ${left.at} (${left.cells} spots)`, row.spec.name);
+      if (left.by > Z_TOL) add('not-cleared', `${left.by.toFixed(2)} mm left standing where the bit fits at ${left.at} (${left.cells} spots)`, row.spec.name);
     } else if (row.feature) {
       const outside = row.spec.op === 'profileOutside';
       const edges = outside
@@ -204,9 +203,14 @@ function nearest(job: Job): number {
   return Math.min(Infinity, ...job.parts.flatMap((a) => job.parts.filter((b) => b !== a).map((b) => Math.min(...b.outline.map(([x, y]) => a.edge(x, y))))));
 }
 
-/** The most wood left above `floor` anywhere a bit of radius r can get inside an area. */
+/**
+ * The most wood left above `floor` anywhere a bit of radius r can get inside an
+ * area. A spot with none beside it is a whisker between passes set wide apart,
+ * thinner than the grid.
+ */
 function worstLeft(g: Grid, r: number, edge: (x: number, y: number) => number, floor: number, skip: (x: number, y: number) => boolean): { by: number; at: string; cells: number } {
   const out = { by: 0, at: '', cells: 0 };
+  const left = new Map<number, number>();
   const ok = new Uint8Array(g.nx * g.ny);
   const n = Math.ceil(r / g.cell);
   const inner = r - 0.1 - g.cell;
@@ -224,13 +228,17 @@ function worstLeft(g: Grid, r: number, edge: (x: number, y: number) => number, f
         ok[q * g.nx + p] = 1;
         const by = g.h[q * g.nx + p]! - floor;
         if (by <= Z_TOL || skip(g.x0 + p * g.cell, g.y0 + q * g.cell)) continue;
-        out.cells++;
-        if (by > out.by) {
-          out.by = by;
-          out.at = `X${(g.x0 + p * g.cell).toFixed(2)} Y${(g.y0 + q * g.cell).toFixed(2)}`;
-        }
+        left.set(q * g.nx + p, by);
       }
     }
+  for (const [k, by] of left) {
+    if (![-1, 0, 1].some((b) => [-1, 0, 1].some((a) => (a || b) && left.has(k + b * g.nx + a)))) continue;
+    out.cells++;
+    if (by > out.by) {
+      out.by = by;
+      out.at = `X${(g.x0 + (k % g.nx) * g.cell).toFixed(2)} Y${(g.y0 + Math.floor(k / g.nx) * g.cell).toFixed(2)}`;
+    }
+  }
   return out;
 }
 

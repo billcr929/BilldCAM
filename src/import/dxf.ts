@@ -1,6 +1,7 @@
 /**
  * Copyright 2026 Franja (Frank) Povazanj
- * Modified for BilldCAM, 2026: imports point at BilldCAM's profile shim.
+ * Modified for BilldCAM, 2026: imports point at BilldCAM's profile shim; Y stays up; splines
+ * and ellipses become Bézier curves; mirrored entities, stretched circles and block arrays.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -15,8 +16,9 @@
  * limitations under the License.
  */
 
-import { circleProfile, convertLength, segmentEndPoint, type Point, type SketchProfile } from './profile'
-import { identityMatrix, isProfileDegenerate, multiplyMatrix, transformProfile, type AffineMatrix2D } from './normalize'
+import { circleProfile, convertLength, segmentEndPoint, type Point, type Segment, type SketchProfile } from './profile'
+import { applyMatrixToPoint, ellipticalArc, isProfileDegenerate, multiplyMatrix, transformProfile, type AffineMatrix2D } from './normalize'
+import { splineBeziers } from './spline'
 import type { ImportContext, ImportedShape, ImportInspection, ImportParseResult } from './types'
 
 interface DxfPair {
@@ -38,8 +40,11 @@ interface DxfBlock {
 
 const IGNORED_INSERT_LAYERS = new Set(['ASHADE', 'HATCH'])
 const IGNORED_INSERT_BLOCKS = new Set(['AME_NIL', 'AME_SOL', 'AVE_RENDER'])
-const SUPPORTED_INSERT_GEOMETRY = new Set(['LINE', 'ARC', 'CIRCLE', 'LWPOLYLINE', 'POLYLINE', 'SPLINE', 'INSERT'])
-const SPLINE_SAMPLES_PER_SPAN = 8
+const SUPPORTED_INSERT_GEOMETRY = new Set(['LINE', 'ARC', 'CIRCLE', 'LWPOLYLINE', 'POLYLINE', 'SPLINE', 'ELLIPSE', 'INSERT'])
+/** mm: how closely Bézier curves follow a spline. */
+const SPLINE_FIT = 0.001
+const MOST_ENTITIES = 200_000
+const TOO_MANY = 'The drawing has too many shapes.'
 
 function parsePairs(text: string): DxfPair[] {
   const lines = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n')
@@ -351,58 +356,6 @@ function shouldExpandInsert(entity: DxfEntity, block: DxfBlock): boolean {
   return true
 }
 
-function convertPoint(
-  point: Point,
-  sourceUnits: ImportContext['targetUnits'],
-  sourceUnitScale: number,
-  targetUnits: ImportContext['targetUnits'],
-): Point {
-  return {
-    x: convertLength(point.x * sourceUnitScale, sourceUnits, targetUnits),
-    y: -convertLength(point.y * sourceUnitScale, sourceUnits, targetUnits),
-  }
-}
-
-function convertProfileToTarget(
-  profile: SketchProfile,
-  sourceUnits: ImportContext['targetUnits'],
-  sourceUnitScale: number,
-  targetUnits: ImportContext['targetUnits'],
-): SketchProfile {
-  return {
-    ...profile,
-    start: convertPoint(profile.start, sourceUnits, sourceUnitScale, targetUnits),
-    segments: profile.segments.map((segment) => {
-      if (segment.type === 'arc') {
-        return {
-          ...segment,
-          to: convertPoint(segment.to, sourceUnits, sourceUnitScale, targetUnits),
-          center: convertPoint(segment.center, sourceUnits, sourceUnitScale, targetUnits),
-          clockwise: !segment.clockwise,
-        }
-      }
-      if (segment.type === 'bezier') {
-        return {
-          ...segment,
-          to: convertPoint(segment.to, sourceUnits, sourceUnitScale, targetUnits),
-          control1: convertPoint(segment.control1, sourceUnits, sourceUnitScale, targetUnits),
-          control2: convertPoint(segment.control2, sourceUnits, sourceUnitScale, targetUnits),
-        }
-      }
-      if (segment.type === 'circle') {
-        return {
-          ...segment,
-          center: convertPoint(segment.center, sourceUnits, sourceUnitScale, targetUnits),
-        }
-      }
-      return {
-        ...segment,
-        to: convertPoint(segment.to, sourceUnits, sourceUnitScale, targetUnits),
-      }
-    }),
-  }
-}
-
 function lineProfile(start: Point, end: Point): SketchProfile {
   return {
     start,
@@ -438,19 +391,6 @@ function profileEnd(profile: SketchProfile): Point {
 
 function pointsNear(a: Point, b: Point, tolerance: number): boolean {
   return Math.hypot(a.x - b.x, a.y - b.y) <= tolerance
-}
-
-function dedupeConsecutivePoints(points: Point[], tolerance = 1e-9): Point[] {
-  const deduped: Point[] = []
-
-  for (const point of points) {
-    const previous = deduped[deduped.length - 1]
-    if (!previous || !pointsNear(previous, point, tolerance)) {
-      deduped.push(point)
-    }
-  }
-
-  return deduped
 }
 
 function translatePoint(point: Point, dx: number, dy: number): Point {
@@ -584,6 +524,9 @@ function segmentSignature(start: Point, segment: SketchProfile['segments'][numbe
   if (segment.type === 'arc') {
     return `A:${pointSignature(start)}:${pointSignature(segment.to)}:${pointSignature(segment.center)}:${segment.clockwise ? '1' : '0'}`
   }
+  if (segment.type === 'circle') {
+    return `O:${pointSignature(segment.center)}:${pointSignature(start)}`
+  }
   if (segment.type === 'bezier') {
     return `B:${pointSignature(start)}:${pointSignature(segment.control1)}:${pointSignature(segment.control2)}:${pointSignature(segment.to)}`
   }
@@ -693,247 +636,6 @@ function bestOpenProfileMergeCandidate(
   }
 
   return best
-}
-
-function pointOnArcSegment(
-  center: Point,
-  point: Point,
-  start: Point,
-  end: Point,
-  clockwise: boolean,
-  tolerance = 1e-9,
-): boolean {
-  const normalize = (angle: number) => {
-    let normalized = angle % (Math.PI * 2)
-    if (normalized < 0) {
-      normalized += Math.PI * 2
-    }
-    return normalized
-  }
-
-  const startAngle = normalize(Math.atan2(start.y - center.y, start.x - center.x))
-  const endAngle = normalize(Math.atan2(end.y - center.y, end.x - center.x))
-  let pointAngle = normalize(Math.atan2(point.y - center.y, point.x - center.x))
-
-  if (clockwise) {
-    const adjustedStart = startAngle
-    let adjustedEnd = endAngle
-    if (adjustedEnd > adjustedStart) {
-      adjustedEnd -= Math.PI * 2
-    }
-    if (pointAngle > adjustedStart) {
-      pointAngle -= Math.PI * 2
-    }
-    return pointAngle <= adjustedStart + tolerance && pointAngle >= adjustedEnd - tolerance
-  }
-
-  const adjustedStart = startAngle
-  let adjustedEnd = endAngle
-  if (adjustedEnd < adjustedStart) {
-    adjustedEnd += Math.PI * 2
-  }
-  if (pointAngle < adjustedStart) {
-    pointAngle += Math.PI * 2
-  }
-  return pointAngle >= adjustedStart - tolerance && pointAngle <= adjustedEnd + tolerance
-}
-
-interface SegmentInteriorHit {
-  candidateIndex: number
-  segmentIndex: number
-  point: Point
-  distance: number
-}
-
-function profilePointAtSegmentIndex(profile: SketchProfile, segmentIndex: number): Point {
-  if (segmentIndex <= 0) {
-    return profile.start
-  }
-  return profile.segments[segmentIndex - 1]?.to ?? profile.start
-}
-
-function splitProfileAtSegment(profile: SketchProfile, segmentIndex: number, point: Point, tolerance: number): [SketchProfile, SketchProfile] | null {
-  if (profile.closed || segmentIndex < 0 || segmentIndex >= profile.segments.length) {
-    return null
-  }
-
-  const segment = profile.segments[segmentIndex]
-  const segmentStart = profilePointAtSegmentIndex(profile, segmentIndex)
-  if (pointsNear(segmentStart, point, tolerance) || pointsNear(segment.to, point, tolerance)) {
-    return null
-  }
-
-  const leftSegments = profile.segments.slice(0, segmentIndex)
-  const rightSegments = profile.segments.slice(segmentIndex + 1)
-
-  if (segment.type === 'line') {
-    return [
-      {
-        start: profile.start,
-        segments: [...leftSegments, { type: 'line', to: point }],
-        closed: false,
-      },
-      {
-        start: point,
-        segments: [{ type: 'line', to: segment.to }, ...rightSegments],
-        closed: false,
-      },
-    ]
-  }
-
-  if (segment.type === 'arc') {
-    return [
-      {
-        start: profile.start,
-        segments: [...leftSegments, { ...segment, to: point }],
-        closed: false,
-      },
-      {
-        start: point,
-        segments: [{ ...segment, to: segment.to }, ...rightSegments],
-        closed: false,
-      },
-    ]
-  }
-
-  return null
-}
-
-function bestInteriorSegmentHit(
-  endpoint: Point,
-  currentShapeIndex: number,
-  shapes: ImportedShape[],
-  tolerance: number,
-  allowCrossLayerJoins: boolean,
-): SegmentInteriorHit | null {
-  let best: SegmentInteriorHit | null = null
-
-  for (let candidateIndex = 0; candidateIndex < shapes.length; candidateIndex += 1) {
-    if (candidateIndex === currentShapeIndex) {
-      continue
-    }
-
-    const candidate = shapes[candidateIndex]
-    if (candidate.profile.closed) {
-      continue
-    }
-    if (!allowCrossLayerJoins && (candidate.layerName ?? '') !== (shapes[currentShapeIndex].layerName ?? '')) {
-      continue
-    }
-
-    for (let segmentIndex = 0; segmentIndex < candidate.profile.segments.length; segmentIndex += 1) {
-      const segment = candidate.profile.segments[segmentIndex]
-      const start = profilePointAtSegmentIndex(candidate.profile, segmentIndex)
-      let hitPoint: Point | null = null
-      let distance = Number.POSITIVE_INFINITY
-
-      if (segment.type === 'line') {
-        const dx = segment.to.x - start.x
-        const dy = segment.to.y - start.y
-        const lengthSq = dx * dx + dy * dy
-        if (lengthSq <= 1e-12) {
-          continue
-        }
-        const t = ((endpoint.x - start.x) * dx + (endpoint.y - start.y) * dy) / lengthSq
-        if (t <= 1e-6 || t >= 1 - 1e-6) {
-          continue
-        }
-        hitPoint = {
-          x: start.x + dx * t,
-          y: start.y + dy * t,
-        }
-        distance = Math.hypot(endpoint.x - hitPoint.x, endpoint.y - hitPoint.y)
-      } else if (segment.type === 'arc') {
-        const radius = Math.hypot(start.x - segment.center.x, start.y - segment.center.y)
-        if (radius <= 1e-9) {
-          continue
-        }
-        const angle = Math.atan2(endpoint.y - segment.center.y, endpoint.x - segment.center.x)
-        hitPoint = {
-          x: segment.center.x + Math.cos(angle) * radius,
-          y: segment.center.y + Math.sin(angle) * radius,
-        }
-        if (!pointOnArcSegment(segment.center, hitPoint, start, segment.to, segment.clockwise)) {
-          continue
-        }
-        if (pointsNear(hitPoint, start, tolerance) || pointsNear(hitPoint, segment.to, tolerance)) {
-          continue
-        }
-        distance = Math.hypot(endpoint.x - hitPoint.x, endpoint.y - hitPoint.y)
-      } else {
-        continue
-      }
-
-      if (distance > tolerance) {
-        continue
-      }
-
-      if (!best || distance < best.distance) {
-        best = { candidateIndex, segmentIndex, point: hitPoint, distance }
-      }
-    }
-  }
-
-  return best
-}
-
-function splitShapesAtInteriorHits(shapes: ImportedShape[], tolerance: number, allowCrossLayerJoins: boolean): ImportedShape[] {
-  const splitShapes = [...shapes]
-  let changed = true
-
-  while (changed) {
-    changed = false
-
-    for (let shapeIndex = 0; shapeIndex < splitShapes.length; shapeIndex += 1) {
-      const shape = splitShapes[shapeIndex]
-      if (shape.profile.closed) {
-        continue
-      }
-
-      const endpoints = [shape.profile.start, profileEnd(shape.profile)]
-      for (const endpoint of endpoints) {
-        // If this endpoint already has a close endpoint-to-endpoint match with another
-        // shape, skip T-junction splitting. Stitching will connect them via endpoint
-        // matching, and we don't want a nearby unrelated segment to be incorrectly split.
-        const hasEndpointMatch = splitShapes.some((other, otherIndex) => {
-          if (otherIndex === shapeIndex) {
-            return false
-          }
-          return pointsNear(endpoint, other.profile.start, tolerance)
-            || pointsNear(endpoint, profileEnd(other.profile), tolerance)
-        })
-        if (hasEndpointMatch) {
-          continue
-        }
-
-        const hit = bestInteriorSegmentHit(endpoint, shapeIndex, splitShapes, tolerance, allowCrossLayerJoins)
-        if (!hit) {
-          continue
-        }
-
-        const target = splitShapes[hit.candidateIndex]
-        const split = splitProfileAtSegment(target.profile, hit.segmentIndex, hit.point, tolerance)
-        if (!split) {
-          continue
-        }
-
-        const [leftProfile, rightProfile] = split
-        const replacementShapes: ImportedShape[] = [
-          { ...target, profile: leftProfile },
-          { ...target, profile: rightProfile },
-        ]
-        splitShapes.splice(hit.candidateIndex, 1, ...replacementShapes)
-        changed = true
-        break
-      }
-
-      if (changed) {
-        break
-      }
-    }
-  }
-
-  return splitShapes
 }
 
 function stitchShapes(shapes: ImportedShape[], tolerance: number, allowCrossLayerJoins: boolean): ImportedShape[] {
@@ -1085,7 +787,8 @@ function polylineProfile(entity: DxfEntity): SketchProfile | null {
   }
   const closed = (flags & 1) === 1
   const vertices = (entity.children ?? [])
-    .filter((child) => child.type === 'VERTEX')
+    // 16 marks the points a smoothed line was pulled towards; it doesn't go through them.
+    .filter((child) => child.type === 'VERTEX' && (Math.round(pairNumber(child, 70, 0)) & 16) === 0)
     .map((vertex) => ({
       point: { x: pairNumber(vertex, 10), y: pairNumber(vertex, 20) },
       bulge: pairNumber(vertex, 42, 0),
@@ -1110,137 +813,51 @@ function polylineProfile(entity: DxfEntity): SketchProfile | null {
   }
 }
 
-function findKnotSpan(n: number, degree: number, parameter: number, knots: number[]): number {
-  if (parameter >= knots[n + 1]) {
-    return n
-  }
-  if (parameter <= knots[degree]) {
-    return degree
-  }
-
-  let low = degree
-  let high = n + 1
-  let mid = Math.floor((low + high) / 2)
-
-  while (parameter < knots[mid] || parameter >= knots[mid + 1]) {
-    if (parameter < knots[mid]) {
-      high = mid
-    } else {
-      low = mid
-    }
-    mid = Math.floor((low + high) / 2)
-  }
-
-  return mid
-}
-
-function evaluateSplinePoint(
-  controlPoints: Point[],
-  knots: number[],
-  degree: number,
-  parameter: number,
-  weights: number[],
-): Point | null {
-  const n = controlPoints.length - 1
-  if (n < degree || knots.length < controlPoints.length + degree + 1) {
-    return null
-  }
-
-  const span = findKnotSpan(n, degree, parameter, knots)
-  const deBoor = Array.from({ length: degree + 1 }, (_, offset) => {
-    const index = span - degree + offset
-    const weight = weights[index] ?? 1
-    return {
-      x: controlPoints[index].x * weight,
-      y: controlPoints[index].y * weight,
-      w: weight,
-    }
-  })
-
-  for (let level = 1; level <= degree; level += 1) {
-    for (let index = degree; index >= level; index -= 1) {
-      const knotIndex = span - degree + index
-      const denominator = knots[knotIndex + degree - level + 1] - knots[knotIndex]
-      const alpha = Math.abs(denominator) <= 1e-12 ? 0 : (parameter - knots[knotIndex]) / denominator
-      deBoor[index] = {
-        x: (1 - alpha) * deBoor[index - 1].x + alpha * deBoor[index].x,
-        y: (1 - alpha) * deBoor[index - 1].y + alpha * deBoor[index].y,
-        w: (1 - alpha) * deBoor[index - 1].w + alpha * deBoor[index].w,
-      }
-    }
-  }
-
-  const result = deBoor[degree]
-  if (Math.abs(result.w) <= 1e-12) {
-    return null
-  }
-
-  return {
-    x: result.x / result.w,
-    y: result.y / result.w,
-  }
-}
-
-function sampledSplinePoints(entity: DxfEntity): Point[] | null {
-  const controlPoints = repeatedPoints(entity, 10, 20)
-  const fitPoints = repeatedPoints(entity, 11, 21)
+/** A spline as Bézier curves, or as the lines between its points when that is all the file gives. */
+function splineEntityProfile(entity: DxfEntity, matrix: AffineMatrix2D): SketchProfile | null {
+  // Moved into place first, so how closely it is followed is in millimetres.
+  const place = (points: Point[]) => points.map((p) => applyMatrixToPoint(p, matrix))
+  const closed = (Math.round(pairNumber(entity, 70, 0)) & 1) === 1
+  const controls = place(repeatedPoints(entity, 10, 20))
   const degree = Math.max(1, Math.round(pairNumber(entity, 71, 3)))
-  const knots = repeatedNumbers(entity, 40)
-  const rawWeights = repeatedNumbers(entity, 41)
+  const knots = repeatedNumbers(entity, 40).slice(0, controls.length + degree + 1)
+  const weights = repeatedNumbers(entity, 41)
+  const usable = controls.length > degree
+    && knots.length === controls.length + degree + 1
+    && knots.every((k, i) => i === 0 || k >= knots[i - 1])
+    && knots[controls.length] > knots[degree]
+    && weights.every((w) => w > 0)
 
-  if (controlPoints.length >= 2 && degree < controlPoints.length && knots.length >= controlPoints.length + degree + 1) {
-    const normalizedWeights = controlPoints.map((_, index) => rawWeights[index] ?? 1)
-    const n = controlPoints.length - 1
-    const domainStart = knots[degree]
-    const domainEnd = knots[n + 1]
-    if (Number.isFinite(domainStart) && Number.isFinite(domainEnd) && domainEnd > domainStart) {
-      const points: Point[] = []
-
-      for (let index = degree; index <= n; index += 1) {
-        const spanStart = knots[index]
-        const spanEnd = knots[index + 1]
-        if (!Number.isFinite(spanStart) || !Number.isFinite(spanEnd) || spanEnd - spanStart <= 1e-12) {
-          continue
-        }
-
-        const stepCount = degree <= 1 ? 1 : SPLINE_SAMPLES_PER_SPAN
-        const startStep = points.length === 0 ? 0 : 1
-        for (let step = startStep; step <= stepCount; step += 1) {
-          const parameter = step === stepCount && index === n
-            ? domainEnd
-            : spanStart + ((spanEnd - spanStart) * step) / stepCount
-          const point = evaluateSplinePoint(controlPoints, knots, degree, parameter, normalizedWeights)
-          if (point) {
-            points.push(point)
-          }
-        }
-      }
-
-      const deduped = dedupeConsecutivePoints(points)
-      if (deduped.length >= 2) {
-        return deduped
-      }
-    }
+  if (!usable) {
+    const fits = place(repeatedPoints(entity, 11, 21))
+    return lineStripProfile(fits.length >= 2 ? fits : controls, closed)
   }
 
-  const fallbackPoints = fitPoints.length >= 2 ? fitPoints : controlPoints
-  const dedupedFallback = dedupeConsecutivePoints(fallbackPoints)
-  return dedupedFallback.length >= 2 ? dedupedFallback : null
+  const at = ([x, y]: readonly [number, number]): Point => ({ x, y })
+  const pieces = splineBeziers(degree, knots, controls.map((p) => [p.x, p.y] as const), weights.length === controls.length ? weights : undefined, SPLINE_FIT)
+  if (pieces.length === 0) return null
+  const start = at(pieces[0].a)
+  const segments = pieces.map((c): Segment => (degree === 1 ? { type: 'line', to: at(c.b) } : { type: 'bezier', control1: at(c.c1), control2: at(c.c2), to: at(c.b) }))
+  const end = segments[segments.length - 1].to
+  if (closed && !pointsNear(end, start, 1e-6)) segments.push({ type: 'line', to: start })
+  return { start, segments, closed }
 }
 
-function splineEntityProfile(entity: DxfEntity): SketchProfile | null {
-  const flags = Math.round(pairNumber(entity, 70, 0))
-  const closed = (flags & 1) === 1
-  const points = sampledSplinePoints(entity)
-  if (!points) {
-    return null
+/** An ellipse, or part of one. Its axes and angles are as seen in the drawing. */
+function ellipseEntityProfile(entity: DxfEntity): SketchProfile | null {
+  const center = { x: pairNumber(entity, 10), y: pairNumber(entity, 20) }
+  const long = { x: pairNumber(entity, 11), y: pairNumber(entity, 21) }
+  // Seen from behind, it runs the other way round.
+  const ratio = pairNumber(entity, 40, 1) * (facesDown(entity) ? -1 : 1)
+  const from = pairNumber(entity, 41, 0)
+  const to = pairNumber(entity, 42, 2 * Math.PI)
+  if (ratio === 0 || Math.hypot(long.x, long.y) === 0) return null
+  const turn = (((to - from) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)
+  const whole = turn < 1e-6 || turn > 2 * Math.PI - 1e-6
+  return {
+    ...ellipticalArc(center, long, { x: -long.y * ratio, y: long.x * ratio }, from, whole ? 2 * Math.PI : turn),
+    closed: whole,
   }
-
-  const normalizedPoints = closed && points.length > 2 && pointsNear(points[0], points[points.length - 1], 1e-9)
-    ? points.slice(0, -1)
-    : points
-
-  return lineStripProfile(normalizedPoints, closed)
 }
 
 function arcProfile(
@@ -1290,46 +907,63 @@ function resolveEntityLayer(entity: DxfEntity, inheritedLayerName: string | null
   return ownLayer
 }
 
-function insertTransform(entity: DxfEntity, block: DxfBlock): AffineMatrix2D {
+/** Where an INSERT puts its block: once, or in rows and columns. */
+function insertTransforms(entity: DxfEntity, block: DxfBlock): AffineMatrix2D[] {
   const sx = pairNumber(entity, 41, 1) || 1
   const sy = pairNumber(entity, 42, 1) || 1
-  const rotation = pairNumber(entity, 50, 0)
-  const x = pairNumber(entity, 10, 0)
-  const y = pairNumber(entity, 20, 0)
+  const columns = Math.max(1, Math.round(pairNumber(entity, 70, 1)))
+  const rows = Math.max(1, Math.round(pairNumber(entity, 71, 1)))
+  if (columns * rows > MOST_ENTITIES) throw new Error(TOO_MANY)
+  const place = multiplyMatrix(translationMatrix(pairNumber(entity, 10), pairNumber(entity, 20)), rotationMatrix(pairNumber(entity, 50, 0)))
+  const own = multiplyMatrix(scaleMatrix(sx, sy), translationMatrix(-block.base.x, -block.base.y))
 
-  return multiplyMatrix(
-    translationMatrix(x, y),
-    multiplyMatrix(
-      rotationMatrix(rotation),
-      multiplyMatrix(scaleMatrix(sx, sy), translationMatrix(-block.base.x, -block.base.y)),
-    ),
-  )
+  return Array.from({ length: columns * rows }, (_, i) => {
+    const step = translationMatrix((i % columns) * pairNumber(entity, 44), Math.floor(i / columns) * pairNumber(entity, 45))
+    return multiplyMatrix(place, multiplyMatrix(step, own))
+  })
+}
+
+/** Drawn on the back of the page, as a mirrored part can be: its X runs the other way. */
+function facesDown(entity: DxfEntity): boolean {
+  return pairNumber(entity, 230, 1) < -0.999
+}
+
+/** Entities whose coordinates are their own, not the drawing's, when they face down. */
+const OWN_COORDINATES = new Set(['ARC', 'CIRCLE', 'LWPOLYLINE', 'POLYLINE', 'INSERT'])
+
+/** What the shapes are read into, and what was left out of them. */
+interface Reading {
+  blocks: Map<string, DxfBlock>
+  warnings: string[]
+  /** Kinds of entity that can't be cut, by the name the user knows them by. */
+  leftOut: Set<string>
+  entities: number
 }
 
 function instantiateEntity(
   entity: DxfEntity,
-  matrix: AffineMatrix2D,
+  parentMatrix: AffineMatrix2D,
   inheritedLayerName: string | null,
-  blocks: Map<string, DxfBlock>,
-  sourceUnits: ImportContext['targetUnits'],
-  sourceUnitScale: number,
-  targetUnits: ImportContext['targetUnits'],
-  warnings: string[],
+  reading: Reading,
   depth = 0,
 ): ImportedShape[] {
+  const { blocks, warnings, leftOut } = reading
+  // Blocks can hold blocks: a tiny file can ask for billions of shapes.
+  if (++reading.entities > MOST_ENTITIES) throw new Error(TOO_MANY)
   if (depth > 12) {
     warnings.push('Skipped deeply nested DXF INSERT hierarchy.')
     return []
   }
 
   const layerName = resolveEntityLayer(entity, inheritedLayerName)
+  const matrix = OWN_COORDINATES.has(entity.type) && facesDown(entity) ? multiplyMatrix(parentMatrix, scaleMatrix(-1, 1)) : parentMatrix
 
-  function finalize(profile: SketchProfile | null, name: string): ImportedShape[] {
+  /** `placed` profiles are where they belong already. */
+  function finalize(profile: SketchProfile | null, name: string, placed = false): ImportedShape[] {
     if (!profile) {
       return []
     }
-    const transformed = transformProfile(profile, matrix)
-    const converted = convertProfileToTarget(transformed, sourceUnits, sourceUnitScale, targetUnits)
+    const converted = placed ? profile : transformProfile(profile, matrix)
     if (isProfileDegenerate(converted)) {
       return []
     }
@@ -1370,36 +1004,32 @@ function instantiateEntity(
         return []
       }
 
-      const nextMatrix = multiplyMatrix(matrix, insertTransform(entity, block))
-      return block.entities.flatMap((child) =>
-        instantiateEntity(
-          child,
-          nextMatrix,
-          layerName,
-          blocks,
-          sourceUnits,
-          sourceUnitScale,
-          targetUnits,
-          warnings,
-          depth + 1,
-        ),
-      )
+      return insertTransforms(entity, block).flatMap((place) => {
+        const nextMatrix = multiplyMatrix(matrix, place)
+        return block.entities.flatMap((child) => instantiateEntity(child, nextMatrix, layerName, reading, depth + 1))
+      })
     }
-    case 'ATTRIB':
+    case 'ELLIPSE':
+      return finalize(ellipseEntityProfile(entity), layerName || 'Ellipse')
+    case 'SEQEND':
     case 'ATTDEF':
+    case 'VIEWPORT':
+      return []
+    case 'ATTRIB':
     case 'TEXT':
     case 'MTEXT':
-    case 'SEQEND':
+      leftOut.add('text')
       return []
     case 'SPLINE': {
-      const profile = splineEntityProfile(entity)
+      const profile = splineEntityProfile(entity, matrix)
       if (!profile) {
         warnings.push('Skipped unsupported or empty DXF SPLINE entity.')
         return []
       }
-      return finalize(profile, layerName || 'Spline')
+      return finalize(profile, layerName || 'Spline', true)
     }
     default:
+      leftOut.add(entity.type.toLowerCase().replaceAll('_', ' '))
       return []
   }
 }
@@ -1446,7 +1076,7 @@ export function inspectDxfString(text: string): ImportInspection {
       sourceUnitScale: 1,
       unitsReliable: false,
       summary: 'No supported DXF $INSUNITS value found.',
-      warnings: ['Could not detect DXF source units from $INSUNITS. Choose the source units before importing.'],
+      warnings: ['No units in the file: read as mm. Check the size.'],
       layers,
     }
   }
@@ -1465,33 +1095,14 @@ export function importDxfString(text: string, context: ImportContext): ImportPar
   const pairs = parsePairs(text)
   const detected = parseDxfSourceUnits(pairs)
   const sourceUnits = context.sourceUnits ?? detected?.units ?? context.targetUnits
-  const sourceUnitScale = context.sourceUnitScale ?? detected?.scale ?? 1
+  const size = convertLength(context.sourceUnitScale ?? detected?.scale ?? 1, sourceUnits, context.targetUnits)
   const joinTolerance = Number.isFinite(context.joinTolerance) && (context.joinTolerance ?? 0) >= 0
     ? context.joinTolerance as number
     : defaultJoinTolerance(context.targetUnits)
   const allowCrossLayerJoins = context.allowCrossLayerJoins ?? false
   const entities = extractEntities(pairs)
-  const blocks = extractBlocks(pairs)
-  const shapes: ImportedShape[] = []
-  const warnings: string[] = []
-
-  for (const entity of entities) {
-    if (!isModelSpaceEntity(entity)) {
-      continue
-    }
-    shapes.push(
-      ...instantiateEntity(
-        entity,
-        identityMatrix(),
-        null,
-        blocks,
-        sourceUnits,
-        sourceUnitScale,
-        context.targetUnits,
-        warnings,
-      ),
-    )
-  }
+  const reading: Reading = { blocks: extractBlocks(pairs), warnings: [], leftOut: new Set(), entities: 0 }
+  const shapes = entities.filter(isModelSpaceEntity).flatMap((entity) => instantiateEntity(entity, scaleMatrix(size, size), null, reading))
 
   const layerFilter = context.layerFilter ?? null
   const visibleShapes = layerFilter
@@ -1504,9 +1115,6 @@ export function importDxfString(text: string, context: ImportContext): ImportPar
       joinTolerance,
       allowCrossLayerJoins,
     ),
-    warnings,
+    warnings: [...reading.warnings, ...(reading.leftOut.size > 0 ? [`Left out: ${[...reading.leftOut].join(', ')}.`] : [])],
   }
 }
-
-// Export to avoid unused function error
-export { splitShapesAtInteriorHits };

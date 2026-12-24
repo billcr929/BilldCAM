@@ -648,7 +648,6 @@ export function App({ autosave }: { autosave: Autosaver }) {
     if (p) setSelection(new Set(p.sources));
     setPattern({ id });
   };
-  /** Close whatever bar is open over the canvas. */
   // Tracing a picture: view state until Trace adds the shapes.
   const { state: trace, open: openTrace } = useTrace(showError);
   const [cropping, setCropping] = useState(false);
@@ -658,6 +657,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
     setBrush(null);
     trace?.close();
   };
+  /** Close whatever bar is open over the canvas. */
   const closeBars = () => {
     setInlayDraft(null);
     tools.stop();
@@ -1659,7 +1659,6 @@ export function App({ autosave }: { autosave: Autosaver }) {
     if (p?.x === now.x && p.y === now.y) setToast(`X/Y zero stays at ${zeroName(now, doc.units)}`);
   }, [doc]);
 
-  // Stock setup in 3D shows the whole board as soon as it has a size, and again for another board.
   // The arrow on the picked shape, in both views.
   const arrowShown =
     buildProfiles.length > 0 && tool === 'select' && !stockDraft && !offsetOpen && !closeOpen && !nodesOn && !pattern && !nesting && !inlayDraft && !tools.mode && !textDraft && !camPick && !facePick;
@@ -1727,6 +1726,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
     if (Math.hypot(...up) < 0.2 * flat) up = [0, -flat];
     return shapeArrow(doc, [at[0] - 16, at[1] - 26], up, view);
   };
+  // Stock setup in 3D shows the whole board as soon as it has a size, and again for another board.
   const setupShown = stockDraft && view === '3d' && cam3d?.stock ? `${openId} ${addingBoard}` : null;
   useEffect(() => {
     if (setupShown) view3d.current?.home();
@@ -1751,11 +1751,15 @@ export function App({ autosave }: { autosave: Autosaver }) {
         if (e.key === 'Escape') setFusionFile(null);
         return;
       }
-      if (partJob || closing || leftCopies.length) {
+      if (partJob || closing || leftCopies.length || gcodeMenu || about || aiOpen || addinAt) {
         if (file) e.preventDefault();
         if (e.key === 'Escape') {
           setPartJob(null);
           setClosing(false);
+          setGcodeMenu(false);
+          setAbout(false);
+          setAiOpen(false);
+          setAddinAt(null);
         }
         return;
       }
@@ -1839,6 +1843,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
         }
       } else if (!mod && (e.key === 'Delete' || e.key === 'Backspace')) {
         e.preventDefault();
+        if (settingUp()) return;
         if (nodesOn) deleteNodes();
         else deleteSelection();
       } else if (!mod && !e.altKey && e.key.length === 1) {
