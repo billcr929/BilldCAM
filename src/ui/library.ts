@@ -1,7 +1,7 @@
 // Where the bit library and the machine are kept: on this computer, in the app's own storage.
 
 import { fromMaterials, readLibrary, starterLibrary, type BitLibrary } from '../cam/bitLibrary';
-import type { EndAt } from '../core/model';
+import type { EndAt, Tiling } from '../core/model';
 import { MACHINES, type PostDefinition } from '../cam/post';
 
 const KEY = 'billdcam.library.v3';
@@ -14,6 +14,7 @@ const V2_KEY = 'billdcam.library.v2';
 const OLD_KEY = 'billdcam.materials.v1';
 const MACHINE_KEY = 'billdcam.machine.v1';
 const END_KEY = 'billdcam.endAt.v1';
+const TRAVEL_KEY = 'billdcam.travel.v1';
 
 function stored(key: string): unknown {
   try {
@@ -66,5 +67,19 @@ export function saveEndAt({ x, y, z }: EndAt): void {
     localStorage.setItem(END_KEY, JSON.stringify({ x, y, z }));
   } catch {
     // Storage may be off; the next job starts from X0 Y0.
+  }
+}
+
+/** How far the machine moves along an axis, mm, as last typed for tiling. */
+export function loadTravel(axis: Tiling['axis']): number | null {
+  const v = (stored(TRAVEL_KEY) as Partial<Record<'x' | 'y', unknown>> | null)?.[axis];
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null;
+}
+
+export function saveTravel({ axis, reach }: Tiling): void {
+  try {
+    localStorage.setItem(TRAVEL_KEY, JSON.stringify({ ...(stored(TRAVEL_KEY) as object | null), [axis]: reach }));
+  } catch {
+    // Storage may be off; the next job asks again.
   }
 }

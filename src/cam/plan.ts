@@ -401,7 +401,7 @@ function carveOnce(job: VCarveJob): VCarveResult | string {
 }
 
 /** How an end mill cuts with a toolpath's settings, before any finish passes. */
-function millParams(spec: ToolpathSpec, tool: Tool, cut: ResolvedCut, stock: StockBox): CutParams {
+export function millParams(spec: Pick<ToolpathSpec, 'direction' | 'plungeStraight' | 'rampAngle'>, tool: Tool, cut: ResolvedCut, stock: StockBox): CutParams {
   // Nothing above the stock top is wood; below it nothing is assumed cleared by other toolpaths.
   return { r: tool.diameter / 2, stepover: cut.stepover * tool.diameter, stepdown: cut.stepdown, climb: spec.direction === 'climb', clear: stock.top, ramp: spec.plungeStraight ? null : { angle: spec.rampAngle } };
 }
@@ -485,12 +485,12 @@ interface Setup {
 }
 
 /** A pin hole is drilled when the bit is this close to its size, mm. */
-const PIN_FIT = 0.025;
+export const PIN_FIT = 0.025;
 /** Bits stay this far off the pins, mm. */
-const PIN_CLEAR = 0.5;
+export const PIN_CLEAR = 0.5;
 
 /** Straight down in steps of `stepdown`, lifting out each time to clear the chips. */
-function drill(region: Paths64, from: number, bottom: number, stepdown: number, list: MoveList) {
+export function drill(region: Paths64, from: number, bottom: number, stepdown: number, list: MoveList) {
   for (const path of region) {
     const xs = path.map((p) => p.x / SCALE);
     const ys = path.map((p) => p.y / SCALE);
@@ -690,6 +690,7 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
     const others = [...work.others, ...work.mine.filter((_, i) => i !== k).flat()];
     const tabPlan: TabPlan = { centres: [], starts: [], span: 0, strips: (work.own[k] = []) };
     let error: string | null;
+    list.stage = 0;
     // Roughing leaves the finish allowances on the walls and floor.
     if (spec.op === 'pocket') {
       const rough = sideLeave > 0 ? offset(region, -sideLeave) : region;
@@ -698,10 +699,12 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
       error = roughs ? pocket(rough, from, bottom + floorLeave, p, list) : null;
       // Floor passes share the allowance; with none left they run again at the floor.
       const levels = Array.from({ length: bf?.passes ?? 0 }, (_, i) => bottom + (floorLeave * (bf!.passes - 1 - i)) / bf!.passes);
+      if (roughs && bf) list.stage++;
       if (!error && bf) error = pocket(rough, bottom + floorLeave, bottom, { ...p, stepover: bf.stepover! * tool.diameter, clear: roughs ? bottom + floorLeave : stock.top }, list, levels);
     } else error = profile(region, from, bottom, side, { ...p, r: radius + sideLeave }, tabs, list, tabPlan, others);
     // Then the walls, one step at a time, ending exactly on the line.
     for (let k = 1; !error && sf && k <= sf.passes; k++) {
+      list.stage++;
       const left = sideLeave - k * sf.step!;
       const fp = { ...p, r: radius + Math.max(0, left), climb: sf.reverse ? !climb : climb, stepdown: sf.depth ?? p.stepdown };
       error = profile(region, from, bottom, side, fp, tabs, list, tabPlan, others);

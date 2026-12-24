@@ -36,7 +36,7 @@ export interface StockBox {
  */
 export function stockUnfinished(stock: Stock): boolean {
   const s = stock.size;
-  return (s.kind === 'box' && ![s.minX, s.minY, s.maxX, s.maxY].every(Number.isFinite)) || (stock.thickness.kind === 'custom' && !Number.isFinite(stock.thickness.t));
+  return (s.kind === 'box' && ![s.minX, s.minY, s.maxX, s.maxY].every(Number.isFinite)) || (stock.thickness.kind === 'custom' && !Number.isFinite(stock.thickness.t)) || (stock.tiling !== undefined && !Number.isFinite(stock.tiling.reach));
 }
 
 const NO_SIDE = 'The side it was made from is gone; pick it again';
@@ -122,6 +122,8 @@ export function resolveStock(doc: BilldDocument, model: BuiltModel): StockBox | 
   const dx = doc.sheets ? doc.sheets.active * doc.sheets.pitch : 0;
   if (doc.sheets && doc.sheets.count > 1 && first.maxX - first.minX > doc.sheets.pitch + TOL) return 'The sheets overlap. Nest the parts again.';
   if (doc.sheets && doc.sheets.count > 1 && stock.twoSided) return 'Two-sided stock can’t have more than one sheet';
+  if (stock.tiling && !Number.isFinite(stock.tiling.reach)) return 'Enter the machine travel';
+  if (stock.tiling && stock.twoSided) return 'Two-sided stock can’t be cut in tiles';
   const rect = { ...first, minX: first.minX + dx, maxX: first.maxX + dx };
   // Two boards on the same spot would each take the other's parts.
   const open = doc.boards?.find((b) => b.setup === null);

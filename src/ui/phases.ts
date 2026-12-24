@@ -119,6 +119,8 @@ export const PHASES: readonly Phase[] = [
       part('bits', 'Ball nose, tapered, form and more bits, and bit files in and out.', 'Move a bit'),
       part('trace', 'Turns a picture into shapes.', 'Star'),
       part('clean', 'Removes the background and enlarges a picture before tracing.', 'Photo of a logo'),
+      part('rest', 'A small bit cuts only what a bigger one left.', 'Tight-cornered tray'),
+      part('tiling', 'Cuts jobs longer than the machine, one length at a time.', 'Coat rack'),
       part('relief', 'Roughs and finishes an STL model.', 'Dome'),
       part('ai', 'Lets an AI app on this computer draw in the open job.', 'Coaster drawn by an AI'),
     ],
@@ -127,8 +129,6 @@ export const PHASES: readonly Phase[] = [
     id: 'being-built',
     label: 'Being built',
     pieces: [
-      building('rest', 'Rest machining', 'A small bit cuts only what a bigger one left.'),
-      building('tiling', 'Tiling', 'Cuts jobs longer than the machine, one length at a time.'),
       building('speed', 'Faster big jobs', 'Toolpaths worked out in the background, so the window stays quick.'),
     ],
   },

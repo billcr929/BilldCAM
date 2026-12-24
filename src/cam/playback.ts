@@ -14,6 +14,16 @@ export interface PlaybackFile {
   readonly name: string;
   readonly motion: GcodeMotion;
   readonly bits: readonly SimBit[];
+  readonly tile?: SimTile;
+}
+
+/** Which length of a long board a file cuts, when the board is slid along between files. */
+export interface SimTile {
+  /** From 1. */
+  readonly number: number;
+  /** Where the file's zero is, from the zero of the first tile, mm. */
+  readonly x: number;
+  readonly y: number;
 }
 
 /** A rectangle of grid cells, both ends included. */
@@ -44,8 +54,10 @@ export interface RapidHit {
 }
 
 export interface PlaybackNow {
-  /** The bit's tip, mm from the files' zero. */
+  /** The bit's tip, mm from the zero of the first file. */
   readonly tip: P3;
+  /** Where the zero of the file being run is, from the same place. */
+  readonly zero: { readonly x: number; readonly y: number };
   /** Index into `bits`. */
   readonly bit: number;
   /** Index into `fileNames`. */
@@ -75,6 +87,7 @@ export class Playback {
   /** Every bit used, file by file. */
   readonly bits: readonly SimBit[];
   readonly fileNames: readonly string[];
+  private readonly zeros: readonly { readonly x: number; readonly y: number }[];
   /** Length of the job, seconds. */
   readonly duration: number;
   readonly parts: readonly PlaybackPart[];
@@ -108,6 +121,7 @@ export class Playback {
     if (count === 0) throw new Error('Nothing to simulate');
     this.grid = grid;
     this.fileNames = files.map((f) => f.name);
+    this.zeros = files.map(({ tile }) => ({ x: tile?.x ?? 0, y: tile?.y ?? 0 }));
     this.path = new Float64Array(count * 6);
     this.ends = new Float64Array(count);
     this.file = new Uint16Array(count);
@@ -118,15 +132,20 @@ export class Playback {
     const parts: PlaybackPart[] = [];
     let base = 0;
     let t = 0;
-    files.forEach(({ motion, bits: own }, f) => {
+    files.forEach(({ motion, bits: own, tile }, f) => {
       const n = motion.speed.length;
       this.path.set(motion.path, base * 6);
+      if (tile)
+        for (let i = base * 6; i < (base + n) * 6; i += 3) {
+          this.path[i]! += tile.x;
+          this.path[i + 1]! += tile.y;
+        }
       this.line.set(motion.line, base);
       this.speed.set(motion.speed, base);
       this.file.fill(f, base, base + n);
       let next = 0;
       for (let i = 0; i < n; i++) {
-        if (motion.parts[next]?.first === i) parts.push({ name: motion.parts[next++]!.name, bit: own[motion.tool[i]!]!.name, first: base + i, start: t });
+        if (motion.parts[next]?.first === i) parts.push({ name: `${tile ? `Tile ${tile.number}: ` : ''}${motion.parts[next++]!.name}`, bit: own[motion.tool[i]!]!.name, first: base + i, start: t });
         const p = i * 6;
         const m = motion.path;
         t += (60 * Math.hypot(m[p + 3]! - m[p]!, m[p + 4]! - m[p + 1]!, m[p + 5]! - m[p + 2]!)) / Math.abs(motion.speed[i]!);
@@ -234,7 +253,7 @@ export class Playback {
     const n = this.current();
     let part = 0;
     while (part + 1 < this.parts.length && this.parts[part + 1]!.first <= n) part++;
-    return { tip: this.at(n, this.along(n)), bit: this.bit[n]!, file: this.file[n]!, part, line: this.line[n]!, rapid: this.speed[n]! < 0, feed: Math.abs(this.speed[n]!) };
+    return { tip: this.at(n, this.along(n)), zero: this.zeros[this.file[n]!]!, bit: this.bit[n]!, file: this.file[n]!, part, line: this.line[n]!, rapid: this.speed[n]! < 0, feed: Math.abs(this.speed[n]!) };
   }
 
   /** Go to a time, seconds. */

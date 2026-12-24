@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { SimBit } from '../cam/bitCut';
 import { readGcode, type BitShape, type GcodeMotion } from '../cam/gcode';
-import { Playback } from '../cam/playback';
+import { Playback, type SimTile } from '../cam/playback';
 import { createGrid, type SimHit } from '../cam/sim';
 import { type SimFace, type Simulated } from '../cam/simulateJob';
 import { cutExtent, gridCell, gridSides, guessStock, stockSides, type SimStock } from '../cam/simStock';
@@ -45,6 +45,8 @@ interface Loaded {
   readonly assume: Units;
   readonly motion: GcodeMotion;
   readonly bits: readonly DraftBit[];
+  /** The open job's, when it is longer than the machine. */
+  readonly tile?: SimTile;
 }
 
 const SHAPES: readonly (readonly [BitShape, string])[] = [
@@ -62,7 +64,7 @@ function load(name: string, text: string, assume: Units, given?: SimBit): Loaded
 const complete = (b: DraftBit) => !!b.type && !!b.diameter && (b.type !== 'vbit' || !!b.angle);
 
 export function SimScreen({ job, units: jobUnits, openFirst, onClose }: Props) {
-  const fromJob = (face: SimFace | undefined) => face?.files.map((f) => load(f.name, f.text, jobUnits, f.bit)) ?? [];
+  const fromJob = (face: SimFace | undefined) => face?.files.map((f) => ({ ...load(f.name, f.text, jobUnits, f.bit), tile: f.tile })) ?? [];
   const faces = typeof job === 'string' ? [] : job.faces;
   const finish = typeof job === 'string' ? undefined : job.finish;
   const [files, setFiles] = useState<readonly Loaded[]>(() => (openFirst ? [] : fromJob(faces[0])));
@@ -128,7 +130,7 @@ export function SimScreen({ job, units: jobUnits, openFirst, onClose }: Props) {
     const id = setTimeout(() => {
       try {
         const grid = createGrid(sides, sides.bottom, sides.top, gridCell(sides));
-        setPlay(new Playback(grid, files.map((f) => ({ name: f.name, motion: f.motion, bits: f.bits.map((b, i) => ({ ...(b as SimBit), name: bitName(b, f, i, units) })) }))));
+        setPlay(new Playback(grid, files.map((f) => ({ name: f.name, motion: f.motion, tile: f.tile, bits: f.bits.map((b, i) => ({ ...(b as SimBit), name: bitName(b, f, i, units) })) }))));
         setError(null);
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
