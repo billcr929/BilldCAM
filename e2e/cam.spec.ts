@@ -155,7 +155,8 @@ test('cuts the coaster: stock setup, show and OK, simulate, Mach3 G-code', async
   await sim.getByLabel('Speed').selectOption('100');
   await time.fill(String(Math.round(length * 0.98)));
   await sim.getByRole('button', { name: 'Play' }).click();
-  await expect.poll(now).toBeCloseTo(length, 3);
+  // The jump cuts most of the job in one go, drawn here without a graphics card.
+  await expect.poll(now, { timeout: 60_000 }).toBeCloseTo(length, 3);
   await expect(screen.getByRole('alert')).toHaveCount(0);
   await expect(screen.getByRole('list', { name: 'Problems' })).toHaveCount(0);
   await expect(screen.locator('.form-error')).toHaveCount(0);
