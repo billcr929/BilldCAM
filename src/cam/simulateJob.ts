@@ -5,8 +5,8 @@ import type { BilldDocument, Side } from '../core/model';
 import type { SimBit } from './bitCut';
 import { postJobs, simFiles, simPrograms } from './export';
 import { boxOf, type CamPlan } from './plan';
-import { MACH3, type PostDefinition } from './post';
-import { createGrid, simulate, type SimGrid, type SimHit, type SimProgram } from './sim';
+import { MACH3, type PostDefinition, type PostJob } from './post';
+import { createGrid, simulate, type SimGrid, type SimHit } from './sim';
 import type { SimStock } from './simStock';
 import type { StockBox } from './stock';
 
@@ -17,16 +17,18 @@ export interface Simulated {
   readonly hits: readonly SimHit[];
 }
 
-/** One face's programs, over the stock as it lies then. */
-interface Run {
+/** One face's work, over the stock as it lies then. */
+export interface SimRun {
   readonly side: Side;
   readonly grid: SimGrid;
-  readonly programs: readonly SimProgram[];
+  /** Null when nothing is cut on this face. */
+  readonly job: PostJob | null;
+  readonly machine: PostDefinition;
   readonly zero: { readonly x: number; readonly y: number; readonly z: number };
 }
 
 /** What has to be simulated, a run for each face, or why it can't be. */
-function runsOf(doc: BilldDocument, plan: CamPlan, name: string, cell: number, machine: PostDefinition): Run[] | string {
+function runsOf(doc: BilldDocument, plan: CamPlan, name: string, cell: number, machine: PostDefinition): SimRun[] | string {
   const st = plan.stock;
   if (typeof st === 'string') return st;
   const jobs = postJobs(doc, plan, name);
@@ -35,12 +37,18 @@ function runsOf(doc: BilldDocument, plan: CamPlan, name: string, cell: number, m
   return sides.map((side) => {
     const box = boxOf(plan, side) as StockBox;
     const g = createGrid(st, st.bottom, st.top, cell);
-    const job = jobs.find((j) => j.side === side)?.job;
+    const job = jobs.find((j) => j.side === side)?.job ?? null;
     const turn = side === 'bottom' ? plan.two?.turn : undefined;
     // Cells of the turned grid lie exactly under cells of the top's.
     const grid: SimGrid = !turn ? g : turn.axis === 'x' ? { ...g, x0: turn.sum - (g.x0 + (g.nx - 1) * g.cell) } : { ...g, y0: turn.sum - (g.y0 + (g.ny - 1) * g.cell) };
-    return { side, grid, programs: job ? simPrograms(job, machine) : [], zero: box.zero };
+    return { side, grid, job, machine, zero: box.zero };
   });
+}
+
+/** Write a face's G-code and run it over its stock, which is cut in place. */
+export function simulateRun({ grid, job, machine, zero }: Omit<SimRun, 'side'>): Simulated | string {
+  const res = simulate(grid, job ? simPrograms(job, machine) : [], zero);
+  return typeof res === 'string' ? res : { grid, hits: res.hits };
 }
 
 /** The faces put back together: a two-sided job's bottom is turned back under the top. */
@@ -89,18 +97,18 @@ export function simulateJob(doc: BilldDocument, plan: CamPlan, name: string, cel
   const runs = runsOf(doc, plan, name, cell, machine);
   if (typeof runs === 'string') return runs;
   const done: Simulated[] = [];
-  for (const { grid, programs, zero } of runs) {
-    const res = simulate(grid, programs, zero);
+  for (const r of runs) {
+    const res = simulateRun(r);
     if (typeof res === 'string') return res;
-    done.push({ grid, hits: res.hits });
+    done.push(res);
   }
   return joined(plan, done);
 }
 
 /** The same, with each run handed to `run`: 3D carving has far more moves, so the app does it in the background. */
-export async function simulateJobWith(run: (grid: SimGrid, programs: readonly SimProgram[], zero: Run['zero']) => Promise<Simulated | string>, doc: BilldDocument, plan: CamPlan, name: string, cell: number, machine: PostDefinition = MACH3): Promise<Simulated | string> {
+export async function simulateJobWith(run: (r: SimRun) => Promise<Simulated | string>, doc: BilldDocument, plan: CamPlan, name: string, cell: number, machine: PostDefinition = MACH3): Promise<Simulated | string> {
   const runs = runsOf(doc, plan, name, cell, machine);
   if (typeof runs === 'string') return runs;
-  const done = await Promise.all(runs.map((r) => run(r.grid, r.programs, r.zero)));
+  const done = await Promise.all(runs.map(run));
   return done.find((d) => typeof d === 'string') ?? joined(plan, done as Simulated[]);
 }

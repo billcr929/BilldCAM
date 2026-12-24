@@ -12,8 +12,8 @@ import { MACHINES } from '../post';
 import { moveBoardCommand, splitCommand } from '../boards';
 import { exportBoards, exportGcode } from '../export';
 import { planCam } from '../plan';
-import { simulate } from '../sim';
-import { simulateJob, simulateJobWith } from '../simulateJob';
+import { simulateJob, simulateJobWith, simulateRun } from '../simulateJob';
+import { packJob, unpackJob } from './messages';
 import { HARD_MAPLE, IN, centredStock, rectCommand, run } from '../testJobs';
 import { importedRelief } from './place';
 import { carveNow, type Carver } from './plan';
@@ -94,10 +94,8 @@ describe('3D carving', { timeout: 60000 }, () => {
     expect(now.grid.under![cell(3, 3)]).toBeCloseTo(0, 5);
     expect(now.grid.h[cell(3.45, 3)]!).toBeLessThan(0.75 * IN - 1);
     const later = await simulateJobWith(
-      (grid, programs, zero) => {
-        const res = simulate(grid, programs, zero);
-        return Promise.resolve(typeof res === 'string' ? res : { grid, hits: res.hits });
-      },
+      // The way it goes to the worker and back.
+      (r) => Promise.resolve(simulateRun({ ...r, job: r.job && unpackJob(packJob(r.job)) })),
       doc,
       plan,
       'x',

@@ -102,6 +102,7 @@ export function SimScreen({ job, units: jobUnits, openFirst, onClose }: Props) {
   const read = async (list: readonly ToLoad[], use: (loaded: Loaded[]) => void) => {
     reading.current.abort();
     const { signal } = (reading.current = new AbortController());
+    setStopped(false);
     setBusy({ what: 'Reading', done: 0 });
     try {
       const loaded = await load(list, (done) => !signal.aborted && setBusy({ what: 'Reading', done }), signal);
@@ -249,10 +250,10 @@ export function SimScreen({ job, units: jobUnits, openFirst, onClose }: Props) {
                 Cancel
               </button>
             </div>
-          ) : !play && !still && stopped && files.length > 0 ? (
+          ) : !play && !still && stopped && (own || files.length > 0) ? (
             <div className="sim-note" role="status">
               Not simulated
-              <button className="btn small" onClick={() => setRuns(runs + 1)}>
+              <button className="btn small" onClick={() => (files.length > 0 ? setRuns(runs + 1) : showFace(face))}>
                 Simulate
               </button>
             </div>

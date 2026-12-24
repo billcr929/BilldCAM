@@ -88,6 +88,15 @@ Stock and accepted toolpaths are part of the model (`doc.stock`, `doc.toolpaths`
 - `sim.ts` reads the written G-code back (with PureCutCNC's parser) and cuts a height grid with it, using a flat end mill or a V-bit. The tests compare that grid with the model, and `golden/` holds the exact G-code for known jobs: a change that alters a toolpath fails there. Update them on purpose with `UPDATE_GOLDEN=1 npx vitest run src/cam`. The inlay tests also turn the simulated plug over, press it into the simulated pocket and measure the gap everywhere.
 - `simulateJob.ts` works out what a whole job leaves (both faces of a two-sided one), in the background, and hands the simulator its files.
 
+### Big jobs
+
+Nothing slow runs in the window's own thread, and nothing is worked out twice.
+
+- `src/cam/background` plans the toolpaths and writes the G-code files in a web worker. `planner.ts` is the app's side: it sends what changed in the job (`patch.ts`), keeps the last toolpaths on screen until the new ones come, and never gives out a plan from before the last edit, so G-code can't be saved from an old one. `host.ts` is the worker's side. `planSteps` in `plan.ts` hands back control before every toolpath, so the worker can report how far it is, move on to a newer edit, or be cancelled. The tests check that the worker's G-code is the same as `planCam`'s.
+- `src/core/memo.ts` remembers answers: `remember` by the parts of the document they depend on (they are frozen, and an edit keeps the ones it doesn't touch), `AreaMemo` by the corners of the areas. What a remembered function reads must all be in its list, or it will give an old answer.
+- The simulator reads files and runs the job once in `simWorker.ts`. The finished cut of a 3D carving is written and simulated in the 3D carving's worker.
+- `SketchView2D.tsx` keeps a picture of the drawing and paints it again only when the drawing or the view changes. What is hovered or being drawn goes on top.
+
 ### The simulator
 
 The simulator (`src/ui/SimScreen.tsx`) is a screen of its own. It is fed only by G-code: the open job's files, exactly as they would be saved, or files from any program. It never looks at the drawing. A two-sided job plays one face at a time. 3D carving has too many moves to play, so only the finished cut is shown.

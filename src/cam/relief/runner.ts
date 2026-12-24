@@ -1,10 +1,10 @@
 // The app's side of the background worker (see worker.ts). Finished toolpaths
 // are kept, so undoing a change brings them straight back.
 
-import type { SimGrid, SimHit, SimProgram } from '../sim';
+import type { Simulated, SimRun } from '../simulateJob';
 import type { CarveResult } from './job';
 import type { Mesh } from './drop';
-import { packResult, unpackResult, type FromWorker, type ToWorker } from './messages';
+import { packJob, packResult, unpackResult, type FromWorker, type ToWorker } from './messages';
 import { carveNow, damaged, type CarveRequest, type Carver } from './plan';
 import { meshOf, placeMesh } from './place';
 
@@ -32,8 +32,10 @@ export async function loadStl(data: ArrayBuffer): Promise<{ mesh: Mesh; notes: r
   return ask({ kind: 'stl', data }, 'stl', [data]);
 }
 
-export async function simulateInBackground(grid: SimGrid, programs: readonly SimProgram[], zero: { x: number; y: number; z: number }): Promise<{ grid: SimGrid; hits: readonly SimHit[] } | string> {
-  return ask({ kind: 'simulate', grid, programs, zero }, 'simulated', [grid.h.buffer]);
+/** Its G-code is written over there too: a large carving's runs to a million lines. */
+export async function simulateInBackground({ grid, job, machine, zero }: SimRun): Promise<Simulated | string> {
+  const packed = job && packJob(job);
+  return ask({ kind: 'simulate', grid, job: packed, machine, zero }, 'simulated', [grid.h.buffer, ...(packed?.moves.flatMap((m) => [m.at.buffer, m.kinds.buffer]) ?? [])]);
 }
 
 const KEEP = 12;

@@ -1450,15 +1450,17 @@ export function App({ autosave }: { autosave: Autosaver }) {
     if (!plan) return doc.stock ? 'Toolpaths not calculated' : 'Set up stock first';
     const st = plan.stock;
     if (typeof st === 'string') return st;
-    const faces = simFaces(doc, plan, jobName(), machine);
-    if (typeof faces === 'string') return faces;
-    // 3D carving has finer detail and too many moves to play.
+    // 3D carving has finer detail and too many moves to play, so its files aren't written for it.
     const carved = plan.rows.some((r) => r.toolpath?.enabled && isReliefOp(r.spec.op));
+    const jobs = postJobs(doc, plan, jobName());
+    if (typeof jobs === 'string') return jobs;
+    const faces = carved ? [] : simFaces(doc, plan, jobName(), machine);
+    if (typeof faces === 'string') return faces;
     const whole = async () => {
       const res = await finishedCut(doc, plan, st);
       return typeof res === 'string' ? res : fromZero(plan, res);
     };
-    return { faces: carved ? [] : faces, ...(carved || plan.two ? { finish: whole } : {}) };
+    return { faces, ...(carved || plan.two ? { finish: whole } : {}) };
   };
   /** The cut stock at the end of the job, worked out in the background. */
   const finishedCut = (doc: BilldDocument, plan: CamPlan, st: StockBox) => {

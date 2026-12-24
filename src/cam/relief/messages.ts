@@ -2,7 +2,8 @@
 // plain number arrays, which can be handed over without copying.
 
 import type { MoveKind, Move } from '../moves';
-import type { SimGrid, SimHit, SimProgram } from '../sim';
+import type { PostDefinition, PostJob } from '../post';
+import type { SimGrid, SimHit } from '../sim';
 import type { Mesh } from './drop';
 import type { CarveOp, CarveProblem, CarveResult } from './job';
 import type { Rect } from './heights';
@@ -39,6 +40,18 @@ export interface PackedResult extends PackedMoves {
 export const packResult = (r: CarveResult): PackedResult => ({ ...packMoves(r.moves), problem: r.problem });
 export const unpackResult = (p: PackedResult): CarveResult => ({ moves: unpackMoves(p), problem: p.problem });
 
+/** A job for the G-code writer, with each operation's moves beside it. */
+export interface PackedJob {
+  readonly job: PostJob;
+  readonly moves: readonly PackedMoves[];
+}
+
+export const packJob = (job: PostJob): PackedJob => ({
+  job: { ...job, operations: job.operations.map((o) => ({ ...o, moves: [] })) },
+  moves: job.operations.map((o) => packMoves(o.moves)),
+});
+export const unpackJob = ({ job, moves }: PackedJob): PostJob => ({ ...job, operations: job.operations.map((o, i) => ({ ...o, moves: unpackMoves(moves[i]!) })) });
+
 export type ToWorker =
   | {
       readonly kind: 'carve';
@@ -48,7 +61,7 @@ export type ToWorker =
       readonly known: readonly (readonly [string, PackedResult])[];
     }
   | { readonly kind: 'stl'; readonly data: ArrayBuffer }
-  | { readonly kind: 'simulate'; readonly grid: SimGrid; readonly programs: readonly SimProgram[]; readonly zero: { x: number; y: number; z: number } };
+  | { readonly kind: 'simulate'; readonly grid: SimGrid; readonly job: PackedJob | null; readonly machine: PostDefinition; readonly zero: { x: number; y: number; z: number } };
 
 export type FromWorker =
   | { readonly kind: 'progress'; readonly key: string; readonly done: number }
