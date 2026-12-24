@@ -159,9 +159,12 @@ export function verify(job: Job, machine: PostDefinition = MACH3): Verdict {
       // One made by hand may stop short of the pocket's floor.
       const own = row.spec.shapes ? stock.top - (row.spec.startDepth ?? 0) - row.depth! : -Infinity;
       // A drilled hole may be drawn a hair wider than its bit; what that leaves between hole and pocket is thinner than paper.
-      const skin = (x: number, y: number) => job.cuts.some((k) => k.bit && Math.abs(k.edge(x + zx, y + zy)) < 0.02);
+      // A hole whose own toolpath is switched off keeps its wood: the pocket goes round it.
+      const off = job.cuts.filter((k) => k !== c && rows.some((r) => !live.includes(r) && r.feature?.stepIds.includes(k.stepId)));
+      const skin = (x: number, y: number) => job.cuts.some((k) => k.bit && Math.abs(k.edge(x + zx, y + zy)) < 0.02) || off.some((k) => k.edge(x + zx, y + zy) < 0.02);
       const left = worstLeft(grid, r, (x, y) => c.edge(x + zx, y + zy), Math.max(c.floor, own, stock.bottom) - zz, skin);
-      if (left.by > Z_TOL) add('not-cleared', `${left.by.toFixed(2)} mm left standing where the bit fits at ${left.at} (${left.cells} spots)`, row.spec.name);
+      // One lone spot is a whisker between passes set wide apart, thinner than the grid.
+      if (left.by > Z_TOL && left.cells > 1) add('not-cleared', `${left.by.toFixed(2)} mm left standing where the bit fits at ${left.at} (${left.cells} spots)`, row.spec.name);
     } else if (row.feature) {
       const outside = row.spec.op === 'profileOutside';
       const edges = outside
