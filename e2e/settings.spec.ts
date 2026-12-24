@@ -34,7 +34,7 @@ test('a part shows what it does, its phase and its project, and keeps its tick',
 
   await tree(page).getByRole('button', { name: 'Being built' }).last().click();
   await expect(detail(page).getByRole('checkbox')).toHaveCount(0);
-  await expect(detail(page)).toContainText('Rest machining');
+  await expect(detail(page)).toContainText('Faster big jobs');
 });
 
 test('a phase is switched on by itself', async ({ page }) => {
