@@ -22,7 +22,7 @@ import {
   type Vec,
 } from './geometry';
 import { finishedSketch } from './fillets';
-import type { BilldDocument, Sketch, SketchCurve } from './model';
+import { curvePointIds, type BilldDocument, type Sketch, type SketchCurve, type SketchPoint } from './model';
 
 export type ResolvedCurve =
   | { readonly id: string; readonly layerId: string; readonly kind: 'line'; readonly a: Vec; readonly b: Vec }
@@ -47,8 +47,24 @@ function at(sketch: Sketch, id: string): Vec {
   return [p.x, p.y];
 }
 
-/** Turn a curve's point ids into coordinates. */
+/** Each curve as last resolved, with the points it was resolved from. */
+const resolved = new WeakMap<SketchCurve, { readonly from: readonly (SketchPoint | undefined)[]; readonly r: ResolvedCurve }>();
+
+/**
+ * Turn a curve's point ids into coordinates. A curve that hasn't changed comes
+ * back as the same object, so what else is known about it can be kept too.
+ */
 export function resolveCurve(sketch: Sketch, c: SketchCurve): ResolvedCurve {
+  const from = curvePointIds(c).map((id) => sketch.points[id]);
+  const known = resolved.get(c);
+  if (known && known.from.every((p, i) => p === from[i])) return known.r;
+  const r = resolve(sketch, c);
+  // Only a finished curve is kept: one still being put together could change.
+  if (Object.isFrozen(c) && from.every((p) => Object.isFrozen(p))) resolved.set(c, { from, r });
+  return r;
+}
+
+function resolve(sketch: Sketch, c: SketchCurve): ResolvedCurve {
   switch (c.kind) {
     case 'line':
       return { id: c.id, layerId: c.layerId, kind: 'line', a: at(sketch, c.a), b: at(sketch, c.b) };
@@ -83,8 +99,21 @@ export function pickableCurves(doc: BilldDocument): ResolvedCurve[] {
   return visibleCurves(doc).filter((c) => ok.has(c.layerId) && doc.sketch.curves[c.id]);
 }
 
+/** The two accuracies asked for over and over: outlines of areas (regions.ts, areas.ts), and how far the cursor is. */
+const KEPT_TOLS = [0.005, 0.001];
+const polylines = KEPT_TOLS.map(() => new WeakMap<ResolvedCurve, readonly Vec[]>());
+
 /** The curve as a chain of points, within `tol` mm of the true shape. */
-export function curvePolyline(c: ResolvedCurve, tol: number): Vec[] {
+export function curvePolyline(c: ResolvedCurve, tol: number): readonly Vec[] {
+  const kept = polylines[KEPT_TOLS.indexOf(tol)];
+  const known = kept?.get(c);
+  if (known) return known;
+  const pts = polyline(c, tol);
+  kept?.set(c, pts);
+  return pts;
+}
+
+function polyline(c: ResolvedCurve, tol: number): Vec[] {
   switch (c.kind) {
     case 'line':
       return [c.a, c.b];
@@ -106,7 +135,7 @@ export function distToCurve(c: ResolvedCurve, p: Vec): number {
     case 'circle':
       return Math.abs(dist(p, c.center) - c.r);
     case 'bezier': {
-      const pts = bezierPoints(c.a, c.c1, c.c2, c.b, 0.001);
+      const pts = curvePolyline(c, 0.001);
       let best = Infinity;
       for (let i = 1; i < pts.length; i++) best = Math.min(best, distToSegment(p, pts[i - 1]!, pts[i]!));
       return best;

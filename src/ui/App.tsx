@@ -47,7 +47,7 @@ import { StockBar } from './StockBar';
 import { useDocument, useStore } from './useStore';
 import type { Stock, XYZero } from '../core/model';
 import { FILE_EXTENSION, parseDocument, serializeDocument } from '../core/file';
-import { depthsForShapes, inlayProblem, inlayShapes, planCam, type CamPlan } from '../cam/plan';
+import { depthsForShapes, inlayShapes, type CamPlan } from '../cam/plan';
 import { plugArt } from '../cam/inlayPlan';
 import { plugBoard, workBoard } from '../core/inlayCommands';
 import { camModel } from '../cam/recognize';
@@ -60,8 +60,8 @@ import { loadSettings, saveSettings } from './settings';
 import { BitLibraryScreen } from './BitLibraryScreen';
 import { BoxNamesContext, stopAtRedBox, useLengthText, type BoxNames } from './fields';
 import { variableLookup } from '../core/variables';
+import { postJobs } from '../cam/export';
 import { layoutTiles } from '../cam/tiles';
-import { exportBoards, exportGcode, exportSheets, postJobs } from '../cam/export';
 import { allToolpaths } from '../core/setups';
 import { followSides } from '../core/followSides';
 import { nearestSide, newSide } from '../core/sides';
@@ -72,11 +72,12 @@ import { findParts, partsToNest, nestCommand, nestInput, partLines, pitchFor, pl
 import { apply } from '../core/editCommands';
 import { NestPanel, TURN_ANGLES, draftBox as nestBox, type NestDraft } from './NestPanel';
 import { InlayPanel, inlayCommand, newInlay, type InlayDraft } from './InlayPanel';
+import { usePlan } from './usePlan';
 import { useNest } from './useNest';
 import { Seg } from './fields';
 import { fromZero, simFaces, simulateJobWith, type Simulated } from '../cam/simulateJob';
 import { pinCentres, turnMoves, zeroOnBoard } from '../cam/turn';
-import { BackgroundCarver, loadStl, simulateInBackground } from '../cam/relief/runner';
+import { loadStl, simulateInBackground } from '../cam/relief/runner';
 import { cellFor } from '../cam/relief/rough';
 import type { Mesh } from '../cam/relief/drop';
 import { ImportStl } from './ImportStl';
@@ -218,10 +219,6 @@ export function App({ autosave }: { autosave: Autosaver }) {
   /** The STL file being read or waiting in the import window, and the 3D model picked. */
   const [stl, setStl] = useState<{ name: string; read: { mesh: Mesh; notes: readonly string[] } | null } | null>(null);
   const [pickedRelief, setPickedRelief] = useState<string | null>(null);
-  // 3D toolpaths are worked out in the background; `carved` counts the ones that came back.
-  const [carved, setCarved] = useState(0);
-  const [carving, setCarving] = useState(0);
-  const [{ carver, atOnce }] = useState(() => new BackgroundCarver(() => setCarved((n) => n + 1), setCarving));
   const [gcodeMenu, setGcodeMenu] = useState(false);
   /** Save G-code for the open board only, or for every board. */
   const [saveAll, setSaveAll] = useState(false);
@@ -370,11 +367,24 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const previewError = previewStep?.result.error ?? null;
   // CAM: worked out from the document (a frame late, so editing stays smooth).
   const camDoc = useDeferredValue(doc);
-  const plan = useMemo(() => (camDoc.stock ? planCam(camDoc, carver) : null), [camDoc, carver, carved]);
-  /** The document and its plan right now. The plan on screen may still be behind the last edit; G-code must never be. */
-  const planNow = () => {
-    const now = store.getDocument();
-    return { doc: now, plan: now === camDoc ? plan : now.stock ? planCam(now, carver) : null };
+  const { planner, state: planning } = usePlan(store, doc);
+  const { plan } = planning;
+  /**
+   * The document and its plan right now. The plan on screen may still be behind the last edit; G-code must never be.
+   * `early`: only the stock and what there is to cut are needed, which come before the toolpaths.
+   */
+  const planNow = async (early = false): Promise<{ doc: BilldDocument; plan: CamPlan | null }> => {
+    for (;;) {
+      const now = store.getDocument();
+      planner.want(now, store.opened);
+      const plan = await planner.current(early);
+      if (store.getDocument() === now) return { doc: now, plan };
+    }
+  };
+  /** Clicks on shapes, one after the other: each needs what the one before left. */
+  const picks = useRef(Promise.resolve());
+  const pickInTurn = (go: () => Promise<void>) => {
+    picks.current = picks.current.then(go).catch((e) => showError(String(e)));
   };
   /** The job as it would be with the stock setup being edited, and the boards pushed aside to make room for it. */
   const draft = useMemo(() => {
@@ -408,8 +418,15 @@ export function App({ autosave }: { autosave: Autosaver }) {
     return r.ok ? { doc: r.doc, id: inlayDraft.id ?? r.doc.inlays![r.doc.inlays!.length - 1]!.id, error: null } : { doc, id: null, error: r.error };
   }, [inlayDraft, doc]);
   // Whether both halves can be cut takes a moment, so it follows behind.
-  const checkedInlay = useDeferredValue(inlayJob);
-  const inlayWarning = useMemo(() => (checkedInlay?.id ? inlayProblem(checkedInlay.doc, checkedInlay.id) : null), [checkedInlay]);
+  const [inlayWarning, setInlayWarning] = useState<string | null>(null);
+  useEffect(() => {
+    if (!inlayJob?.id) return setInlayWarning(null);
+    let on = true;
+    void planner.inlay(inlayJob.doc, inlayJob.id).then((r) => on && setInlayWarning(r ?? null));
+    return () => {
+      on = false;
+    };
+  }, [planner, inlayJob]);
   const inlayPlug = useMemo(() => {
     const board = inlayJob?.id ? plugBoard(inlayJob.doc, inlayJob.id) : undefined;
     const r = board && inlayJob ? stockRect(inlayJob.doc, setupOf(inlayJob.doc, board).stock) : null;
@@ -788,9 +805,9 @@ export function App({ autosave }: { autosave: Autosaver }) {
     if (id === 'trace') return pictureInput.current?.click();
     if (id === 'stl') return void importStl();
     if (id === 'fusion') return void importFusion();
-    if (id === 'inlay') return openInlay(null);
+    if (id === 'inlay') return void openInlay(null);
     const op = [...ALL_OPS, ...CARVE_OPS].find((o) => o === id);
-    if (op) return isReliefOp(op) ? newCarving(op) : newToolpath(op);
+    if (op) return isReliefOp(op) ? newCarving(op) : void newToolpath(op);
     // Picks on the canvas would swallow the tool's clicks.
     setTpShapePick(null);
     setStockPick(null);
@@ -1015,10 +1032,12 @@ export function App({ autosave }: { autosave: Autosaver }) {
       qty: {},
     });
   };
-  const applyLayout = () => {
+  const applyLayout = async () => {
     const box = nestDraft && nestBox(nestDraft);
     if (!nestDraft || !box || !nestParts || !nestState.result) return;
-    const { plan } = planNow();
+    const { doc: now, plan } = await planNow(true);
+    // The layout is for the job as it was.
+    if (now !== doc) return;
     const cmd = nestCommand(doc, nestParts, nestState.result, box, plan ? rekeyHoles(plan, doc.toolpaths) : undefined);
     // Boards standing where the sheets go move aside; the parts being nested are placed by the nest itself.
     const span = { ...box, maxX: box.maxX + (cmd.sheets.count - 1) * cmd.sheets.pitch };
@@ -1143,7 +1162,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
   /** Stock setup for a side of a part: the next click picks the side. */
   const addSide = () => addBoard('side');
   /** Inlay settings: for the selected shapes, or for an inlay already in the job. */
-  const openInlay = (id: string | null, picked: ReadonlySet<string> = selection) => {
+  const openInlay = async (id: string | null, picked: ReadonlySet<string> = selection) => {
     setCamOpen(true);
     if (!doc.stock) {
       openStockSetup();
@@ -1166,11 +1185,12 @@ export function App({ autosave }: { autosave: Autosaver }) {
     setSim(null);
     setTpShapePick(null);
     if (view !== '2d') show('2d');
-    const { doc: now, plan } = planNow();
     if (id === null) {
+      const { doc: now, plan } = await planNow(true);
       const thickness = plan && typeof plan.stock !== 'string' ? plan.stock.top - plan.stock.bottom : NaN;
       setInlayDraft({ ...newInlay(now.units, shapes, thickness), ...lastInlay.current });
     } else {
+      const now = store.getDocument();
       const { name: _, ...inlay } = now.inlays!.find((n) => n.id === id)!;
       const { thickness } = setupOf(now, plugBoard(now, id)!).stock;
       setInlayDraft({ ...inlay, name: null, thickness: thickness.kind === 'custom' ? thickness.t : NaN });
@@ -1209,7 +1229,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
     setStockPick(null);
   };
   /** A toolpath straight from the drawing: it cuts the selected shapes, or waits for them to be clicked. */
-  const newToolpath = (op: OpKind, picked: ReadonlySet<string> = sections.has('vectors') ? selection : new Set()) => {
+  const newToolpath = async (op: OpKind, picked: ReadonlySet<string> = sections.has('vectors') ? selection : new Set()) => {
     setCamOpen(true);
     if (!doc.stock) {
       openStockSetup();
@@ -1223,12 +1243,13 @@ export function App({ autosave }: { autosave: Autosaver }) {
     const on = doc.boards ? [...boardsOfShapes(doc, shapes)] : [];
     if (on.length > 1) return showError('Those shapes are on different stock');
     if (on[0]) openBoardSheet(on[0], null);
-    const { doc: now, plan } = planNow();
+    // Depths can come from the Cut or Extrude that made the shapes.
+    const { doc: now, plan } = op !== 'vcarve' && shapes.length > 0 ? await planNow(true) : { doc: store.getDocument(), plan: null };
     if (activeBoard(now)?.inlay) return showError('A plug is cut by its inlay');
     const material = now.stock!.material;
     // In a two-sided job it cuts the face the panel lists.
     const side = now.stock!.twoSided && camSideTab === 'bottom' ? ('bottom' as const) : undefined;
-    const depths = op !== 'vcarve' && plan ? depthsForShapes(now, plan, shapes, side) : null;
+    const depths = plan ? depthsForShapes(now, plan, shapes, side) : null;
     const id = `T${now.nextId}`;
     const n = now.toolpaths.filter((t) => t.op === op && !t.clears).length + 1;
     const err = store.dispatch({
@@ -1306,13 +1327,17 @@ export function App({ autosave }: { autosave: Autosaver }) {
     if (tp) {
       return {
         kind: 'shape',
-        onShape: (p, tol) => {
+        onShape: (p, tol) => pickInTurn(async () => {
+          // The shapes as the click before left them, and depths to go with them.
+          const { doc, plan } = await planNow(true);
+          const tp = doc.toolpaths.find((t) => t.id === tpShapePick);
+          if (!tp?.shapes) return;
           // Each click adds a shape, or takes it off again.
           const loops = findLoops(doc, true);
           const at = shapePicker(doc)(p, tol);
           if (!at) return;
           // A copy that came with its original is taken off along with it.
-          const own = tp.shapes!.find((k) => k === at.key || keysWithCopies(doc, [k]).includes(at.key));
+          const own = tp.shapes.find((k) => k === at.key || keysWithCopies(doc, [k]).includes(at.key));
           const hit = (own && loopTable(doc).get(own)) || at;
           // A V-carve takes a shape with everything inside it: artwork comes as one piece.
           // So does text, whatever cuts it.
@@ -1329,7 +1354,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
           const depths = auto ? Object.fromEntries(keys.map((k) => [k, after?.[k]])) : {};
           const err = store.dispatch({ type: 'updateToolpath', id: tp.id, patch: { shapes, ...depths } });
           if (err) showError(err);
-        },
+        }),
       };
     }
     if (inlayDraft && inlayPick) {
@@ -1431,35 +1456,47 @@ export function App({ autosave }: { autosave: Autosaver }) {
     autosave.jobPath = path ?? suggested;
   };
   /** The open job as the simulator plays it, or why it can't be. */
-  const simJob = (): SimJob | string => {
-    const { doc, plan } = planNow();
-    if (!plan) return 'Set up stock first';
+  const simJob = async (): Promise<SimJob | string> => {
+    const { doc, plan } = await planNow();
+    if (!plan) return doc.stock ? 'Toolpaths not calculated' : 'Set up stock first';
     const st = plan.stock;
     if (typeof st === 'string') return st;
-    const faces = simFaces(doc, plan, jobName(), machine);
-    if (typeof faces === 'string') return faces;
-    // 3D carving has finer detail and too many moves to play.
+    // 3D carving has finer detail and too many moves to play, so its files aren't written for it.
     const carved = plan.rows.some((r) => r.toolpath?.enabled && isReliefOp(r.spec.op));
+    const jobs = postJobs(doc, plan, jobName());
+    if (typeof jobs === 'string') return jobs;
+    const faces = carved ? [] : simFaces(doc, plan, jobName(), machine);
+    if (typeof faces === 'string') return faces;
     const whole = async () => {
       const res = await finishedCut(doc, plan, st);
       return typeof res === 'string' ? res : fromZero(plan, res);
     };
-    return { faces: carved ? [] : faces, ...(carved || plan.two ? { finish: whole } : {}) };
+    return { faces, ...(carved || plan.two ? { finish: whole } : {}) };
   };
   /** The cut stock at the end of the job, worked out in the background. */
   const finishedCut = (doc: BilldDocument, plan: CamPlan, st: StockBox) => {
     const carved = plan.rows.some((r) => r.toolpath?.enabled && isReliefOp(r.spec.op));
     return simulateJobWith(simulateInBackground, doc, plan, jobName(), carved ? cellFor(st, 0.15, 1.5e6) : Math.max(0.2, Math.max(st.maxX - st.minX, st.maxY - st.minY) / 700), machine);
   };
-  const simulateJob = () => {
+  /** The simulator with G-code files to be picked. The open job is there to go back to as soon as it is calculated. */
+  const simulateFiles = async () => {
+    if (settingUp()) return;
+    setSimScreen({ job: 'Calculating toolpaths', openFirst: true });
+    const job = await simJob();
+    setSimScreen((s) => s && { ...s, job });
+  };
+  const simulateJob = async () => {
     if (sim) return setSim(null);
     if (settingUp()) return;
+    setSimBusy(true);
     if (sections.has('simulator')) {
-      const job = simJob();
+      const job = await simJob();
+      setSimBusy(false);
       return typeof job === 'string' ? showError(job) : setSimScreen({ job, openFirst: false });
     }
     // Without the simulator: the finished cut, in the 3D view.
-    const { doc, plan } = planNow();
+    const { doc, plan } = await planNow();
+    setSimBusy(false);
     if (!plan || typeof plan.stock === 'string') return;
     const run = ++simRun.current;
     setSimBusy(true);
@@ -1477,9 +1514,9 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const programName = () => [jobName(), activeBoard(store.getDocument())?.name].filter(Boolean).join(' ');
   const saveGcode = async (mode: 'perBit' | 'single', all = false) => {
     setGcodeMenu(false);
-    const { doc, plan } = planNow();
-    if (!plan) return;
-    const files = all && doc.boards ? exportBoards(doc, jobName(), mode, machine, atOnce) : doc.sheets && doc.sheets.count > 1 ? exportSheets(doc, programName(), mode, machine, atOnce) : exportGcode(doc, plan, programName(), mode, machine);
+    planner.want(store.getDocument(), store.opened);
+    const files = await planner.files({ every: all ? jobName() : null, programName: programName(), mode, machine });
+    if (files === null) return;
     if (typeof files === 'string') return showError(files);
     try {
       const where = await saveFiles(files, { name: `${machine.name} G-code`, extensions: [...new Set([machine.fileExtension, 'tap', 'nc', 'txt'])] }, 'Folder for the G-code files');
@@ -1488,14 +1525,14 @@ export function App({ autosave }: { autosave: Autosaver }) {
       showError(String(e));
     }
   };
-  const startSaveGcode = () => {
+  const startSaveGcode = async () => {
     // From the menu too: the file would have the number in use, not the red one that shows.
     const red = document.querySelector<HTMLInputElement>('.panel-right input[aria-invalid="true"]');
     if (red) {
       red.focus();
       return showError(`${red.getAttribute('aria-label')}: ${red.title}`);
     }
-    const { doc, plan } = planNow();
+    const { doc, plan } = await planNow();
     if (!plan) return;
     // Files are per sheet and per face, so only bits that would share one matter.
     let several: boolean;
@@ -1888,13 +1925,13 @@ export function App({ autosave }: { autosave: Autosaver }) {
         ...only('sides', { label: 'Add part side…', disabled: !doc.stock || model.slabs.length === 0, onSelect: addSide }),
         ...only('nesting', { label: 'Nest…', checked: nesting, onSelect: () => (nesting ? setNestDraft(null) : openNest()) }),
         { separator: true, label: '' },
-        ...only('vectors', ...ops.map((op) => ({ label: `${OP_NAMES[op]}…`, onSelect: () => newToolpath(op) }))),
-        ...only('inlays', { label: 'Inlay…', checked: inlayDraft?.id === null, onSelect: () => openInlay(null) }),
+        ...only('vectors', ...ops.map((op) => ({ label: `${OP_NAMES[op]}…`, onSelect: () => void newToolpath(op) }))),
+        ...only('inlays', { label: 'Inlay…', checked: inlayDraft?.id === null, onSelect: () => void openInlay(null) }),
         ...only('relief', ...CARVE_OPS.map((op) => ({ label: `${OP_NAMES[op]}…`, disabled: !doc.reliefs, onSelect: () => newCarving(op) }))),
         ...only('vectors', { separator: true, label: '' }),
-        { label: 'Simulate', checked: !!sim, disabled: simBusy || !plan?.rows.some((r) => r.toolpath?.enabled), onSelect: simulateJob },
-        ...only('simulator', { label: 'Simulate G-code file…', onSelect: () => !settingUp() && setSimScreen({ job: simJob(), openFirst: true }) }),
-        { label: 'Save G-code…', disabled: !plan?.rows.some((r) => r.toolpath?.enabled), onSelect: startSaveGcode },
+        { label: 'Simulate', checked: !!sim, disabled: simBusy || !plan?.rows.some((r) => r.toolpath?.enabled), onSelect: () => void simulateJob() },
+        ...only('simulator', { label: 'Simulate G-code file…', onSelect: () => void simulateFiles() }),
+        { label: 'Save G-code…', disabled: !plan?.rows.some((r) => r.toolpath?.enabled), onSelect: () => void startSaveGcode() },
       ],
     },
     { label: 'Settings', onSelect: () => setSettingsOpen(true) },
@@ -2039,8 +2076,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
                   : { onOpen: (l) => openBoardSheet(l.board, l.sheet), move: (id, dx, dy, dropped) => moveBoardCommand(doc, id, dx, dy, dropped) }
               }
               toolpathItems={[
-                ...(sections.has('vectors') ? ops.map((op) => ({ label: `${OP_NAMES[op]} toolpath…`, run: (picked: ReadonlySet<string>) => newToolpath(op, picked) })) : []),
-                ...(sections.has('inlays') ? [{ label: 'Inlay…', run: (picked: ReadonlySet<string>) => openInlay(null, picked) }] : []),
+                ...(sections.has('vectors') ? ops.map((op) => ({ label: `${OP_NAMES[op]} toolpath…`, run: (picked: ReadonlySet<string>) => void newToolpath(op, picked) })) : []),
+                ...(sections.has('inlays') ? [{ label: 'Inlay…', run: (picked: ReadonlySet<string>) => void openInlay(null, picked) }] : []),
               ]}
               onNodes={sections.has('nodes') ? openNodes : undefined}
               onCloseShapes={sections.has('nodes') ? openCloseShapes : undefined}
@@ -2266,14 +2303,14 @@ export function App({ autosave }: { autosave: Autosaver }) {
           open={camOpen}
           onToggle={() => setCamOpen((o) => !o)}
           onSetUpStock={openStockSetup}
-          onInlay={openInlay}
+          onInlay={(id) => void openInlay(id)}
           boards={boards}
           offBoards={offBoards}
           onOpenBoard={(id) => openBoardSheet(id, null)}
           onAddBoard={() => addBoard()}
           onAddSide={sections.has('sides') && model.slabs.length ? addSide : null}
           onSplitSheets={splitSheets}
-          onNewToolpath={(op) => (isReliefOp(op) ? newCarving(op) : newToolpath(op))}
+          onNewToolpath={(op) => (isReliefOp(op) ? newCarving(op) : void newToolpath(op))}
           expanded={openToolpath}
           onExpand={setOpenToolpath}
           picked={pickedRow}
@@ -2282,11 +2319,13 @@ export function App({ autosave }: { autosave: Autosaver }) {
           onError={showError}
           tiles={tiles}
           simulating={!!sim}
-          carving={carving}
+          planning={planning}
+          onStopPlanning={planner.cancel}
+          onPlan={planner.resume}
           simProblems={simProblems}
           simBusy={simBusy}
-          onSimulate={simulateJob}
-          onSave={startSaveGcode}
+          onSimulate={() => void simulateJob()}
+          onSave={() => void startSaveGcode()}
           machine={machine}
           onMachine={(m) => {
             setMachine(m);
@@ -2296,7 +2335,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
           onOpenBits={(toolpath) => setBitsOpen({ toolpath })}
           nestSetup={
             nestDraft && nestParts && (
-              <NestPanel doc={doc} parts={nestParts.parts} draft={nestDraft} state={nestState} onDraft={setNestDraft} onOK={applyLayout} onCancel={() => setNestDraft(null)} />
+              <NestPanel doc={doc} parts={nestParts.parts} draft={nestDraft} state={nestState} onDraft={setNestDraft} onOK={() => void applyLayout()} onCancel={() => setNestDraft(null)} />
             )
           }
           side={camSide}

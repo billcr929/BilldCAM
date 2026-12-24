@@ -2,10 +2,11 @@
 // files, or files saved by any program. What a file doesn't say (the board, the
 // bits) is asked for here, and every line it can't follow is listed.
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { SimBit } from '../cam/bitCut';
-import { readGcode, type BitShape, type GcodeMotion } from '../cam/gcode';
-import { Playback, type SimTile } from '../cam/playback';
+import type { BitShape, GcodeMotion } from '../cam/gcode';
+import type { Playback, SimTile } from '../cam/playback';
+import { playInBackground, readInBackground } from '../cam/simRunner';
 import { createGrid, type SimHit } from '../cam/sim';
 import { type SimFace, type Simulated } from '../cam/simulateJob';
 import { cutExtent, gridCell, gridSides, guessStock, stockSides, type SimStock } from '../cam/simStock';
@@ -56,18 +57,33 @@ const SHAPES: readonly (readonly [BitShape, string])[] = [
 ];
 let nextId = 1;
 
-function load(name: string, text: string, assume: Units, given?: SimBit): Loaded {
-  const motion = readGcode(text, assume, name.replace(/\.[^.]+$/, ''));
-  return { id: nextId++, name, text, assume, motion, bits: motion.tools.map((t) => given ?? t.hint) };
+interface ToLoad {
+  readonly name: string;
+  readonly text: string;
+  readonly assume: Units;
+  /** The job says which bit it is. */
+  readonly bit?: SimBit;
+  readonly tile?: SimTile;
+}
+
+async function load(list: readonly ToLoad[], at: (done: number) => void, signal: AbortSignal): Promise<Loaded[]> {
+  const motions = await readInBackground(list.map((f) => ({ text: f.text, assume: f.assume, name: f.name.replace(/\.[^.]+$/, '') })), at, signal);
+  return list.map(({ name, text, assume, bit, tile }, i) => ({ id: nextId++, name, text, assume, tile, motion: motions[i]!, bits: motions[i]!.tools.map((t) => bit ?? t.hint) }));
 }
 
 const complete = (b: DraftBit) => !!b.type && !!b.diameter && (b.type !== 'vbit' || !!b.angle);
 
 export function SimScreen({ job, units: jobUnits, openFirst, onClose }: Props) {
-  const fromJob = (face: SimFace | undefined) => face?.files.map((f) => ({ ...load(f.name, f.text, jobUnits, f.bit), tile: f.tile })) ?? [];
   const faces = typeof job === 'string' ? [] : job.faces;
   const finish = typeof job === 'string' ? undefined : job.finish;
-  const [files, setFiles] = useState<readonly Loaded[]>(() => (openFirst ? [] : fromJob(faces[0])));
+  const [files, setFiles] = useState<readonly Loaded[]>([]);
+  /** What is under way, and how far along, 0 to 1. */
+  const [busy, setBusy] = useState<{ what: 'Reading' | 'Simulating'; done: number } | null>(openFirst ? null : { what: 'Reading', done: 0 });
+  /** The run was cancelled; asking again counts it up. */
+  const [stopped, setStopped] = useState(false);
+  const [runs, setRuns] = useState(0);
+  const reading = useRef(new AbortController());
+  const running = useRef(new AbortController());
   const [own, setOwn] = useState(!openFirst && typeof job !== 'string');
   /** The face of the open job that is shown, or the finished part. */
   const [face, setFace] = useState<Side | 'done'>(faces[0]?.side ?? 'done');
@@ -85,10 +101,34 @@ export function SimScreen({ job, units: jobUnits, openFirst, onClose }: Props) {
   const sides = useMemo(() => stock && stockSides(stock), [stock]);
   const ready = files.length > 0 && files.every((f) => f.bits.every(complete));
 
+  /** Read files, then put them on screen with `use`. Newer ones take over from older. */
+  const read = async (list: readonly ToLoad[], use: (loaded: Loaded[]) => void) => {
+    reading.current.abort();
+    const { signal } = (reading.current = new AbortController());
+    setStopped(false);
+    setBusy({ what: 'Reading', done: 0 });
+    try {
+      const loaded = await load(list, (done) => !signal.aborted && setBusy({ what: 'Reading', done }), signal);
+      if (signal.aborted) return;
+      setBusy(null);
+      use(loaded);
+    } catch (e) {
+      if (signal.aborted) return;
+      setBusy(null);
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const cancel = () => {
+    reading.current.abort();
+    running.current.abort();
+    setBusy(null);
+    setStopped(true);
+  };
   const showFace = (side: Side | 'done') => {
     const f = faces.find((x) => x.side === side);
     setFace(side);
-    setFiles(fromJob(f));
+    setFiles([]);
+    void read(f?.files.map((x) => ({ ...x, assume: jobUnits })) ?? [], setFiles);
     setOwn(true);
     setStock(f?.stock ?? null);
     setError(null);
@@ -109,35 +149,53 @@ export function SimScreen({ job, units: jobUnits, openFirst, onClose }: Props) {
     try {
       const picked = await openGcodeFiles();
       if (!picked.length) return;
-      const next = picked.map((f) => load(f.name, f.text, jobUnits));
-      setError(null);
-      // Opening files replaces the job, but adds to files already open: one job is often several files.
-      setFiles(own ? next : [...files, ...next]);
-      if (own) setStock(null);
-      setOwn(false);
+      await read(picked.map((f) => ({ ...f, assume: jobUnits })), (next) => {
+        setError(null);
+        // Opening files replaces the job, but adds to files already open: one job is often several files.
+        setFiles((old) => (own ? next : [...old, ...next]));
+        if (own) setStock(null);
+        setOwn(false);
+      });
     } catch (e) {
       setError(String(e));
     }
   };
   useEffect(() => {
     if (openFirst) void open();
+    else showJob();
+    return () => {
+      reading.current.abort();
+      running.current.abort();
+    };
   }, []);
 
   useEffect(() => {
     setPlay(null);
     if (!ready || !sides || !files.some((f) => f.motion.speed.length)) return;
-    // Let the screen show that it is working before the first run through the job.
-    const id = setTimeout(() => {
-      try {
-        const grid = createGrid(sides, sides.bottom, sides.top, gridCell(sides));
-        setPlay(new Playback(grid, files.map((f) => ({ name: f.name, motion: f.motion, tile: f.tile, bits: f.bits.map((b, i) => ({ ...(b as SimBit), name: bitName(b, f, i, units) })) }))));
+    const { signal } = (running.current = new AbortController());
+    setStopped(false);
+    setBusy({ what: 'Simulating', done: 0 });
+    const grid = createGrid(sides, sides.bottom, sides.top, gridCell(sides));
+    const list = files.map((f) => ({ name: f.name, motion: f.motion, tile: f.tile, bits: f.bits.map((b, i) => ({ ...(b as SimBit), name: bitName(b, f, i, units) })) }));
+    playInBackground(grid, list, (done) => !signal.aborted && setBusy({ what: 'Simulating', done }), signal).then(
+      (p) => {
+        if (signal.aborted) return;
+        setBusy(null);
+        setPlay(p);
         setError(null);
-      } catch (e) {
+      },
+      (e) => {
+        if (signal.aborted) return;
+        setBusy(null);
         setError(e instanceof Error ? e.message : String(e));
-      }
-    }, 30);
-    return () => clearTimeout(id);
-  }, [files, sides, ready]);
+      },
+    );
+    return () => {
+      running.current.abort();
+      // Unless files are being read by now.
+      setBusy((b) => (b?.what === 'Simulating' ? null : b));
+    };
+  }, [files, sides, ready, runs]);
 
   const change = (id: number, patch: (f: Loaded) => Loaded) => setFiles(files.map((f) => (f.id === id ? patch(f) : f)));
   const setBit = (id: number, i: number, patch: DraftBit) => change(id, (f) => ({ ...f, bits: f.bits.map((b, n) => (n === i ? { ...b, ...patch } : b)) }));
@@ -187,7 +245,22 @@ export function SimScreen({ job, units: jobUnits, openFirst, onClose }: Props) {
       <div className="main">
         <main className="canvas-area">
           <SimCanvas play={play} still={still} stock={still ? gridSides(still) : sides} units={units} look={look} />
-          {!play && !still && (
+          {busy ? (
+            <div className="sim-note" role="status">
+              {busy.what === 'Reading' ? 'Reading G-code' : 'Simulating'} {Math.floor(busy.done * 100)}%
+              <progress max={1} value={busy.done} aria-label={busy.what} />
+              <button className="btn small" onClick={cancel}>
+                Cancel
+              </button>
+            </div>
+          ) : !play && !still && stopped && (own || files.length > 0) ? (
+            <div className="sim-note" role="status">
+              Not simulated
+              <button className="btn small" onClick={() => (files.length > 0 ? setRuns(runs + 1) : showFace(face))}>
+                Simulate
+              </button>
+            </div>
+          ) : !play && !still && (
             <div className="sim-note" role="status">
               {own && face === 'done' ? (error ? '' : 'Working…') : files.length === 0 ? 'No G-code open' : !ready ? 'Enter the bits' : !files.some((f) => f.motion.speed.length) ? 'No moves to show' : error ? '' : 'Working…'}
             </div>
@@ -269,7 +342,7 @@ export function SimScreen({ job, units: jobUnits, openFirst, onClose }: Props) {
                         ['in', 'in'],
                         ['mm', 'mm'],
                       ]}
-                      onChange={(u) => change(f.id, (x) => ({ ...load(x.name, x.text, u), id: x.id }))}
+                      onChange={(u) => void read([{ name: f.name, text: f.text, assume: u }], ([next]) => setFiles((old) => old.map((x) => (x.id === f.id ? { ...next!, id: x.id } : x))))}
                     />
                     <span className="muted">Not in the file</span>
                   </div>

@@ -75,10 +75,17 @@ const KEEP_BYTES = 120e6;
 /** A rapid has to take off more than this to count as a hit, mm. */
 const HIT_DEPTH = 0.02;
 
-interface Kept {
+export interface Kept {
   /** Moves already cut in this copy. */
   readonly done: number;
   readonly h: Float32Array;
+}
+
+/** What the first run through a job finds out. */
+export interface FirstRun {
+  readonly hits: readonly RapidHit[];
+  readonly bodyHits: readonly SimHit[];
+  readonly kept: readonly Kept[];
 }
 
 export class Playback {
@@ -105,7 +112,7 @@ export class Playback {
   private readonly line: Uint32Array;
   /** mm/min; negative for a rapid. */
   private readonly speed: Float64Array;
-  private readonly kept: Kept[] = [];
+  readonly ran: FirstRun;
   private readonly listeners = new Set<(cut: CellBox | null) => void>();
   /** Moves fully cut into the grid. */
   private done = 0;
@@ -114,9 +121,9 @@ export class Playback {
   /**
    * Plays the files one after another on `grid`, which must be uncut and in
    * the files' coordinates. The whole job is run through once here; the
-   * playback starts at time 0.
+   * playback starts at time 0. With `ran`, a worker did that already; `at` hears how far along it is, 0 to 1.
    */
-  constructor(grid: SimGrid, files: readonly PlaybackFile[]) {
+  constructor(grid: SimGrid, files: readonly PlaybackFile[], { ran, at }: { readonly ran?: FirstRun; readonly at?: (done: number) => void } = {}) {
     const count = files.reduce((n, f) => n + f.motion.speed.length, 0);
     if (count === 0) throw new Error('Nothing to simulate');
     this.grid = grid;
@@ -158,7 +165,8 @@ export class Playback {
     this.bits = bits;
     this.parts = parts;
     this.duration = t;
-    ({ hits: this.hits, bodyHits: this.bodyHits } = this.firstRun());
+    this.ran = ran ?? this.firstRun(at);
+    ({ hits: this.hits, bodyHits: this.bodyHits } = this.ran);
   }
 
   get time(): number {
@@ -198,8 +206,9 @@ export class Playback {
   }
 
   /** Cut the whole job, keeping copies of the grid on the way and noting rapids through wood. */
-  private firstRun(): { hits: RapidHit[]; bodyHits: SimHit[] } {
+  private firstRun(at?: (done: number) => void): FirstRun {
     const hits: RapidHit[] = [];
+    const kept: Kept[] = [];
     const reach = reachWatch(this.grid, this.bits);
     const count = this.ends.length;
     const work = (n: number) => {
@@ -208,8 +217,9 @@ export class Playback {
     };
     let total = 0;
     for (let n = 0; n < count; n++) total += work(n);
-    this.kept.push({ done: 0, h: this.grid.h.slice() });
+    kept.push({ done: 0, h: this.grid.h.slice() });
     let since = 0;
+    let cut = 0;
     const keep = Math.max(4, Math.min(48, Math.floor(KEEP_BYTES / this.grid.h.byteLength)));
     for (let n = 0; n < count; n++) {
       const bit = this.bits[this.bit[n]!]!;
@@ -221,14 +231,17 @@ export class Playback {
       }
       reach.before(this.bit[n]!, a, b, this.speed[n]! < 0);
       cutSegment(this.grid, bit, a, b);
-      since += work(n);
+      const w = work(n);
+      since += w;
+      cut += w;
+      if (at && n % 500 === 0) at(cut / total);
       if (since >= total / keep && n < count - 1) {
-        this.kept.push({ done: n + 1, h: this.grid.h.slice() });
+        kept.push({ done: n + 1, h: this.grid.h.slice() });
         since = 0;
       }
     }
-    this.grid.h.set(this.kept[0]!.h);
-    return { hits, bodyHits: reach.end() };
+    this.grid.h.set(kept[0]!.h);
+    return { hits, bodyHits: reach.end(), kept };
   }
 
   /** The move under way at the current time. */
@@ -271,7 +284,7 @@ export class Playback {
     }
     let box: CellBox | null = null;
     // Start from a copy when going back, and when one is further along than the wood is now.
-    const from = this.kept.filter((k) => k.done <= lo).pop()!;
+    const from = this.ran.kept.filter((k) => k.done <= lo).pop()!;
     if (t < this.t || from.done > this.done) {
       g.h.set(from.h);
       this.done = from.done;

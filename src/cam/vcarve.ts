@@ -12,7 +12,8 @@
 
 import { Clipper64, ClipType, FillRule, PolyTree64, areaPaths, type Path64, type Paths64 } from 'clipper2-ts';
 import { MIN_AREA, SCALE, areaMm2, meet, minus, offset, pieces, simplifyLoops, sweptByLines } from './clip';
-import { Outline, axisLines, medialAxis } from './medial';
+import { AreaMemo } from '../core/memo';
+import { Outline, axisLines, medialAxis, type AxisPoint } from './medial';
 import { APPROACH, MoveList, passDepths, type Move, type Pt } from './moves';
 import { pocket, type CutParams } from './pocket';
 
@@ -112,6 +113,25 @@ const RIDGE = 0.1;
 /** Longest move between lines that stays down, mm. */
 const MAX_STAY = 25;
 
+/**
+ * Centre lines already worked out, by part. They are most of the work of a
+ * V-carve, and moving one shape of a drawing leaves the others' as they were.
+ */
+const centres = new AreaMemo(1_500_000);
+
+function centreOf(region: Paths64, rMax: number): { readonly outline: Outline; readonly centre: readonly (readonly AxisPoint[])[] } {
+  return centres.ask(
+    `centre ${rMax}`,
+    [region],
+    () => {
+      const outline = new Outline(region);
+      return { outline, centre: axisLines(medialAxis(region, { rMax }, outline)) };
+    },
+    // The outline keeps about three things for each corner of the area.
+    (r) => 3 * r.outline.segs.length + r.centre.reduce((n, l) => n + l.length, 0),
+  );
+}
+
 /** The shared part of V-carves and inlay plugs. `rMax` is how far from the wall the flat floor starts. */
 export function carveAlong(job: VCarveJob, parts: readonly CarvePart[], rMax: number): VCarveResult | string {
   const { top, cut, clearing } = job;
@@ -132,10 +152,9 @@ export function carveAlong(job: VCarveJob, parts: readonly CarvePart[], rMax: nu
   }
 
   const work = parts.map((part) => {
-    const outline = new Outline(part.region);
-    const axis = medialAxis(part.region, { rMax }, outline);
+    const { outline, centre } = centreOf(part.region, rMax);
     const lines: TipLine[] = [];
-    for (const line of axisLines(axis)) {
+    for (const line of centre) {
       // Around an inlay plug the area's far edge is no wall: leave out what belongs to it.
       if (part.open && line.some((p) => !insideOf(part.open!, p.x, p.y))) continue;
       lines.push({ pts: line.map((p) => ({ x: p.x, y: p.y, z: top - p.r / slope })), oneWay: false });
@@ -168,13 +187,13 @@ export function carveAlong(job: VCarveJob, parts: readonly CarvePart[], rMax: nu
     };
     levels.forEach((level, k) => {
       const above = k === 0 ? materialTop : levels[k - 1]!;
-      const runs = w.lines.flatMap((l) => atLevel(l.pts, level, above).map((pts) => ({ pts: smooth(pts), oneWay: l.oneWay })));
+      const runs = w.lines.flatMap((l) => atLevel(l.pts, level, above).map((pts) => runOf(smooth(pts), l.oneWay)));
       let at: Tip = { x: out.x, y: out.y, z: out.z };
       while (runs.length) {
         const { i, flip } = nearestRun(runs, at);
         const run = runs.splice(i, 1)[0]!;
         let pts = run.pts;
-        if (isLoop(pts)) pts = startNear(pts, at);
+        if (run.loop) pts = startNear(pts, at);
         else if (flip) pts = [...pts].reverse();
         const start = pts[0]!;
         const down = !Number.isNaN(at.z) && at.z < job.safe - 1e-9;
@@ -351,13 +370,36 @@ function smooth(pts: readonly Tip[]): Tip[] {
 
 const dist2 = (a: Tip, b: Tip) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
 
+interface CutRun {
+  readonly pts: readonly Tip[];
+  readonly oneWay: boolean;
+  readonly loop: boolean;
+  /** The box round it: smallest and largest x, then y. */
+  readonly box: readonly [number, number, number, number];
+}
+
+function runOf(pts: readonly Tip[], oneWay: boolean): CutRun {
+  const box: [number, number, number, number] = [Infinity, -Infinity, Infinity, -Infinity];
+  for (const { x, y } of pts) {
+    box[0] = Math.min(box[0], x);
+    box[1] = Math.max(box[1], x);
+    box[2] = Math.min(box[2], y);
+    box[3] = Math.max(box[3], y);
+  }
+  return { pts, oneWay, loop: isLoop(pts), box };
+}
+
 /** The run whose nearest end is closest to where the bit is; the shallower end wins a tie. */
-function nearestRun(runs: readonly { pts: readonly Tip[]; oneWay: boolean }[], at: Tip): { i: number; flip: boolean } {
+function nearestRun(runs: readonly CutRun[], at: Tip): { i: number; flip: boolean } {
   let best = { i: 0, flip: false };
   if (Number.isNaN(at.x)) return best;
   let bd = Infinity;
-  runs.forEach(({ pts, oneWay }, i) => {
-    if (isLoop(pts)) {
+  runs.forEach(({ pts, oneWay, loop, box }, i) => {
+    if (loop) {
+      const dx = Math.max(box[0] - at.x, 0, at.x - box[1]);
+      const dy = Math.max(box[2] - at.y, 0, at.y - box[3]);
+      // None of it can be nearer than its box is.
+      if (dx * dx + dy * dy > bd * (1 + 1e-9)) return;
       for (const p of pts)
         if (dist2(p, at) < bd) {
           bd = dist2(p, at);

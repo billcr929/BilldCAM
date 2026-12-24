@@ -13,6 +13,7 @@ import { evalLength, type NameLookup } from '../core/expr';
 import { formatLength, type Units } from '../core/units';
 import { toolGroups } from '../cam/materials';
 import { MACHINES, type PostDefinition } from '../cam/post';
+import type { PlannerState } from '../cam/background/planner';
 import { CarveSettings } from './CarveSettings';
 import { Icon } from './icons';
 import { SectionsContext, startToolpath } from './sections';
@@ -90,8 +91,11 @@ interface Props {
   onShapePick(id: string | null): void;
   /** A toolpath's numbers were saved to its bit: keep them for later jobs. */
   onSavedToBit(toolId: string): void;
-  /** How far along the 3D toolpath being calculated is, 0 to 1. */
-  carving: number;
+  /** Whether toolpaths are being calculated, and how far that is. */
+  planning: PlannerState;
+  onStopPlanning(): void;
+  /** Calculate after all. */
+  onPlan(): void;
   /** What the simulation found wrong. */
   simProblems: readonly string[];
   /** The simulation is being worked out. */
@@ -104,6 +108,41 @@ function depthText(row: PlannedRow, doc: BilldDocument): string {
 }
 
 export const SIDE_NAMES: Record<Side, string> = { top: 'Top', bottom: 'Bottom' };
+
+/** Most calculations are over before anyone could read about them, ms. */
+const QUIET = 400;
+
+function Calculating({ state, carving, onStop, onGo }: { state: PlannerState; carving: boolean; onStop(): void; onGo(): void }) {
+  const busy = state.status === 'busy' || (state.status === 'ready' && carving);
+  const [long, setLong] = useState(false);
+  useEffect(() => {
+    if (!busy) return setLong(false);
+    const t = setTimeout(() => setLong(true), QUIET);
+    return () => clearTimeout(t);
+  }, [busy]);
+  if (state.status === 'stopped')
+    return (
+      <div className="calc-row" role="status">
+        <span className={'grow' + (state.error ? ' tp-error' : '')}>{state.error ?? 'Toolpaths not calculated'}</span>
+        <button className="btn small" onClick={onGo}>
+          Calculate
+        </button>
+      </div>
+    );
+  if (!busy || !long) return null;
+  const done = state.status === 'busy' ? (state.of > 0 ? Math.max(0, state.at - 1) / state.of : 0) : state.carving;
+  return (
+    <div className="calc-row" role="status">
+      <span className="grow">
+        {state.status === 'ready' ? `Calculating 3D toolpath ${Math.floor(state.carving * 100)}%` : state.at > 0 ? `Calculating toolpaths ${state.at} of ${state.of}` : 'Calculating toolpaths'}
+        <progress max={1} value={done} aria-label="Calculating" />
+      </span>
+      <button className="btn small" onClick={onStop} aria-label="Cancel calculating">
+        Cancel
+      </button>
+    </div>
+  );
+}
 
 export function CamPanel(props: Props) {
   const { doc, plan, open, onToggle, picked, onPick, dispatch, onError, expanded, onExpand: setExpanded } = props;
@@ -265,7 +304,7 @@ export function CamPanel(props: Props) {
               {r.nothing && (r.spec.rest ? ' · Nothing left to cut' : ' · Nothing to clear')}
               {!r.error && r.seconds > 0 && ` · ${formatTime(r.seconds)}`}
             </div>
-            {r.pending ? <div className="tp-sub">{r === underWay ? `Calculating ${Math.floor(props.carving * 100)}%` : 'Waiting'}</div> : (r.error ?? r.warning) && <div className="tp-error">{r.error ?? r.warning}</div>}
+            {r.pending ? <div className="tp-sub">{r === underWay ? `Calculating ${Math.floor(props.planning.carving * 100)}%` : 'Waiting'}</div> : (r.error ?? r.warning) && <div className="tp-error">{r.error ?? r.warning}</div>}
           </div>
           {tp?.clears ? (
             <span className="muted">Clearing</span>
@@ -550,6 +589,7 @@ export function CamPanel(props: Props) {
               </ul>
             )}
           </div>
+          <Calculating state={props.planning} carving={underWay !== undefined} onStop={props.onStopPlanning} onGo={props.onPlan} />
           {typeof props.tiles === 'string' && (
             <div className="form-error" role="alert">
               {props.tiles}

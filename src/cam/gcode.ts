@@ -139,7 +139,7 @@ export function bitHint(comment: string, n: number | null, units: Units): BitHin
  * Read a program. `assume` is the unit used when the file doesn't say.
  * `name` is what its first toolpath is called when no comment says.
  */
-export function readGcode(text: string, assume: Units, name = 'G-code'): GcodeMotion {
+export function readGcode(text: string, assume: Units, name = 'G-code', progress: (done: number) => void = () => {}): GcodeMotion {
   const path: number[] = [];
   const speed: number[] = [];
   const lineOf: number[] = [];
@@ -185,6 +185,7 @@ export function readGcode(text: string, assume: Units, name = 'G-code'): GcodeMo
   };
 
   for (let ln = 1; ln <= lines.length && !stop; ln++) {
+    if (ln % 1000 === 0) progress(ln / lines.length);
     const raw = lines[ln - 1]!;
     const problem = (message: string, stops: boolean) => {
       // The same remark once is enough; one that stops is always the last.

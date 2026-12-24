@@ -95,6 +95,21 @@ function rotateTo(pts: Pt[], p: Pt): Pt[] {
 /** Half the width of a leftover too thin to be wood, mm: curves rounded to short lines leave these along long walls. */
 const HAIRLINE = 0.01;
 
+/**
+ * True when it is plain that the rings cut everything within reach: the usual
+ * case. Taking the bands off one after the other, from the outside in, leaves
+ * little to work with each time. All of them in one go, as the full answer
+ * needs, takes seconds for a big round pocket. The two round corners
+ * differently by a thousandth or so, so anything near the limits isn't plain.
+ */
+function allCut(reach: Paths64, loops: readonly { rank: number; path: Path64 }[], r: number): boolean {
+  const bands = new Map<number, Paths64>();
+  for (const { rank, path } of loops) bands.set(rank, [...(bands.get(rank) ?? []), path]);
+  let rest = reach;
+  for (const [, band] of [...bands].sort(([a], [b]) => a - b)) rest = minus(rest, sweptByLoops(band, r));
+  return pieces(rest).every((piece) => areaMm2(piece) < 0.005 || areaMm2(offset(piece, -HAIRLINE / 2)) === 0);
+}
+
 /** The rings of one pass, in cutting order, or why the area can't be pocketed. */
 export function pocketRings(region: Paths64, p: CutParams): { loops: Pt[][]; allowed: Paths64 } | string {
   const allowed = p.centres ?? offset(region, -p.r);
@@ -112,6 +127,7 @@ export function pocketRings(region: Paths64, p: CutParams): { loops: Pt[][]; all
   const reach = p.wood ? meet(offset(allowed, p.r), p.wood) : offset(allowed, p.r);
   const toPaths = (ls: readonly Loop[]) => ls.map((l) => l.pts.map(([x, y]) => ({ x: Math.round(x * SCALE), y: Math.round(y * SCALE) })));
   for (let round = 0; ; round++) {
+    if (round === 0 && allCut(reach, loops.map((l) => ({ rank: l.rank, path: toPaths([l])[0]! })), p.r)) break;
     const left = pieces(minus(reach, sweptByLoops(toPaths(loops), p.r))).filter((piece) => areaMm2(piece) > 0.01 && areaMm2(offset(piece, -HAIRLINE)) > 0);
     if (left.length === 0) break;
     if (round >= 8) return 'The stepover is too large to clear this pocket';

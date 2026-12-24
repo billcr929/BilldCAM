@@ -142,12 +142,23 @@ export class Outline {
     const ci = this.col(x);
     const cj = this.row(y);
     let best = Infinity;
+    let most = Infinity;
     const look = (i: number, j: number) => {
       if (i < 0 || j < 0 || i >= this.nx || j >= this.ny) return;
       for (const k of this.cells[j * this.nx + i]!) {
         if (skip?.(k)) continue;
-        const d = away(this.segs[k]!, x, y).d;
-        if (d < best) best = d;
+        // The same sum as in `away`, written out: this is asked millions of times for one drawing.
+        const s = this.segs[k]!;
+        const t = Math.max(0, Math.min(1, ((x - s.ax) * s.dx + (y - s.ay) * s.dy) / (s.len * s.len)));
+        const vx = x - s.ax - s.dx * t;
+        const vy = y - s.ay - s.dy * t;
+        if (vx * vx + vy * vy > most) continue;
+        const d = Math.hypot(vx, vy);
+        if (d < best) {
+          best = d;
+          // A hair over, as squares round differently.
+          most = d * d * (1 + 1e-9);
+        }
       }
     };
     // How far the point sits inside its own cell; negative when outside the grid, which only makes the search stop later.

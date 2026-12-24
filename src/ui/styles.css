@@ -426,6 +426,8 @@ select.fld { padding: 0 4px; }
 .shape-tag > div { display: flex; align-items: center; gap: 8px; }
 .shape-tag label { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #3B4450; }
 .shape-tag .seg { padding: 4px 8px; }
+.calc-row { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid #E3E6EA; color: #5B6470; }
+.calc-row progress { display: block; width: 100%; height: 4px; margin-top: 4px; }
 
 /* Simulator screen: covers the whole window */
 .sim-screen { position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; background: #F4F5F7; }
@@ -441,6 +443,9 @@ select.fld { padding: 0 4px; }
 .sim-code div { white-space: pre; overflow: hidden; text-overflow: ellipsis; padding-right: 8px; }
 .sim-code div.on { background: #E3F1F1; color: #0F5153; font-weight: 600; }
 .sim-code span { display: inline-block; width: 52px; padding-right: 10px; text-align: right; color: #8A929C; font-weight: 400; }
+.sim-note progress { display: block; width: 200px; height: 4px; margin: 8px 0; }
+.sim-note .btn { margin-left: 8px; }
+.sim-note progress + .btn { margin-left: 0; }
 
 /* Settings window */
 .set-tree { width: 300px; flex: none; overflow: auto; padding: 8px 8px 12px; border-right: 1px solid #E1E4E8; background: #FAFBFC; }

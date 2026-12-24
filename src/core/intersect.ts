@@ -427,8 +427,19 @@ function sideOf(a: ResolvedCurve, ta: number, b: ResolvedCurve, tb: number): -1 
   return Math.abs(x) <= SAME_WAY ? 0 : x > 0 ? 1 : -1;
 }
 
+/** Meetings already worked out. Curves that haven't changed are the same objects (see resolveCurve). */
+const met = new WeakMap<ResolvedCurve, WeakMap<ResolvedCurve, readonly Contact[]>>();
+
 /** Everywhere two different curves meet, their ends included, in order along A. */
-export function contacts(a: ResolvedCurve, b: ResolvedCurve): Contact[] {
+export function contacts(a: ResolvedCurve, b: ResolvedCurve): readonly Contact[] {
+  let byOther = met.get(a);
+  if (!byOther) met.set(a, (byOther = new WeakMap()));
+  let found = byOther.get(b);
+  if (!found) byOther.set(b, (found = contactsOf(a, b)));
+  return found;
+}
+
+function contactsOf(a: ResolvedCurve, b: ResolvedCurve): Contact[] {
   if (!boxesMeet(curveBox(a), curveBox(b), JOIN)) return [];
   // Always worked out the same way round, so both curves agree on where they meet.
   if (b.id < a.id) {

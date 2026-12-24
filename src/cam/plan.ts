@@ -377,6 +377,15 @@ type Cleared = { area: Paths64; floor: number; /** The cut itself, when an end m
 const OFF_STOCK = 'It’s outside the stock';
 const blockOf = (s: StockBox): Paths64 => rectPaths(s.minX, s.minY, s.maxX, s.maxY);
 
+/** True when all of an area is on the stock, going by its outer size: quick, and the usual case. */
+function withinStock(area: Paths64, s: StockBox): boolean {
+  const b = boundsOf(area);
+  return b.minX >= s.minX && b.minY >= s.minY && b.maxX <= s.maxX && b.maxY <= s.maxY;
+}
+
+/** True when none of an area is on the stock. */
+const missesStock = (area: Paths64, s: StockBox): boolean => !(withinStock(area, s) && areaMm2(area) >= MIN_AREA) && areaMm2(meet(area, blockOf(s))) < MIN_AREA;
+
 /** True when earlier toolpaths took everything in the area down to `z`. */
 function clearedTo(area: Paths64, z: number, cleared: Cleared): boolean {
   let gone: Paths64 = [];
@@ -552,10 +561,11 @@ interface TabWork {
 /** Why a V-carve can't be cut where it is, before its path is worked out, or null. Its clearing stops for the same reasons. */
 function carveBlocked(target: Target, angle: number, setup: Setup): string | null {
   const { stock, two } = setup;
-  if (areaMm2(meet(target.region, blockOf(stock))) < MIN_AREA) return OFF_STOCK;
+  if (missesStock(target.region, stock)) return OFF_STOCK;
+  if (!two) return null;
   // Above the start depth the bit is wider than the area.
   const wide = offset(target.region, (stock.top - target.top) * wallSlope(angle) + PIN_CLEAR);
-  return two && areaMm2(meet(wide, two.pins)) > 0.01 ? 'The bit would hit a pin' : null;
+  return areaMm2(meet(wide, two.pins)) > 0.01 ? 'The bit would hit a pin' : null;
 }
 
 /** A toolpath ready to be planned: the feature it cuts, and its equations worked out (or why they can't be). */
@@ -621,15 +631,14 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
   if (typeof r === 'string') return { ...empty, tool: null, cut: null, error: r };
   const { tool, cut } = r;
   if (feature && !spec.shapes && !OPS_FOR[feature.kind].includes(spec.op)) return { ...empty, tool, cut, error: 'That operation doesn’t fit this feature' };
-  const block = blockOf(stock);
   // A hair of slack, so a shape drawn on the edge of the stock is inside it.
-  const over = areaMm2(minus(target.region, offset(block, 0.02))) > 0 ? { warning: 'Part of it is outside the stock' } : {};
+  const over = !withinStock(target.region, stock) && areaMm2(minus(target.region, offset(blockOf(stock), 0.02))) > 0 ? { warning: 'Part of it is outside the stock' } : {};
   if (spec.op === 'vcarve') {
     const stop = carveBlocked(target, tool.angle!, setup);
     const carve = stop ? { error: stop } : target.inlay?.part === 'plug' ? planPlug(doc, target.inlay, toolpath, spec, tool, cut, m, values, stock) : planVCarve(doc, target, toolpath, spec, tool, cut, m, values, stock, cleared);
     return { ...empty, tool, cut, ...(carve.error ? {} : over), ...carve };
   }
-  if (areaMm2(meet(target.region, block)) < MIN_AREA) return { ...empty, tool, cut, error: OFF_STOCK };
+  if (missesStock(target.region, stock)) return { ...empty, tool, cut, error: OFF_STOCK };
   const { top, bottom: depthBottom, through } = target;
   const radius = tool.diameter / 2;
   // Surfacing runs just far enough past the stock for the round bit to clear its corners.
@@ -794,6 +803,35 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
   return { feature, toolpath, spec, tool, cut, moves: list.moves, region, error: null, ...note, ...over, seconds, ...known };
 }
 
+/**
+ * Where the planning has got to. It hands one back before each toolpath, so a
+ * background worker can say how far it is, and stop when nobody wants the
+ * answer any more. `survey` comes first, once: the plan with no toolpaths in it.
+ */
+export interface PlanStep {
+  readonly at: number;
+  readonly of: number;
+  readonly survey?: CamPlan;
+}
+
+/** Work through steps without stopping between them. */
+export function finish<R>(steps: Generator<PlanStep, R>): R {
+  for (;;) {
+    const s = steps.next();
+    if (s.done) return s.value;
+  }
+}
+
+/** Counts toolpaths as they are planned. */
+class Count {
+  private at = 0;
+  constructor(private of: number) {}
+  more(n: number) {
+    this.of += n;
+  }
+  next = (): PlanStep => ({ at: ++this.at, of: Math.max(this.of, this.at) });
+}
+
 /** A toolpath ready to be planned, more than once when its neighbours' tabs matter. */
 interface Planned {
   readonly spec: ToolpathSpec;
@@ -804,24 +842,27 @@ interface Planned {
  * Plan toolpaths that are cut in one job: each lifts over the others' tabs,
  * and a part whose tabs hold on to nothing is refused.
  */
-function planTogether(
+function* planTogether(
   list: readonly Planned[],
+  count: Count,
   cleared: Cleared,
   stock: StockBox,
   m: Material,
   /** What the board's other face has lost, for the second face of a two-sided job. */
   under: readonly Finished[] = [],
-): PlannedRow[] {
+): Generator<PlanStep, PlannedRow[]> {
   const strips: TabStrip[][][] = list.map(() => []);
   const seen: Cleared[] = [];
-  const rows = list.map((x, i) => {
+  const rows: PlannedRow[] = [];
+  for (const [i, x] of list.entries()) {
+    yield count.next();
     seen.push([...cleared]);
-    return x.plan({ others: [], own: strips[i]!, mine: [] }, cleared);
-  });
+    rows.push(x.plan({ others: [], own: strips[i]!, mine: [] }, cleared));
+  }
   // Where every tab stands is known only now: plan the cuts beside them again.
-  list.forEach((x, i) => {
+  for (const [i, x] of list.entries()) {
     const { error, region, tool } = rows[i]!;
-    if (x.spec.op === 'pocket' || error || !region || !tool) return;
+    if (x.spec.op === 'pocket' || error || !region || !tool) continue;
     const near = boundsOf(region);
     const others = strips
       .filter((_, j) => j !== i && !rows[j]!.error)
@@ -830,8 +871,12 @@ function planTogether(
         const far = s.half + s.back + s.reach + 2 * tool.diameter;
         return s.c[0] > near.minX - far && s.c[0] < near.maxX + far && s.c[1] > near.minY - far && s.c[1] < near.maxY + far;
       });
-    if (others.length || strips[i]!.length > 1) rows[i] = x.plan({ others, own: [], mine: strips[i]! }, [...seen[i]!]);
-  });
+    if (others.length || strips[i]!.length > 1) {
+      count.more(1);
+      yield count.next();
+      rows[i] = x.plan({ others, own: [], mine: strips[i]! }, [...seen[i]!]);
+    }
+  }
   const held = rows.filter((r) => r.spec.op === 'profileOutside' && r.spec.tabs > 0 && r.through && !r.error && r.region && (r.spec.leaveBottom ?? 0) <= 0);
   if (held.length === 0) return rows;
   const cuts = [...under, ...rows.filter((r) => r.tool && r.moves.length > 0).map((r) => ({ moves: r.moves, r: reachLow(r, m) }))];
@@ -920,7 +965,7 @@ function carvedRows(doc: BilldDocument, stock: StockBox, ready: readonly Ready[]
   return rows;
 }
 
-function planTwoSided(doc: BilldDocument, model: BuiltModel, full: StockBox, uncut: readonly BuildStep[], carver: Carver): CamPlan {
+function* planTwoSided(doc: BilldDocument, model: BuiltModel, full: StockBox, uncut: readonly BuildStep[], carver: Carver): Generator<PlanStep, CamPlan> {
   const stock = doc.stock!;
   const m = stock.material;
   const two = stock.twoSided!;
@@ -971,18 +1016,20 @@ function planTwoSided(doc: BilldDocument, model: BuiltModel, full: StockBox, unc
         return { spec, plan: (work, cleared) => planRow(doc, { ...setup, cleared }, f, t, spec, m, values, beside, work) };
       });
   const rows = new Map<string, PlannedRow>();
-  const rowsOn = (setup: Setup, under: readonly Finished[] = []) => {
-    for (const r of planTogether(jobsOn(setup), setup.cleared, setup.stock, m, under)) rows.set(r.toolpath!.id, r);
+  const count = new Count(doc.toolpaths.length);
+  const rowsOn = function* (setup: Setup, under: readonly Finished[] = []) {
+    for (const r of yield* planTogether(jobsOn(setup), count, setup.cleared, setup.stock, m, under)) rows.set(r.toolpath!.id, r);
   };
   /** Suggestions for a face, planned as they will be cut: along with the toolpaths already there. Fills in what that clears. */
-  const proposalsOn = (setup: Setup, under: readonly Finished[] = []) => {
+  const proposalsOn = function* (setup: Setup, under: readonly Finished[] = []) {
     const jobs = jobsOn(setup);
     const suggested = cuttingOrder([...own, ...through].filter((f) => f.side === setup.side && !taken.has(f.key)).map((f, i) => ({ ...proposalFor(f, m), id: String(i) }))).map(({ id: _id, ...spec }): Planned => {
       void _id;
       const f = on(byKey.get(spec.key)!, setup.side, setup.stock);
       return { spec, plan: (work, cleared) => planRow(doc, { ...setup, cleared }, f, null, spec, m, values, [], work) };
     });
-    return planTogether([...jobs, ...suggested], setup.cleared, setup.stock, m, under).slice(jobs.length);
+    count.more(jobs.length + suggested.length);
+    return (yield* planTogether([...jobs, ...suggested], count, setup.cleared, setup.stock, m, under)).slice(jobs.length);
   };
   /**
    * The first face's cuts as the second face has them: from the table up. One
@@ -998,16 +1045,16 @@ function planTwoSided(doc: BilldDocument, model: BuiltModel, full: StockBox, unc
 
   const more = doc.toolpaths.some((t) => t.enabled && sideOf(t) === second);
   const one = setupFor(first, sideBoxes(stock, full, turn)[first], more, []);
-  rowsOn(one);
+  yield* rowsOn(one);
   // The second face is planned on what the first one leaves: the board lies lower if all of it was cut down.
   const boxes = sideBoxes(stock, full, turn, restHeight(one.stock, one.cleared));
   const next = setupFor(second, boxes[second], false, []);
-  rowsOn(next, takenUnder(rows.values(), next.stock));
+  yield* rowsOn(next, takenUnder(rows.values(), next.stock));
   // Suggestions are worked out as if they were all accepted.
   const oneAfter = { ...one, cleared: [] };
-  const proposals = proposalsOn(oneAfter);
+  const proposals = yield* proposalsOn(oneAfter);
   const after = sideBoxes(stock, full, turn, restHeight(one.stock, oneAfter.cleared));
-  proposals.push(...proposalsOn({ ...next, stock: after[second], cleared: [] }, takenUnder([...rows.values(), ...proposals], after[second])));
+  proposals.push(...(yield* proposalsOn({ ...next, stock: after[second], cleared: [] }, takenUnder([...rows.values(), ...proposals], after[second]))));
 
   let pinLength: number | null = null;
   if (two.pins) {
@@ -1034,10 +1081,12 @@ export function inlayShapes(doc: BilldDocument, t: Toolpath): readonly string[] 
 }
 
 /** The first thing that keeps either half of an inlay from being cut, or null. */
-export function inlayProblem(doc: BilldDocument, id: string): string | null {
+export const inlayProblem = (doc: BilldDocument, id: string): string | null => finish(inlaySteps(doc, id));
+
+export function* inlaySteps(doc: BilldDocument, id: string): Generator<PlanStep, string | null> {
   for (const board of [workBoard(doc, id), plugBoard(doc, id)]) {
     if (!board) continue;
-    const plan = planCam(openBoard(doc, board.id));
+    const plan = yield* planSteps(openBoard(doc, board.id));
     if (typeof plan.stock === 'string') return `${board.name}: ${plan.stock}`;
     const bad = plan.rows.find((r) => r.error && r.toolpath?.enabled && (r.toolpath.inlay === id || plan.rows.some((v) => v.toolpath?.inlay === id && v.toolpath.id === r.toolpath!.clears)));
     if (bad) return `${bad.spec.name}: ${bad.error}`;
@@ -1046,18 +1095,22 @@ export function inlayProblem(doc: BilldDocument, id: string): string | null {
 }
 
 /** `carver` works out 3D toolpaths; the app passes one that does it in the background. */
-export function planCam(doc: BilldDocument, carver: Carver = carveNow): CamPlan {
+export const planCam = (doc: BilldDocument, carver: Carver = carveNow): CamPlan => finish(planSteps(doc, carver));
+
+/** The same, handing back control before each toolpath. */
+export function* planSteps(doc: BilldDocument, carver: Carver = carveNow): Generator<PlanStep, CamPlan> {
   const whole = modelOnBoard(doc, camModel(doc));
   const stock = resolveStock(doc, whole);
   const uncut = uncutSteps(doc);
   if (typeof stock === 'string' || !doc.stock) return { stock, features: [], rows: [], proposals: [], uncut, values: camValues(doc, whole, null), two: null };
-  if (doc.stock.twoSided) return planTwoSided(doc, whole, stock, uncut, carver);
+  if (doc.stock.twoSided) return yield* planTwoSided(doc, whole, stock, uncut, carver);
   uncut.push(...bottomCutsHere(doc));
   const m = doc.stock.material;
   const nested = !!doc.sheets && doc.sheets.count > 1;
   const model = modelOnSheet(doc, whole, stock);
   const features = recognize(doc, model, stock);
   const values = camValues(doc, whole, stock);
+  yield { at: 0, of: doc.toolpaths.length, survey: { stock, features, rows: [], proposals: [], uncut, values, two: null } };
   const byKey = new Map(features.map((f) => [f.key, f]));
   // What the other sheets hold, so a toolpath with nothing to cut here isn't taken for a lost one.
   const everywhere = nested ? recognize(doc, whole, stock) : features;
@@ -1091,7 +1144,8 @@ export function planCam(doc: BilldDocument, carver: Carver = carveNow): CamPlan 
     const beside = neighbours(doc, t);
     return { spec, plan: (work, cleared) => planRow(doc, { ...setup, cleared }, f, t, spec, m, values, beside, work) };
   });
-  const rows = planTogether(jobs, setup.cleared, stock, m);
+  const count = new Count(jobs.length);
+  const rows = yield* planTogether(jobs, count, setup.cleared, stock, m);
   // Suggestions cover every sheet, so one OK sets up them all.
   const specs = cuttingOrder([...features, ...others.values()].filter((f) => !taken.has(f.key)).map((f, i) => ({ ...proposalFor(f, m), id: String(i) }))).map(({ id: _id, ...rest }) => {
     void _id;
@@ -1102,7 +1156,11 @@ export function planCam(doc: BilldDocument, carver: Carver = carveNow): CamPlan 
     const f = byKey.get(spec.key);
     return { spec, plan: (work, cleared) => (f ? planRow(doc, { ...setup, cleared }, f, null, spec, m, values, [], work) : idle(null, spec, others.get(spec.key)!)) };
   });
-  const proposals = suggested.length ? planTogether([...jobs, ...suggested], [], stock, m).slice(jobs.length) : [];
+  let proposals: PlannedRow[] = [];
+  if (suggested.length) {
+    count.more(jobs.length + suggested.length);
+    proposals = (yield* planTogether([...jobs, ...suggested], count, [], stock, m)).slice(jobs.length);
+  }
   return { stock, features, rows, proposals, uncut, values, two: null };
 }
 

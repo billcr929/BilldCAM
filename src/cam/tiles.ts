@@ -171,7 +171,8 @@ export function layoutTiles(doc: BilldDocument, plan: CamPlan): TileLayout | str
   const stock = plan.stock;
   if (!tiling || typeof stock === 'string') return null;
   const rows = liveRows(plan);
-  if (rows.length === 0 || rows.some((r) => r.error)) return null;
+  // A row without its bit is still being worked out.
+  if (rows.length === 0 || rows.some((r) => r.error || !r.tool)) return null;
   if (rows.some((r) => isReliefOp(r.spec.op))) return '3D carving can’t be cut in tiles';
   return layout(doc, tiling, stock, rows);
 }

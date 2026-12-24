@@ -5,7 +5,7 @@ import type { BilldDocument, Side, Tool } from '../core/model';
 import { formatLength } from '../core/units';
 import { openBoard } from '../core/boardCommands';
 import { carveNow, type Carver } from './relief/plan';
-import { boxOf, planCam, type CamPlan } from './plan';
+import { boxOf, finish, planSteps, type CamPlan, type PlanStep } from './plan';
 import { MACH3, gcodeFiles, type GcodeFile, type PostDefinition, type PostJob } from './post';
 import type { SimBit } from './bitCut';
 import type { SimProgram } from './sim';
@@ -89,12 +89,15 @@ export function exportGcode(doc: BilldDocument, plan: CamPlan, programName: stri
  * Every sheet of a nested job, each with its own files. A sheet that can't be
  * cut yet stops them all, so no sheet is ever missing without notice.
  */
-export function exportSheets(doc: BilldDocument, programName: string, mode: 'perBit' | 'single', machine: PostDefinition = MACH3, carver: Carver = carveNow): GcodeFile[] | string {
+export const exportSheets = (doc: BilldDocument, programName: string, mode: 'perBit' | 'single', machine: PostDefinition = MACH3, carver: Carver = carveNow): GcodeFile[] | string => finish(sheetSteps(doc, programName, mode, machine, carver));
+
+/** The same, handing back control between toolpaths (see PlanStep). */
+export function* sheetSteps(doc: BilldDocument, programName: string, mode: 'perBit' | 'single', machine: PostDefinition, carver: Carver): Generator<PlanStep, GcodeFile[] | string> {
   const out: GcodeFile[] = [];
   const count = doc.sheets?.count ?? 1;
   for (let k = 0; k < count; k++) {
     const on = doc.sheets ? { ...doc, sheets: { ...doc.sheets, active: k } } : doc;
-    const files = exportGcode(on, planCam(on, carver), count > 1 ? `${programName} sheet ${k + 1}` : programName, mode, machine);
+    const files = exportGcode(on, yield* planSteps(on, carver), count > 1 ? `${programName} sheet ${k + 1}` : programName, mode, machine);
     if (typeof files === 'string') return count > 1 ? `Sheet ${k + 1}: ${files}` : files;
     out.push(...files);
   }
@@ -105,10 +108,13 @@ export function exportSheets(doc: BilldDocument, programName: string, mode: 'per
  * Every board, each with its own files. One that can't be cut yet stops them
  * all, so no board is ever missing without notice.
  */
-export function exportBoards(doc: BilldDocument, programName: string, mode: 'perBit' | 'single', machine: PostDefinition = MACH3, carver: Carver = carveNow): GcodeFile[] | string {
+export const exportBoards = (doc: BilldDocument, programName: string, mode: 'perBit' | 'single', machine: PostDefinition = MACH3, carver: Carver = carveNow): GcodeFile[] | string => finish(boardSteps(doc, programName, mode, machine, carver));
+
+/** The same, handing back control between toolpaths (see PlanStep). */
+export function* boardSteps(doc: BilldDocument, programName: string, mode: 'perBit' | 'single', machine: PostDefinition, carver: Carver): Generator<PlanStep, GcodeFile[] | string> {
   const out: GcodeFile[] = [];
   for (const b of doc.boards ?? []) {
-    const files = exportSheets(openBoard(doc, b.id), `${programName} ${b.name}`, mode, machine, carver);
+    const files = yield* sheetSteps(openBoard(doc, b.id), `${programName} ${b.name}`, mode, machine, carver);
     if (typeof files === 'string') return `${b.name}: ${files}`;
     out.push(...files);
   }

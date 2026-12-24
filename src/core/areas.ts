@@ -19,7 +19,8 @@
 import { dist, distToSegment, inBox, type Vec } from './geometry';
 import { closePairs, contacts, curvePart, curvePoint, curveSpan, JOIN, pointsBox, selfCrossing, type Contact } from './intersect';
 import type { BilldDocument } from './model';
-import { findLoops, insidePoint, pointInPolygon, signedArea, type Loop, type Region } from './regions';
+import { remember } from './memo';
+import { findLoops, shapesDependOn, insidePoint, pointInPolygon, signedArea, type Loop, type Region } from './regions';
 import { finishedSketch, type FinishedSketch } from './fillets';
 import { curveEnds } from './model';
 import { curvePolyline, resolveCurve, visibleCurves, type ResolvedCurve } from './sketchQuery';
@@ -361,6 +362,12 @@ export function splitLoops(doc: BilldDocument, all = false): Loop[] {
 
 /** Every area you can click: the closed spaces between lines, split where lines cross, minus the shapes inside them. */
 export function findAreas(doc: BilldDocument, all = false): Region[] {
+  return Object.isFrozen(doc.sketch) ? [...knownAreas(doc, all)] : areasIn(doc, all);
+}
+
+const knownAreas = remember(4, shapesDependOn, areasIn);
+
+function areasIn(doc: BilldDocument, all: boolean): Region[] {
   const groups = loopGroups(doc, all);
   const boxes = new Map(groups.flat().map((l) => [l, pointsBox(l.polygon)]));
   const holes = new Map<Loop, Loop[]>();
@@ -479,6 +486,12 @@ export interface LoopTable {
 
 /** Outlines by key, on every layer: shapes as drawn, and areas split where lines cross. */
 export function loopTable(doc: BilldDocument): LoopTable {
+  return Object.isFrozen(doc.sketch) ? knownTable(doc) : tableOf(doc);
+}
+
+const knownTable = remember(6, (doc: BilldDocument) => shapesDependOn(doc, true), tableOf);
+
+function tableOf(doc: BilldDocument): LoopTable {
   const known = new Map<string, Loop | undefined>(findLoops(doc, true).map((l) => [l.key, l]));
   // Neighbouring areas share crossings; work each out once.
   const cuts = new Map<string, readonly Cut[]>();

@@ -31,10 +31,6 @@ test('a part shows what it does, its phase and its project, and keeps its tick',
   await openSettings(page);
   await expect(detail(page).getByRole('checkbox', { name: 'Tested: V-carve clearing' })).toBeChecked();
   await expect(detail(page).getByRole('checkbox', { name: 'Tested: V-carve', exact: true })).not.toBeChecked();
-
-  await tree(page).getByRole('button', { name: 'Being built' }).last().click();
-  await expect(detail(page).getByRole('checkbox')).toHaveCount(0);
-  await expect(detail(page)).toContainText('Faster big jobs');
 });
 
 test('a phase is switched on by itself', async ({ page }) => {

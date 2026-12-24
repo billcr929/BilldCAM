@@ -24,7 +24,6 @@ export interface Phase {
 
 const part = (section: SectionId, does: string, test?: string): Piece => ({ id: section, section, label: SECTIONS.find((s) => s.id === section)!.label, does, test });
 const always = (id: string, label: string, does: string, test: string): Piece => ({ id, label, does, test });
-const building = (id: string, label: string, does: string): Piece => ({ id, label, does, building: true });
 
 export const PHASES: readonly Phase[] = [
   {
@@ -123,13 +122,6 @@ export const PHASES: readonly Phase[] = [
       part('tiling', 'Cuts jobs longer than the machine, one length at a time.', 'Coat rack'),
       part('relief', 'Roughs and finishes an STL model.', 'Dome'),
       part('ai', 'Lets an AI app on this computer draw in the open job.', 'Coaster drawn by an AI'),
-    ],
-  },
-  {
-    id: 'being-built',
-    label: 'Being built',
-    pieces: [
-      building('speed', 'Faster big jobs', 'Toolpaths worked out in the background, so the window stays quick.'),
     ],
   },
 ];

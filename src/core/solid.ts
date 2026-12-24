@@ -29,9 +29,11 @@ import {
   type PolyPath64,
 } from 'clipper2-ts';
 import type { Vec } from './geometry';
+import { remember } from './memo';
 import type { BilldDocument, BuildStep, Level, Profile, Side } from './model';
 import { withCopies } from './patterns';
 import { loopTable, type LoopTable } from './areas';
+import { shapesDependOn } from './regions';
 import { facing, partsFromAbove, standUp, type SideBody } from './sideView';
 import { sideSizes, type SideEdge } from './sides';
 import type { SideSize } from './model';
@@ -215,6 +217,12 @@ export function sideEdges(doc: BilldDocument): SideEdge[] {
 
 /** `forCam`: parts stood on their side keep full wood wherever a side is curved or slanted (see standUp). */
 export function buildModel(doc: BilldDocument, forCam = false): BuiltModel {
+  return Object.isFrozen(doc.sketch) ? knownModel(doc, forCam) : build(doc, forCam);
+}
+
+const knownModel = remember(6, (doc: BilldDocument, forCam: boolean) => [forCam, doc.steps, doc.patterns, ...shapesDependOn(doc, true), ...sideSizes(doc)], build);
+
+function build(doc: BilldDocument, forCam: boolean): BuiltModel {
   const { stack, results } = runSteps(doc, 'all', forCam);
   stack.tidy();
   const slabs = stack.slabs;
