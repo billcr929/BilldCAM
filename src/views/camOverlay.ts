@@ -27,6 +27,8 @@ export interface CamOverlay {
   readonly mirrored?: 'x' | 'y' | null;
   /** Holes for the pins that hold a two-sided part. */
   readonly pins?: { readonly at: readonly { readonly x: number; readonly y: number }[]; readonly diameter: number };
+  /** Where a job longer than the machine is split, across the stock. */
+  readonly seams?: { readonly axis: 'x' | 'y'; readonly at: readonly number[] };
   /** Toolpaths to draw; `on` ones are drawn stronger (the row picked in the panel). */
   readonly paths: readonly { readonly moves: readonly Move[]; readonly on: boolean }[];
   /** Curves of the shape the stock is sized from, drawn as picked. */
@@ -165,6 +167,7 @@ export function boardMoved(o: CamOverlay, board: string, [dx, dy]: Vec): CamOver
     stock: open && o.stock ? shift(o.stock) : o.stock,
     zero: open && o.zero ? [o.zero[0] + dx, o.zero[1] + dy] : o.zero,
     paths: open ? [] : o.paths,
+    ...(open && o.seams ? { seams: undefined, pins: undefined } : {}),
     sheets: o.sheets?.map((s) => (s.board === board ? shift(s) : s)),
     labels: o.labels?.map((l) => (l.board === board ? { ...l, at: [l.at[0] + dx, l.at[1] + dy] } : l)),
   };
@@ -217,6 +220,21 @@ export function drawCamOverlay(ctx: CanvasRenderingContext2D, cam: Camera2D, siz
     ctx.lineWidth = 1.5;
     ctx.setLineDash([8, 4]);
     ctx.strokeRect(Math.min(ax, bx), Math.min(ay, by), Math.abs(bx - ax), Math.abs(by - ay));
+    if (o.seams) {
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      for (const at of o.seams.at) {
+        const [sx, sy] = worldToScreen(cam, size, at, at);
+        if (o.seams.axis === 'x') {
+          ctx.moveTo(sx, ay);
+          ctx.lineTo(sx, by);
+        } else {
+          ctx.moveTo(ax, sy);
+          ctx.lineTo(bx, sy);
+        }
+      }
+      ctx.stroke();
+    }
     ctx.setLineDash([]);
   }
   for (const p of o.pins?.at ?? []) {

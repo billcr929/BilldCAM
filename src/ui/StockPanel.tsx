@@ -13,6 +13,7 @@ import { partOfEdge } from '../core/sides';
 import { switchMaterial, type BitLibrary } from '../cam/bitLibrary';
 import { loadEndAt } from './library';
 import { SectionsContext } from './sections';
+import { TilingForm } from './TilingForm';
 
 export type StockPick = 'rect' | 'shape' | 'side' | 'zero';
 
@@ -262,6 +263,12 @@ export function StockPanel(props: Props) {
           <>
             <h2 className="lbl">Sides</h2>
             <SidesForm draft={draft} units={u} set={set} />
+          </>
+        )}
+        {(sections.has('tiling') || draft.tiling) && (
+          <>
+            <h2 className="lbl">Tiling</h2>
+            <TilingForm draft={draft} units={u} onDraft={onDraft} />
           </>
         )}
         {(sections.has('endAt') || draft.endAt) && (

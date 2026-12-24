@@ -84,7 +84,7 @@ export function SimBar({ play, units, speed, onSpeed }: Props) {
         <span className="muted sim-part">{part?.bit}</span>
         <span className="grow" />
         <span className="sim-pos" data-testid="sim-position">
-          X {len(now.tip[0])}&ensp;Y {len(now.tip[1])}&ensp;Z {len(now.tip[2])}
+          X {len(now.tip[0] - now.zero.x)}&ensp;Y {len(now.tip[1] - now.zero.y)}&ensp;Z {len(now.tip[2])}
         </span>
         <span className="sim-pos sim-feed">{now.rapid ? 'Rapid' : `F ${fromMm(now.feed, units).toFixed(units === 'in' ? 1 : 0)}`}</span>
       </div>

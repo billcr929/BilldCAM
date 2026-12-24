@@ -5,6 +5,7 @@
 import type { SimBit } from './bitCut';
 import type { SimGrid } from './sim';
 import type { GcodeMotion } from './gcode';
+import type { SimTile } from './playback';
 
 export interface SimStock {
   readonly width: number;
@@ -50,9 +51,9 @@ interface Extent {
 }
 
 /** Everything the files cut, out to the sides of the bits; null when they cut nothing. */
-export function cutExtent(files: readonly { readonly motion: GcodeMotion; readonly bits: readonly Partial<SimBit>[] }[]): Extent | null {
+export function cutExtent(files: readonly { readonly motion: GcodeMotion; readonly bits: readonly Partial<SimBit>[]; readonly tile?: SimTile }[]): Extent | null {
   const out: Extent = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] };
-  for (const { motion: m, bits } of files)
+  for (const { motion: m, bits, tile } of files)
     for (let n = 0; n < m.speed.length; n++) {
       if (m.speed[n]! < 0) continue;
       const r = (bits[m.tool[n]!]?.diameter ?? 0) / 2;
@@ -61,7 +62,7 @@ export function cutExtent(files: readonly { readonly motion: GcodeMotion; readon
         if (i === 2) continue;
         const a = i % 3;
         const pad = a === 2 ? 0 : r;
-        const p = m.path[n * 6 + i]!;
+        const p = m.path[n * 6 + i]! + (tile && a < 2 ? (a === 0 ? tile.x : tile.y) : 0);
         if (p - pad < out.min[a]!) out.min[a] = p - pad;
         if (p + pad > out.max[a]!) out.max[a] = p + pad;
       }

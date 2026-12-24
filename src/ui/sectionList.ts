@@ -28,6 +28,7 @@ export type SectionId =
   | 'twoSided'
   | 'relief'
   | 'endAt'
+  | 'tiling'
   | 'ai';
 
 export interface Section {
@@ -65,5 +66,6 @@ export const SECTIONS: readonly Section[] = [
   { id: 'twoSided', label: 'Two-sided parts' },
   { id: 'relief', label: '3D carving', needs: ['bits'] },
   { id: 'endAt', label: 'End position' },
+  { id: 'tiling', label: 'Tiling (jobs longer than the machine)' },
   { id: 'ai', label: 'AI control' },
 ];

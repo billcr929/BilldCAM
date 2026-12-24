@@ -33,6 +33,8 @@ export interface Asked {
   readonly passDepth: number;
   /** Wood this thin along the bit's side isn't a bite, whatever its height, mm. */
   readonly shave?: number;
+  /** How far it may go on into the table, mm. */
+  readonly into?: number;
 }
 
 export interface ProgramFile {
@@ -41,6 +43,8 @@ export interface ProgramFile {
   readonly bit: Bit;
   /** The operations in it, in order: "( Operation 1: … )" is the first. */
   readonly operations: readonly Asked[];
+  /** Where the machine's zero is on the block for this file, when the board has been slid along since the first. */
+  readonly at?: { readonly x: number; readonly y: number };
 }
 
 /** The block, in machine coordinates, mm. */
@@ -210,7 +214,10 @@ export function check(files: readonly ProgramFile[], block: Block, cell: number,
     const tooDeep = new Map<number, Map<number, Bite>>();
     for (const p of program.problems) report('unreadable', p.line, 0, p.text);
 
-    for (const m of program.motions) {
+    const { x: ax, y: ay } = file.at ?? { x: 0, y: 0 };
+    const onBlock = (p: Pos): Pos => ({ x: p.x + ax, y: p.y + ay, z: p.z });
+    const motions = file.at ? program.motions.map((m) => ({ ...m, from: onBlock(m.from), to: onBlock(m.to), path: m.path.map(onBlock) })) : program.motions;
+    for (const m of motions) {
       moves++;
       const op = m.operation;
       const asked = file.operations[op - 1];
@@ -259,7 +266,7 @@ export function check(files: readonly ProgramFile[], block: Block, cell: number,
         if (!(m.feed > 0)) report('wrong-feed', m.line, op, 'No feed rate');
         else if (m.feed > Math.max(asked.feed, asked.plunge) * RATE_TOL) report('wrong-feed', m.line, op, `Feeds at ${m.feed.toFixed(1)}, set to ${asked.feed.toFixed(1)} mm/min`);
       }
-      if (low < block.bottom - Z_TOL) report('below-stock', m.line, op, at(`${(block.bottom - low).toFixed(3)} mm below the stock`));
+      if (low < block.bottom - (asked.into ?? 0) - Z_TOL) report('below-stock', m.line, op, at(`${(block.bottom - low).toFixed(3)} mm below the stock`));
 
       // Walk it.
       let a: Pos = m.from;

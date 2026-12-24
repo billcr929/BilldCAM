@@ -47,6 +47,7 @@ To download a job from GitHub, open it and click the download button. To get the
 | 23 | [Two-sided parts](#23-two-sided-parts) | Block | [two-sided-block](practice/two-sided-block.billd) |
 | 24 | [3D carving](#24-3d-carving) | Dome | [dome](practice/dome.billd), [dome.stl](practice/dome.stl) |
 | 25 | [End position](#25-end-position) | Park the bit | [coaster-end-position](practice/coaster-end-position.billd) |
+| 26 | [Tiling](#26-tiling) | Coat rack | [coat-rack](practice/coat-rack.billd) |
 
 ## 1. Simulator playback
 
@@ -379,6 +380,29 @@ Pick a spot your machine can reach. X and Y are measured from your zero, and the
 **Look for:** the simulation ends at X 0, Y 12, Z 2, and the bit goes up before it goes across.
 
 ![Coaster, bit parked](images/coaster-end-position.webp)
+
+## 26. Tiling
+
+**A 56" coat rack on a machine that moves 32".** The job is cut in lengths, called tiles, and you slide the board along between them. Switch on Toolpaths from shapes and Tiling.
+
+1. **Set up** the stock: Width 60, Length 9, Thickness 0.75. Tiling **Along X**, Machine travel 32, Align by **Pins**. **OK**.
+2. Draw five circles, 1.5 across, at Y 4.5 and X 8, 19, 30, 41 and 52.
+3. Draw rectangles from 5, 6.1 to 55, 6.7 and from 2, 1.5 to 58, 7.5.
+4. Click each circle, then **Pocket**. Cut depth 0.4. Pocket the long thin rectangle 0.2 deep.
+5. Click the outline, then **Profile**. Cut depth `Stock.thickness`. Tick **Tabs**.
+6. **Simulate**, then **Save G-code**. You get a file for each tile.
+
+For your own machine, type the distance it can really move. In wood:
+
+1. Set zero and run the files of tile 1. They also drill the pin holes, through the board and into the table under it. How deep is **Into table**.
+2. Slide the board by the distance in the CAM panel, until its second pair of holes sits over the first pair in the table. Put pins in. They must be no longer than the CAM panel says.
+3. Leave X, Y and Z zero alone and run the files of tile 2.
+
+With **Measure** there are no pin holes: slide the board by the distance shown, along a straight fence. Or set X zero again at a mark that far along the board.
+
+**Look for:** "2 tiles" and the distance to slide under Stock, and a dashed line between the tiles that misses the peg holes. The simulator plays both tiles on the one board, and the groove and outline carry on without a step.
+
+![Second tile](images/coat-rack.webp)
 
 ## When something is wrong
 

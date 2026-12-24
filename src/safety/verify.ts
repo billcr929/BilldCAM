@@ -9,6 +9,7 @@ import type { Dialect } from './interpreter';
 import type { Job } from './jobs';
 import type { BilldDocument } from '../core/model';
 import type { StockBox } from '../cam/stock';
+import { layoutTiles, type TileLayout } from '../cam/tiles';
 
 export type Fault = Danger | 'gouge' | 'stray-cut' | 'not-cleared' | 'tabs-cut' | 'fewer-tabs';
 
@@ -62,6 +63,10 @@ export function cutJob(doc: BilldDocument, name: string, mode: 'perBit' | 'singl
   const saved = live.length === 0 ? [] : exportGcode(doc, plan, name, mode, machine);
   if (typeof saved === 'string') throw new Error(saved);
 
+  const tiles = layoutTiles(doc, plan);
+  if (typeof tiles === 'string') throw new Error(tiles);
+  if (tiles && tiles.count > 1) return { ...checkTiles(doc, saved, live, tiles, stock, cellOf(live, stock), machine), live, stock, files: saved };
+
   let next = 0;
   const files: ProgramFile[] = saved.map((f) => {
     const n = (f.text.match(/\(\s*Operation \d+:/g) ?? []).length;
@@ -71,14 +76,26 @@ export function cutJob(doc: BilldDocument, name: string, mode: 'perBit' | 'singl
   });
   if (next !== live.length) throw new Error(`${live.length} toolpaths but ${next} in the files`);
 
-  const { x: zx, y: zy, z: zz } = stock.zero;
-  const checked = check(
-    files,
-    { minX: stock.minX - zx, maxX: stock.maxX - zx, minY: stock.minY - zy, maxY: stock.maxY - zy, bottom: stock.bottom - zz, top: stock.top - zz },
-    cellOf(live, stock),
-    machine.id as Dialect,
-  );
-  return { ...checked, live, stock, files: saved };
+  return { ...check(files, blockOf(stock), cellOf(live, stock), machine.id as Dialect), live, stock, files: saved };
+}
+
+/** The stock in the machine's coordinates. */
+const blockOf = ({ zero: { x, y, z }, ...s }: StockBox) => ({ minX: s.minX - x, maxX: s.maxX - x, minY: s.minY - y, maxY: s.maxY - y, bottom: s.bottom - z, top: s.top - z });
+
+/** A tiled job's files over one block that slides as the user is told to slide it. */
+function checkTiles(doc: BilldDocument, saved: readonly { readonly name: string; readonly text: string }[], live: readonly PlannedRow[], tiles: TileLayout, stock: StockBox, cell: number, machine: PostDefinition) {
+  const files = saved.map((f): ProgramFile => {
+    const k = Number(/-tile-(\d+)-of-/.exec(f.name)![1]) - 1;
+    const operations = [...f.text.matchAll(/\( Operation \d+: (.*) \)/g)].map(([, name]): Asked => {
+      if (name === 'Pin holes') return { ...asked({ ...live[0]!, spec: { ...live[0]!.spec, name, op: 'pocket', bottomFinish: undefined, sideFinish: undefined }, tool: tiles.pins!.tool, cut: tiles.pins!.cut }), into: doc.stock!.tiling!.pins!.into };
+      const row = live.find((r) => r.spec.name === name);
+      if (!row) throw new Error(`No toolpath called ${name}`);
+      return asked(row);
+    });
+    const slid = k * tiles.step * tiles.dir;
+    return { gcode: f.text, bit: operations[0]!.bit, operations, at: tiles.axis === 'x' ? { x: slid, y: 0 } : { x: 0, y: slid } };
+  });
+  return check(files, blockOf(stock), cell, machine.id as Dialect);
 }
 
 export function verify(job: Job, machine: PostDefinition = MACH3): Verdict {
@@ -99,7 +116,9 @@ export function verify(job: Job, machine: PostDefinition = MACH3): Verdict {
   let gouge = { by: 0, at: '' };
   let inside = 0;
   let stray = { by: 0, at: '' };
+  const holes = tiledPins(job.doc);
   heights((x, y, h) => {
+    if (holes(x, y)) return;
     const near = Math.min(...job.parts.map((p) => p.edge(x, y)));
     if (near < -XY_TOL) {
       let keep = job.partTop;
@@ -150,6 +169,14 @@ export function verify(job: Job, machine: PostDefinition = MACH3): Verdict {
     }
   }
   return { issues, moves, toolpaths: live.length, files };
+}
+
+/** Says whether a spot is in a hole for a pin that lines the board up. */
+export function tiledPins(doc: BilldDocument): (x: number, y: number) => boolean {
+  const tiles = layoutTiles(doc, planCam(doc));
+  const pins = tiles && typeof tiles !== 'string' ? tiles.pins : null;
+  const at = pins?.pairs.flat() ?? [];
+  return (x, y) => at.some((p) => Math.hypot(p.x - x, p.y - y) < pins!.diameter / 2 + XY_TOL);
 }
 
 /** Smallest gap between two parts, mm. */

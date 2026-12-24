@@ -3,6 +3,7 @@
 
 import type { BilldDocument, Side } from '../core/model';
 import type { SimBit } from './bitCut';
+import type { SimTile } from './playback';
 import { postJobs, simFiles, simPrograms } from './export';
 import { boxOf, type CamPlan } from './plan';
 import { MACH3, type PostDefinition } from './post';
@@ -35,11 +36,10 @@ function runsOf(doc: BilldDocument, plan: CamPlan, name: string, cell: number, m
   return sides.map((side) => {
     const box = boxOf(plan, side) as StockBox;
     const g = createGrid(st, st.bottom, st.top, cell);
-    const job = jobs.find((j) => j.side === side)?.job;
     const turn = side === 'bottom' ? plan.two?.turn : undefined;
     // Cells of the turned grid lie exactly under cells of the top's.
     const grid: SimGrid = !turn ? g : turn.axis === 'x' ? { ...g, x0: turn.sum - (g.x0 + (g.nx - 1) * g.cell) } : { ...g, y0: turn.sum - (g.y0 + (g.ny - 1) * g.cell) };
-    return { side, grid, programs: job ? simPrograms(job, machine) : [], zero: box.zero };
+    return { side, grid, programs: jobs.filter((j) => j.side === side).flatMap((j) => simPrograms(j.job, machine, j.tile)), zero: box.zero };
   });
 }
 
@@ -59,7 +59,7 @@ function joined(plan: CamPlan, done: readonly Simulated[]): Simulated {
 /** One face's G-code files and the board they are for, ready to play. */
 export interface SimFace {
   readonly side: Side;
-  readonly files: readonly { readonly name: string; readonly text: string; readonly bit: SimBit }[];
+  readonly files: readonly { readonly name: string; readonly text: string; readonly bit: SimBit; readonly tile?: SimTile }[];
   readonly stock: SimStock;
 }
 
@@ -67,11 +67,14 @@ export interface SimFace {
 export function simFaces(doc: BilldDocument, plan: CamPlan, name: string, machine: PostDefinition = MACH3): SimFace[] | string {
   const jobs = postJobs(doc, plan, name);
   if (typeof jobs === 'string') return jobs;
-  return jobs.map(({ side, job }) => {
+  return [...new Set(jobs.map((j) => j.side))].map((side) => {
     const { zero, ...st } = boxOf(plan, side) as StockBox;
     return {
       side,
-      files: simFiles(job, machine),
+      // The tiles of a long board play one after another on the one board.
+      files: jobs
+        .filter((j) => j.side === side)
+        .flatMap(({ job, tile }) => simFiles(job, machine).map((f) => (tile ? { ...f, tile: { number: tile, x: job.zero.x - zero.x, y: job.zero.y - zero.y } } : f))),
       stock: { width: st.maxX - st.minX, length: st.maxY - st.minY, thickness: st.top - st.bottom, zeroX: zero.x - st.minX, zeroY: zero.y - st.minY, zZero: Math.abs(zero.z - st.top) < 1e-6 ? 'top' : 'bottom' },
     };
   });

@@ -12,7 +12,7 @@ import { parseDocument, serializeDocument } from '../core/file';
 import type { BilldDocument, Side } from '../core/model';
 import { check, type Finding, type Grid, type ProgramFile } from './checker';
 import type { Dialect } from './interpreter';
-import { asked } from './verify';
+import { asked, cutJob } from './verify';
 
 const FOLDER = 'guide/practice';
 const IN = 25.4;
@@ -46,6 +46,7 @@ const EXPECTED: Record<string, Record<string, Spots>> = {
   'two-sided-block': { top: [[2, 2.5, 0.25], [4, 2.5, 0]], bottom: [[2, 2.5, 0.25], [4, 2.5, 0]] },
   dome: { '': [[1.5, 1.5, 0], [2.9, 1.5, 0], [0.55, 0.55, 0.3]] },
   'coaster-end-position': { '': coaster },
+  'coat-rack': { '': [[8, 4.5, 0.4], [30, 4.5, 0.4], [52, 4.5, 0.4], [20, 6.4, 0.2], [28, 6.4, 0.2], [50, 6.4, 0.2], [28, 3, 0], [59.5, 4, 0]] },
 };
 
 /** Every way a job is put on the machine: one of its stocks, sheets and sides. */
@@ -72,6 +73,11 @@ function cut(doc: BilldDocument, machine = MACHINES[0]!): Cut[] {
   expect(plan.rows.flatMap((r) => (r.error ? [`${r.spec.name}: ${r.error}`] : []))).toEqual([]);
   const saved = exportGcode(doc, plan, 'job', 'perBit', machine);
   if (typeof saved === 'string') throw new Error(saved);
+  // The board slides between the files.
+  if (doc.stock!.tiling) {
+    const { findings, grid: g } = cutJob(doc, 'job', 'perBit', () => 1, machine);
+    return [{ name: '', findings, depth: (u, v) => depthAt(g, u * IN, v * IN) / IN }];
+  }
   const live = plan.rows.filter((r) => r.toolpath?.enabled && !r.nothing && !r.elsewhere);
   const two = plan.two && doc.stock!.twoSided!;
   const sides: (Side | null)[] = two ? (two.first === 'top' ? ['top', 'bottom'] : ['bottom', 'top']) : [null];

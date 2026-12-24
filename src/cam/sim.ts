@@ -120,6 +120,8 @@ export interface SimProgram {
   readonly vAngle?: number;
   /** The bit itself: its shape when it isn't flat, and what the shank and collet nut are checked with. */
   readonly tool?: Tool;
+  /** Its own machine zero, in model coordinates, when the board has been slid along; else the job's. */
+  readonly zero?: { readonly x: number; readonly y: number; readonly z: number };
 }
 
 /** The shank or the collet nut hit wood: how long the bit would have to be, mm. */
@@ -162,12 +164,13 @@ function cutSegment(g: SimGrid, prog: SimProgram, a: P3, b: P3) {
 
 /**
  * Read programs and hand over their motion piece by piece, arcs as short lines.
- * `zero` is where the machine's zero sits in model coordinates. Returns the
+ * `start` is where the machine's zero sits in model coordinates. Returns the
  * number of moves read, or an error if a program can't be read exactly.
  */
-function traceMotion(programs: readonly SimProgram[], zero: { x: number; y: number; z: number }, visit: (s: SimSegment) => void): { moves: number } | string {
+function traceMotion(programs: readonly SimProgram[], start: { x: number; y: number; z: number }, visit: (s: SimSegment) => void): { moves: number } | string {
   let count = 0;
   for (const [program, prog] of programs.entries()) {
+    const zero = prog.zero ?? start;
     const inch = /\bG20\b/.test(prog.gcode);
     const k = inch ? MM_PER_INCH : 1;
     const parsed = parseGcodeMotion(prog.gcode);
