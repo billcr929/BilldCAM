@@ -291,6 +291,11 @@ export function wholeShapes(loops: readonly Loop[], before: ReadonlySet<string>,
 }
 
 export function connectedChain(doc: BilldDocument, curveId: string): string[] {
+  return chainFinder(doc)(curveId);
+}
+
+/** connectedChain for asking about many curves of one drawing: the drawing is only gone through once. */
+export function chainFinder(doc: BilldDocument): (curveId: string) => string[] {
   const byPoint = new Map<string, string[]>();
   const layers = new Set(doc.layers.filter((l) => l.visible).map((l) => l.id));
   const shown = new Set(Object.values(doc.sketch.curves).filter((c) => layers.has(c.layerId)).map((c) => c.id));
@@ -299,22 +304,24 @@ export function connectedChain(doc: BilldDocument, curveId: string): string[] {
     const pts = curveEnds(c) ?? [];
     for (const p of new Set(pts)) byPoint.set(p, [...(byPoint.get(p) ?? []), c.id]);
   }
-  const seen = new Set([curveId]);
-  const start = doc.sketch.curves[curveId];
-  for (const from of start ? curveEnds(start) ?? [] : []) {
-    let p = from;
-    for (;;) {
-      const here = byPoint.get(p) ?? [];
-      if (here.length !== 2) break;
-      const next = here.find((id) => !seen.has(id));
-      if (!next) break;
-      seen.add(next);
-      const ends = curveEnds(doc.sketch.curves[next]!) ?? [];
-      const other = ends.find((q) => q !== p);
-      if (!other) break;
-      p = other;
+  return (curveId) => {
+    const seen = new Set([curveId]);
+    const start = doc.sketch.curves[curveId];
+    for (const from of start ? curveEnds(start) ?? [] : []) {
+      let p = from;
+      for (;;) {
+        const here = byPoint.get(p) ?? [];
+        if (here.length !== 2) break;
+        const next = here.find((id) => !seen.has(id));
+        if (!next) break;
+        seen.add(next);
+        const ends = curveEnds(doc.sketch.curves[next]!) ?? [];
+        const other = ends.find((q) => q !== p);
+        if (!other) break;
+        p = other;
+      }
     }
-  }
-  return [...seen];
+    return [...seen];
+  };
 }
 

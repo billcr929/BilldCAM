@@ -4,7 +4,9 @@ BilldCAM is a free, open source CAD/CAM program for CNC routers that runs on you
 
 ## Status
 
-Stage 2 of 9: the app skeleton. It opens with the canvas, the 2D/3D toggle, layers and both side panels. You can pan, zoom and manage layers. Drawing comes in stage 3 and the first real cuts in stage 5.
+In testing, not released yet. Sections are switched on one at a time from the Developer menu as they are tried. The toolpaths pass a software safety check, but have not been proven on wood.
+
+The [user guide](guide/README.md) has a small practice project for each section.
 
 ## Try it on Windows
 

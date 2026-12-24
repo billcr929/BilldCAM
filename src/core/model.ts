@@ -338,7 +338,32 @@ export type StockSize =
   | { readonly kind: 'box'; readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number }
   | { readonly kind: 'shape'; readonly key: string; readonly margin: number }
   /** An inlay's plug: sized from the inlay's art and bits plus `margin` all round, and placed beside the other stock. */
-  | { readonly kind: 'inlay'; readonly margin: number };
+  | { readonly kind: 'inlay'; readonly margin: number }
+  | SideSize;
+
+/**
+ * Stock for a part stood up with one of its sides on top, to cut that side.
+ * The user picks the side (a straight edge of the part) and the margin; where
+ * it stands is x, y. The rest is worked out from the part after every command
+ * (followSides.ts), so the setup changes with the part.
+ */
+export interface SideSize {
+  readonly kind: 'side';
+  /** The line on the part's outline that the side stands on. */
+  readonly edge: string;
+  /** The side runs along Y instead of X. */
+  readonly turned: boolean;
+  readonly margin: number;
+  /** Front left corner of the stock, mm. */
+  readonly x: number;
+  readonly y: number;
+  /** The part as it stands, mm: along X, along Y, and up. All 0 when the side can't be found. */
+  readonly w: number;
+  readonly l: number;
+  readonly h: number;
+  /** The sketch curves that show it. They follow the part and can't be edited. */
+  readonly curves: readonly string[];
+}
 
 /**
  * Where X0 Y0 is. `anchor` is a corner, edge middle or centre of the stock

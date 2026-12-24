@@ -117,6 +117,8 @@ A 2D toolpath doesn't know about 3D models: it can cut into one.
 
 `carvings.ts` does the same for 3D carving: made-up models written as STL files, some damaged, brought in and carved. It works out the finished surface from the triangles with its own maths, and `checker.ts` also watches the shank and collet nut. For a long run: `CARVE_JOBS=200 SAFETY_SEED=5000 npx vitest run src/safety/carving`.
 
+`practice.test.ts` opens the practice jobs of the user guide (`guide/practice`), checks every stock, sheet and side the same way, and measures the wood where the guide says what to find. A job added to the guide needs its spots there. When a section or a label changes, change `guide/README.md` too.
+
 A normal test run does a couple of dozen jobs. For a long one: `SAFETY_JOBS=2000 SAFETY_SEED=5000 npx vitest run src/safety`. A failure names its seed; `makeJob(seed)` builds the same job again.
 
 What it can't see: slivers thinner than its grid (0.25 mm or more), including tall splinters one grid cell wide that a bit clips on its way past, clamps, the shank and collet nut of a bit without its sizes, and anything about the machine itself.
@@ -151,6 +153,17 @@ A job can hold several stock setups, laid out on the canvas like artboards, all 
 - The sketch and the model are shared. A part belongs to the board it covers most of (`src/cam/boards.ts`), and `planCam` only sees the open board's parts, so each board gets its own thickness and heights. Boards may not overlap: making one bigger, or nesting more sheets on it, pushes the others to the right with everything on them.
 - G-code is always one board per file. `exportBoards` writes them all, or none if one can't be cut.
 - Sheets from one nest stay on one board and share its toolpaths, until Split makes each a board of its own.
+
+### Side setups
+
+A board can hold a part stood on edge, to cut its side. Its `stock.size` is a `'side'`: the user gives a straight sketch line on the outside of a part (`edge`), which way it lies (`turned`) and a `margin`; the rest (`w`, `l`, `h`, `curves`) is worked out.
+
+- `followSides` (`src/core/followSides.ts`) works it out again after every command, so the side follows the part. `w === 0` means the side is gone: the stock shows an error and nothing can be cut.
+- `src/core/sideView.ts` has the geometry, `src/core/sides.ts` finds the side nearest a click. The view's lines are real sketch curves, so drawing can snap to them and areas can be picked, but they can't be edited. They keep their ids where they can.
+- `buildModel` builds the parts as drawn, stands the picked one up on its side stock, then runs the steps drawn there. A step can't be on two setups.
+- CAM uses `camModel`, where a curved or slanted side counts as full wood; the 3D view slices it for looks. So the bit may cut air there, never the reverse.
+- Not covered: curved edges can't be picked, sloped and V cuts aren't seen from the side, and a cut made on a side doesn't show on the part as drawn or on its other sides. Side stock can't be nested or two-sided.
+- `src/safety/sides.ts` makes random side jobs for the safety check.
 
 ## Saving and autosave
 
@@ -194,6 +207,20 @@ The tests draw shapes of known size and check what comes back.
 - ONNX Runtime uses several cores only when the page is isolated from other sites, which is what the two `Cross-Origin` headers in `tauri.conf.json` and `vite.config.ts` do. Without them it works on one core.
 - `e2e-app/clean.mjs` runs both steps in the installed Windows app, in CI.
 
+## AI control
+
+An AI app on the user's own computer can read the open job, draw in it and build in 3D, over [MCP](https://modelcontextprotocol.io). BilldCAM has no AI of its own and sends nothing anywhere: the user brings one, such as Claude Desktop. It is off until the user turns it on (File > AI control), off again at the next start, and the menu bar shows a sign while it is on.
+
+`AI app <-> BilldCAM.exe --mcp <-> the open window <-> src/ai <-> DocumentStore`
+
+- `src/ai/tools.json` is the list of tools, with what they take and what the AI is told about them. The page and the native side both read this one file.
+- `src/ai/tools.ts` turns each tool into the commands the screen uses, so the same rules refuse the same things. A call is tried on the side first and then sent as one batch: it either all happens, as one undo step, or nothing does. `src/ai/describe.ts` is what the AI reads.
+- **There is no tool for stock, toolpaths, bits, files or G-code, and none that runs a command given by name.** What gets cut, and saved, is the user's to decide. A new tool keeps to that.
+- Stock and toolpath boxes can use variables and features, so a change to the drawing can reach them. `src/ai/cutting.ts` compares the numbers behind every stock and toolpath before and after each call. If safe Z, the end position, a feed, a speed, a pass or anything else about how the bit moves would change, the call is refused. Stock size, zero and cut depths may follow the drawing, and are named in the answer, the message on screen and the list of what was done. A new stock or toolpath box goes in there too.
+- Sizes and amounts have limits, so a wrong number can't freeze the page. An AI can undo only its own last changes, is told when the user has changed something, and has to read the design again after another job is opened.
+- `src-tauri/src/ai.rs` has both halves of the connection. The window listens on this computer only, on a port and with a secret that are new each time, kept in a file in the user's own data folder. `--mcp` speaks MCP to the AI app and passes the calls on. One window at a time can have AI control on.
+- `src/ui/useAi.ts` runs the calls one after another, waits for the user to finish a drag, and shows what was done.
+
 ## Sections (Developer menu)
 
 `src/ui/sectionList.ts` lists the parts that can be switched on one at a time
@@ -219,7 +246,7 @@ The model stores every length in millimetres. Units (`in` / `mm`, default inches
 
 The toolbar's groups, what each drop-down holds and which tools stand on the bar are one list, `GROUPS` in `src/ui/Toolbar.tsx`; keys and the Sketch menu read the same list. A tool whose section is switched off drops out, and a group with nothing left goes too.
 
-Stock setup is a screen of its own: while `stockDraft` in `App.tsx` is set, `StockBar` takes the toolbar's place, `StockPanel` the CAM panel's, and drawing and building wait. It uses the same 2D and 3D views as everything else. The 3D view gets zero's axes and the nine spots it can be set on from `zeroMarks` in `src/views/camOverlay.ts`. Nothing goes in the job before OK, or a click on another stock's tab.
+Stock setup is a screen of its own: while `stockDraft` in `App.tsx` is set, `StockBar` takes the toolbar's place, `StockPanel` the CAM panel's, and drawing and building wait. It uses the same 2D and 3D views as everything else. The 3D view gets zero's axes and the nine spots it can be set on from `zeroMarks` in `src/views/camOverlay.ts`. Nothing goes in the job before OK, or a click on another stock's tab. A side setup being made (`sideDraft`) is worked out as a draft job, so both views show the part standing up before OK.
 
 ## Folders
 
@@ -231,6 +258,7 @@ Stock setup is a screen of its own: while `stockDraft` in `App.tsx` is set, `Sto
 | `src/nest` | Nesting: finding parts, the search, its worker | No React, no DOM (the worker only posts messages). Fully unit-tested. |
 | `src/trace` | Pictures to shapes | No React, no DOM. Fully unit-tested. |
 | `src/clean` | Background removal and upscaling of pictures, before tracing | No React, no DOM; only `worker.ts` talks to ONNX Runtime. Unit-tested. |
+| `src/ai` | The tools an AI app can use, and the design as text | No React, no DOM: pictures and fonts come from `src/ui/useAi.ts`. Fully unit-tested. |
 | `src/views` | 2D and 3D views and their camera maths | Read the model, send commands. |
 | `src/ui` | Panels, menus, toolbar, theme | Read the model, send commands. |
 | `src/cam/purecut` | G-code parser copied from PureCutCNC (see NOTICE) | Checked by `tsconfig.import.json` with the original code's settings. |

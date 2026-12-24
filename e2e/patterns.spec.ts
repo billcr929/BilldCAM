@@ -166,6 +166,9 @@ test('the table drives a pattern, its pockets and their toolpath', async ({ page
   await table(page).getByLabel('Extrude1 Distance').fill('-1');
   await table(page).getByLabel('Extrude1 Distance').press('Enter');
   await expect(toast(page)).toHaveText('Distance must be more than zero');
+  // It stays in the box, red, until it is put right.
+  await expect(table(page).getByLabel('Extrude1 Distance')).toHaveAttribute('aria-invalid', 'true');
+  await table(page).getByLabel('Extrude1 Distance').press('Escape');
   await expect(table(page).getByLabel('Extrude1 Distance')).toHaveValue('0.5');
   await table(page).getByLabel('Equations only').check();
   await expect(page.getByTestId('param-Extrude1-Distance')).toHaveCount(0);

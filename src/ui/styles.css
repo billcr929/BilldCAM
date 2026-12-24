@@ -205,6 +205,8 @@ select.fld { padding: 0 4px; }
 .form-error { margin: 8px 14px; color: #B4532A; font-size: 12px; }
 .fld.num.wide { width: 90px; }
 .fld:disabled { background: #F4F5F7; color: #8A929C; }
+/* A number that can't be used, in any box: see redBox in fields.tsx. */
+.fld[aria-invalid='true'], .fld[aria-invalid='true']:focus-visible { border-color: #C62828; background: #FDE7E7; color: #A31515; box-shadow: 0 0 0 1px #C62828; outline-color: #C62828; }
 .anchor-grid { display: grid; grid-template-columns: repeat(3, 22px); grid-template-rows: repeat(3, 22px); gap: 0; padding: 6px; border: 1.5px dashed #B07A3B; border-radius: 3px; background: rgba(176,122,59,.06); }
 .anchor { width: 22px; height: 22px; border: none; background: none; cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0; }
 .anchor::before { content: ''; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid #8A929C; background: #fff; }
@@ -381,6 +383,16 @@ select.fld { padding: 0 4px; }
 .relief-form { padding: 6px 14px 12px; }
 .relief-form .form-label { min-width: 88px; }
 .lib-detail .form-label { flex: none; }
+.ai-sign { height: 24px; padding: 0 10px; border: 1px solid #177274; border-radius: 12px; background: #E3F1F1; color: #0F5153; font-size: 12px; font-weight: 600; cursor: pointer; }
+.ai-head { display: flex; align-items: center; justify-content: space-between; }
+.ai-setup { margin-top: 14px; }
+.ai-setup .lbl { display: flex; align-items: center; justify-content: space-between; }
+.ai-setup pre { margin: 4px 0 0; padding: 8px; border: 1px solid #E1E4E8; border-radius: 5px; background: #F4F5F7; font: 11px/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.ai-log { list-style: none; margin: 6px 0 0; padding: 0; max-height: 160px; overflow: auto; font-size: 12px; }
+.ai-log li { display: flex; gap: 8px; padding: 3px 0; border-top: 1px solid #EEF0F2; }
+.ai-log .when { flex: none; color: #5B6470; font-variant-numeric: tabular-nums; }
+.ai-log .refused { color: #B4532A; }
+.ai-log .cutting { font-weight: 600; }
 /* Simulator controls, over the 3D view */
 /* Simulator controls */
 .sim-bar { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); width: min(720px, calc(100% - 32px)); padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; background: #fff; border: 1px solid #D9DDE3; border-radius: 6px; box-shadow: 0 2px 8px rgba(20,24,30,.08); font-size: 12px; }

@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import type { Units } from '../core/units';
 import type { TraceMode } from '../trace/trace';
 import { CUTOUT_FILE } from '../clean/model';
-import { LengthField, Seg } from './fields';
+import { above, LengthField, Seg } from './fields';
 import type { Cleaning } from './useCleaner';
 import type { TraceState } from './useTrace';
 
@@ -152,9 +152,9 @@ export function TracePanel({ units, trace, cleanUp, cropping, onCropping, brush,
         <div className="form">
           <div className="form-row">
             <span className="form-label">Size</span>
-            <LengthField label="Width" mm={trace.width} units={units} onValue={(mm) => mm > 0 && trace.setWidth(mm)} />
+            <LengthField label="Width" mm={trace.width} units={units} accept={above} onValue={(mm) => trace.setWidth(mm)} />
             <span className="muted">×</span>
-            <LengthField label="Height" mm={trace.height} units={units} onValue={(mm) => mm > 0 && trace.setHeight(mm)} />
+            <LengthField label="Height" mm={trace.height} units={units} accept={above} onValue={(mm) => trace.setHeight(mm)} />
           </div>
           <div className="form-row">
             <span className="form-label">Area</span>

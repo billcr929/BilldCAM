@@ -10,6 +10,7 @@ import { livePlaces, wholeCounts } from '../core/patterns';
 import { boundsOf, resolveCurve } from '../core/sketchQuery';
 import { MM_PER_INCH, formatLength } from '../core/units';
 import { variableLookup } from '../core/variables';
+import { errorFor, redBox } from './fields';
 
 /** A centre clicked on the canvas; `n` counts clicks. */
 export interface PickedCenter {
@@ -129,6 +130,12 @@ export function PatternBar(props: Props) {
   const apply = () => {
     if (typeof result !== 'string') onApply(result.cmd);
   };
+  /** The error, for a box it is about. */
+  const wrongIn = (k: Box) => {
+    if (!text(k).trim()) return null;
+    if (error?.startsWith('A pattern can have')) return k === 'cols' || k === 'rows' || k === 'count' ? error : null;
+    return errorFor(PATTERN_BOXES[k]!.label, error);
+  };
   const field = (k: Box, label: string) => {
     const box = PATTERN_BOXES[k]!;
     const linked = typeof result !== 'string' && result.exprs[k] !== undefined;
@@ -137,7 +144,7 @@ export function PatternBar(props: Props) {
       <>
         <label>
           {label}
-          <input className={'fld num' + (linked ? ' expr' : '')} aria-label={box.label} autoFocus={k === 'cols' || k === 'count'} value={text(k)} onChange={(e) => type(k, e.target.value)} onFocus={(e) => e.target.select()} />
+          <input className={'fld num' + (linked ? ' expr' : '')} aria-label={box.label} autoFocus={k === 'cols' || k === 'count'} {...redBox(wrongIn(k))} value={text(k)} onChange={(e) => type(k, e.target.value)} onFocus={(e) => e.target.select()} />
         </label>
         {linked && v !== undefined && <span className="muted">= {box.kind === 'length' ? formatLength(v, doc.units) : +v.toFixed(3)}</span>}
       </>

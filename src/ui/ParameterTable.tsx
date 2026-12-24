@@ -2,7 +2,7 @@
 // number in the job that can hold an equation, all editable in place while the
 // drawing above follows.
 
-import { useContext, useEffect, useMemo, useState } from 'react';
+import { useContext, useMemo, useState } from 'react';
 import type { CamPlan } from '../cam/plan';
 import type { Command } from '../core/commands';
 import { evalLength, type NameLookup } from '../core/expr';
@@ -10,7 +10,8 @@ import { whoUses } from '../core/formulas';
 import type { BilldDocument, Variable } from '../core/model';
 import { listParameters, type Parameter } from '../core/parameters';
 import { fromMm, type Units } from '../core/units';
-import { BoxNamesContext, NumField } from './fields';
+import { checkName } from '../core/variables';
+import { BoxNamesContext, NumField, redBox, useBoxText, useRefused } from './fields';
 import { Icon } from './icons';
 import { worth } from './Variables';
 
@@ -37,10 +38,11 @@ function show(p: Parameter, units: Units): { text: string; unit: string } {
 export function ParameterTable({ doc, plan, dispatch, onError, onClose }: Props) {
   const [find, setFind] = useState('');
   const [linkedOnly, setLinkedOnly] = useState(false);
+  /** Returns why the change can't be made, or null when it went in. */
   const send = (cmd: Command) => {
     const err = dispatch(cmd);
     if (err) onError(err);
-    return !err;
+    return err;
   };
   const values = plan?.values;
   const params = useMemo(
@@ -93,7 +95,7 @@ export function ParameterTable({ doc, plan, dispatch, onError, onClose }: Props)
             {variables.map((v) => (
               <VariableRow key={v.id} v={v} doc={doc} send={send} />
             ))}
-            {!q && !linkedOnly && <NewRow send={send} />}
+            {!q && !linkedOnly && <NewRow doc={doc} send={send} />}
           </tbody>
           {[...new Set(rows.map((p) => p.owner))].map((owner) => (
             <tbody key={owner} aria-label={owner}>
@@ -113,7 +115,7 @@ export function ParameterTable({ doc, plan, dispatch, onError, onClose }: Props)
   );
 }
 
-function ParameterRow({ p, units, values, send }: { p: Parameter; units: Units; values: NameLookup | undefined; send(cmd: Command): boolean }) {
+function ParameterRow({ p, units, values, send }: { p: Parameter; units: Units; values: NameLookup | undefined; send(cmd: Command): string | null }) {
   const names = useContext(BoxNamesContext);
   const own = useMemo(() => (values ? { ...names, lookup: values } : names), [names, values]);
   const now = show(p, units);
@@ -133,13 +135,16 @@ function ParameterRow({ p, units, values, send }: { p: Parameter; units: Units; 
   );
 }
 
-/** A box that sends what was typed as it stands, and goes back when it is refused. */
-function TextBox({ label, value, placeholder, expr, onSend }: { label: string; value: string; placeholder?: string; expr?: boolean; onSend(text: string): boolean }) {
-  const [text, setText] = useState(value);
-  useEffect(() => setText(value), [value]);
-  const commit = () => {
-    if (text.trim() === value) return;
-    if (!text.trim() || !onSend(text)) setText(value);
+/** A box that sends what was typed as it stands, and turns red when it is refused. */
+function TextBox({ label, value, placeholder, expr, onSend }: { label: string; value: string; placeholder?: string; expr?: boolean; onSend(text: string): string | null }) {
+  const [text, setText] = useBoxText(value);
+  const [refused, setRefused] = useRefused(text);
+  /** Returns whether the box is done with. */
+  const commit = (): boolean => {
+    const why = text.trim() && text.trim() !== value ? onSend(text) : null;
+    if (why) setRefused(why);
+    else setText(value);
+    return !why;
   };
   return (
     <input
@@ -147,18 +152,19 @@ function TextBox({ label, value, placeholder, expr, onSend }: { label: string; v
       aria-label={label}
       value={text}
       placeholder={placeholder}
+      {...redBox(refused)}
       onChange={(e) => setText(e.target.value)}
       onFocus={(e) => e.target.select()}
-      onBlur={commit}
+      onBlur={() => !refused && commit()}
       onKeyDown={(e) => {
-        if (e.key === 'Enter') e.currentTarget.blur();
+        if (e.key === 'Enter' && commit()) e.currentTarget.blur();
         if (e.key === 'Escape') setText(value);
       }}
     />
   );
 }
 
-function VariableRow({ v, doc, send }: { v: Variable; doc: BilldDocument; send(cmd: Command): boolean }) {
+function VariableRow({ v, doc, send }: { v: Variable; doc: BilldDocument; send(cmd: Command): string | null }) {
   const now = worth(v, doc.units);
   const users = useMemo(() => whoUses(doc, v.name).filter((u) => u !== v.name), [doc, v.name]);
   return (
@@ -189,22 +195,28 @@ function VariableRow({ v, doc, send }: { v: Variable; doc: BilldDocument; send(c
 }
 
 /** The empty last row: a name, then a value or an equation, adds a variable. */
-function NewRow({ send }: { send(cmd: Command): boolean }) {
+function NewRow({ doc, send }: { doc: BilldDocument; send(cmd: Command): string | null }) {
   const [name, setName] = useState('');
   const [text, setText] = useState('');
-  const add = () => {
-    if (!name.trim() || !text.trim()) return;
-    if (send({ type: 'addVariable', name, text })) {
-      setName('');
-      setText('');
+  const [refused, setRefused] = useRefused(`${name}\n${text}`);
+  const wrongName = refused !== null && checkName(doc, name.trim()) !== null;
+  /** Returns whether the row is ready for the next one. */
+  const add = (): boolean => {
+    if (!name.trim() || !text.trim()) return true;
+    const why = send({ type: 'addVariable', name, text });
+    if (why) {
+      setRefused(why);
+      return false;
     }
+    setName('');
+    setText('');
+    return true;
   };
   const keys = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
       const boxes = e.currentTarget.closest('tr')!.querySelectorAll('input');
       if (!text.trim()) return boxes[1]!.focus();
-      add();
-      boxes[0]!.focus();
+      if (add()) boxes[0]!.focus();
     }
     if (e.key === 'Escape') {
       setName('');
@@ -214,10 +226,10 @@ function NewRow({ send }: { send(cmd: Command): boolean }) {
   return (
     <tr>
       <td>
-        <input className="fld" aria-label="New parameter name" placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={keys} />
+        <input className="fld" aria-label="New parameter name" placeholder="Name" {...redBox(wrongName ? refused : null)} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={keys} />
       </td>
       <td>
-        <input className="fld" aria-label="New parameter equation" placeholder="Value or equation" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={keys} />
+        <input className="fld" aria-label="New parameter equation" placeholder="Value or equation" {...redBox(wrongName ? null : refused)} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={keys} />
       </td>
       <td colSpan={4} />
     </tr>

@@ -6,7 +6,7 @@ import type { Command } from '../core/commands';
 import { halfName } from '../core/inlayCommands';
 import type { BilldDocument, Inlay } from '../core/model';
 import { formatLength, type Units } from '../core/units';
-import { LengthField, Seg, TextField } from './fields';
+import { above, LengthField, notBelow, Seg, TextField } from './fields';
 
 export const KIND_NAMES: Record<Inlay['kind'], string> = { v: 'V-carve', straight: 'Straight' };
 
@@ -64,7 +64,7 @@ export function InlayPanel({ doc, draft, name, plug, error, warning, ready, pick
   const length = (label: string, key: 'pocketDepth' | 'glueGap' | 'sawGap' | 'clearance' | 'thickness', zero = false) => (
     <div className="form-row">
       <span className="form-label">{label}</span>
-      <LengthField label={label} mm={draft[key]} units={u} onValue={(v) => (v > 0 || (zero && v === 0)) && set({ [key]: v })} />
+      <LengthField label={label} mm={draft[key]} units={u} accept={zero ? notBelow : above} onValue={(v) => set({ [key]: v })} />
     </div>
   );
   const count = draft.shapes.length;
