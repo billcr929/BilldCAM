@@ -99,7 +99,7 @@ export function OffsetBar({ doc, distance, side, onDistance: setDistance, onSide
       </div>
       {typeof result === 'string' && <span className="opts-error">{result}</span>}
       <span className="opts-sep" />
-      <button className="btn small pri" data-keys="ok" disabled={!result || typeof result === 'string'} onClick={apply}>
+      <button className="btn small pri" data-keys="ok" data-build="keep" disabled={!result || typeof result === 'string'} onClick={apply}>
         Apply
       </button>
       <button className="btn small" onClick={onClose}>

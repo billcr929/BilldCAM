@@ -68,6 +68,11 @@ export interface ViewHandle {
   fit(minX: number, minY: number, maxX: number, maxY: number): void;
   /** Show the whole drawing, if some of it is out of view. */
   reveal(b: Box): void;
+  /**
+   * Before another tool takes over: draw the shape whose sizes are typed. False
+   * when it can't be drawn yet; the box that stops it is red and has the cursor.
+   */
+  finish(): boolean;
 }
 
 interface Props {
@@ -344,6 +349,7 @@ export function SketchView2D(props: Props) {
   // First real size: start at the home view, or at a box asked for before the view had a size.
   const pendingFit = useRef<[number, number, number, number] | null>(null);
   const sizeRef = useRef(size);
+  const finish = useRef<() => boolean>(() => true);
   sizeRef.current = size;
   useEffect(() => {
     if (cam || size.width === 0 || size.height === 0) return;
@@ -379,6 +385,7 @@ export function SketchView2D(props: Props) {
             return x0 >= 0 && y0 >= 0 && x1 <= now.width && y1 <= now.height ? c : fitBox(now, b.minX, b.minY, b.maxX, b.maxY, 100);
           });
       },
+      finish: () => finish.current(),
     }),
     [home],
   );
@@ -658,9 +665,10 @@ export function SketchView2D(props: Props) {
   /**
    * Enter in a size box: finish the shape with the typed sizes. With nothing
    * clicked yet, the shape starts at the origin and goes right and up.
+   * Returns whether that made the shape.
    */
-  const commitTyped = () => {
-    if (!isDrawTool(tool)) return;
+  const commitTyped = (): boolean => {
+    if (!isDrawTool(tool)) return false;
     const first: Pick = picks[0] ?? { p: [0, 0], pointId: pointAt(doc.sketch, [0, 0]) };
     const p0 = first.p;
     const cursor = picks.length === 0 ? p0 : (hover?.snapped?.p ?? hover?.world ?? [p0[0] + 1, p0[1]]);
@@ -670,18 +678,43 @@ export function SketchView2D(props: Props) {
       unread ??= why;
       refuse(key, why);
     });
-    if (unread) return onError(unread);
+    if (unread) {
+      onError(unread);
+      return false;
+    }
     const from = picks.length === 0 ? [first] : picks;
     const pick = modePick(tool, options, from.map((p) => p.p), cursor, typed);
     if (!pick) {
       const why = 'Size must be more than zero';
       for (const f of toolFields) if (f.kind !== 'angle' && !((typed[f.key] ?? 1) > 0)) refuse(f.key, why);
       onError(why);
-      return;
+      return false;
     }
     if (picks.length === 0) chain.current = { picks: [first], at: 0 };
     click(pick, from);
     canvasRef.current?.focus();
+    return from.length + 1 >= modeClicks(tool, options);
+  };
+
+  finish.current = () => {
+    if (!isDrawTool(tool)) return true;
+    if (tool === 'curve') {
+      finishCurve(picks);
+      return true;
+    }
+    if (!toolFields.some((f) => fields[f.key]?.trim())) return true;
+    // On the way to another tool the cursor no longer says how big it is: every length has to be typed.
+    const blank = toolFields.findIndex((f) => f.kind === 'length' && !fields[f.key]?.trim());
+    const at = blank >= 0 ? blank : toolFields.findIndex((f) => typeof typedValues(undefined, {}, [f])[f.key] !== 'number' && fields[f.key]?.trim());
+    if (blank >= 0) {
+      const { key, label } = toolFields[blank]!;
+      const why = `${label}: enter a size`;
+      setFields((v) => ({ ...v, [key]: '' }));
+      setRefused((r) => ({ ...r, [key]: { text: '', why } }));
+      onError(why);
+    } else if (commitTyped()) return true;
+    fieldRefs.current[Math.max(0, at)]?.focus();
+    return false;
   };
 
   /** Points of a set of curves, so a drag doesn't snap onto what it is moving. */

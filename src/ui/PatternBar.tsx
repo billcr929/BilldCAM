@@ -229,7 +229,7 @@ export function PatternBar(props: Props) {
       )}
       {error && <span className="opts-error">{error}</span>}
       <span className="opts-sep" />
-      <button className="btn small pri" disabled={!!error} onClick={apply}>
+      <button className="btn small pri" data-build="keep" disabled={!!error} onClick={apply}>
         OK
       </button>
       <button className="btn small" onClick={onClose}>

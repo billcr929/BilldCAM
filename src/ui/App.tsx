@@ -58,7 +58,7 @@ import { SectionsContext, labelsOf, loadSections, machineFor, saveSections, sect
 import { SettingsScreen } from './SettingsScreen';
 import { loadSettings, saveSettings } from './settings';
 import { BitLibraryScreen } from './BitLibraryScreen';
-import { BoxNamesContext, stopAtRedBox, useLengthText, type BoxNames } from './fields';
+import { BoxNamesContext, redBoxNear, stopAtRedBox, useLengthText, type BoxNames } from './fields';
 import { variableLookup } from '../core/variables';
 import { postJobs } from '../cam/export';
 import { layoutTiles } from '../cam/tiles';
@@ -733,11 +733,56 @@ export function App({ autosave }: { autosave: Autosaver }) {
     else setNodes(new Set());
   };
 
+  /** The curves the drawing tool in use, or the one before Dimension, drew last. */
+  const drawn = useRef<readonly string[]>([]);
+  const added = (before: BilldDocument) => Object.keys(store.getDocument().sketch.curves).filter((id) => !before.sketch.curves[id]);
+  const dispatchDrawing = useCallback(
+    (cmd: Command) => {
+      const before = store.getDocument();
+      const err = store.dispatch(cmd);
+      if (!err && cmd.type === 'addCurves') drawn.current = added(before);
+      return err;
+    },
+    [store],
+  );
+  /** The closed shapes among these curves, with the rest of a chain of lines. */
+  const closedShapes = (ids: readonly string[]): string[] => {
+    const now = store.getDocument();
+    const there = new Set(ids.filter((id) => now.sketch.curves[id]));
+    const all = findLoops(now);
+    const own = loopsOf(all, there);
+    return (own.length > 0 ? own : loopsOf(all, chainsOf(now, there))).flatMap((l) => l.curveIds);
+  };
+  /**
+   * Going from the sketch to a build step keeps what is being drawn, without
+   * its OK or Enter, and gives the shapes to build. Null: something typed is
+   * wrong, so stay there. Undefined: nothing new, the selection stands.
+   */
+  const keepSketch = (): string[] | null | undefined => {
+    const shapes = (ids: readonly string[]) => {
+      const closed = closedShapes(ids);
+      return closed.length > 0 ? closed : undefined;
+    };
+    if (isDrawTool(tool)) return view2d.current && !view2d.current.finish() ? null : shapes(drawn.current);
+    if (tools.mode) return shapes(drawn.current);
+    const ok = document.querySelector<HTMLButtonElement>('button[data-build="keep"]');
+    if (!ok || ok.disabled) return undefined;
+    const before = store.getDocument();
+    // As a click on it: a red box in its bar takes the cursor instead.
+    ok.click();
+    if (redBoxNear(ok)) return null;
+    const made = added(before);
+    // A pattern's original is built along with its copies.
+    return made.length > 0 ? shapes(pattern ? [...selectedCurves, ...made] : made) : undefined;
+  };
   const openBuild = (kind: StepKind) => {
     if (settingUp()) return;
+    const shapes = build ? undefined : keepSketch();
+    if (shapes === null) return;
     closeBars();
     setTool('select');
     editSelection.current = null;
+    if (shapes) setSelection(new Set(shapes));
     setBuild({ stepId: null, kind });
   };
   const editStep = (id: string) => {
@@ -805,6 +850,9 @@ export function App({ autosave }: { autosave: Autosaver }) {
 
   const pickTool = (id: string) => {
     if (id !== 'select' && settingUp()) return;
+    // A shape with its sizes typed is drawn first, or stays put with the wrong box red. Building picks it too (openBuild).
+    const builds = id === 'ext' || id === 'cut' || id === 'carve';
+    if (isDrawTool(tool) && id !== tool && !builds && id !== 'table' && view2d.current && !view2d.current.finish()) return;
     // What only opens something, or acts at once.
     if (id === 'close') return closeOpen ? setCloseOpen(false) : openCloseShapes();
     if (id === 'table') return setTableOpen((o) => !o);
@@ -818,7 +866,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
     // Picks on the canvas would swallow the tool's clicks.
     setTpShapePick(null);
     setStockPick(null);
-    if (id === 'ext' || id === 'cut' || id === 'carve') {
+    if (builds) {
       setNestDraft(null);
       if (build && !build.stepId && build.kind === (id === 'ext' ? 'extrude' : id)) return setBuild(null);
       return openBuild(id === 'ext' ? 'extrude' : id);
@@ -857,6 +905,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
         return;
       }
       setSelection(new Set());
+      drawn.current = [];
       if (view !== '2d') show('2d');
     }
     setTool(id);
@@ -1720,11 +1769,11 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const arrowShown =
     buildProfiles.length > 0 && tool === 'select' && !stockDraft && !offsetOpen && !closeOpen && !nodesOn && !pattern && !nesting && !inlayDraft && !tools.mode && !textDraft && !camPick && !facePick;
   const arrowBase = useMemo(() => (arrowShown && !build ? standsOn(doc, buildProfiles, model) : null), [arrowShown, build, doc, buildProfiles, model]);
-  const buildFromArrow = (kind: StepKind, d?: number) => {
+  const buildFromArrow = (kind: StepKind, from: Pick<BuildTarget, 'd' | 'text'> = {}) => {
     if (settingUp()) return;
     closeBars();
     editSelection.current = null;
-    setBuild({ stepId: null, kind, fromShape: true, onTop: arrowBase !== null, ...(d !== undefined ? { d } : {}) });
+    setBuild({ stepId: null, kind, fromShape: true, onTop: arrowBase !== null, ...from });
   };
   /** The box around the picked shapes, in the sketch as drawn right now. */
   const arrowBox = (now: BilldDocument) => {
@@ -1732,13 +1781,14 @@ export function App({ autosave }: { autosave: Autosaver }) {
     const lines = splitPicks.flatMap((r) => r.outer.polygon.map((a) => ({ id: '', layerId: '', kind: 'line' as const, a, b: a })));
     return boundsOf([...curves, ...lines]);
   };
-  const shapeArrow = (now: BilldDocument, at: Vec, up: Vec, view: { w: number; h: number }) => {
+  const shapeArrow = (now: BilldDocument, onFace: boolean, at: Vec, up: Vec, view: { w: number; h: number }) => {
     const go = previewStep?.step.go;
     const { top, bottom } = previewStep?.result ?? { top: null, bottom: null };
     const far = go?.kind === 'distance' ? go.d : top !== null && bottom !== null ? top - bottom : 0;
     const ids = [...selectedCurves];
     return (
       <ShapeArrow
+        onFace={onFace}
         at={at}
         up={up}
         view={view}
@@ -1753,8 +1803,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
           return err;
         }}
         onKind={(k) => (buildBar.current ? buildBar.current.setKind(k) : buildFromArrow(k))}
-        onText={(text) => buildBar.current?.setText(text)}
-        onDrag={(mm) => (buildBar.current ? buildBar.current.dragTo(mm) : buildFromArrow(mm > 0 ? 'extrude' : 'cut', Math.abs(mm)))}
+        onText={(text) => (buildBar.current ? buildBar.current.setText(text) : buildFromArrow('extrude', { text }))}
+        onDrag={(mm) => (buildBar.current ? buildBar.current.dragTo(mm) : buildFromArrow(mm > 0 ? 'extrude' : 'cut', { d: Math.abs(mm) }))}
         onApply={() => buildBar.current?.apply()}
         onClose={() => setBuild(null)}
       />
@@ -1763,11 +1813,11 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const arrow2d = (now: BilldDocument, cam: Camera2D, size: Size) => {
     const b = arrowBox(now);
     if (!b) return null;
-    // By the shape's top right corner, clear of its handles and of clicks on what is inside it.
+    // By the shape's top right corner, clear of of clicks on what is inside it.
     const [x, y] = worldToScreen(cam, size, b.maxX, b.maxY);
     const [left, bottom] = worldToScreen(cam, size, b.minX, b.minY);
     if (x < 0 || left > size.width || bottom < 0 || y > size.height) return null;
-    return shapeArrow(now, [x + 16, y], [0, -cam.scale], { w: size.width, h: size.height });
+    return shapeArrow(now, false, [x + 16, y], [0, -cam.scale], { w: size.width, h: size.height });
   };
   const arrow3d = (toScreen: (p: readonly [number, number, number]) => Vec, view: { w: number; h: number }) => {
     const b = arrowBox(doc);
@@ -1781,7 +1831,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
     // Looking straight down there is no up to follow, so it goes up the screen.
     const flat = Math.hypot(side[0] - at[0], side[1] - at[1]);
     if (Math.hypot(...up) < 0.2 * flat) up = [0, -flat];
-    return shapeArrow(doc, [at[0] - 16, at[1] - 26], up, view);
+    return shapeArrow(doc, true, [at[0] - 16, at[1] - 26], up, view);
   };
   // Stock setup in 3D shows the whole board as soon as it has a size, and again for another board.
   const setupShown = stockDraft && view === '3d' && cam3d?.stock ? `${openId} ${addingBoard}` : null;
@@ -2111,7 +2161,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
               snapToGrid={snapToGrid}
               keepSizes={sections.has('dimensions')}
               onSelect={offsetOpen ? (ids) => setSelection(wholeShapes(loops, selection, ids)) : setSelection}
-              dispatch={store.dispatch}
+              dispatch={dispatchDrawing}
               onError={showError}
               onToolDone={toolDone}
               offsetMode={offsetOpen}
