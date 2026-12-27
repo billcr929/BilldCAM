@@ -298,7 +298,7 @@ test('a rectangle from its center, and the choice stays for the next one', async
 
 test('a circle through three points, and an arc from its center typed size by size', async ({ page }) => {
   await page.keyboard.press('c');
-  await way(page, '3 points');
+  await way(page, '3 on edge');
   await click(page, 6, 3);
   await click(page, 3, 6);
   expect(await curves(page)).toBe(0);
@@ -308,7 +308,7 @@ test('a circle through three points, and an arc from its center typed size by si
   expect(c!.r! / 25.4).toBeCloseTo(3, 3);
 
   await page.keyboard.press('a');
-  await way(page, 'Center');
+  await way(page, 'Center first');
   await click(page, 8, 8);
   await box(page, 'Radius').fill('2');
   await box(page, 'Radius').press('Enter');
