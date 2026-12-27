@@ -46,6 +46,20 @@ function reach(doc: BilldDocument, name: string) {
 }
 
 describe('cuts from the bottom', () => {
+  it('keep a picked tab where it was picked, with the board turned over', () => {
+    const { doc } = block();
+    const set = suggested(doc);
+    const id = set.toolpaths.find((t) => t.name === 'Extrude1 outline')!.id;
+    const plain = run(set, { type: 'updateToolpath', id, patch: { side: 'bottom', tabs: 1, tabPoints: [{ x: 7.1 * IN, y: 4 * IN }] } });
+    const r = row(plain, 'Extrude1 outline');
+    expect([r.error, r.side]).toEqual([null, 'bottom']);
+    const low = Math.min(...r.moves.map((m) => m.z));
+    const up = r.moves.filter((m) => m.kind === 'cut' && m.z > low + 0.5 && m.z < low + 0.25 * IN && Math.abs(m.y - 4 * IN) < 0.6 * IN);
+    // Left to right: 7.1" from the left is 0.9" from it now.
+    expect(up.length).toBeGreaterThan(0);
+    for (const m of up) expect(m.x).toBeLessThan(1 * IN);
+  });
+
   it('take wood away from underneath and leave the top alone', () => {
     const { doc } = block();
     const m = buildModel(doc);

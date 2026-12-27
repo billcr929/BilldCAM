@@ -114,7 +114,8 @@ interface Props {
 
 function depthText(row: PlannedRow, doc: BilldDocument): string {
   if (row.depth === null) return '—';
-  return row.through ? `Through (${formatLength(row.depth, doc.units)})` : formatLength(row.depth, doc.units);
+  const below = row.into ? ` · ${formatLength(row.into, doc.units)} below the stock` : '';
+  return row.through ? `Through (${formatLength(row.depth, doc.units)})${below}` : formatLength(row.depth, doc.units);
 }
 
 export const SIDE_NAMES: Record<Side, string> = { top: 'Top', bottom: 'Bottom' };

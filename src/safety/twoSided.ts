@@ -74,7 +74,8 @@ export function makeTwoSidedJob(seed: number): TwoSidedJob {
     }
     // Holes and outlines may be cut from either face.
     if (/^(hole|outline)/.test(t.key) && r.chance(0.35)) patch.side = t.side ? undefined : 'bottom';
-    if (r.chance(0.08)) {
+    // A first face left unsurfaced leaves the board thicker than the second one is planned on.
+    if (r.chance(t.key.startsWith('surface') ? 0.35 : 0.08)) {
       patch.enabled = false;
       complete = false;
     }
@@ -113,6 +114,7 @@ export function verifyTwoSided(job: TwoSidedJob): { issues: Issue[]; moves: numb
   let moves = 0;
   /** What the first face's cutting really leaves for the board to lie on, down from the face. */
   let lost = 0;
+  let lifted = false;
   for (const side of [two.first, second]) {
     const rows: PlannedRow[] = live.filter((r) => r.side === side);
     const names = saved.filter((f) => f.name.startsWith(`job-side-${side === two.first ? 1 : 2}-${side}`));
@@ -120,19 +122,22 @@ export function verifyTwoSided(job: TwoSidedJob): { issues: Issue[]; moves: numb
       if (names.length) throw new Error(`Files for the ${side} with nothing to cut`);
       continue;
     }
+    const table = stock.bottom + (side === second ? lost : 0);
+    // With Z zero on the table, a board less cut down than planned stands that much higher.
+    const higher = side === second && doc.stock!.zZero === 'bottom' ? plan.two.boxes[side].zero.z - table : 0;
+    if (Math.abs(higher) > Z_TOL) lifted = true;
     let next = 0;
     const files: ProgramFile[] = names.map((f) => {
       const n = (f.text.match(/\(\s*Operation \d+:/g) ?? []).length;
-      const operations = rows.slice(next, next + n).map(asked);
+      const operations = rows.slice(next, next + n).map(asked).map((a) => ({ ...a, passDepth: a.passDepth + Math.max(0, higher) }));
       next += n;
       return { gcode: f.text, bit: operations[0]!.bit, operations };
     });
     if (next !== rows.length) throw new Error(`${rows.length} toolpaths but ${next} in the files`);
-    const { zero } = plan.two.boxes[side];
-    const table = stock.bottom + (side === second ? lost : 0);
+    const zero = { ...plan.two.boxes[side].zero, z: plan.two.boxes[side].zero.z - higher };
     // Only pin holes may go on into the table.
     const into = rows.some((r) => r.feature?.kind === 'pins') ? two.pins!.into : 0;
-    for (const r of rows) if (r.feature?.kind !== 'pins' && r.moves.some((m) => m.z < table - (r.into ?? 0) - Z_TOL)) add('below-stock', `${r.spec.name} cuts into the table`);
+    for (const r of rows) if (r.feature?.kind !== 'pins' && r.moves.some((m) => m.z - higher < table - (r.into ?? 0) - Z_TOL)) add('below-stock', `${r.spec.name} cuts into the table`);
     const run = check(
       files,
       { minX: stock.minX - zero.x, maxX: stock.maxX - zero.x, minY: stock.minY - zero.y, maxY: stock.maxY - zero.y, bottom: table - into - zero.z, top: stock.top - zero.z },
@@ -143,6 +148,9 @@ export function verifyTwoSided(job: TwoSidedJob): { issues: Issue[]; moves: numb
     if (side === two.first) lost = stock.top - (run.grid.h.reduce((a, b) => Math.max(a, b), -Infinity) + zero.z);
     grids[side] = run.grid;
   }
+
+  // Cut at another height than the model has it: only the moves can be judged.
+  if (lifted) return { issues, moves, faces: Object.keys(grids).length };
 
   // Put the two faces back together, in the sketch's coordinates.
   const { minX, maxX, minY, maxY, top, bottom } = stock;
@@ -205,8 +213,10 @@ export function verifyTwoSided(job: TwoSidedJob): { issues: Issue[]; moves: numb
           note('gouge', keepTop - hi, x, y, 'Top cut too deep');
           note('gouge', lo - keepBottom, x, y, 'Bottom cut too deep');
           if (open && job.complete) {
-            note('not-cleared', hi - keepTop, x, y, 'Wood left on top');
-            note('not-cleared', keepBottom - lo, x, y, 'Wood left underneath');
+            // A lone cell is a whisker between passes set wide apart, as in verify.ts.
+            const lone = (side: Side, h: number) => [[cell, 0], [-cell, 0], [0, cell], [0, -cell]].every(([dx, dy]) => cut(side, x + dx!, y + dy!) < h - Z_TOL);
+            if (hi - keepTop > Z_TOL && !lone('top', hi)) note('not-cleared', hi - keepTop, x, y, 'Wood left on top');
+            if (keepBottom - lo > Z_TOL && !lone('bottom', top + bottom - lo)) note('not-cleared', keepBottom - lo, x, y, 'Wood left underneath');
           }
         }
       } else if (edge > reach + near && !flat && !two.pins) {

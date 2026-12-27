@@ -223,6 +223,31 @@ export function makeJob(seed: number, { drill = false } = {}): Job {
     if (hole) patch.toolId = hole.bit!.id;
     if (Object.keys(patch).length) doc = run(doc, { type: 'updateToolpath', id: t.id, patch: patch as Partial<Toolpath> });
   }
+  // Tabs of their own size, at picked spots, and cuts that go on into the spoilboard or stop a hair short.
+  for (const row of planCam(doc).rows) {
+    const t = row.toolpath!;
+    if (row.error || !row.through || !row.region || row.depth === null) continue;
+    const patch: Record<string, unknown> = {};
+    if (r.chance(0.35)) patch.cutDepth = row.depth + (t.op !== 'profileOutside' || r.chance(0.8) ? r.num(0.05, 5) : -0.1);
+    if (t.tabs > 0) {
+      if (r.chance(0.3)) patch.tabWidth = r.num(2, 12);
+      if (r.chance(0.3)) patch.tabHeight = r.num(0.5, 6);
+      if (r.chance(0.35)) {
+        const line = r.pick(row.region).map((p) => ({ x: p.x / 1000, y: p.y / 1000 }));
+        const apart = 3 * (12 + row.tool!.diameter);
+        const spots: { x: number; y: number }[] = [];
+        for (let k = 0; k < 12 && spots.length < t.tabs; k++) {
+          const i = r.int(0, line.length - 1);
+          const [a, b, t] = [line[i]!, line[(i + 1) % line.length]!, r.num(0.2, 0.8)];
+          const p = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+          if (spots.every((q) => Math.hypot(p.x - q.x, p.y - q.y) > apart)) spots.push(p);
+        }
+        Object.assign(patch, { tabs: spots.length, tabPoints: spots });
+        notes.push(`${t.name}: ${spots.length} picked tabs`);
+      }
+    }
+    if (Object.keys(patch).length) doc = run(doc, { type: 'updateToolpath', id: t.id, patch: patch as Partial<Toolpath> });
+  }
   if (cutKeys.length && r.chance(0.35)) {
     // One made by hand on a picked shape, cutting no deeper than the pocket there.
     const c = r.pick(cutKeys);

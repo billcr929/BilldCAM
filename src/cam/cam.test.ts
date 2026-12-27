@@ -427,6 +427,9 @@ describe('toolpaths made by hand', () => {
     const at = picked.moves.filter((m) => m.kind === 'cut' && m.z > 0.05 && m.z < 0.2 * IN);
     expect(at.length).toBeGreaterThan(0);
     expect(at.every((m) => Math.abs(m.x) < 0.6 * IN)).toBe(true);
+    // Tabs are never lost without a word.
+    expect(cutOut({ tabPoints: [] }).error).toBe('Pick where the tabs go');
+    expect(cutOut({ tabPoints: [{ x: 0, y: 2.1 * IN }, { x: 0, y: 4 * IN }] }).error).toBe('A tab spot is off the cut: pick the tabs again');
   });
 
   it('pockets a picked shape to the depth typed in, and a hand-made outside profile goes through with tabs', () => {

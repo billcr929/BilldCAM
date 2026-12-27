@@ -16,10 +16,10 @@ import { activeBoard, openBoard } from '../core/boardCommands';
 import { stepPaths, type BuiltModel } from '../core/solid';
 import { MIN_AREA, SCALE, areaMm2, centre, meet, minus, offset, pieces, rectPaths, sweptByLoops, unite } from './clip';
 import { RAPID_SPEED } from './gcode';
-import { APPROACH, MoveList, moveSeconds, passDepths, type Move } from './moves';
+import { APPROACH, MoveList, moveSeconds, passDepths, type Move, type Pt } from './moves';
 import { pocket, type CutParams } from './pocket';
 import { restPocket, type EarlierCut } from './rest';
-import { profile, profileLoops, type TabPlan, type Tabs } from './profile';
+import { distanceTo, PICK_REACH, profile, profileLoops, type TabPlan, type Tabs } from './profile';
 import { OPS_FOR, camModel, featureFor, recognize, uncutSteps, type CamFeature } from './recognize';
 import { boardSpans, boardUnder, boxesOverlap, modelOnBoard } from './boards';
 import { modelOnSheet, piecesOn, shapesRegion } from './sheets';
@@ -28,7 +28,7 @@ import { plugBoard, workBoard } from '../core/inlayCommands';
 import { inlayTarget, plugOnce, moved, type InlayHalf } from './inlayPlan';
 import { resolveStock, type StockBox } from './stock';
 import { vcarve, wallSlope, type VCarveJob, type VCarveResult } from './vcarve';
-import { discs, otherSide, pinCentres, sideBoxes, turnModel, turnMoves, turnOf, turnPaths, type Turn } from './turn';
+import { discs, otherSide, pinCentres, sideBoxes, turnModel, turnMoves, turnOf, turnPaths, turnXY, type Turn } from './turn';
 import { twoSidedFeatures } from './sides';
 import { looseParts, type Finished, type TabStrip } from './tabs';
 import { reliefBox } from './relief/place';
@@ -701,9 +701,22 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
   // Bill (12-27): tab width and height are the toolpath's own, and tabs can stand at picked spots.
   const tabHeight = spec.tabHeight ?? m.tabHeight;
   // Tabs go wherever they are ticked, through or not: Bill's cut stopped 0.005" short and lost them.
-  const tabs = spec.op !== 'pocket' && spec.tabs > 0 ? { count: spec.tabs, width: spec.tabWidth ?? m.tabWidth, height: tabHeight + Math.max(0, stock.bottom - bottom), ...(spec.tabPoints ? { at: spec.tabPoints.map((q) => [q.x, q.y] as const) } : {}) } : null;
+  const tabs = spec.op !== 'pocket' && spec.tabs > 0 ? { count: spec.tabs, width: spec.tabWidth ?? m.tabWidth, height: tabHeight + Math.max(0, stock.bottom - bottom), ...(spec.tabPoints ? { at: [] } : {}) } : null;
   const side = spec.op === 'profileOutside' ? 'outside' : 'inside';
   const areas = pieces(region);
+  // Picked tabs, by the area each is on. They are picked on the drawing, so they turn over with the board.
+  const picked = areas.map((): Pt[] => []);
+  if (tabs?.at) {
+    if (!spec.tabPoints?.length) return { ...empty, tool, cut, error: 'Pick where the tabs go' };
+    for (const q of spec.tabPoints) {
+      const { x, y } = setup.turn ? turnXY(q, setup.turn) : q;
+      const far = areas.map((a) => distanceTo(a, [x, y]));
+      const nearest = Math.min(...far);
+      // Never a tab less without saying so.
+      if (nearest > PICK_REACH + radius) return { ...empty, tool, cut, error: 'A tab spot is off the cut: pick the tabs again' };
+      picked[far.indexOf(nearest)]!.push([x, y]);
+    }
+  }
   const drills = tool.type === 'flat' && spec.op !== 'profileOutside' ? areas.filter((a) => sameSize(a, tool.diameter)) : [];
   const isDrill = (area: Paths64) => drills.length > 0 && (areas.length === 1 || drills.includes(area));
   // Never cut into what the model keeps: a neighbouring part closer than the
@@ -749,6 +762,7 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
       return null;
     }
     const k = Math.max(0, areas.indexOf(region));
+    if (tabs?.at) tabs = picked[k]!.length ? { ...tabs, at: picked[k]! } : null;
     // Pieces of one toolpath lift over each other's tabs, like separate toolpaths do.
     const others = [...work.others, ...work.mine.filter((_, i) => i !== k).flat()];
     const tabPlan: TabPlan = { centres: [], starts: [], span: 0, strips: (work.own[k] = []) };

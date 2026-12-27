@@ -5,6 +5,7 @@
 
 import { areaPaths, type Path64, type Paths64 } from 'clipper2-ts';
 import { MIN_AREA, SCALE, areaMm2, offset, pieces, simplifyLoops } from './clip';
+import { distToSegment } from '../core/geometry';
 import { APPROACH, passDepths, type MoveList, type Pt } from './moves';
 import { insideArea, type CutParams } from './pocket';
 import { LoopPath, firstPast, rampLength } from './ramp';
@@ -20,7 +21,11 @@ export interface Tabs {
 }
 
 /** A picked tab spot counts for a loop this close to it, mm (more for wide bits). */
-const PICK_REACH = 10;
+export const PICK_REACH = 10;
+
+/** How far a point is from the outlines of an area, mm. */
+export const distanceTo = (area: Paths64, q: Pt): number =>
+  Math.min(...area.flatMap((path) => toPts(path).map((a, i, all) => distToSegment(q, a, all[(i + 1) % all.length]!))));
 
 const toPts = (p: Path64): Pt[] => p.map((q) => [q.x / SCALE, q.y / SCALE] as const);
 
