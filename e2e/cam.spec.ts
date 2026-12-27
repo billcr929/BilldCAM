@@ -362,7 +362,7 @@ test('makes a toolpath by hand: pick shapes, depths, finishing, save to bit', as
   await expect(cam(page).getByLabel('Chip load')).toHaveCount(0);
   // Multiple depths: on, with the pass depth from the bit.
   await expect(cam(page).getByLabel('Multiple depths')).toBeChecked();
-  await expect(cam(page).getByLabel('Depth per pass')).toHaveValue('0.125');
+  await expect(cam(page).getByLabel('Pass depth', { exact: true })).toHaveValue('0.125');
   // A finishing stepdown and side finishing passes.
   await cam(page).getByLabel('Finishing stepdown').click();
   await cam(page).getByLabel('Finishing stepdown depth').fill('0.01');
@@ -383,11 +383,11 @@ test('makes a toolpath by hand: pick shapes, depths, finishing, save to bit', as
     expect(d.toolpaths[0]!.sideFinish).toMatchObject({ passes: 2, repeat: true });
     expect(d.toolpaths[0]!.sideFinish!.feed).toBeCloseTo(40 * 25.4, 6);
   }
-  // The bit's numbers fold away under it.
-  await cam(page).getByRole('button', { name: /Bit numbers/ }).click();
+  // The bit's parameters fold away under it.
+  await cam(page).getByRole('button', { name: /Bit parameters/ }).click();
   await expect(cam(page).getByLabel('Spindle speed')).toHaveCount(0);
   await expect(cam(page).locator('.nums-sum')).toContainText('18000 rpm');
-  await cam(page).getByRole('button', { name: /Bit numbers/ }).click();
+  await cam(page).getByRole('button', { name: /Bit parameters/ }).click();
   await expect(cam(page).getByLabel('Spindle speed')).toBeVisible();
 
   // Save to bit: the numbers become the bit's, and the toolpath follows the bit.

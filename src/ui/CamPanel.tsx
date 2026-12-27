@@ -698,16 +698,21 @@ function DepthDiagram(props: { units: Units; start: number | null; depth: number
   const y0 = 4;
   const ys = y0 + s * scale;
   const yd = ys + d * scale;
+  // Labels sit in a column on the right, each at its own line but never on top of the one above.
+  const yTop = y0 + 3;
+  const yStart = Math.max(ys + 3, yTop + 10);
+  const yCut = Math.max((ys + yd) / 2 + 3, (s > 0 ? yStart : yTop) + 10);
   return (
     <div className="depth-diagram" aria-hidden="true">
-      <svg width="132" height={h + 2} viewBox={`0 0 132 ${h + 2}`}>
+      <svg width="170" height={Math.max(h, yCut + 2) + 2} viewBox={`0 0 170 ${Math.max(h, yCut + 2) + 2}`}>
         <path d={`M4 ${y0} H40 V${ys} ${s > 0 ? 'H44 ' : ''}V${yd} H76 V${ys} ${s > 0 ? 'H80 ' : ''}V${y0} H112 V${props.through ? yd : h} H4 Z`} className="dd-stock" />
         <line x1="2" x2="114" y1={y0} y2={y0} className="dd-top" />
-        {s > 0 && <line x1="40" x2="80" y1={ys} y2={ys} className="dd-start" />}
+        {s > 0 && <line x1="40" x2="114" y1={ys} y2={ys} className="dd-start" />}
         <line x1="60" x2="60" y1={ys} y2={yd} className="dd-arrow" />
-        <text x="116" y={y0 + 3}>Top</text>
-        {s > 0 && <text x="84" y={ys + 3}>Start</text>}
-        <text x="64" y={(ys + yd) / 2 + 3}>Cut depth</text>
+        <line x1="60" x2="114" y1={(ys + yd) / 2} y2={(ys + yd) / 2} className="dd-lead" />
+        <text x="118" y={yTop}>Top</text>
+        {s > 0 && <text x="118" y={yStart}>Start</text>}
+        <text x="118" y={yCut}>Cut depth</text>
       </svg>
     </div>
   );
@@ -908,7 +913,7 @@ function SettingsForm(props: SettingsProps) {
             setNumsOpen(!numsOpen);
           }}
         >
-          {showNums ? '▾' : '▸'} Bit numbers
+          {showNums ? '▾' : '▸'} Bit parameters
         </button>
         {!showNums && <span className="grow muted nums-sum">{numbersLine(cut, u, needsStepover(tp))}</span>}
       </div>
@@ -920,6 +925,7 @@ function SettingsForm(props: SettingsProps) {
         flutes={tool?.flutes ?? 2}
         pocket={needsStepover(tp)}
         noChip
+        noStepdown={!isCarve && !isClearing && !tp.carve && !tp.inlay}
         exprs={tp.exprs ?? {}}
         onChange={(k, v, e) => patch({ [k]: v === undefined || (v === base[k] && !e) ? undefined : v, exprs: { [k]: e } })}
       />}
@@ -1020,10 +1026,10 @@ function SettingsForm(props: SettingsProps) {
             <input type="checkbox" checked={!tp.singleDepth} onChange={(e) => patch({ singleDepth: e.target.checked ? undefined : true })} />
             <span>Multiple depths</span>
           </label>
-          {!tp.singleDepth && (
+          {(!tp.singleDepth || cut.stepdown === undefined) && (
             <div className="form-row sub">
               <span className={'form-label' + (tp.stepdown !== undefined ? ' changed' : '')}>Pass depth</span>
-              <OptLength label="Depth per pass" mm={tp.stepdown} placeholder={base.stepdown} units={u} {...linked('stepdown')} onValue={(v, e) => patch({ stepdown: v === base.stepdown && !e ? undefined : v, exprs: { stepdown: e } })} />
+              <OptLength label="Pass depth" mm={cut.stepdown} units={u} {...linked('stepdown')} onValue={(v, e) => patch({ stepdown: v === base.stepdown && !e ? undefined : v, exprs: { stepdown: e } })} />
             </div>
           )}
           {tp.op === 'pocket' && (

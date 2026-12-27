@@ -9,7 +9,7 @@ import { profile, type TabPlan } from './profile';
 import { MoveList } from './moves';
 import type { Command } from '../core/commands';
 import { exportGcode, postJob, simPrograms } from './export';
-import { depthsForShapes, planCam, proposalFor, type CamPlan } from './plan';
+import { depthsForShapes, FROM_TOP, planCam, proposalFor, type CamPlan } from './plan';
 import { camModel, recognize } from './recognize';
 import { resolveStock, type StockBox } from './stock';
 import { MATERIALS } from './materials';
@@ -929,5 +929,7 @@ describe('a round hole the bit’s own size', () => {
     const r = row(shelf(0.25 * IN, [[0, 0]], 10, { startDepth: 6, cutDepth: 4 }));
     expect(r.error).toBeNull();
     expect(Math.min(...r.moves.slice(0, r.moves.findIndex((m) => m.kind === 'plunge')).map((m) => m.z))).toBeGreaterThan(18);
+    // Bill (12-27) took the start box for broken: the row says why it starts at the top.
+    expect(r.warning).toBe(FROM_TOP);
   });
 });
