@@ -1,5 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { IN, centredStock, rectCommand, run } from '../src/cam/testJobs';
+import { serializeDocument } from '../src/core/file';
+import { createDocument } from '../src/core/model';
+import { findLoops } from '../src/core/regions';
 
 // Stage 5: the coaster (without text) from sketch to G-code. Draw, extrude,
 // pocket, set up stock, OK the proposed toolpaths, simulate, save G-code.
@@ -393,6 +397,21 @@ test('makes a toolpath by hand: pick shapes, depths, finishing, save to bit', as
   await expect(cam(page).getByLabel('Feed rate', { exact: true })).toHaveValue('60.0');
   const doc = await page.evaluate(() => (window as unknown as { billdcam: { getDocument(): { stock: { material: { cuts: { toolId: string; feed: number }[] } } } } }).billdcam.getDocument());
   expect(doc.stock.material.cuts.find((c) => c.toolId === 'em250')!.feed).toBeCloseTo(60 * 25.4, 6);
+});
+
+test('finishing numbers from an older job still show', async ({ page }) => {
+  let doc = run(createDocument('in'), rectCommand(0, 0, 4, 4), { type: 'setStock', stock: centredStock(5, { thickness: { kind: 'custom', t: 0.5 * IN } }) });
+  const key = findLoops(doc, true)[0]!.key;
+  doc = run(doc, {
+    type: 'addToolpath',
+    toolpath: { name: 'Old', op: 'pocket', toolId: 'em250', direction: 'climb', tabs: 0, enabled: true, shapes: [key], cutDepth: 5, bottomFinish: { passes: 2, leave: 0.2, stepover: 0.15 }, sideFinish: { passes: 1, step: 0.1, depth: 2.54, reverse: false } },
+  });
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Control+o')]);
+  await chooser.setFiles({ name: 'old.billd', mimeType: 'application/json', buffer: Buffer.from(serializeDocument(doc)) });
+  await cam(page).getByRole('button', { name: 'Settings for Old' }).click();
+  await expect(cam(page).getByLabel('Side finish pass depth')).toHaveValue('0.100');
+  await expect(cam(page).getByLabel('Finishing stepdown passes')).toHaveValue('2');
+  await expect(cam(page).getByLabel('Finishing stepdown stepover')).toHaveValue('15');
 });
 
 test('a suggestion opens for editing like any toolpath', async ({ page }) => {

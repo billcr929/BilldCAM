@@ -45,9 +45,9 @@ export function asked(row: PlannedRow): Asked {
       ...(cutLength !== undefined && shank !== undefined && stickOut !== undefined && nut !== undefined ? { body: { cutLength, shank, stickOut, nut } } : {}),
     },
     rpm: row.cut!.rpm,
-    feed: row.cut!.feed,
+    feed: Math.max(row.cut!.feed, row.spec.sideFinish?.feed ?? 0),
     plunge: row.cut!.plunge,
-    passDepth: Math.max(row.cut!.stepdown, row.spec.sideFinish?.depth ?? 0, floor ? floor.leave / floor.passes : 0) + (carving ? 0.05 : 0),
+    passDepth: Math.max(row.spec.singleDepth ? Infinity : 0, row.cut!.stepdown, row.spec.sideFinish?.depth ?? 0, floor ? floor.leave / floor.passes : 0) + (carving ? 0.05 : 0),
     // 3D finishing knows the wood only on a grid, so a bite may come out a hair over.
     // Beside the steep walls of a 3D model the last lines shave the side, as a light finishing pass does.
     ...(carving ? { shave: Math.min(0.15, diameter * 0.08) } : {}),

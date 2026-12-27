@@ -423,7 +423,7 @@ export function clipMoves(moves: readonly Move[], u: (p: Point & { readonly kind
       live = { entry: !rode ? 'planned' : us - from < to - us ? 'before' : 'next', start, stage, moves: [], leaves: false };
       runs.push(live);
     }
-    live.moves.push({ kind: b.kind, ...pick(at(t1)), ...(stage ? { stage } : {}) });
+    live.moves.push({ kind: b.kind, ...pick(at(t1)), ...(stage ? { stage } : {}), ...(b.feed === undefined ? {} : { feed: b.feed }) });
     if (t1 < 1 || (Math.abs(ub - to) < EPS && ub > ua)) live.leaves = true;
     if (t1 < 1) live = null;
   }
@@ -431,6 +431,8 @@ export function clipMoves(moves: readonly Move[], u: (p: Point & { readonly kind
   const gone = new Gone();
   for (const run of runs) {
     list.stage = run.stage;
+    // Going in at a seam runs at the feed of what it leads to.
+    list.feed = run.moves[0]!.feed;
     enterRun(run, gone, how, list);
     for (const m of run.moves) list.add(m);
     if (run.entry === 'next') gone.add(run.stage, run.start);

@@ -193,7 +193,7 @@ export function resolveCut(spec: ToolpathSpec, m: Material): { tool: Tool; cut: 
   if ([stepdown, sf?.step, sf?.depth].some((v) => v !== undefined && v < FINEST)) return 'Pass depth is too small';
   if (tool.diameter < FINEST) return `${tool.name}: the diameter is too small`;
   if (rpm! > MOST_RPM) return 'Spindle speed is too high';
-  if (feed! > MOST_FEED || plunge! > MOST_FEED) return 'Feed is too high';
+  if (feed! > MOST_FEED || plunge! > MOST_FEED || (sf?.feed ?? 0) > MOST_FEED) return 'Feed is too high';
   return { tool, cut: { rpm: rpm!, feed: feed!, plunge: plunge!, stepdown: stepdown!, stepover: stepover ?? 0.4 } };
 }
 
@@ -737,8 +737,7 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
       if (roughs && bf) list.stage++;
       if (!error && bf) error = pocket(rough, bottom + floorLeave, bottom, { ...p, stepover: (bf.stepover ?? cut.stepover) * tool.diameter, clear: roughs ? bottom + floorLeave : stock.top }, list, levels);
     } else error = profile(region, from, bottom, side, { ...p, r: radius + sideLeave }, tabs, list, tabPlan, others);
-    // Then the walls, one step at a time, ending exactly on the line.
-    // Then the walls, after all the roughing, at their own feed; a repeat runs the last one again.
+    // Then the walls, one step at a time, ending exactly on the line, at their own feed. A repeat runs the last one again.
     list.feed = sf?.feed;
     for (let k = 1; !error && sf && k <= sf.passes + (sf.repeat ? 1 : 0); k++) {
       list.stage++;

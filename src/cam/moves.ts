@@ -107,7 +107,8 @@ export function moveSeconds(moves: readonly Move[], rates: { feed: number; plung
     const b = moves[i]!;
     const len = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
     if (len === 0) continue;
-    min += len / (b.kind === 'cut' ? rates.feed : b.kind === 'ramp' ? rampFeed(len, a.z - b.z, rates.feed, rates.plunge) : rates[b.kind]);
+    const feed = b.feed ?? rates.feed;
+    min += len / (b.kind === 'cut' ? feed : b.kind === 'ramp' ? rampFeed(len, a.z - b.z, feed, rates.plunge) : rates[b.kind]);
   }
   return min * 60;
 }

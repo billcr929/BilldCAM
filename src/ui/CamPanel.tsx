@@ -8,7 +8,7 @@ import type { BilldDocument, CutNumbers, OpKind, Side, Toolpath } from '../core/
 import { CUT_KEYS, bitFor, clearingFor, restBit, restFor, takesRest, validRampAngle, type ToolpathPatch } from '../core/camCommands';
 import { OPS_FOR } from '../cam/recognize';
 import { formatTime, needsStepover, totalSeconds, type CamPlan, type PlannedRow } from '../cam/plan';
-import { BoxNamesContext, above, CutFields, NumField, OptField, OptLength, Seg, TextField, whole, type Accept } from './fields';
+import { BoxNamesContext, above, CutFields, NumField, OptField, OptLength, OptPercent, Seg, TextField, whole, type Accept } from './fields';
 import { evalLength, type NameLookup } from '../core/expr';
 import { formatLength, type Units } from '../core/units';
 import { toolGroups } from '../cam/materials';
@@ -1039,6 +1039,20 @@ function SettingsForm(props: SettingsProps) {
                   <span className="muted">last pass</span>
                 </div>
               )}
+              {/* Set in an older job: shown, so nothing hidden changes the cut. */}
+              {bf && (bf.passes > 1 || tp.exprs?.['bottom.passes']) && (
+                <div className="form-row sub">
+                  <span className="form-label">Passes</span>
+                  <NumField label="Finishing stepdown passes" value={String(bf.passes)} kind="number" accept={whole(1, 10)} {...linked('bottom.passes')} onValue={(v, e) => patch({ bottomFinish: { ...bf, passes: v }, exprs: { 'bottom.passes': e } })} />
+                </div>
+              )}
+              {bf && (bf.stepover !== undefined || tp.exprs?.['bottom.stepover']) && (
+                <div className="form-row sub">
+                  <span className="form-label">Stepover</span>
+                  <OptPercent label="Finishing stepdown stepover" value={bf.stepover} {...linked('bottom.stepover')} onValue={(v, e) => patch({ bottomFinish: { ...bf, stepover: v }, exprs: { 'bottom.stepover': e } })} />
+                  <span className="muted">% of diameter</span>
+                </div>
+              )}
             </>
           )}
           <label className="form-row check">
@@ -1056,6 +1070,12 @@ function SettingsForm(props: SettingsProps) {
                 <OptLength label="Side finish stepover" mm={sf.step} units={u} {...linked('side.step')} onValue={(v, e) => patch({ sideFinish: { ...sf, step: v }, exprs: { 'side.step': e } })} />
                 <span className="muted">each pass</span>
               </div>
+              {(sf.depth !== undefined || tp.exprs?.['side.depth']) && (
+                <div className="form-row sub">
+                  <span className="form-label">Pass depth</span>
+                  <OptLength label="Side finish pass depth" mm={sf.depth} placeholder={cut.stepdown} units={u} {...linked('side.depth')} onValue={(v, e) => patch({ sideFinish: { ...sf, depth: v }, exprs: { 'side.depth': e } })} />
+                </div>
+              )}
               <div className="form-row sub">
                 <span className="form-label">Feed</span>
                 <OptField label="Side finish feed rate" value={rateText(sf.feed, u)} placeholder={rateText(cut.feed, u)} kind="rate" accept={above} onValue={(v) => patch({ sideFinish: { ...sf, feed: v === undefined || v === cut.feed ? undefined : v } })} />

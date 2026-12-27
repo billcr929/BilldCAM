@@ -187,6 +187,11 @@ describe('one path cut at a seam', () => {
     expect(down).toHaveLength(3);
     down.forEach((z, i) => expect(z).toBeCloseTo((-5 * (i + 1)) / 3));
   });
+  it('keeps a finishing feed of its own, going in at the seam too', () => {
+    const own = path.map((p) => (p.kind === 'rapid' ? p : { ...p, feed: 700 }));
+    for (const share of [[-Infinity, 60], [60, Infinity]] as const) expect(clipMoves(own, x, [share], how).filter((p) => p.kind !== 'rapid').every((p) => p.feed === 700)).toBe(true);
+    expect(clipMoves(path, x, [[60, Infinity]], how).some((p) => 'feed' in p)).toBe(false);
+  });
   it('next tile: feeds down where the last one cut', () => {
     const got = clipMoves(path, x, [[60, Infinity]], how);
     expect(Math.min(...got.map((p) => p.x))).toBe(60);

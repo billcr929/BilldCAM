@@ -212,8 +212,9 @@ export function makeJob(seed: number, { drill = false } = {}): Job {
     if (r.chance(0.3)) Object.assign(patch, rate());
     if (t.op !== 'pocket' && r.chance(0.5)) patch.tabs = r.int(0, 8);
     if (t.op === 'profileInside' && r.chance(0.3)) Object.assign(patch, { op: 'pocket', tabs: 0 });
-    if (r.chance(0.35)) patch.sideFinish = { passes: r.int(1, 3), step: r.num(0.05, 0.6), reverse: r.chance(0.5), ...(r.chance(0.4) ? { depth: r.num(1, 12) } : {}) };
-    if ((patch.op ?? t.op) === 'pocket' && r.chance(0.35)) patch.bottomFinish = { passes: r.int(1, 3), leave: r.num(0, 1.5), stepover: r.num(0.08, 0.6) };
+    if (r.chance(0.35)) patch.sideFinish = { passes: r.int(1, 3), step: r.num(0.05, 0.6), reverse: r.chance(0.5), ...(r.chance(0.4) ? { depth: r.num(1, 12) } : {}), ...(r.chance(0.5) ? { feed: r.num(300, 5000) } : {}), ...(r.chance(0.3) ? { repeat: true } : {}) };
+    if ((patch.op ?? t.op) === 'pocket' && r.chance(0.35)) patch.bottomFinish = { passes: r.int(1, 3), leave: r.num(0, 1.5), ...(r.chance(0.6) ? { stepover: r.num(0.08, 0.6) } : {}) };
+    if (r.chance(0.2)) patch.singleDepth = true;
     // Ramps and arcs come with PR 12; without it these two are ignored.
     if (r.chance(0.2)) patch.plungeStraight = true;
     else if (r.chance(0.4)) patch.rampAngle = r.num(0.5, 45);

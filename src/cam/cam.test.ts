@@ -8,7 +8,7 @@ import { pocketRings } from './pocket';
 import { profile, type TabPlan } from './profile';
 import { MoveList } from './moves';
 import type { Command } from '../core/commands';
-import { postJob, simPrograms } from './export';
+import { exportGcode, postJob, simPrograms } from './export';
 import { depthsForShapes, planCam, proposalFor, type CamPlan } from './plan';
 import { camModel, recognize } from './recognize';
 import { resolveStock, type StockBox } from './stock';
@@ -380,9 +380,18 @@ describe('toolpaths made by hand', () => {
     const finishCuts = (r: typeof once) => r.moves.filter((m) => m.feed !== undefined && m.kind === 'cut').length;
     expect(finishCuts(side(true))).toBeGreaterThan(finishCuts(once));
     // The G-code writes the finish feed.
-    const job = postJob(make({ cutDepth: 0.2 * IN, sideFinish: { passes: 1, step: 0.01 * IN, reverse: false, feed: 30 * IN } }), planCam(make({ cutDepth: 0.2 * IN, sideFinish: { passes: 1, step: 0.01 * IN, reverse: false, feed: 30 * IN } })), 't');
-    if (typeof job === 'string') throw new Error(job);
-    expect(JSON.stringify(job)).toBeTruthy();
+    const slow = make({ cutDepth: 0.2 * IN, sideFinish: { passes: 1, step: 0.01 * IN, reverse: false, feed: 30 * IN } });
+    const files = exportGcode(slow, planCam(slow), 't', 'perBit');
+    if (typeof files === 'string') throw new Error(files);
+    expect(files[0]!.text).toMatch(/F30(\.0*)?\b/);
+    // The time shown counts it, and it has the same limit as any other feed.
+    const at = (feed?: number) => planCam(make({ cutDepth: 0.2 * IN, sideFinish: { passes: 1, step: 0.01 * IN, reverse: false, ...(feed ? { feed } : {}) } })).rows[0]!;
+    expect(at(5 * IN).seconds).toBeGreaterThan(at().seconds + 30);
+    expect(at(1e9).error).toBe('Feed is too high');
+    // Saved with the job.
+    const kept = make({ cutDepth: 0.2 * IN, singleDepth: true, sideFinish: { passes: 1, step: 0.01 * IN, reverse: false, feed: 30 * IN, repeat: true } });
+    const back = parseDocument(serializeDocument(kept));
+    expect(back.toolpaths[0]).toMatchObject({ singleDepth: true, sideFinish: { feed: 30 * IN, repeat: true } });
   });
 
   it('says what is missing: shapes, cut depth, room in the stock', () => {
