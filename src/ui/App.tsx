@@ -119,6 +119,9 @@ function emptyStock(library: BitLibrary): Stock {
   };
 }
 
+/** A shape pick for a toolpath not made yet: `new:` and its kind. */
+const NEW_PICK = 'new:';
+
 export function App({ autosave }: { autosave: Autosaver }) {
   const store = useStore();
   const doc = useDocument();
@@ -196,6 +199,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const depthSide = build ? buildSide : camSide;
   /** The hand-made toolpath whose shapes are being clicked. */
   const [tpShapePick, setTpShapePick] = useState<string | null>(null);
+  /** Smart suggestions, only while asked for (Bill 12-21): their lines stay off the drawing until then. */
+  const [suggesting, setSuggesting] = useState(false);
   /** The toolpath whose settings are open in the CAM panel. */
   const [openToolpath, setOpenToolpath] = useState<string | null>(null);
   /** The bit library screen, and the toolpath it is picking a bit for. */
@@ -543,7 +548,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
     // Everything is drawn as seen from the top, so the bottom's toolpaths are turned back.
     const paths = stockDraft || inlayDraft || !plan
       ? []
-      : [...plan.rows, ...plan.proposals]
+      : [...plan.rows, ...(suggesting ? plan.proposals : [])]
           .filter((r) => (!r.toolpath || r.toolpath.enabled) && (!plan.two || r.side === camSide || r.spec.key === pickedRow))
           // 3D toolpaths cover the whole model with lines, so they show only while picked.
           .filter((r) => !r.spec.carve || r.spec.key === pickedRow)
@@ -574,7 +579,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
       return l ? [l.polygon] : [];
     });
     return { stock: outline, zero: zero ? [zero.x, zero.y] : null, mirrored, pins, seams: split ? { axis: split.axis, at: split.seams } : undefined, paths, shapeIds: idsOf(shapes), outlines, sheets, labels, art };
-  }, [nestOverlay, doc, draft, inlayDraft, inlayJob, openId, boardName, stockDraft, draftBox, plan, tiles, pickedRow, tpShapePick, camSide]);
+  }, [nestOverlay, doc, draft, inlayDraft, inlayJob, openId, boardName, stockDraft, draftBox, plan, tiles, pickedRow, tpShapePick, camSide, suggesting]);
   const cam3d = useMemo((): Cam3D | null => {
     if (!camOverlay) return null;
     if (stockDraft) {
@@ -589,9 +594,9 @@ export function App({ autosave }: { autosave: Autosaver }) {
     const others = boards.flatMap((b) => (b.board.setup && typeof b.stock !== 'string' ? [b.stock] : []));
     // 3D has room for both faces' toolpaths.
     const turn = plan?.two?.turn;
-    const all = !plan ? [] : [...plan.rows, ...plan.proposals].filter((r) => !r.toolpath || r.toolpath.enabled);
+    const all = !plan ? [] : [...plan.rows, ...(suggesting ? plan.proposals : [])].filter((r) => !r.toolpath || r.toolpath.enabled);
     return { stock: box, others, paths: sim ? [] : turn ? all.map((r) => ({ moves: r.side === 'bottom' ? turnMoves(r.moves, turn) : r.moves, on: r.spec.key === pickedRow })) : camOverlay.paths, sim: sim?.grid ?? null };
-  }, [camOverlay, boards, stockDraft, draftBox, plan, sim, pickedRow]);
+  }, [camOverlay, boards, stockDraft, draftBox, plan, sim, pickedRow, suggesting]);
 
   const shownStock = stockDraft ? (typeof draftBox === 'string' ? null : draftBox) : plan && typeof plan.stock !== 'string' ? plan.stock : null;
   const reliefs = doc.reliefs;
@@ -1252,19 +1257,47 @@ export function App({ autosave }: { autosave: Autosaver }) {
     const depths = plan ? depthsForShapes(now, plan, shapes, side) : null;
     const id = `T${now.nextId}`;
     const n = now.toolpaths.filter((t) => t.op === op && !t.clears).length + 1;
+    // Nothing to cut yet: no toolpath until a shape is clicked (Bill, 12-27).
+    if (shapes.length === 0) {
+      if (picked.size > 0) showError('Nothing closed is selected');
+      closeTrace();
+      closeBars();
+      setTool('select');
+      if (view !== '2d') show('2d');
+      setTpShapePick(`${NEW_PICK}${op}`);
+      return;
+    }
     const err = store.dispatch({
       type: 'addToolpath',
       toolpath: startToolpath({ name: `${OP_NAMES[op]} ${n}`, op, toolId: bitFor(op, material), direction: 'climb', tabs: 0, enabled: true, shapes, ...(side ? { side } : {}), ...depths }, sections),
     });
     if (err) return showError(err);
-    if (picked.size > 0 && shapes.length === 0) showError('Nothing closed is selected');
     closeTrace();
     closeBars();
     setTool('select');
     setOpenToolpath(id);
     setPickedRow(id);
-    if (shapes.length === 0 && view !== '2d') show('2d');
-    setTpShapePick(shapes.length === 0 ? id : null);
+    setTpShapePick(null);
+  };
+  /** The first shape clicked for a new toolpath: only now is the toolpath made. Its id, or null. */
+  const startPickedToolpath = (op: OpKind): string | null => {
+    const now = store.getDocument();
+    if (!now.stock) return null;
+    const side = now.stock.twoSided && camSideTab === 'bottom' ? ('bottom' as const) : undefined;
+    const id = `T${now.nextId}`;
+    const n = now.toolpaths.filter((t) => t.op === op && !t.clears).length + 1;
+    const err = store.dispatch({
+      type: 'addToolpath',
+      toolpath: startToolpath({ name: `${OP_NAMES[op]} ${n}`, op, toolId: bitFor(op, now.stock.material), direction: 'climb', tabs: 0, enabled: true, shapes: [], ...(side ? { side } : {}) }, sections),
+    });
+    if (err) {
+      showError(err);
+      return null;
+    }
+    setOpenToolpath(id);
+    setPickedRow(id);
+    setTpShapePick(id);
+    return id;
   };
   /** A toolpath that carves the picked 3D model, or the newest one. */
   const newCarving = (op: OpKind) => {
@@ -1323,14 +1356,19 @@ export function App({ autosave }: { autosave: Autosaver }) {
         },
       };
     }
+    const pendingOp = tpShapePick?.startsWith(NEW_PICK) && !stockDraft ? (tpShapePick.slice(NEW_PICK.length) as OpKind) : null;
     const tp = tpShapePick && !stockDraft ? doc.toolpaths.find((t) => t.id === tpShapePick && t.shapes) : undefined;
-    if (tp) {
+    if (tp || pendingOp) {
       return {
         kind: 'shape',
         onShape: (p, tol) => pickInTurn(async () => {
+          // A click on empty space doesn't start a toolpath.
+          if (pendingOp && !shapePicker(store.getDocument())(p, tol)) return;
+          const tpId = pendingOp ? startPickedToolpath(pendingOp) : tpShapePick;
+          if (!tpId) return;
           // The shapes as the click before left them, and depths to go with them.
           const { doc, plan } = await planNow(true);
-          const tp = doc.toolpaths.find((t) => t.id === tpShapePick);
+          const tp = doc.toolpaths.find((t) => t.id === tpId);
           if (!tp?.shapes) return;
           // Each click adds a shape, or takes it off again.
           const loops = findLoops(doc, true);
@@ -1944,7 +1982,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
   ];
 
   const toolInUse = textDraft ? 'text' : tools.mode ? tools.mode : nesting ? 'nest' : nodesOn ? 'nodes' : closeOpen ? 'close' : offsetOpen ? 'off' : pattern && !pattern.id ? 'pat' : inlayDraft?.id === null ? 'inlay' : build && !build.stepId ? (build.kind === 'extrude' ? 'ext' : build.kind) : tool;
-  const activeTools = new Set([toolInUse, ...(tableShown ? ['table'] : [])]);
+  // A toolpath button stays lit while its first shape is being picked.
+  const activeTools = new Set([toolInUse, ...(tableShown ? ['table'] : []), ...(tpShapePick?.startsWith(NEW_PICK) ? [tpShapePick.slice(NEW_PICK.length)] : [])]);
 
   return (
     <SectionsContext.Provider value={sections}>
@@ -2372,6 +2411,9 @@ export function App({ autosave }: { autosave: Autosaver }) {
             )
           }
           shapePick={tpShapePick}
+          suggesting={suggesting}
+          onSuggesting={setSuggesting}
+          pendingOp={tpShapePick?.startsWith(NEW_PICK) ? (tpShapePick.slice(NEW_PICK.length) as OpKind) : null}
           onShapePick={(id) => {
             if (id && view !== '2d') show('2d');
             if (id) tools.stop();

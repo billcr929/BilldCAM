@@ -222,6 +222,7 @@ select.fld { padding: 0 4px; }
 .tp-name { font-weight: 600; display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tp-sub { font-size: 11px; color: #5B6470; }
 .tp-error { font-size: 11px; color: #B4532A; }
+.tp-pending { display: flex; align-items: center; gap: 8px; padding: 8px 10px; margin-bottom: 6px; border: 1px dashed var(--accent, #177274); border-radius: 6px; font-size: 12px; }
 .tp-row.bad .tp-name { color: #B4532A; }
 .tp-row.off .tp-name { color: #8A929C; }
 .tp-op { width: 118px; flex: none; }

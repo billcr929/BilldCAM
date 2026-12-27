@@ -30,8 +30,16 @@ interface Doc {
   toolpaths: { toolId: string }[];
   stock: { material: { tools: { id: string; name: string }[] } };
 }
+async function clickAt(page: Page, xIn: number, yIn: number) {
+  const box = (await page.getByTestId('view-2d').boundingBox())!;
+  const scale = Math.min(box.width - 80, box.height - 80) / (12 * 25.4);
+  const [x, y] = [box.x + box.width / 2 + xIn * 25.4 * scale, box.y + box.height / 2 - yIn * 25.4 * scale];
+  await page.mouse.move(x, y);
+  await page.mouse.click(x, y);
+}
 const getDoc = (page: Page) => page.evaluate(() => (window as unknown as { billdcam: { getDocument(): unknown } }).billdcam.getDocument()) as Promise<Doc>;
 
+/** Stock set up, then a 2" circle to cut. */
 async function setUpStock(page: Page) {
   await openSetup(page);
   for (const [label, v] of [['Width', '6'], ['Length', '6'], ['Thickness', '0.75']] as const) {
@@ -40,6 +48,12 @@ async function setUpStock(page: Page) {
     await box.press('Enter');
   }
   await setup(page).getByRole('button', { name: 'OK' }).click();
+  await expect(page.getByTestId('view-2d')).toBeVisible();
+  await page.evaluate(() => (window as unknown as { billdcam: { fitView(...b: number[]): void } }).billdcam.fitView(-6 * 25.4, -6 * 25.4, 6 * 25.4, 6 * 25.4));
+  await page.keyboard.press('c');
+  await clickAt(page, 0, 0);
+  await clickAt(page, 1, 0);
+  await page.keyboard.press('Escape');
 }
 
 test('makes, copies, finds and deletes bits, and keeps them after a restart', async ({ page }) => {
@@ -104,6 +118,7 @@ test('Cancel drops the edits, Escape does not', async ({ page }) => {
 test('picks a new library bit for a toolpath; deleting it keeps the job’s copy', async ({ page }) => {
   await setUpStock(page);
   await cam(page).getByLabel('New toolpath').selectOption('pocket');
+  await clickAt(page, 0, 0);
   await cam(page).getByRole('button', { name: 'Pick bit from library' }).click();
   await expect(lib(page).getByText('Bit for Pocket 1')).toBeVisible();
   await expect(lib(page).getByRole('button', { name: '1/4" Flat End Mill' })).toHaveAttribute('aria-pressed', 'true');
@@ -133,6 +148,7 @@ test('picks a new library bit for a toolpath; deleting it keeps the job’s copy
 test('new bit types: their own sizes, wrong sizes stopped, and refused for a pocket', async ({ page }) => {
   await setUpStock(page);
   await cam(page).getByLabel('New toolpath').selectOption('pocket');
+  await clickAt(page, 0, 0);
   await cam(page).getByRole('button', { name: 'Pick bit from library' }).click();
   await lib(page).getByLabel('New bit').selectOption('taperball');
   await type(page, 'Bit name', 'Relief 1/16');

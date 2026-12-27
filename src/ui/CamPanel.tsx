@@ -88,6 +88,10 @@ interface Props {
   onSide(side: Side): void;
   /** The hand-made toolpath whose shapes are being clicked in the 2D view. */
   shapePick: string | null;
+  /** A new toolpath waiting for its first shape: it isn't made until one is clicked. */
+  pendingOp?: OpKind | null;
+  suggesting?: boolean;
+  onSuggesting?(on: boolean): void;
   onShapePick(id: string | null): void;
   /** A toolpath's numbers were saved to its bit: keep them for later jobs. */
   onSavedToBit(toolId: string): void;
@@ -160,8 +164,10 @@ export function CamPanel(props: Props) {
     setDropAt(null);
     setArmed(null);
   };
-  /** Smart suggestions show only when asked for. */
-  const [suggesting, setSuggesting] = useState(false);
+  /** Smart suggestions show only when asked for; the drawing shows their lines only then too. */
+  const [ownSuggesting, setOwnSuggesting] = useState(false);
+  const suggesting = props.suggesting ?? ownSuggesting;
+  const setSuggesting = props.onSuggesting ?? setOwnSuggesting;
 
   if (props.hidden) return null;
   if (!open) {
@@ -559,7 +565,15 @@ export function CamPanel(props: Props) {
                 {doc.toolpaths.length > 0 && <div data-testid="kept-toolpaths">{doc.toolpaths.length === 1 ? '1 toolpath kept' : `${doc.toolpaths.length} toolpaths kept`}</div>}
               </div>
             )}
-            {stock && plan && shown.length === 0 && proposals.length === 0 && <div className="empty">{suggesting ? 'Nothing to suggest' : 'No toolpaths'}</div>}
+            {stock && props.pendingOp && (
+              <div className="tp-pending" role="status" data-testid="tp-pending">
+                <span className="grow">New {OP_NAMES[props.pendingOp]}: pick the shapes to cut</span>
+                <button className="btn small" onClick={() => props.onShapePick(null)}>
+                  Cancel
+                </button>
+              </div>
+            )}
+            {stock && plan && shown.length === 0 && proposals.length === 0 && !props.pendingOp && <div className="empty">{suggesting ? 'Nothing to suggest' : 'No toolpaths'}</div>}
             {shown.length > 0 && <ul className="tp-list">{shown.map((r, i) => row(r, false, i))}</ul>}
             {proposals.length > 0 && (
               <>

@@ -323,11 +323,14 @@ test('makes a toolpath by hand: pick shapes, depths, finishing, save to bit', as
   await setup.getByRole('button', { name: 'OK' }).click();
 
   await cam(page).getByLabel('New toolpath').selectOption('pocket');
-  await expect(cam(page).getByText('Pocket 1')).toBeVisible();
-  await expect(cam(page).getByText('Pick the shapes to cut')).toBeVisible();
-  await expect(cam(page).getByRole('button', { name: 'Pick shapes' })).toHaveAttribute('aria-pressed', 'true');
+  // No toolpath is made until a shape is clicked.
+  await expect(cam(page).getByTestId('tp-pending')).toContainText('pick the shapes to cut');
+  expect((await page.evaluate(() => (window as unknown as { billdcam: { getDocument(): { toolpaths: unknown[] } } }).billdcam.getDocument())).toolpaths).toHaveLength(0);
   await clickAt(page, 0.5, 0.5);
+  await expect(cam(page).getByText('Pocket 1')).toBeVisible();
+  await expect(cam(page).getByTestId('tp-pending')).toHaveCount(0);
   await expect(cam(page).getByText('1 shape', { exact: true })).toBeVisible();
+  await expect(cam(page).getByRole('button', { name: 'Pick shapes' })).toHaveAttribute('aria-pressed', 'true');
   // The depth comes from the Cut that made the shape, as an equation that follows it.
   await expect(cam(page).getByLabel('Cut depth')).toHaveValue('Pocket1.depth');
   await expect(cam(page).getByLabel('Start depth')).toHaveValue('0.000');

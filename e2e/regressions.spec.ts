@@ -68,6 +68,7 @@ async function save(page: Page): Promise<Doc> {
 test('Ctrl+S saves from inside a number box, with what was typed in it', async ({ page }) => {
   await disc(page);
   await cam(page).getByLabel('New toolpath').selectOption('profileOutside');
+  await clickAt(page, 0, 0);
   await page.keyboard.press('Escape');
   await cam(page).getByLabel('Tabs', { exact: true }).click();
   // After a checkbox too.
@@ -81,6 +82,7 @@ test('Ctrl+S saves from inside a number box, with what was typed in it', async (
 test('Delete and letters in a dropdown leave the drawing alone', async ({ page }) => {
   await disc(page);
   await cam(page).getByLabel('New toolpath').selectOption('pocket');
+  await clickAt(page, 0, 0);
   await page.keyboard.press('Escape');
   await clickAt(page, 2, 0);
   await expect(page.getByText('1 selected')).toBeVisible();
@@ -145,11 +147,12 @@ test('a new job forgets what was picked in the old one', async ({ page }) => {
   page.on('dialog', (d) => void d.accept());
   await disc(page);
   await cam(page).getByLabel('New toolpath').selectOption('pocket');
-  await expect(cam(page).getByRole('button', { name: 'Pick shapes' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(cam(page).getByTestId('tp-pending')).toBeVisible();
   await page.getByRole('menuitem', { name: 'File' }).click();
   await page.getByRole('menuitem', { name: 'New' }).click();
   expect((await getDoc(page)).stock).toBeNull();
   await disc(page);
+  await expect(cam(page).getByTestId('tp-pending')).toHaveCount(0);
   await expect(cam(page).getByRole('button', { name: 'Pick shapes' })).toHaveCount(0);
   await clickAt(page, 2, 0);
   await expect(page.getByText('1 selected')).toBeVisible();
@@ -158,6 +161,13 @@ test('a new job forgets what was picked in the old one', async ({ page }) => {
 test('Esc or a drawing tool ends picking shapes', async ({ page }) => {
   await disc(page);
   await cam(page).getByLabel('New toolpath').selectOption('pocket');
+  // Esc before any shape is clicked: no toolpath at all.
+  await expect(cam(page).getByTestId('tp-pending')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(cam(page).getByTestId('tp-pending')).toHaveCount(0);
+  expect((await getDoc(page)).toolpaths).toHaveLength(0);
+  await cam(page).getByLabel('New toolpath').selectOption('pocket');
+  await clickAt(page, 0, 0);
   const pick = cam(page).getByRole('button', { name: 'Pick shapes' });
   await expect(pick).toHaveAttribute('aria-pressed', 'true');
   await page.keyboard.press('Escape');
@@ -168,7 +178,7 @@ test('Esc or a drawing tool ends picking shapes', async ({ page }) => {
   await expect(pick).toHaveAttribute('aria-pressed', 'false');
   const doc = await getDoc(page);
   expect(Object.keys(doc.sketch.curves)).toHaveLength(2);
-  expect(doc.toolpaths[0]!.shapes).toEqual([]);
+  expect(doc.toolpaths[0]!.shapes).toHaveLength(1);
 });
 
 test('stock covers both parts, and a toolpath off the stock says so', async ({ page }) => {
