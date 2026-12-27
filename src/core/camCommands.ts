@@ -175,6 +175,7 @@ export function checkToolpath(doc: BilldDocument, t: ToolpathPatch): string | nu
     if (!(Number.isInteger(sf.passes) && sf.passes >= 1 && sf.passes <= 10)) return 'Finish passes must be 1 to 10';
     if (sf.step !== undefined && !pos(sf.step)) return 'Finish step must be more than zero';
     if (sf.depth !== undefined && !pos(sf.depth)) return 'Finish pass depth must be more than zero';
+    if (sf.feed !== undefined && !pos(sf.feed)) return 'Finish feed rate must be more than zero';
   }
   return checkCut(t);
 }

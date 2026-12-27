@@ -201,6 +201,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const [tpShapePick, setTpShapePick] = useState<string | null>(null);
   /** Smart suggestions, only while asked for (Bill 12-21): their lines stay off the drawing until then. */
   const [suggesting, setSuggesting] = useState(false);
+  /** The toolpath whose cut depth comes from the next face clicked. */
+  const [depthPick, setDepthPick] = useState<string | null>(null);
   /** The toolpath whose settings are open in the CAM panel. */
   const [openToolpath, setOpenToolpath] = useState<string | null>(null);
   /** The bit library screen, and the toolpath it is picking a bit for. */
@@ -604,7 +606,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const reliefs3d = useMemo(() => (reliefs ?? []).map((relief) => ({ relief, top: shownStock ? shownStock.top - relief.depth : relief.size[2] })), [reliefs, shownStock?.top]);
 
   // While a face is being picked, shade depths so the faces can be told apart.
-  const shownDepth: DepthMode = facePick && depthMode === 'off' ? 'grey' : depthMode;
+  const shownDepth: DepthMode = (facePick || depthPick) && depthMode === 'off' ? 'grey' : depthMode;
   const depthModel = useMemo(() => (shownDepth === 'off' ? null : depthSide === 'bottom' ? flipModel(shownModel) : shownModel), [shownDepth, depthSide, shownModel]);
   const depthLevels = useMemo(() => (depthModel ? topView(depthModel) : []), [depthModel]);
   const depthPaint = useMemo(() => (depthModel ? depthLayers(depthModel) : []), [depthModel]);
@@ -1279,6 +1281,23 @@ export function App({ autosave }: { autosave: Autosaver }) {
     setPickedRow(id);
     setTpShapePick(null);
   };
+  /** A face clicked for a toolpath's cut depth: down to it from where the toolpath starts, following the model. */
+  const pickDepth = (p: Vec) => {
+    const id = depthPick;
+    setDepthPick(null);
+    const tp = doc.toolpaths.find((t) => t.id === id);
+    if (!tp || !plan || typeof plan.stock === 'string') return;
+    const level = faceAt(doc, p, doc.steps.length);
+    if (!level) return showError('Nothing is built there');
+    const step = level.kind === 'value' ? doc.steps.find((s) => s.id === level.stepId) : undefined;
+    const face = step && level.kind === 'value' ? `${step.name.replace(/\s+/g, '')}.${level.value}` : null;
+    const z = level.kind === 'height' ? level.z : null;
+    const start = tp.startDepthExpr ? `(${tp.startDepthExpr})` : tp.startDepth ? formatLength(tp.startDepth, doc.units, false) : null;
+    const down = face ? `Stock.top - ${face}` : formatLength(plan.stock.top - z!, doc.units, false);
+    const expr = start ? `${down} - ${start}` : down;
+    const err = store.dispatch({ type: 'updateToolpath', id: tp.id, patch: { cutDepth: undefined, cutDepthExpr: expr, cutDepthUnits: doc.units } });
+    if (err) showError(err);
+  };
   /** The first shape clicked for a new toolpath: only now is the toolpath made. Its id, or null. */
   const startPickedToolpath = (op: OpKind): string | null => {
     const now = store.getDocument();
@@ -1862,6 +1881,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
         setCenterPick(false);
       } else if (!mod && e.key === 'Escape' && pattern) {
         setPattern(null);
+      } else if (!mod && e.key === 'Escape' && depthPick) {
+        setDepthPick(null);
       } else if (!mod && e.key === 'Escape' && facePick) {
         setFacePick(null);
       } else if (!mod && e.key === 'Escape' && build) {
@@ -2129,7 +2150,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
               markOpen={closeOpen && selectedCurves.size === 0 ? pickableIds : null}
               nodeMode={nodesOn ? { selected: nodes, onSelect: setNodes, run: editNodes } : null}
               picking={build !== null || pattern !== null || nesting}
-              onPickPoint={facePick ? (p) => pickFace(faceAt(doc, p, buildIndex, depthSide)) : undefined}
+              onPickPoint={facePick ? (p) => pickFace(faceAt(doc, p, buildIndex, depthSide)) : depthPick ? pickDepth : undefined}
               depth={shownDepth === 'off' ? null : { mode: shownDepth, levels: depthLevels, layers: depthPaint }}
               camOverlay={camOverlay}
               camPick={
@@ -2412,9 +2433,19 @@ export function App({ autosave }: { autosave: Autosaver }) {
           }
           shapePick={tpShapePick}
           suggesting={suggesting}
+          depthPick={depthPick}
+          onDepthPick={(id) => {
+            if (id) {
+              setTpShapePick(null);
+              tools.stop();
+              if (view !== '2d') show('2d');
+            }
+            setDepthPick(id);
+          }}
           onSuggesting={setSuggesting}
           pendingOp={tpShapePick?.startsWith(NEW_PICK) ? (tpShapePick.slice(NEW_PICK.length) as OpKind) : null}
           onShapePick={(id) => {
+            if (id) setDepthPick(null);
             if (id && view !== '2d') show('2d');
             if (id) tools.stop();
             setTpShapePick(id);

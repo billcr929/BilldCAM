@@ -566,6 +566,7 @@ function parseToolpaths(raw: unknown, stock: Stock | null): Toolpath[] {
       if (typeof t[k] !== 'string') throw bad();
       Object.assign(extra, { [k]: t[k] });
     }
+    if (t.singleDepth === true) Object.assign(extra, { singleDepth: true });
     for (const k of ['leaveSides', 'leaveBottom'] as const) {
       if (t[k] === undefined) continue;
       if (typeof t[k] !== 'number' || !Number.isFinite(t[k])) throw bad();
@@ -593,7 +594,7 @@ function parseToolpaths(raw: unknown, stock: Stock | null): Toolpath[] {
     if (sf !== undefined) {
       if (!isObject(sf) || !num(sf.passes) || (sf.step !== undefined && !num(sf.step))) throw bad();
       Object.assign(extra, {
-        sideFinish: { passes: sf.passes, reverse: sf.reverse === true, ...(num(sf.step) ? { step: sf.step } : {}), ...(num(sf.depth) ? { depth: sf.depth } : {}) },
+        sideFinish: { passes: sf.passes, reverse: sf.reverse === true, ...(num(sf.step) ? { step: sf.step } : {}), ...(num(sf.depth) ? { depth: sf.depth } : {}), ...(num(sf.feed) ? { feed: sf.feed } : {}), ...(sf.repeat === true ? { repeat: true } : {}) },
       });
     }
     if (isReliefOp(t.op as Toolpath['op'])) {

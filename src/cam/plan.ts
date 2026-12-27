@@ -655,10 +655,10 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
   if (bottom >= top - 1e-6) return { ...empty, tool, cut, error: 'Material to leave on the bottom is as deep as the cut' };
   if (areaMm2(region) < 1e-6) return { ...empty, tool, cut, error: 'Material to leave on the sides closes up the shape' };
   const climb = spec.direction === 'climb';
-  const p = millParams(spec, tool, cut, stock);
+  // Multiple depths off: the whole depth in one pass.
+  const p = spec.singleDepth ? { ...millParams(spec, tool, cut, stock), stepdown: stock.top - bottom + 1 } : millParams(spec, tool, cut, stock);
   const bf = spec.op === 'pocket' ? spec.bottomFinish : undefined;
   const sf = spec.sideFinish;
-  if (bf && bf.stepover === undefined) return { ...empty, tool, cut, error: 'Enter the bottom finish stepover' };
   if (sf && sf.step === undefined) return { ...empty, tool, cut, error: 'Enter the side finish step' };
   const sideLeave = sf ? sf.passes * sf.step! : 0;
   const floorLeave = bf ? Math.min(bf.leave, top - bottom) : 0;
@@ -735,15 +735,18 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
       // Floor passes share the allowance; with none left they run again at the floor.
       const levels = Array.from({ length: bf?.passes ?? 0 }, (_, i) => bottom + (floorLeave * (bf!.passes - 1 - i)) / bf!.passes);
       if (roughs && bf) list.stage++;
-      if (!error && bf) error = pocket(rough, bottom + floorLeave, bottom, { ...p, stepover: bf.stepover! * tool.diameter, clear: roughs ? bottom + floorLeave : stock.top }, list, levels);
+      if (!error && bf) error = pocket(rough, bottom + floorLeave, bottom, { ...p, stepover: (bf.stepover ?? cut.stepover) * tool.diameter, clear: roughs ? bottom + floorLeave : stock.top }, list, levels);
     } else error = profile(region, from, bottom, side, { ...p, r: radius + sideLeave }, tabs, list, tabPlan, others);
     // Then the walls, one step at a time, ending exactly on the line.
-    for (let k = 1; !error && sf && k <= sf.passes; k++) {
+    // Then the walls, after all the roughing, at their own feed; a repeat runs the last one again.
+    list.feed = sf?.feed;
+    for (let k = 1; !error && sf && k <= sf.passes + (sf.repeat ? 1 : 0); k++) {
       list.stage++;
-      const left = sideLeave - k * sf.step!;
+      const left = sideLeave - Math.min(k, sf.passes) * sf.step!;
       const fp = { ...p, r: radius + Math.max(0, left), climb: sf.reverse ? !climb : climb, stepdown: sf.depth ?? p.stepdown };
       error = profile(region, from, bottom, side, fp, tabs, list, tabPlan, others);
     }
+    list.feed = undefined;
     tabCentres.push(...tabPlan.centres);
     return error;
   };

@@ -121,6 +121,8 @@ function fill(line: string, vars: Record<string, string | number>): string {
 /** Feed for one move, mm/min. Ramps slow down so they never sink faster than the plunge rate. */
 function feedOf(m: Move | ArcMove, cut: ResolvedCut, a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }): number {
   if (m.kind === 'plunge') return cut.plunge;
+  // Side finishing can have a feed rate of its own.
+  if ('feed' in m && m.feed !== undefined) cut = { ...cut, feed: m.feed };
   if (m.kind !== 'ramp') return cut.feed;
   const across = 'arc' in m ? m.arc.r * m.arc.sweep : Math.hypot(b.x - a.x, b.y - a.y);
   const feed = rampFeed(Math.hypot(across, b.z - a.z), a.z - b.z, cut.feed, cut.plunge);

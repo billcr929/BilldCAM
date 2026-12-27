@@ -11,6 +11,8 @@ export interface Move {
   readonly z: number;
   /** Which stage of its toolpath it belongs to: absent while roughing, then 1, 2 … for each finish that relies on the wood before it being gone. */
   readonly stage?: number;
+  /** Its own feed rate, mm/min, when it differs from the toolpath's (side finishing). */
+  readonly feed?: number;
 }
 
 export type Pt = readonly [number, number];
@@ -34,6 +36,8 @@ export class MoveList {
   z = NaN;
   /** Stage the next moves belong to (see Move). */
   stage = 0;
+  /** A feed rate for the moves from here on (mm/min); unset: the toolpath's. */
+  feed: number | undefined = undefined;
 
   constructor(readonly safe: number) {}
 
@@ -42,7 +46,8 @@ export class MoveList {
     if (Math.abs(x - this.x) < 1e-7) x = this.x;
     if (Math.abs(y - this.y) < 1e-7) y = this.y;
     if (x === this.x && y === this.y && Math.abs(z - this.z) < 1e-7) return;
-    this.moves.push(this.stage ? { kind, x, y, z, stage: this.stage } : { kind, x, y, z });
+    const m: Move = this.stage ? { kind, x, y, z, stage: this.stage } : { kind, x, y, z };
+    this.moves.push(this.feed !== undefined && kind !== 'rapid' ? { ...m, feed: this.feed } : m);
     this.x = x;
     this.y = y;
     this.z = z;
@@ -79,7 +84,9 @@ export class MoveList {
   /** One move as it is, stage and all. */
   add(m: Move) {
     this.stage = m.stage ?? 0;
+    this.feed = m.feed;
     this.push(m.kind, m.x, m.y, m.z);
+    this.feed = undefined;
   }
 
   retract() {

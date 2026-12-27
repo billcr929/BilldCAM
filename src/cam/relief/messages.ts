@@ -16,6 +16,8 @@ export interface PackedMoves {
   readonly kinds: Uint8Array;
   /** Absent when every move is roughing. */
   readonly stages?: Uint8Array;
+  /** Own feed rates (NaN: the toolpath's); absent when none has one. */
+  readonly feeds?: Float64Array;
 }
 
 /** What can be handed over without copying. */
@@ -30,7 +32,9 @@ export function packMoves(moves: readonly Move[]): PackedMoves {
     at[i * 3 + 2] = m.z;
     kinds[i] = KINDS.indexOf(m.kind);
   });
-  return moves.some((m) => m.stage) ? { at, kinds, stages: Uint8Array.from(moves, (m) => m.stage ?? 0) } : { at, kinds };
+  const stages = moves.some((m) => m.stage) ? { stages: Uint8Array.from(moves, (m) => m.stage ?? 0) } : {};
+  const feeds = moves.some((m) => m.feed !== undefined) ? { feeds: Float64Array.from(moves, (m) => m.feed ?? NaN) } : {};
+  return { at, kinds, ...stages, ...feeds };
 }
 
 export function unpackMoves(p: PackedMoves): Move[] {
@@ -38,7 +42,9 @@ export function unpackMoves(p: PackedMoves): Move[] {
   for (let i = 0; i < p.kinds.length; i++) {
     const [kind, x, y, z] = [KINDS[p.kinds[i]!]!, p.at[i * 3]!, p.at[i * 3 + 1]!, p.at[i * 3 + 2]!];
     const stage = p.stages?.[i];
-    moves[i] = stage ? { kind, x, y, z, stage } : { kind, x, y, z };
+    const feed = p.feeds?.[i];
+    const m: Move = stage ? { kind, x, y, z, stage } : { kind, x, y, z };
+    moves[i] = feed !== undefined && !Number.isNaN(feed) ? { ...m, feed } : m;
   }
   return moves;
 }

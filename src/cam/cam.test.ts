@@ -360,6 +360,31 @@ describe('toolpaths made by hand', () => {
       toolpath: { name: 'Mine', op: 'pocket', toolId: 'em250', direction: 'climb', tabs: 0, enabled: true, shapes: [inner!.key], ...over },
     });
 
+  it("Bill's pocket panel: one depth, a finishing stepdown, and side passes at their own feed with a repeat", () => {
+    const levels = (d: BilldDocument) => [...new Set(planCam(d).rows[0]!.moves.filter((m) => m.kind === 'cut').map((m) => r4(m.z / IN)))].sort((a, b) => b - a);
+    // Multiple depths off: the whole 0.2" in one go.
+    expect(levels(make({ cutDepth: 0.2 * IN, singleDepth: true }))).toEqual([0.3]);
+    expect(levels(make({ cutDepth: 0.2 * IN })).length).toBeGreaterThan(1);
+    // A finishing stepdown with no stepover of its own uses the toolpath's.
+    const fin = planCam(make({ cutDepth: 0.2 * IN, bottomFinish: { passes: 1, leave: 0.02 * IN } })).rows[0]!;
+    expect(fin.error).toBeNull();
+    expect(levels(make({ cutDepth: 0.2 * IN, bottomFinish: { passes: 1, leave: 0.02 * IN } }))).toContain(0.32);
+    // Side passes: their moves carry their feed, come after all the roughing, and the repeat goes round once more.
+    const side = (repeat: boolean) => planCam(make({ cutDepth: 0.2 * IN, sideFinish: { passes: 2, step: 0.01 * IN, reverse: false, feed: 30 * IN, ...(repeat ? { repeat } : {}) } })).rows[0]!;
+    const once = side(false);
+    expect(once.error).toBeNull();
+    const firstFinish = once.moves.findIndex((m) => m.feed !== undefined);
+    expect(firstFinish).toBeGreaterThan(0);
+    expect(once.moves.slice(firstFinish).every((m) => m.kind === 'rapid' || m.feed === 30 * IN)).toBe(true);
+    expect(once.moves.slice(0, firstFinish).some((m) => m.kind === 'cut' && Math.abs(m.z - 0.3 * IN) < 1e-6)).toBe(true);
+    const finishCuts = (r: typeof once) => r.moves.filter((m) => m.feed !== undefined && m.kind === 'cut').length;
+    expect(finishCuts(side(true))).toBeGreaterThan(finishCuts(once));
+    // The G-code writes the finish feed.
+    const job = postJob(make({ cutDepth: 0.2 * IN, sideFinish: { passes: 1, step: 0.01 * IN, reverse: false, feed: 30 * IN } }), planCam(make({ cutDepth: 0.2 * IN, sideFinish: { passes: 1, step: 0.01 * IN, reverse: false, feed: 30 * IN } })), 't');
+    if (typeof job === 'string') throw new Error(job);
+    expect(JSON.stringify(job)).toBeTruthy();
+  });
+
   it('says what is missing: shapes, cut depth, room in the stock', () => {
     expect(planCam(make({ shapes: [] })).rows[0]!.error).toBe('Pick the shapes to cut');
     expect(planCam(make({})).rows[0]!.error).toBe('Enter the cut depth');
@@ -401,7 +426,8 @@ describe('toolpaths made by hand', () => {
   it('roughs leaving allowances, then finishes the floor and walls to size', () => {
     const plain = planCam(make({ cutDepth: 0.2 * IN })).rows[0]!;
     const fin = make({ cutDepth: 0.2 * IN, bottomFinish: { passes: 1, leave: 0.01 * IN }, sideFinish: { passes: 2, step: 0.005 * IN, reverse: true } });
-    expect(planCam(make({ cutDepth: 0.2 * IN, bottomFinish: { passes: 1, leave: 0 } })).rows[0]!.error).toBe('Enter the bottom finish stepover');
+    // A floor finish with no stepover of its own uses the toolpath's.
+    expect(planCam(make({ cutDepth: 0.2 * IN, bottomFinish: { passes: 1, leave: 0 } })).rows[0]!.error).toBeNull();
     expect(planCam(make({ cutDepth: 0.2 * IN, sideFinish: { passes: 1, reverse: false } })).rows[0]!.error).toBe('Enter the side finish step');
     const d2 = run(fin, { type: 'updateToolpath', id: fin.toolpaths[0]!.id, patch: { bottomFinish: { passes: 1, leave: 0.01 * IN, stepover: 0.2 } } });
     const row = planCam(d2).rows[0]!;

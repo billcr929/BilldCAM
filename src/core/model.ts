@@ -502,6 +502,10 @@ export interface SideFinish {
   readonly depth?: number;
   /** Run the finish passes the other way (climb ⇄ conventional). */
   readonly reverse: boolean;
+  /** Feed rate for the finish passes, mm/min; unset: the toolpath's. */
+  readonly feed?: number;
+  /** Run the last pass once more at the same size (a spring pass). */
+  readonly repeat?: boolean;
 }
 
 /**
@@ -548,6 +552,8 @@ export interface Toolpath {
    */
   readonly leaveSides?: number;
   readonly leaveBottom?: number;
+  /** Multiple depths turned off: the whole depth in one pass. */
+  readonly singleDepth?: boolean;
   /** 3D toolpaths only. */
   readonly carve?: ReliefCut;
   /** Go straight down into the material instead of ramping. */

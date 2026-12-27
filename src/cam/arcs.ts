@@ -109,7 +109,7 @@ export function fitArcs(moves: readonly Move[]): (Move | ArcMove)[] {
     let end = i + 1;
     if (kind === 'cut' || kind === 'ramp') {
       let same = i + 1;
-      while (same + 1 < moves.length && moves[same + 1]!.kind === kind) same++;
+      while (same + 1 < moves.length && moves[same + 1]!.kind === kind && moves[same + 1]!.feed === moves[i + 1]!.feed) same++;
       for (let j = i + MIN_PIECES; j <= same; j++) {
         const arc = arcThrough(moves, i, j);
         if (!arc) break;
