@@ -1023,7 +1023,7 @@ function SettingsForm(props: SettingsProps) {
           {!tp.singleDepth && (
             <div className="form-row sub">
               <span className={'form-label' + (tp.stepdown !== undefined ? ' changed' : '')}>Pass depth</span>
-              <OptLength label="Multiple depths pass depth" mm={tp.stepdown} placeholder={base.stepdown} units={u} {...linked('stepdown')} onValue={(v, e) => patch({ stepdown: v === base.stepdown && !e ? undefined : v, exprs: { stepdown: e } })} />
+              <OptLength label="Depth per pass" mm={tp.stepdown} placeholder={base.stepdown} units={u} {...linked('stepdown')} onValue={(v, e) => patch({ stepdown: v === base.stepdown && !e ? undefined : v, exprs: { stepdown: e } })} />
             </div>
           )}
           {tp.op === 'pocket' && (

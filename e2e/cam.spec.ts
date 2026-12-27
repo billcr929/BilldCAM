@@ -353,34 +353,44 @@ test('makes a toolpath by hand: pick shapes, depths, finishing, save to bit', as
 
   // Tabs are their own tick (profiles only).
   await expect(cam(page).getByLabel('Tabs', { exact: true })).toHaveCount(0);
-  // Advanced: a tick that opens chip load and the finishing passes. Chip load = 60 / (18000 × 2).
-  await cam(page).getByLabel('Advanced').click();
-  await expect(cam(page).getByLabel('Chip load')).toHaveValue('0.0017');
-
-  // Finishing passes.
-  await cam(page).getByLabel('Bottom finish').click();
-  await expect(cam(page).getByText('Enter the bottom finish stepover')).toBeVisible();
-  await cam(page).getByLabel('Bottom finish stepover').fill('15');
-  await cam(page).getByLabel('Bottom finish stepover').press('Enter');
-  await cam(page).getByLabel('Bottom finish passes').fill('2');
-  await cam(page).getByLabel('Bottom finish passes').press('Enter');
-  await cam(page).getByLabel('Bottom finish depth').fill('0.01');
-  await cam(page).getByLabel('Bottom finish depth').press('Enter');
-  await cam(page).getByLabel('Side finish', { exact: true }).click();
+  // Bill's pocket panel: no Advanced or chip load any more.
+  await expect(cam(page).getByLabel('Advanced')).toHaveCount(0);
+  await expect(cam(page).getByLabel('Chip load')).toHaveCount(0);
+  // Multiple depths: on, with the pass depth from the bit.
+  await expect(cam(page).getByLabel('Multiple depths')).toBeChecked();
+  await expect(cam(page).getByLabel('Depth per pass')).toHaveValue('0.125');
+  // A finishing stepdown and side finishing passes.
+  await cam(page).getByLabel('Finishing stepdown').click();
+  await cam(page).getByLabel('Finishing stepdown depth').fill('0.01');
+  await cam(page).getByLabel('Finishing stepdown depth').press('Enter');
+  await cam(page).getByLabel('Side finishing passes').click();
   await cam(page).getByLabel('Side finish passes').fill('2');
   await cam(page).getByLabel('Side finish passes').press('Enter');
-  await expect(cam(page).getByLabel('Side finish depth')).toHaveValue('0.125');
   await cam(page).getByLabel('Side finish stepover').fill('0.005');
   await cam(page).getByLabel('Side finish stepover').press('Enter');
-  await cam(page).getByLabel('Reverse').click();
-  await expect(cam(page).getByLabel('Reverse')).toBeChecked();
+  await cam(page).getByLabel('Side finish feed rate').fill('40');
+  await cam(page).getByLabel('Side finish feed rate').press('Enter');
+  await cam(page).getByLabel('Repeat last pass').click();
+  await expect(cam(page).getByLabel('Repeat last pass')).toBeChecked();
   await expect(cam(page).locator('.tp-error')).toHaveCount(0);
+  {
+    const d = await page.evaluate(() => (window as unknown as { billdcam: { getDocument(): { toolpaths: { bottomFinish?: { leave: number }; sideFinish?: { passes: number; feed?: number; repeat?: boolean } }[] } } }).billdcam.getDocument());
+    expect(d.toolpaths[0]!.bottomFinish!.leave).toBeCloseTo(0.254, 6);
+    expect(d.toolpaths[0]!.sideFinish).toMatchObject({ passes: 2, repeat: true });
+    expect(d.toolpaths[0]!.sideFinish!.feed).toBeCloseTo(40 * 25.4, 6);
+  }
+  // The bit's numbers fold away under it.
+  await cam(page).getByRole('button', { name: /Bit numbers/ }).click();
+  await expect(cam(page).getByLabel('Spindle speed')).toHaveCount(0);
+  await expect(cam(page).locator('.nums-sum')).toContainText('18000 rpm');
+  await cam(page).getByRole('button', { name: /Bit numbers/ }).click();
+  await expect(cam(page).getByLabel('Spindle speed')).toBeVisible();
 
   // Save to bit: the numbers become the bit's, and the toolpath follows the bit.
   await cam(page).getByRole('button', { name: 'Save to bit' }).click();
   await expect(cam(page).getByRole('button', { name: 'Save to bit' })).toHaveCount(0);
   await expect(cam(page).getByText('Starting values')).toHaveCount(0);
-  await expect(cam(page).getByLabel('Feed rate')).toHaveValue('60.0');
+  await expect(cam(page).getByLabel('Feed rate', { exact: true })).toHaveValue('60.0');
   const doc = await page.evaluate(() => (window as unknown as { billdcam: { getDocument(): { stock: { material: { cuts: { toolId: string; feed: number }[] } } } } }).billdcam.getDocument());
   expect(doc.stock.material.cuts.find((c) => c.toolId === 'em250')!.feed).toBeCloseTo(60 * 25.4, 6);
 });
