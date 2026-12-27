@@ -57,6 +57,8 @@ export interface PlannedRow {
   readonly error: string | null;
   /** Something to look at that doesn't stop it from cutting. */
   readonly warning?: string;
+  /** How much wood may stand above its start that nothing before it cuts, mm (see WOOD_ABOVE). */
+  readonly woodAbove?: number;
   /** The area it cuts, or cuts round. Clipper units. */
   readonly region?: Paths64;
   /** A 3D toolpath still being worked out in the background. */
@@ -512,14 +514,17 @@ function sameSize(area: Paths64, d: number): boolean {
   return areaMm2(offset(area, -d / 2)) < MIN_AREA;
 }
 
-/** Straight down in steps of `stepdown`, lifting out each time to clear the chips. */
-export function drill(region: Paths64, from: number, bottom: number, stepdown: number, list: MoveList) {
+/**
+ * Straight down in steps of `stepdown`, lifting out each time to clear the chips.
+ * `clear`: the height down to which rapids may come before the first plunge (wood below it may still be there).
+ */
+export function drill(region: Paths64, from: number, bottom: number, stepdown: number, list: MoveList, clear = from) {
   for (const path of region) {
     const xs = path.map((p) => p.x / SCALE);
     const ys = path.map((p) => p.y / SCALE);
     const x = (Math.min(...xs) + Math.max(...xs)) / 2;
     const y = (Math.min(...ys) + Math.max(...ys)) / 2;
-    let done = from;
+    let done = Math.max(from, clear);
     for (const z of passDepths(from, bottom, stepdown)) {
       list.travelTo(x, y, done + APPROACH);
       list.plunge(z);
@@ -707,17 +712,18 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
     return drills.reduce<Paths64>((all, a) => (a === area || area === region ? unite(all, a) : all), open);
   };
   const reached = spec.op === 'pocket' ? reachedIn(region) : swept;
-  // Wood still standing above the start depth: the bit has to go through it
-  // anyway, so it's cut in passes from the stock top, unless earlier toolpaths
-  // already cleared this whole area down to the start.
-  let from = top;
-  if (top < stock.top - 1e-6 && !clearedTo(reached, top, cleared)) from = stock.top;
+  // Bill (12-27): turning one toolpath off never changes another's moves, so it
+  // always starts at its own start depth. Rapids still stop at the stock top,
+  // whatever is ticked, and the bit goes down from there at the plunge rate.
+  // When nothing before it cuts the wood above the start, the row says so.
+  const from = top;
+  const woodAbove = top < stock.top - 1e-6 && !clearedTo(reached, top, cleared);
   const tabCentres: TabPlan['centres'] = [];
   // Separate areas are finished one at a time, nearest next, instead of hopping between them on every pass.
   const cutWith = (region: Paths64, tabs: Tabs | null, list: MoveList): string | null => {
     if (isDrill(region)) {
       // The hole comes out whole: no loose middle to hold, and no wall left to finish.
-      drill(region, from, bottom, cut.stepdown, list);
+      drill(region, from, bottom, cut.stepdown, list, stock.top);
       return null;
     }
     const k = Math.max(0, areas.indexOf(region));
@@ -799,14 +805,22 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
     ...(spec.op === 'pocket' ? { cut: { moves: list.moves, r: radius } } : {}),
   });
   const seconds = moveSeconds(list.moves, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID_SPEED });
-  // The start depth only counts once earlier toolpaths have taken the wood above it away: say so, or the box looks broken.
-  const fromTop = from > top + 1e-9 && !left ? { warning: FROM_TOP } : {};
-  const note = left?.whole ? { warning: 'Nothing cuts this deep first: it clears the whole pocket' } : rest ? { after: rest } : skipped ? { warning: 'The bit doesn’t fit in part of it' } : fromTop;
-  return { feature, toolpath, spec, tool, cut, moves: list.moves, region, error: null, ...note, ...over, seconds, ...known };
+  // Rest machining steps down from the stock top on its own.
+  const above = woodAbove && !left ? { woodAbove: stock.top - top } : {};
+  const note = left?.whole ? { warning: 'Nothing cuts this deep first: it clears the whole pocket' } : rest ? { after: rest } : skipped ? { warning: 'The bit doesn’t fit in part of it' } : {};
+  const said = { ...note, ...over };
+  const warning = above.woodAbove === undefined ? said.warning : withWoodAbove(said.warning);
+  return { feature, toolpath, spec, tool, cut, moves: list.moves, region, error: null, ...said, ...(warning ? { warning } : {}), ...above, seconds, ...known };
 }
 
-/** A start depth with the wood above it still there. */
-export const FROM_TOP = 'Cuts from the top: no toolpath before it clears the wood above the start';
+/** A start depth with wood above it that no toolpath before it cuts. */
+export const WOOD_ABOVE = 'Nothing before it cuts the wood above its start';
+
+/** The deep first cut is always said, whatever else there is to say about the row. */
+const withWoodAbove = (other?: string) => (other ? `${WOOD_ABOVE}. ${other}` : WOOD_ABOVE);
+
+/** Each ticked toolpath whose start has uncut wood above it, as "Pocket2: …". */
+export const woodAboveNotes = (rows: readonly PlannedRow[]): string[] => rows.filter((r) => r.toolpath?.enabled && r.woodAbove !== undefined).map((r) => `${r.spec.name}: ${WOOD_ABOVE[0]!.toLowerCase()}${WOOD_ABOVE.slice(1)}`);
 
 /**
  * A pocket goes round the holes through its floor and leaves them to their own
@@ -821,9 +835,11 @@ function sayPlugs(rows: readonly PlannedRow[], features: ReadonlyMap<string, Cam
   const plugs = uncut.filter((f) => areaMm2(minus(f.region, drawn)) > MIN_AREA);
   return rows.map((r) => {
     const f = r.feature && features.get(r.feature.key);
-    if (f?.kind !== 'pocket' || r.error || (r.warning && r.warning !== FROM_TOP) || !r.moves.length) return r;
+    if (f?.kind !== 'pocket' || r.error || (r.warning && r.warning !== WOOD_ABOVE) || !r.moves.length) return r;
     const inIt = plugs.filter((h) => areaMm2(meet(offset(h.region, 0.05), f.region)) > 0.01);
-    return inIt.length ? { ...r, warning: `Leaves the wood in ${inIt.map((h) => h.name).join(', ')} standing: no toolpath cuts it` } : r;
+    if (!inIt.length) return r;
+    const plug = `Leaves the wood in ${inIt.map((h) => h.name).join(', ')} standing: no toolpath cuts it`;
+    return { ...r, warning: r.woodAbove === undefined ? plug : withWoodAbove(plug) };
   });
 }
 

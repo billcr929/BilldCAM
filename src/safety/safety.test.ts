@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createDocument, type BilldDocument, type Stock } from '../core/model';
 import { exportGcode } from '../cam/export';
 import { MACHINES } from '../cam/post';
-import { planCam } from '../cam/plan';
+import { planCam, WOOD_ABOVE } from '../cam/plan';
 import { HARD_MAPLE } from '../cam/testJobs';
 import { check, type Asked, type Bit, type Block } from './checker';
 import { interpret, type Dialect } from './interpreter';
@@ -97,6 +97,18 @@ describe('arcs', () => {
 });
 
 describe(`${JOBS} made-up jobs`, () => {
+  it.each(Array.from({ length: JOBS }, (_, i) => SEED + i))('made-up job %i: turning a toolpath off leaves the others’ moves alone', (seed) => {
+    const { doc } = makeJob(seed, { drill: true });
+    // Cuts lift over the tabs beside them, so with tabs they do change.
+    const plain = doc.toolpaths.reduce((d, t) => (t.tabs ? run(d, { type: 'updateToolpath', id: t.id, patch: { tabs: 0 } }) : d), doc);
+    const cuts = (d: BilldDocument) => new Map(planCam(d).rows.filter((r) => !r.error).map((r) => [r.toolpath!.id, r.moves]));
+    const all = cuts(plain);
+    for (const t of plain.toolpaths.filter((t) => t.enabled)) {
+      const now = cuts(run(plain, { type: 'updateToolpath', id: t.id, patch: { enabled: false } }));
+      for (const [id, moves] of all) if (id !== t.id && now.has(id)) expect(now.get(id), `${id} with ${t.name} off`).toEqual(moves);
+    }
+  });
+
   // One test per job, so a failure names its seed: makeJob(seed) builds it again.
   it.each(Array.from({ length: JOBS }, (_, i) => SEED + i))('job %i is safe to run', (seed) => {
     const job = makeJob(seed);
@@ -196,8 +208,10 @@ describe('faults this check found, now fixed', () => {
     for (const reverse of [false, true]) expect(faults(change(onePart(hole, null), 0, { tabs: 2, sideFinish: { passes: 2, step: 0.4, reverse } }))).toEqual([]);
   });
 
-  it('a cut that starts below uncleared wood goes down no more than one pass at a time', () => {
+  it('a cut that starts below uncleared wood keeps its start depth, says so, and never rapids into the wood', () => {
+    // Bill's choice (12-27): turning one toolpath off never changes another's moves.
     const job = change(onePart(rectangle(0, 0, 80, 20), 10), 0, { startDepth: 7, cutDepth: 3 });
+    expect(planCam(job.doc).rows[0]!.warning).toBe(WOOD_ABOVE);
     expect(faults(job).filter((f) => f !== 'not-cleared')).toEqual([]);
   });
 

@@ -223,16 +223,24 @@ export function makeJob(seed: number, { drill = false } = {}): Job {
     if (hole) patch.toolId = hole.bit!.id;
     if (Object.keys(patch).length) doc = run(doc, { type: 'updateToolpath', id: t.id, patch: patch as Partial<Toolpath> });
   }
-  if (cutKeys.length && r.chance(0.2)) {
+  if (cutKeys.length && r.chance(0.35)) {
     // One made by hand on a picked shape, cutting no deeper than the pocket there.
     const c = r.pick(cutKeys);
     const box = planCam(doc).stock;
     if (typeof box !== 'string') {
       const total = c.floor === -Infinity ? box.top - box.bottom : box.top - c.floor;
-      const start = r.chance(0.5) ? 0 : r.num(0, total * 0.6);
+      const start = r.chance(0.3) ? 0 : r.num(0, total * 0.6);
+      const op = c.holes.length ? 'profileInside' : r.pick(['pocket', 'profileInside'] as const);
+      const shapes = [c.key, ...c.holes];
+      // Sometimes with one that cuts the wood above its start, ticked or not.
+      if (start > 0.1 && r.chance(0.5)) doc = run(doc, { type: 'addToolpath', toolpath: { name: 'Above', op: c.holes.length ? op : 'pocket', toolId: r.pick(bits).id, direction: 'climb', tabs: 0, enabled: r.chance(0.5), shapes, cutDepth: start } });
+      const finish = {
+        ...(r.chance(0.3) ? { sideFinish: { passes: r.int(1, 2), step: r.num(0.05, 0.6), reverse: r.chance(0.5) } } : {}),
+        ...(op === 'pocket' && r.chance(0.3) ? { bottomFinish: { passes: r.int(1, 2), leave: r.num(0, 1.5) } } : {}),
+      };
       doc = run(doc, {
         type: 'addToolpath',
-        toolpath: { name: 'By hand', op: c.holes.length ? 'profileInside' : r.pick(['pocket', 'profileInside'] as const), toolId: r.pick(bits).id, direction: 'climb', tabs: 0, enabled: true, shapes: [c.key, ...c.holes], startDepth: start, cutDepth: total - start },
+        toolpath: { name: 'By hand', op, toolId: c.bit?.id ?? r.pick(bits).id, direction: 'climb', tabs: 0, enabled: true, shapes, startDepth: start, cutDepth: total - start, ...finish },
       });
       notes.push(`hand-made toolpath starting ${start.toFixed(1)} down`);
     }

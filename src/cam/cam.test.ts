@@ -9,7 +9,7 @@ import { profile, type TabPlan } from './profile';
 import { MoveList } from './moves';
 import type { Command } from '../core/commands';
 import { exportGcode, postJob, simPrograms } from './export';
-import { depthsForShapes, FROM_TOP, planCam, proposalFor, type CamPlan } from './plan';
+import { depthsForShapes, WOOD_ABOVE, planCam, proposalFor, type CamPlan } from './plan';
 import { camModel, recognize } from './recognize';
 import { resolveStock, type StockBox } from './stock';
 import { MATERIALS } from './materials';
@@ -766,32 +766,33 @@ describe('safe to run, round 2', () => {
     const doc = run(d0, pk('Big', 'em250', { cutDepth: 8 }), pk('Small', 'em125', { startDepth: 8, cutDepth: 4 }));
     const rows = planCam(doc).rows;
     expect(rows[1]!.error).toBeNull();
+    // The big bit left wood in the corners, so the small one's row says so; it still starts at its own start depth.
+    expect(rows[1]!.warning).toBe(WOOD_ABOVE);
     const zs = [...new Set(rows[1]!.moves.filter((m) => m.kind === 'cut').map((m) => r4(m.z)))].sort((a, b) => b - a);
-    // The small bit steps down from the stock top in its own pass depth.
-    expect(zs[0]).toBeGreaterThanOrEqual(18 - 0.0625 * IN - 1e-4);
-    zs.forEach((z, i) => i > 0 && expect(zs[i - 1]! - z).toBeLessThanOrEqual(0.0625 * IN + 1e-4));
+    expect(zs[0]).toBeLessThan(18 - 8 + 1e-4);
   });
 
-  it('uncleared wood above a start depth is cut in passes, never in one bite', () => {
+  it('a start depth is kept whatever is ticked: wood above it is only warned about, and never rapided into', () => {
     const base = run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN) });
     const [inner] = [...findLoops(base, true)].sort((a, b) => a.area - b.area);
     const tp = (name: string, startDepth: number | undefined, cutDepth: number) => ({ type: 'addToolpath' as const, toolpath: { name, op: 'pocket' as const, toolId: 'em250', direction: 'climb' as const, tabs: 0, enabled: true, shapes: [inner!.key], ...(startDepth ? { startDepth } : {}), cutDepth } });
     const levels = (row: { moves: readonly { kind: string; z: number }[] }) => [...new Set(row.moves.filter((m) => m.kind === 'cut').map((m) => r4(m.z)))].sort((a, b) => b - a);
-    const step = 0.125 * IN;
+    const firstRapid = (moves: readonly { kind: string; z: number }[]) => Math.min(...moves.slice(0, moves.findIndex((m) => m.kind !== 'rapid')).map((m) => m.z));
     const alone = planCam(run(base, tp('Deep', 0.15 * IN, 0.05 * IN))).rows[0]!;
     const zs = levels(alone);
-    expect(zs[0]).toBeGreaterThanOrEqual(r4(stockTop - step) - 1e-4);
-    zs.forEach((z, i) => i > 0 && expect(zs[i - 1]! - z).toBeLessThanOrEqual(step + 1e-4));
+    expect(alone.warning).toBe(WOOD_ABOVE);
+    expect(zs[0]).toBeLessThan(stockTop - 0.15 * IN + 1e-6);
     expect(zs.at(-1)).toBeCloseTo(stockTop - 0.2 * IN, 3);
+    expect(firstRapid(alone.moves)).toBeGreaterThanOrEqual(stockTop);
     // Also when the floor finish takes the whole depth and there's no roughing.
     const fin = planCam(run(base, { ...tp('Fin', 0.15 * IN, 0.02 * IN), toolpath: { ...tp('Fin', 0.15 * IN, 0.02 * IN).toolpath, bottomFinish: { passes: 2, leave: 0.03 * IN, stepover: 0.3 } } })).rows[0]!;
     expect(fin.error).toBeNull();
-    const fz = levels(fin);
-    expect(fz[0]).toBeGreaterThanOrEqual(r4(stockTop - step) - 1e-4);
-    fz.forEach((z, i) => i > 0 && expect(fz[i - 1]! - z).toBeLessThanOrEqual(step + 1e-4));
-    // Once an earlier toolpath cleared it, the later one starts at its start depth.
+    expect(levels(fin)[0]).toBeLessThan(stockTop - 0.15 * IN + 1e-6);
+    expect(firstRapid(fin.moves)).toBeGreaterThanOrEqual(stockTop);
+    // Bill (12-27): turning the toolpath above on or off doesn't change this one's moves, only the warning.
     const after = planCam(run(base, tp('Top', undefined, 0.15 * IN), tp('Deep', 0.15 * IN, 0.05 * IN))).rows[1]!;
-    expect(levels(after)[0]).toBeLessThan(stockTop - 0.15 * IN + 1e-6);
+    expect(after.warning).toBeUndefined();
+    expect(after.moves).toEqual(alone.moves);
   });
 });
 
@@ -925,11 +926,10 @@ describe('a round hole the bit’s own size', () => {
     expect(planCam(d2).proposals.find((p) => p.spec.op === 'pocket')!.error).toBe('The bit is too big to fit');
   });
 
-  it('starts from the stock top when wood is still standing above the start depth', () => {
+  it('says so when wood is still standing above the start depth, and never rapids into it', () => {
     const r = row(shelf(0.25 * IN, [[0, 0]], 10, { startDepth: 6, cutDepth: 4 }));
     expect(r.error).toBeNull();
-    expect(Math.min(...r.moves.slice(0, r.moves.findIndex((m) => m.kind === 'plunge')).map((m) => m.z))).toBeGreaterThan(18);
-    // Bill (12-27) took the start box for broken: the row says why it starts at the top.
-    expect(r.warning).toBe(FROM_TOP);
+    expect(Math.min(...r.moves.slice(0, r.moves.findIndex((m) => m.kind !== 'rapid')).map((m) => m.z))).toBeGreaterThan(18);
+    expect(r.warning).toBe(WOOD_ABOVE);
   });
 });
