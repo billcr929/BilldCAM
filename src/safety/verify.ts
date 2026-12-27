@@ -159,7 +159,7 @@ export function verify(job: Job, machine: PostDefinition = MACH3): Verdict {
       const c = lead?.feature ? job.cuts.find((k) => lead.feature!.stepIds.includes(k.stepId)) : job.cuts.find((k) => k.key === lead?.spec.shapes?.[0]);
       if (!c || (lead?.feature && lead.feature.stepIds.length !== 1)) continue;
       // One made by hand may stop short of the pocket's floor.
-      const own = row.spec.shapes ? stock.top - (row.spec.startDepth ?? 0) - row.depth! : -Infinity;
+      const own = lead?.spec.shapes ? stock.top - (lead.spec.startDepth ?? 0) - row.depth! : -Infinity;
       // A drilled hole may be drawn a hair wider than its bit; what that leaves between hole and pocket is thinner than paper.
       // A hole whose own toolpath is switched off keeps its wood: the pocket goes round it.
       const off = job.cuts.filter((k) => k !== c && rows.some((r) => !live.includes(r) && r.feature?.stepIds.includes(k.stepId)));
