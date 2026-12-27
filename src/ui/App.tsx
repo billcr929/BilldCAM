@@ -47,7 +47,7 @@ import { StockBar } from './StockBar';
 import { useDocument, useStore } from './useStore';
 import type { Stock, XYZero } from '../core/model';
 import { FILE_EXTENSION, parseDocument, serializeDocument } from '../core/file';
-import { depthsForShapes, inlayShapes, type CamPlan } from '../cam/plan';
+import { depthsForShapes, inlayShapes, woodAboveNotes, type CamPlan } from '../cam/plan';
 import { plugArt } from '../cam/inlayPlan';
 import { plugBoard, workBoard } from '../core/inlayCommands';
 import { camModel } from '../cam/recognize';
@@ -1528,7 +1528,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
       const res = await finishedCut(doc, plan, st);
       return typeof res === 'string' ? res : fromZero(plan, res);
     };
-    return { faces, ...(carved || plan.two ? { finish: whole } : {}) };
+    const notes = woodAboveNotes(plan.rows);
+    return { faces, ...(carved || plan.two ? { finish: whole } : {}), ...(notes.length ? { notes } : {}) };
   };
   /** The cut stock at the end of the job, worked out in the background. */
   const finishedCut = (doc: BilldDocument, plan: CamPlan, st: StockBox) => {
@@ -1563,7 +1564,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
       setSimBusy(false);
       if (typeof res === 'string') return showError(res);
       setSim(res);
-      setSimProblems(res.hits.map((h) => hitText(h, doc.units)));
+      setSimProblems([...woodAboveNotes(plan.rows), ...res.hits.map((h) => hitText(h, doc.units))]);
       show('3d');
     });
   };
@@ -1577,7 +1578,9 @@ export function App({ autosave }: { autosave: Autosaver }) {
     if (typeof files === 'string') return showError(files);
     try {
       const where = await saveFiles(files, { name: `${machine.name} G-code`, extensions: [...new Set([machine.fileExtension, 'tap', 'nc', 'txt'])] }, 'Folder for the G-code files');
-      if (where) setToast(files.length === 1 ? `Saved ${where}` : `Saved ${files.length} files to ${where}`);
+      // Said again here: the bit goes through wood nothing before it has cut.
+      const notes = woodAboveNotes((await planNow()).plan?.rows ?? []);
+      if (where) setToast([files.length === 1 ? `Saved ${where}` : `Saved ${files.length} files to ${where}`, ...notes].join('. '));
     } catch (e) {
       showError(String(e));
     }

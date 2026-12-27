@@ -3,7 +3,7 @@ import type { BilldDocument, PatternLayout } from '../core/model';
 import { createDocument } from '../core/model';
 import { findLoops, type Loop } from '../core/regions';
 import { postJob, simPrograms } from './export';
-import { planCam } from './plan';
+import { planCam, WOOD_ABOVE } from './plan';
 import { createGrid, heightAt, simulate } from './sim';
 import { HARD_MAPLE, IN, centredStock, rectCommand, run } from './testJobs';
 
@@ -122,9 +122,10 @@ describe('several shapes in one toolpath', () => {
     expect(rows.map((r) => r.error)).toEqual([null, null]);
     const stock = planCam(both).stock;
     if (typeof stock === 'string') throw new Error(stock);
-    // The first plunge takes one pass from the top, not all 5 mm at once.
-    const first = rows[1]!.moves.find((m) => m.kind === 'plunge')!;
-    expect(first.z).toBeGreaterThan(stock.top - rows[1]!.cut!.stepdown - 1e-6);
+    // It still starts at its own start depth, but says the wood above it is there, and never rapids into it.
+    expect(rows[1]!.warning).toBe(WOOD_ABOVE);
+    const moves = rows[1]!.moves;
+    expect(Math.min(...moves.slice(0, moves.findIndex((m) => m.kind !== 'rapid')).map((m) => m.z))).toBeGreaterThanOrEqual(stock.top);
   });
 
   it('says so when the bit doesn’t fit in one of them', () => {
