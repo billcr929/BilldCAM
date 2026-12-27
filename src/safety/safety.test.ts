@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createDocument, type BilldDocument, type Stock } from '../core/model';
 import { exportGcode } from '../cam/export';
 import { MACHINES } from '../cam/post';
-import { planCam, WOOD_ABOVE } from '../cam/plan';
+import { planCam } from '../cam/plan';
 import { HARD_MAPLE } from '../cam/testJobs';
 import { check, type Asked, type Bit, type Block } from './checker';
 import { interpret, type Dialect } from './interpreter';
@@ -211,7 +211,7 @@ describe('faults this check found, now fixed', () => {
   it('a cut that starts below uncleared wood keeps its start depth, says so, and never rapids into the wood', () => {
     // Bill's choice (12-27): turning one toolpath off never changes another's moves.
     const job = change(onePart(rectangle(0, 0, 80, 20), 10), 0, { startDepth: 7, cutDepth: 3 });
-    expect(planCam(job.doc).rows[0]!.warning).toBe(WOOD_ABOVE);
+    expect(planCam(job.doc).rows[0]!.woodAbove).toBeGreaterThan(0);
     expect(faults(job).filter((f) => f !== 'not-cleared')).toEqual([]);
   });
 

@@ -52,7 +52,7 @@ function make(seed, notes) {
   for (const row of planCam(doc).rows) if (row.error) { notes.push(`refused: ${row.spec.clears ? 'clearing' : 'carve'}: ${row.error}`); if (doc.toolpaths.some((t) => t.id === row.toolpath.id)) doc = run(doc, { type: 'deleteToolpath', id: row.toolpath.id }); }
   return { doc, top, slope, items: items.filter((i) => doc.toolpaths.some((t) => t.id === i.id)), mode: r.pick(['single', 'perBit']) };
 }
-const asked = (row) => { const { type, diameter, number, angle } = row.tool; return { name: row.spec.name, bit: { type, diameter, number, ...(angle === undefined ? {} : { angle }) }, rpm: row.cut.rpm, feed: row.cut.feed, plunge: row.cut.plunge, passDepth: row.cut.stepdown }; };
+const asked = (row) => { const { type, diameter, number, angle } = row.tool; return { name: row.spec.name, bit: { type, diameter, number, ...(angle === undefined ? {} : { angle }) }, rpm: row.cut.rpm, feed: row.cut.feed, plunge: row.cut.plunge, passDepth: row.cut.stepdown + (row.woodAbove ?? 0) }; };
 describe('clearing', () => { it.each(Array.from({ length: N }, (_, i) => S0 + i))('job %i', (seed) => {
   const notes = []; const { doc, top, slope, items, mode } = make(seed, notes);
   const plan = planCam(doc); const st = plan.stock; const live = plan.rows.filter((r) => r.toolpath.enabled);
@@ -78,7 +78,10 @@ describe('clearing', () => { it.each(Array.from({ length: N }, (_, i) => S0 + i)
     const over = h - want - ((smooth ? Math.min(0.1, vso / 2 / slope) : vso / 2 / slope) * 1.42 + Math.max(0.1, 0.04 / slope));
     // A lone cell is a splinter under 0.2 mm wide, as in checker.ts.
     const lone = [-1, 1, -grid.nx, grid.nx].every((d) => grid.h[j * grid.nx + i + d] + z.z < h - 0.05);
-    if (over > left && !lone) { left = over; leftAt = `${x.toFixed(2)},${y.toFixed(2)}`; }
+    // Bill (12-27): a V-carve does the same job whether its clearing is on or off, so with the clearing
+    // off its floor is left for that bit to cut. Only the depth is checked there.
+    const parked = it && doc.toolpaths.some((t) => t.clears === it.id && !t.enabled);
+    if (over > left && !lone && !parked) { left = over; leftAt = `${x.toFixed(2)},${y.toFixed(2)}`; }
   }
   const issues = findings.map((f) => `${f.danger} ${f.operation} ${f.detail}`);
   // 0.04 mm sideways, as in verify.ts, is this much height on the wall.

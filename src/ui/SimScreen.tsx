@@ -25,8 +25,6 @@ export interface SimJob {
   readonly faces: readonly SimFace[];
   /** Works out the finished part, for a job that can't be played or is cut from both sides. */
   readonly finish?: () => Promise<Simulated | string>;
-  /** Things to know before cutting, such as wood left above a toolpath's start. */
-  readonly notes?: readonly string[];
 }
 
 interface Props {
@@ -286,11 +284,6 @@ export function SimScreen({ job, units: jobUnits, openFirst, onClose }: Props) {
             {own && finish && faces.length > 0 && (
               <Seg<Side | 'done'> label="Simulated side" value={face} options={[...faces.map((f) => [f.side, SIDE_NAMES[f.side]] as const), ['done', 'Finished']]} onChange={showFace} />
             )}
-            {own && typeof job !== 'string' && job.notes?.map((n) => (
-              <div key={n} className="form-error" role="alert">
-                {n}
-              </div>
-            ))}
             {hits.map((h) => (
               <div key={`${h.part}${h.tool.id}`} className="form-error" role="alert">
                 {hitText(h, units)}

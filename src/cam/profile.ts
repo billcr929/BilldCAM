@@ -15,7 +15,12 @@ export interface Tabs {
   /** Length of material each tab leaves, mm. */
   readonly width: number;
   readonly height: number;
+  /** Picked spots, mm: a tab on the nearest spot of the loop each is beside, instead of `count` evenly spaced. */
+  readonly at?: readonly Pt[];
 }
+
+/** A picked tab spot counts for a loop this close to it, mm (more for wide bits). */
+const PICK_REACH = 10;
 
 const toPts = (p: Path64): Pt[] => p.map((q) => [q.x / SCALE, q.y / SCALE] as const);
 
@@ -331,9 +336,39 @@ export function profile(
     const span = tabs.width + 2 * p.r;
     for (let li = 0; li < geo.length; li++) {
       const g = geo[li]!;
-      const sp = keepOffCorners(g, tabSpans(g.L, tabs, p.r), region, side, p.r, tabs.width);
-      if (sp === null) return 'A tab would land where the bit cuts it away. Use fewer tabs.';
-      if (sp.length < tabs.count) return sp.length === 0 ? 'No tabs fit on this shape. Turn tabs off.' : `Only ${sp.length} of ${tabs.count} tabs fit on this shape`;
+      // Picked spots belong to the loop they are nearest, when it's near enough.
+      const mine = tabs.at?.filter((q) => {
+        const d = geo.map((o) => project(o.closed, o.cum, q).d);
+        return d[li]! <= Math.min(...d) + 1e-9 && d[li]! <= PICK_REACH + 2 * p.r;
+      });
+      const want = mine ? mine.length : tabs.count;
+      if (want === 0) continue;
+      if (mine) {
+        // Start the loop in the middle of the widest gap between the spots, so no tab straddles the start.
+        const ss = mine.map((q) => project(g.closed, g.cum, q).s).sort((a, b) => a - b);
+        let best = 0;
+        let gap = -1;
+        ss.forEach((x, i) => {
+          const d = i + 1 < ss.length ? ss[i + 1]! - x : ss[0]! + g.L - x;
+          if (d > gap) [gap, best] = [d, i];
+        });
+        const pts = g.closed.slice(0, -1);
+        const j = near(pts, pointAt(g, (ss[best]! + gap / 2) % g.L).p);
+        geo[li] = measure([...pts.slice(j), ...pts.slice(0, j)]);
+      }
+      const gl = geo[li]!;
+      const h = Math.min(span, gl.L) / 2;
+      const spans: [number, number][] = mine
+        ? mine.map((q) => project(gl.closed, gl.cum, q).s).sort((a, b) => a - b).map((s) => {
+            const from = Math.max(0, Math.min(gl.L - 2 * h, s - h));
+            return [from, from + 2 * h] as [number, number];
+          })
+        : tabSpans(gl.L, tabs, p.r);
+      // Two picked spots too close together make one tab.
+      for (let i = 1; i < spans.length; i++) if (spans[i]![0] <= spans[i - 1]![1]) (spans[i - 1]![1] = Math.max(spans[i - 1]![1], spans[i]![1])), spans.splice(i--, 1);
+      const sp = keepOffCorners(gl, spans, region, side, p.r, tabs.width);
+      if (sp === null) return mine ? 'A tab would land where the bit cuts it away. Pick another spot.' : 'A tab would land where the bit cuts it away. Use fewer tabs.';
+      if (sp.length < (mine ? spans.length : want)) return sp.length === 0 ? 'No tabs fit on this shape. Turn tabs off.' : `Only ${sp.length} of ${want} tabs fit on this shape`;
       spansFor[li] = sp;
     }
     shared.span = span;

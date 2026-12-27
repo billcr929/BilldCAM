@@ -132,7 +132,7 @@ export function verifyTwoSided(job: TwoSidedJob): { issues: Issue[]; moves: numb
     const table = stock.bottom + (side === second ? lost : 0);
     // Only pin holes may go on into the table.
     const into = rows.some((r) => r.feature?.kind === 'pins') ? two.pins!.into : 0;
-    for (const r of rows) if (r.feature?.kind !== 'pins' && r.moves.some((m) => m.z < table - Z_TOL)) add('below-stock', `${r.spec.name} cuts into the table`);
+    for (const r of rows) if (r.feature?.kind !== 'pins' && r.moves.some((m) => m.z < table - (r.into ?? 0) - Z_TOL)) add('below-stock', `${r.spec.name} cuts into the table`);
     const run = check(
       files,
       { minX: stock.minX - zero.x, maxX: stock.maxX - zero.x, minY: stock.minY - zero.y, maxY: stock.maxY - zero.y, bottom: table - into - zero.z, top: stock.top - zero.z },

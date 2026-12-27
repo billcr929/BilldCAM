@@ -158,9 +158,19 @@ describe('thickness', () => {
     const low = suggested(block({ ...thick, zZero: 'bottom' }).doc);
     expect(reach(low, 'Extrude1 outline').z).toBe(0);
     expect(reach(low, 'Pocket2').z).toBe(0.45);
-    // With the surfacing turned off the full inch is still there.
+    // Bill (12-27): the second face is its own setup. Turning the surfacing off changes nothing on it.
     const off = run(doc, { type: 'updateToolpath', id: doc.toolpaths[0]!.id, patch: { enabled: false } });
-    expect(reach(off, 'Extrude1 outline').z).toBe(-1);
+    expect(reach(off, 'Extrude1 outline').z).toBe(-0.75);
+    const second = (d: typeof doc) => planCam(d).rows.filter((r) => r.side === 'bottom').map((r) => r.moves);
+    expect(second(off)).toEqual(second(doc));
+    // With Z zero on the table, a board whose surfacing was skipped stands 1/4" higher: rapids stay above it.
+    const lowPlan = planCam(low);
+    const box = lowPlan.two!.boxes.bottom;
+    expect(box.woodTop).toBeCloseTo(box.top + 0.25 * IN, 6);
+    for (const r of lowPlan.rows.filter((x) => x.side === 'bottom')) {
+      const firstFeed = r.moves.findIndex((m) => m.kind !== 'rapid');
+      for (const m of r.moves.slice(0, firstFeed)) expect(m.z).toBeGreaterThan(box.woodTop! - 1e-6);
+    }
   });
 
   it('surfaces past the edges, so no corner is left for the board to rock on', () => {

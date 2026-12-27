@@ -293,6 +293,15 @@ describe('tabs between parts close together', () => {
     expect(stillHeld(doc, rects)).toEqual({ held: 9, errors: [], gouged: false });
   });
 
+  it('are lifted over whether the cut-out next door is on or off (Bill 12-27)', () => {
+    const rects = grid3(D + IN / 8);
+    const doc = cutOut(separate(rects));
+    const before = planCam(doc).rows;
+    const off = run(doc, { type: 'updateToolpath', id: doc.toolpaths[0]!.id, patch: { enabled: false } });
+    const after = planCam(off).rows;
+    for (let i = 1; i < before.length; i++) expect(after[i]!.moves).toEqual(before[i]!.moves);
+  });
+
   it('are refused when nothing ties the part to the stock', () => {
     // The neighbour is cut free with no tabs of its own on every side of the middle part.
     const rects = grid3(D + IN / 8);

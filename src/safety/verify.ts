@@ -50,6 +50,8 @@ export function asked(row: PlannedRow): Asked {
     // Bill's choice (12-27): a toolpath keeps its start depth whatever else is ticked, warned on its row, so
     // with the wood above left standing its first passes go that much deeper.
     passDepth: Math.max(row.spec.singleDepth ? Infinity : 0, row.cut!.stepdown, row.spec.sideFinish?.depth ?? 0, floor ? floor.leave / floor.passes : 0) + (carving ? 0.05 : 0) + (row.woodAbove ?? 0),
+    // As deep as the user typed, into the spoilboard too, but no deeper.
+    ...(row.into ? { into: row.into } : {}),
     // 3D finishing knows the wood only on a grid, so a bite may come out a hair over.
     // Beside the steep walls of a 3D model the last lines shave the side, as a light finishing pass does.
     ...(carving ? { shave: Math.min(0.15, diameter * 0.08) } : {}),
@@ -156,6 +158,8 @@ export function verify(job: Job, machine: PostDefinition = MACH3): Verdict {
     if (row.spec.op === 'pocket') {
       // With rest machining the small bit answers for the whole pocket: what it can reach must be gone, whichever bit took it.
       const lead = row.spec.rest ? rows.find((r) => r.toolpath?.id === row.spec.rest) : row;
+      // Bill (12-27): the small bit cuts only what its bigger bit leaves, so with that toolpath off the rest stays standing.
+      if (row.spec.rest && (!lead || !live.includes(lead))) continue;
       const c = lead?.feature ? job.cuts.find((k) => lead.feature!.stepIds.includes(k.stepId)) : job.cuts.find((k) => k.key === lead?.spec.shapes?.[0]);
       if (!c || (lead?.feature && lead.feature.stepIds.length !== 1)) continue;
       // One made by hand may stop short of the pocket's floor.

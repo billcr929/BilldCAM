@@ -47,7 +47,7 @@ import { StockBar } from './StockBar';
 import { useDocument, useStore } from './useStore';
 import type { Stock, XYZero } from '../core/model';
 import { FILE_EXTENSION, parseDocument, serializeDocument } from '../core/file';
-import { depthsForShapes, inlayShapes, woodAboveNotes, type CamPlan } from '../cam/plan';
+import { depthsForShapes, inlayShapes, type CamPlan } from '../cam/plan';
 import { plugArt } from '../cam/inlayPlan';
 import { plugBoard, workBoard } from '../core/inlayCommands';
 import { camModel } from '../cam/recognize';
@@ -203,6 +203,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const [suggesting, setSuggesting] = useState(false);
   /** The toolpath whose cut depth comes from the next face clicked. */
   const [depthPick, setDepthPick] = useState<string | null>(null);
+  /** The toolpath whose tab spots are being clicked in the drawing. */
+  const [tabPick, setTabPick] = useState<string | null>(null);
   /** The toolpath whose settings are open in the CAM panel. */
   const [openToolpath, setOpenToolpath] = useState<string | null>(null);
   /** The bit library screen, and the toolpath it is picking a bit for. */
@@ -1347,6 +1349,13 @@ export function App({ autosave }: { autosave: Autosaver }) {
     const err = store.dispatch({ type: 'updateToolpath', id: tp.id, patch: { cutDepth: undefined, cutDepthExpr: expr, cutDepthUnits: doc.units } });
     if (err) showError(err);
   };
+  /** A spot clicked for a tab: it goes on the nearest place of the cut. Stays on for more until Done or Esc. */
+  const pickTab = (p: Vec) => {
+    const tp = store.getDocument().toolpaths.find((t) => t.id === tabPick);
+    if (!tp) return setTabPick(null);
+    const err = store.dispatch({ type: 'updateToolpath', id: tp.id, patch: { tabPoints: [...(tp.tabPoints ?? []), { x: p[0], y: p[1] }], tabs: Math.max(1, tp.tabs) } });
+    if (err) showError(err);
+  };
   /** The first shape clicked for a new toolpath: only now is the toolpath made. Its id, or null. */
   const startPickedToolpath = (op: OpKind): string | null => {
     const now = store.getDocument();
@@ -1577,8 +1586,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
       const res = await finishedCut(doc, plan, st);
       return typeof res === 'string' ? res : fromZero(plan, res);
     };
-    const notes = woodAboveNotes(plan.rows);
-    return { faces, ...(carved || plan.two ? { finish: whole } : {}), ...(notes.length ? { notes } : {}) };
+    return { faces, ...(carved || plan.two ? { finish: whole } : {}) };
   };
   /** The cut stock at the end of the job, worked out in the background. */
   const finishedCut = (doc: BilldDocument, plan: CamPlan, st: StockBox) => {
@@ -1613,7 +1621,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
       setSimBusy(false);
       if (typeof res === 'string') return showError(res);
       setSim(res);
-      setSimProblems([...woodAboveNotes(plan.rows), ...res.hits.map((h) => hitText(h, doc.units))]);
+      setSimProblems(res.hits.map((h) => hitText(h, doc.units)));
       show('3d');
     });
   };
@@ -1627,9 +1635,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
     if (typeof files === 'string') return showError(files);
     try {
       const where = await saveFiles(files, { name: `${machine.name} G-code`, extensions: [...new Set([machine.fileExtension, 'tap', 'nc', 'txt'])] }, 'Folder for the G-code files');
-      // Said again here: the bit goes through wood nothing before it has cut.
-      const notes = woodAboveNotes((await planNow()).plan?.rows ?? []);
-      if (where) setToast([files.length === 1 ? `Saved ${where}` : `Saved ${files.length} files to ${where}`, ...notes].join('. '));
+      if (where) setToast(files.length === 1 ? `Saved ${where}` : `Saved ${files.length} files to ${where}`);
     } catch (e) {
       showError(String(e));
     }
@@ -1952,6 +1958,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
         setPattern(null);
       } else if (!mod && e.key === 'Escape' && depthPick) {
         setDepthPick(null);
+      } else if (!mod && e.key === 'Escape' && tabPick) {
+        setTabPick(null);
       } else if (!mod && e.key === 'Escape' && facePick) {
         setFacePick(null);
       } else if (!mod && e.key === 'Escape' && build) {
@@ -2219,7 +2227,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
               markOpen={closeOpen && selectedCurves.size === 0 ? pickableIds : null}
               nodeMode={nodesOn ? { selected: nodes, onSelect: setNodes, run: editNodes } : null}
               picking={build !== null || pattern !== null || nesting}
-              onPickPoint={facePick ? (p) => pickFace(faceAt(doc, p, buildIndex, depthSide)) : depthPick ? pickDepth : undefined}
+              onPickPoint={facePick ? (p) => pickFace(faceAt(doc, p, buildIndex, depthSide)) : depthPick ? pickDepth : tabPick ? pickTab : undefined}
               depth={shownDepth === 'off' ? null : { mode: shownDepth, levels: depthLevels, layers: depthPaint }}
               camOverlay={camOverlay}
               camPick={
@@ -2506,15 +2514,29 @@ export function App({ autosave }: { autosave: Autosaver }) {
           onDepthPick={(id) => {
             if (id) {
               setTpShapePick(null);
+              setTabPick(null);
               tools.stop();
               if (view !== '2d') show('2d');
             }
             setDepthPick(id);
           }}
+          tabPick={tabPick}
+          onTabPick={(id) => {
+            if (id) {
+              setTpShapePick(null);
+              setDepthPick(null);
+              tools.stop();
+              if (view !== '2d') show('2d');
+            }
+            setTabPick(id);
+          }}
           onSuggesting={setSuggesting}
           pendingOp={tpShapePick?.startsWith(NEW_PICK) ? (tpShapePick.slice(NEW_PICK.length) as OpKind) : null}
           onShapePick={(id) => {
-            if (id) setDepthPick(null);
+            if (id) {
+              setDepthPick(null);
+              setTabPick(null);
+            }
             if (id && view !== '2d') show('2d');
             if (id) tools.stop();
             setTpShapePick(id);

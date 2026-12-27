@@ -95,6 +95,9 @@ interface Props {
   /** The toolpath whose cut depth is being picked from a face of the model. */
   depthPick?: string | null;
   onDepthPick?(id: string | null): void;
+  /** The toolpath whose tab spots are being clicked in the drawing. */
+  tabPick?: string | null;
+  onTabPick?(id: string | null): void;
   onShapePick(id: string | null): void;
   /** A toolpath's numbers were saved to its bit: keep them for later jobs. */
   onSavedToBit(toolId: string): void;
@@ -367,6 +370,8 @@ export function CamPanel(props: Props) {
             onPicking={(on) => props.onShapePick(on ? tp.id : null)}
             pickingDepth={props.depthPick === tp.id}
             onPickDepth={(on) => props.onDepthPick?.(on ? tp.id : null)}
+            pickingTabs={props.tabPick === tp.id}
+            onPickTabs={(on) => props.onTabPick?.(on ? tp.id : null)}
             onSavedToBit={() => props.onSavedToBit(tp.toolId)}
             onOpenBits={() => props.onOpenBits(tp.id)}
             stockTop={(two ? two.boxes[props.side].top : box?.top) ?? 0}
@@ -769,6 +774,8 @@ interface SettingsProps {
   onPicking(on: boolean): void;
   pickingDepth: boolean;
   onPickDepth(on: boolean): void;
+  pickingTabs?: boolean;
+  onPickTabs?(on: boolean): void;
   onSavedToBit(): void;
   onOpenBits(): void;
   /** Model height of the stock top, mm. */
@@ -980,6 +987,13 @@ function SettingsForm(props: SettingsProps) {
           </select>
         </div>
       )}
+      {rest && (
+        // Bill (12-27): the rest toolpath does its own job: it assumes a bit this size went first, whatever else is ticked.
+        <div className="form-row sub">
+          <span className={'form-label' + (rest.restFrom !== undefined ? '' : ' changed')}>After ⌀</span>
+          <OptLength label="Bigger bit diameter" mm={rest.restFrom ?? tool?.diameter} units={u} onValue={(v) => send({ type: 'updateToolpath', id: rest.id, patch: { restFrom: v } })} />
+        </div>
+      )}
       {!isCarve && sections.has('ramps') && tp.op !== 'relief3dFinish' && (
         <label className="form-row check">
           <input type="checkbox" checked={!tp.plungeStraight} onChange={(e) => patch({ plungeStraight: e.target.checked ? undefined : true })} />
@@ -1006,16 +1020,53 @@ function SettingsForm(props: SettingsProps) {
           <label className="form-row check">
             <input type="checkbox" checked={tp.tabs > 0} onChange={(e) => patch({ tabs: e.target.checked ? 4 : 0 })} />
             <span>Tabs</span>
-            {tp.tabs > 0 && !row.through && <span className="muted">only on through cuts</span>}
           </label>
           {tp.tabs > 0 && (
-            <div className="form-row sub">
-              <span className="form-label">Number</span>
-              <NumField label="Number of tabs" value={String(tp.tabs)} kind="number" accept={whole(1, 32)} {...linked('tabs')} onValue={(v, e) => patch({ tabs: v, exprs: { tabs: e } })} />
-              <span className="muted">
-                {formatLength(m.tabWidth, u)} × {formatLength(m.tabHeight, u)}
-              </span>
-            </div>
+            // Bill (12-27): evenly spaced or at picked spots, with their own width and height.
+            <>
+              <div className="form-row sub">
+                <span className="form-label">Place</span>
+                <Seg
+                  label="Tab placing"
+                  value={tp.tabPoints ? 'picked' : 'even'}
+                  options={[
+                    ['even', 'Even'],
+                    ['picked', 'Picked'],
+                  ]}
+                  onChange={(v) => {
+                    patch({ tabPoints: v === 'picked' ? (tp.tabPoints ?? []) : undefined });
+                    props.onPickTabs?.(v === 'picked');
+                  }}
+                />
+              </div>
+              {tp.tabPoints ? (
+                <div className="form-row sub">
+                  <span className="form-label">Spots</span>
+                  <button className={'btn small face-pick' + (props.pickingTabs ? ' on' : '')} aria-pressed={!!props.pickingTabs} title="Click on the cut in the drawing" onClick={() => props.onPickTabs?.(!props.pickingTabs)}>
+                    {props.pickingTabs ? 'Done' : 'Pick spots'}
+                  </button>
+                  <span className="muted">{tp.tabPoints.length === 1 ? '1 tab' : `${tp.tabPoints.length} tabs`}</span>
+                  {tp.tabPoints.length > 0 && (
+                    <button className="btn small" onClick={() => patch({ tabPoints: [] })}>
+                      Clear
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="form-row sub">
+                  <span className="form-label">Number</span>
+                  <NumField label="Number of tabs" value={String(tp.tabs)} kind="number" accept={whole(1, 32)} {...linked('tabs')} onValue={(v, e) => patch({ tabs: v, exprs: { tabs: e } })} />
+                </div>
+              )}
+              <div className="form-row sub">
+                <span className={'form-label' + (tp.tabWidth !== undefined ? ' changed' : '')}>Width</span>
+                <OptLength label="Tab width" mm={tp.tabWidth ?? m.tabWidth} units={u} onValue={(v) => patch({ tabWidth: v === undefined || Math.abs(v - m.tabWidth) < 1e-9 ? undefined : v })} />
+              </div>
+              <div className="form-row sub">
+                <span className={'form-label' + (tp.tabHeight !== undefined ? ' changed' : '')}>Height</span>
+                <OptLength label="Tab height" mm={tp.tabHeight ?? m.tabHeight} units={u} onValue={(v) => patch({ tabHeight: v === undefined || Math.abs(v - m.tabHeight) < 1e-9 ? undefined : v })} />
+              </div>
+            </>
           )}
         </>
       )}

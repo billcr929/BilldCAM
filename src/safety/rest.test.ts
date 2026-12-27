@@ -40,21 +40,22 @@ function alone(doc: BilldDocument, row: PlannedRow): string[] {
 describe('the big bit’s file is forgotten at the machine', () => {
   it('the small bit still steps down pass by pass', () => {
     let tried = 0;
-    for (let seed = 1; tried < 4; seed++) {
+    for (let seed = 1; tried < 4 && seed < 200; seed++) {
       const { doc, notes } = makeRestJob(seed);
-      const row = planCam(doc).rows.find((r) => r.after && r.cut!.stepdown < r.depth! * 0.8);
+      const row = planCam(doc).rows.find((r) => r.spec.rest && !r.error && r.moves.length > 0 && r.cut!.stepdown < r.depth! * 0.8);
       if (!row || notes.some((n) => n.endsWith('then shallow'))) continue;
       tried++;
       expect(alone(doc, row), `job ${seed}`).toEqual([]);
     }
   }, 60_000);
 
-  it('the checker sees the deep bite where only a shallower cut went first', () => {
+  // Bill (12-27): each toolpath does its own job, so the small bit steps down from the top whatever went first.
+  it('the small bit steps down even where only a shallower cut went first', () => {
     let { doc, key } = draw(createDocument('in'), rectangle(0, 0, 40, 30));
     doc = run(doc, { type: 'setStock', stock: centredStock(90, { thickness: { kind: 'custom', t: 18 } }) });
     const cut = { op: 'pocket', direction: 'climb', tabs: 0, enabled: true, shapes: [key], toolId: 'em250' } as const;
     doc = run(doc, { type: 'addToolpath', toolpath: { ...cut, name: 'Shallow', cutDepth: 6 } }, { type: 'addToolpath', toolpath: { ...cut, name: 'Pocket', cutDepth: 9, enabled: false } });
     doc = run(doc, { type: 'setRest', id: doc.toolpaths[1]!.id, toolId: 'em125' });
-    expect(alone(doc, planCam(doc).rows.find((r) => r.spec.rest)!)).toContain('too-deep');
+    expect(alone(doc, planCam(doc).rows.find((r) => r.spec.rest)!)).toEqual([]);
   });
 });

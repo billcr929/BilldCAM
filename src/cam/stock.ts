@@ -28,6 +28,8 @@ export interface StockBox {
   readonly zero: { readonly x: number; readonly y: number; readonly z: number };
   /** Model height rapid moves travel at. */
   readonly safe: number;
+  /** Wood may stand this high, above `top` (a board whose other face may not have been surfaced): rapids stop above it. */
+  readonly woodTop?: number;
 }
 
 /**

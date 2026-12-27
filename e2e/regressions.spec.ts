@@ -222,3 +222,27 @@ test('Delete leaves the shapes alone during stock setup', async ({ page }) => {
   await expect(page.getByRole('status')).toHaveText('Stock setup is still open');
   expect(Object.keys((await getDoc(page)).sketch.curves)).toHaveLength(1);
 });
+
+test('tabs can go at picked spots, with their own width and height (Bill, 12-27)', async ({ page }) => {
+  await disc(page);
+  await cam(page).getByLabel('New toolpath').selectOption('profileOutside');
+  await clickAt(page, 0, 0);
+  await page.keyboard.press('Escape');
+  await cam(page).getByLabel('Tabs', { exact: true }).click();
+  await cam(page).getByLabel('Tab placing').getByText('Picked').click();
+  await expect(cam(page).getByRole('button', { name: 'Done' })).toBeVisible();
+  await clickAt(page, 2.1, 0);
+  await clickAt(page, -2.1, 0);
+  await clickAt(page, 0, 2.1);
+  await cam(page).getByRole('button', { name: 'Done' }).click();
+  await expect(cam(page).getByText('3 tabs')).toBeVisible();
+  await cam(page).getByLabel('Tab width').fill('0.4');
+  await cam(page).getByLabel('Tab height').fill('0.2');
+  await cam(page).getByLabel('Tab height').press('Tab');
+  await expect(cam(page).locator('.tp-error')).toHaveCount(0);
+  const doc = (await getDoc(page)) as unknown as { toolpaths: { tabPoints?: unknown[]; tabWidth?: number; tabHeight?: number }[] };
+  expect(doc.toolpaths[0]!.tabPoints).toHaveLength(3);
+  expect(doc.toolpaths[0]!.tabWidth).toBeCloseTo(0.4 * 25.4, 3);
+  expect(doc.toolpaths[0]!.tabHeight).toBeCloseTo(0.2 * 25.4, 3);
+  expect(errors).toEqual([]);
+});

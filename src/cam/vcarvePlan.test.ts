@@ -90,8 +90,11 @@ describe('V-carve toolpaths', () => {
     // 0.05" from the pocket's wall, where the bit needs 0.115".
     const near = run(doc, rectCommand(-1.2 * IN, -0.3 * IN, -0.5 * IN, 0.3 * IN));
     const small = findLoops(near, true).find((l) => !findLoops(doc, true).some((o) => o.key === l.key))!.key;
-    const tight = planCam(add(add(near, 'pocket', [inner], { cutDepth: start }), 'vcarve', [small], { startDepth: start })).rows[1]!;
-    expect(tight.error).toBe('The V-bit would hit the wall above the start depth');
+    const tight = planCam(add(add(near, 'pocket', [inner], { cutDepth: start }), 'vcarve', [small], { startDepth: start, cutDepth: 0.05 * IN })).rows[1]!;
+    // Bill (12-27): it still starts at its start depth; only the safety checker hears of the wood in the way.
+    expect(tight.error).toBeNull();
+    expect(tight.woodAbove).toBeCloseTo(start, 6);
+    expect(good.woodAbove).toBeUndefined();
   });
 
   it('goes after pockets and before profiles, and is saved with the job', () => {
@@ -179,17 +182,18 @@ describe('clearing a V-carve with an end mill', () => {
     expect(Math.min(...planCam(deeper).rows[0]!.moves.map((m) => m.z))).toBeCloseTo(0.594 * IN - 3, 6);
   });
 
-  it('turned off, the V-bit clears the floor itself', () => {
+  it('turned off, it leaves the V-carve as it was (Bill 12-27); taken away, the V-bit clears the floor itself', () => {
     const { doc } = cleared();
     const off = run(doc, { type: 'updateToolpath', id: mill(doc).id, patch: { enabled: false } });
-    expect(planCam(off).rows[1]!.moves).toEqual(planCam(clearWith(doc, null)).rows[0]!.moves);
+    expect(planCam(off).rows[1]!.moves).toEqual(planCam(doc).rows[1]!.moves);
+    expect(planCam(clearWith(doc, null)).rows[0]!.moves).not.toEqual(planCam(doc).rows[1]!.moves);
   });
 
   it('says what is wrong', () => {
     const { doc, square } = cleared();
     const err = (d: BilldDocument) => planCam(d).rows.find((r) => r.spec.clears)!.error;
     expect(err(run(doc, { type: 'updateToolpath', id: carve(doc).id, patch: { cutDepth: undefined } }))).toBe('Enter a flat depth for vcarve');
-    expect(err(run(doc, { type: 'moveToolpath', id: carve(doc).id, to: 0 }))).toBe('Move it above vcarve');
+    expect(err(run(doc, { type: 'moveToolpath', id: carve(doc).id, to: 0 }))).toBeNull();
     expect(err(run(doc, { type: 'updateToolpath', id: carve(doc).id, patch: { shapes: [square] } }))).toBeNull();
     expect(err(run(doc, { type: 'updateToolpath', id: carve(doc).id, patch: { shapes: [square], cutDepth: 0.2 * IN } }))).toBeNull();
     expect(err(clearWith(doc, 'sf1000'))).toBe('The bit is too big to fit');

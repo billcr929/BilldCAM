@@ -57,9 +57,10 @@ test('rest machining from the pocket’s settings', async ({ page }) => {
   await expect(rest.getByLabel('Rest machining')).toHaveCount(0);
   await shot(page, '2-rest-row');
 
-  // With the pocket turned off nothing has gone first, and it says so.
+  // The bigger bit's size is its own, so turning the pocket off changes nothing here (Bill, 12-27).
+  const before = await rest.textContent();
   await cam(page).getByLabel('Cut Pocket 1', { exact: true }).click();
-  await expect(rest).toContainText('Nothing cuts this deep first: it clears the whole pocket');
+  await expect(rest).toHaveText(before!);
   await cam(page).getByLabel('Cut Pocket 1', { exact: true }).click();
   await expect(cam(page).locator('.tp-error')).toHaveCount(0);
   await simulate(page).then(noProblems);

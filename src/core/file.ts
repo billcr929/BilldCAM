@@ -567,6 +567,11 @@ function parseToolpaths(raw: unknown, stock: Stock | null): Toolpath[] {
       Object.assign(extra, { [k]: t[k] });
     }
     if (t.singleDepth === true) Object.assign(extra, { singleDepth: true });
+    Object.assign(extra, opt('tabWidth', p), opt('tabHeight', p), opt('restFrom', p));
+    if (t.tabPoints !== undefined) {
+      if (!Array.isArray(t.tabPoints) || t.tabPoints.length > 32 || !t.tabPoints.every((q) => isObject(q) && num(q.x) && num(q.y))) throw bad();
+      Object.assign(extra, { tabPoints: t.tabPoints.map((q) => ({ x: q.x as number, y: q.y as number })) });
+    }
     for (const k of ['leaveSides', 'leaveBottom'] as const) {
       if (t[k] === undefined) continue;
       if (typeof t[k] !== 'number' || !Number.isFinite(t[k])) throw bad();

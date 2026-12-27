@@ -71,25 +71,24 @@ describe('rest machining', () => {
     }
   });
 
-  it('cuts everything itself, in passes, when the bigger bit no longer goes first', () => {
+  it('does its own job: the bigger bit’s toolpath being off, moved or changed doesn’t change it (Bill 12-27)', () => {
     const doc = job();
-    const alone = change(doc, big(doc), { toolId: 'em125' });
-    const whole = cutLength(planCam(alone).rows[0]!);
-    expect(cutLength(restRow(doc))).toBeLessThan(whole / 5);
-    const off = change(doc, big(doc), { enabled: false });
-    expect(restRow(off).warning).toBe('Nothing cuts this deep first: it clears the whole pocket');
-    expect(cutLength(restRow(off))).toBeGreaterThan(whole * 0.95);
-    expect(leftIn(off).left).toBeLessThan(0.02);
-  });
-
-  it('follows changes to the bigger bit’s toolpath', () => {
-    const doc = job();
-    const base = cutLength(restRow(doc));
-    // A bigger bit leaves bigger corners; the same bit leaves nothing.
-    expect(cutLength(restRow(change(doc, big(doc), { toolId: 'sf1000' })))).toBeGreaterThan(base * 1.5);
-    const same = change(doc, big(doc), { toolId: 'em125' });
+    expect(small(doc).restFrom).toBeCloseTo(0.25 * IN, 6);
+    const base = restRow(doc).moves;
+    expect(restRow(change(doc, big(doc), { enabled: false })).moves).toEqual(base);
+    expect(restRow(change(doc, big(doc), { toolId: 'em063' })).moves).toEqual(base);
+    expect(restRow(run(doc, { type: 'moveToolpath', id: small(doc).id, to: 0 })).moves).toEqual(base);
+    expect(restRow(change(doc, big(doc), { enabled: false })).warning).toBeUndefined();
+    // Its own setting: the size of the bit that went first.
+    const len = cutLength(restRow(doc));
+    expect(cutLength(restRow(change(doc, small(doc), { restFrom: IN })))).toBeGreaterThan(len * 1.5);
+    const same = change(doc, small(doc), { restFrom: 0.125 * IN });
     expect(restRow(same)).toMatchObject({ error: null, nothing: true, moves: [] });
     expect(exportGcode(same, planCam(same), 'job', 'perBit')).toHaveLength(1);
+  });
+
+  it('cuts the same pocket: its area and depths are the pocket’s', () => {
+    const doc = job();
     // Deeper: the rest goes deeper with it.
     const deeper = change(doc, big(doc), { cutDepth: 0.5 * IN });
     expect(Math.min(...restRow(deeper).moves.map((m) => m.z))).toBeCloseTo(0.25 * IN, 6);
@@ -99,26 +98,9 @@ describe('rest machining', () => {
     expect(Math.min(...leave.moves.map((m) => m.z))).toBeCloseTo(0.5 * IN + 0.5, 6);
   });
 
-  it('only counts what was cut as deep as each pass', () => {
-    // Another pocket over the same place, half as deep, is all that goes first.
-    const doc = job();
-    const other = run(change(doc, big(doc), { enabled: false }), { type: 'addToolpath', toolpath: { name: 'Shallow', op: 'pocket', toolId: 'em250', direction: 'climb', tabs: 0, enabled: true, shapes: big(doc).shapes!, cutDepth: 0.125 * IN } });
-    expect(other.toolpaths.map((t) => t.name)).toEqual(['Pocket 1', 'Shallow', 'Pocket 1 rest']);
-    const row = restRow(other);
-    const at = (depth: number) => row.moves.filter((m) => m.kind === 'cut' && Math.abs(m.z - (0.75 * IN - depth)) < 1e-6 && Math.abs(m.x) < 0.5 * IN).length;
-    // Passes are 1/16": the middle is only cut below the shallow floor.
-    expect([at(0.0625 * IN), at(0.125 * IN)]).toEqual([0, 0]);
-    expect(at(0.1875 * IN)).toBeGreaterThan(0);
-    expect(at(0.25 * IN)).toBeGreaterThan(0);
-    expect(leftIn(other).left).toBeLessThan(0.02);
-  });
-
-  it('must come after its pocket, and goes with it', () => {
+  it('goes with its pocket', () => {
     const doc = job();
     expect(doc.toolpaths.map((t) => t.name)).toEqual(['Pocket 1', 'Pocket 1 rest']);
-    const moved = run(doc, { type: 'moveToolpath', id: small(doc).id, to: 0 });
-    expect(restRow(moved).error).toBe('Move it below Pocket 1');
-    expect(exportGcode(moved, planCam(moved), 'job', 'perBit')).toBe('Pocket 1 rest: Move it below Pocket 1');
     expect(run(doc, { type: 'deleteToolpath', id: big(doc).id }).toolpaths).toEqual([]);
     expect(change(doc, big(doc), { op: 'profileInside' }).toolpaths).toHaveLength(1);
     expect(run(doc, { type: 'setRest', id: big(doc).id, toolId: null }).toolpaths).toHaveLength(1);
@@ -129,7 +111,7 @@ describe('rest machining', () => {
     expect(restRow({ ...doc, toolpaths: [big(doc), { ...small(doc), rest: small(doc).id }] }).error).toBe('The pocket it follows is gone');
   });
 
-  it('is saved with the job, and its G-code says what goes first', () => {
+  it('is saved with the job, bigger bit size and all', () => {
     const doc = job();
     const text = serializeDocument(doc);
     expect(parseDocument(text).toolpaths).toEqual(doc.toolpaths);
@@ -138,7 +120,8 @@ describe('rest machining', () => {
     if (typeof files === 'string') throw new Error(files);
     expect(files).toHaveLength(2);
     expect(files[0]!.text).not.toContain('first:');
-    expect(files[1]!.text).toContain('( Cut Pocket 1 first: this only cuts what it left )');
+    // Like any other file, it just does its job (Bill: no "do this first" notes).
+    expect(files[1]!.text).not.toContain('first:');
   });
 
   it('leaves out what the small bit can’t reach either, and says when it doesn’t fit', () => {

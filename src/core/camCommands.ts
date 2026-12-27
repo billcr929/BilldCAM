@@ -155,6 +155,9 @@ export function checkToolpath(doc: BilldDocument, t: ToolpathPatch): string | nu
   if (t.toolId !== undefined && !doc.stock?.material.tools.some((x) => x.id === t.toolId)) return 'That bit is not in the material’s list';
   if (t.direction !== undefined && t.direction !== 'climb' && t.direction !== 'conventional') return 'Direction must be climb or conventional';
   if (t.tabs !== undefined && !(Number.isInteger(t.tabs) && t.tabs >= 0 && t.tabs <= 32)) return 'Tabs must be a whole number from 0 to 32';
+  if (t.restFrom !== undefined && !(Number.isFinite(t.restFrom) && t.restFrom > 0)) return 'The bigger bit’s size must be more than zero';
+  for (const k of ['tabWidth', 'tabHeight'] as const) if (t[k] !== undefined && !(Number.isFinite(t[k]) && t[k]! > 0)) return `Tab ${k === 'tabWidth' ? 'width' : 'height'} must be more than zero`;
+  if (t.tabPoints !== undefined && !(t.tabPoints.length <= 32 && t.tabPoints.every((q) => Number.isFinite(q.x) && Number.isFinite(q.y)))) return 'Up to 32 tab points';
   if (t.shapes !== undefined && !(Array.isArray(t.shapes) && t.shapes.every((k) => typeof k === 'string'))) return 'Shapes are damaged';
   if (t.startDepth !== undefined && !(Number.isFinite(t.startDepth) && t.startDepth >= 0)) return 'Start depth can’t be less than zero';
   if (t.cutDepth !== undefined && !pos(t.cutDepth)) return 'Cut depth must be more than zero';
@@ -395,6 +398,11 @@ export function applyCamCommand(doc: BilldDocument, cmd: CamCommand): Result {
         tabs: 0,
         enabled: true,
         rest: t.id,
+        // The bigger bit's size is the rest toolpath's own from now on.
+        ...(() => {
+          const d = doc.stock?.material.tools.find((x) => x.id === t.toolId)?.diameter;
+          return d ? { restFrom: d } : {};
+        })(),
         ...(t.side ? { side: t.side } : {}),
         ...(t.plungeStraight ? { plungeStraight: true } : {}),
       };

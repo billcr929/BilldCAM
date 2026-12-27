@@ -554,6 +554,13 @@ export interface Toolpath {
   readonly leaveBottom?: number;
   /** Multiple depths turned off: the whole depth in one pass. */
   readonly singleDepth?: boolean;
+  /** Rest machining: the diameter of the bigger bit it cleans up after, mm (its own setting, whatever that bit's toolpath does). */
+  readonly restFrom?: number;
+  /** Tab length along the cut and height up from its bottom, mm; the material's when unset. */
+  readonly tabWidth?: number;
+  readonly tabHeight?: number;
+  /** Tabs at these picked points (each goes on the nearest spot of the cut) instead of evenly spaced. Model mm. */
+  readonly tabPoints?: readonly { readonly x: number; readonly y: number }[];
   /** 3D toolpaths only. */
   readonly carve?: ReliefCut;
   /** Go straight down into the material instead of ramping. */

@@ -49,6 +49,8 @@ export interface VCarveJob {
   readonly clearing: CutParams | null;
   /** Height rapid moves travel at. */
   readonly safe: number;
+  /** Rapids come no lower than this before going down at the plunge rate: wood may stand up to it. */
+  readonly clearTop?: number;
 }
 
 export interface VCarveResult {
@@ -203,7 +205,7 @@ export function carveAlong(job: VCarveJob, parts: readonly CarvePart[], rMax: nu
           out.cut(start.x, start.y, over);
           out.cut(start.x, start.y, start.z);
         } else {
-          out.travelTo(start.x, start.y, materialTop + APPROACH);
+          out.travelTo(start.x, start.y, Math.max(materialTop, job.clearTop ?? materialTop) + APPROACH);
           out.plunge(start.z);
         }
         for (const p of pts.slice(1)) out.cut(p.x, p.y, p.z);

@@ -9,7 +9,7 @@ import { profile, type TabPlan } from './profile';
 import { MoveList } from './moves';
 import type { Command } from '../core/commands';
 import { exportGcode, postJob, simPrograms } from './export';
-import { depthsForShapes, WOOD_ABOVE, planCam, proposalFor, type CamPlan } from './plan';
+import { depthsForShapes, planCam, proposalFor, type CamPlan } from './plan';
 import { camModel, recognize } from './recognize';
 import { resolveStock, type StockBox } from './stock';
 import { MATERIALS } from './materials';
@@ -397,8 +397,36 @@ describe('toolpaths made by hand', () => {
   it('says what is missing: shapes, cut depth, room in the stock', () => {
     expect(planCam(make({ shapes: [] })).rows[0]!.error).toBe('Pick the shapes to cut');
     expect(planCam(make({})).rows[0]!.error).toBe('Enter the cut depth');
-    expect(planCam(make({ cutDepth: 0.6 * IN })).rows[0]!.error).toBe('It cuts deeper than the stock');
+    // Bill (12-27): a cut may go as deep as typed, into the spoilboard; the safety check knows how far.
+    const below = planCam(make({ op: 'profileOutside', shapes: [outer!.key], cutDepth: 0.6 * IN })).rows[0]!;
+    expect(below.error).toBeNull();
+    expect(below.into).toBeCloseTo(0.1 * IN, 6);
     expect(planCam(make({ shapes: ['nope'], cutDepth: 0.1 })).rows[0]!.error).toBe('A picked shape is gone from the sketch');
+  });
+
+  it('tabs go on whenever ticked, with their own width and height, evenly or at picked spots', () => {
+    const cutOut = (more: Record<string, unknown>) => {
+      const doc = run(make({ cutDepth: 0.2 * IN }), { type: 'addToolpath', toolpath: { name: 'Cut out', op: 'profileOutside', toolId: 'em250', direction: 'climb', tabs: 3, enabled: true, shapes: [outer!.key], cutDepth: 0.5 * IN, stepdown: 0.2 * IN, ...more } });
+      return planCam(doc).rows[1]!;
+    };
+    const bumps = (r: { moves: readonly { kind: string; z: number }[] }, h: number) => {
+      const low = Math.min(...r.moves.filter((m) => m.kind !== 'rapid').map((m) => m.z));
+      return r.moves.filter((m) => m.kind === 'cut' && Math.abs(m.z - (low + h)) < 0.05).length;
+    };
+    // Bill's cut stopped 0.005" short of going through, and its tabs were gone.
+    const short = cutOut({ cutDepth: 0.495 * IN });
+    expect(short.through).toBe(false);
+    expect(bumps(short, 0.125 * IN)).toBeGreaterThan(0);
+    // Its own height, from the bottom of the board even when the cut goes below it.
+    const tall = cutOut({ tabHeight: 0.2 * IN, cutDepth: 0.55 * IN });
+    expect(tall.error).toBeNull();
+    expect(bumps(tall, 0.25 * IN)).toBeGreaterThan(0);
+    // Picked spots: one tab each, nearest spot of the cut.
+    const picked = cutOut({ tabPoints: [{ x: 0, y: 2.1 * IN }, { x: 0, y: -2.1 * IN }] });
+    expect(picked.error).toBeNull();
+    const at = picked.moves.filter((m) => m.kind === 'cut' && m.z > 0.05 && m.z < 0.2 * IN);
+    expect(at.length).toBeGreaterThan(0);
+    expect(at.every((m) => Math.abs(m.x) < 0.6 * IN)).toBe(true);
   });
 
   it('pockets a picked shape to the depth typed in, and a hand-made outside profile goes through with tabs', () => {
@@ -767,7 +795,7 @@ describe('safe to run, round 2', () => {
     const rows = planCam(doc).rows;
     expect(rows[1]!.error).toBeNull();
     // The big bit left wood in the corners, so the small one's row says so; it still starts at its own start depth.
-    expect(rows[1]!.warning).toBe(WOOD_ABOVE);
+    expect(rows[1]!.woodAbove).toBeGreaterThan(0);
     const zs = [...new Set(rows[1]!.moves.filter((m) => m.kind === 'cut').map((m) => r4(m.z)))].sort((a, b) => b - a);
     expect(zs[0]).toBeLessThan(18 - 8 + 1e-4);
   });
@@ -780,7 +808,7 @@ describe('safe to run, round 2', () => {
     const firstRapid = (moves: readonly { kind: string; z: number }[]) => Math.min(...moves.slice(0, moves.findIndex((m) => m.kind !== 'rapid')).map((m) => m.z));
     const alone = planCam(run(base, tp('Deep', 0.15 * IN, 0.05 * IN))).rows[0]!;
     const zs = levels(alone);
-    expect(alone.warning).toBe(WOOD_ABOVE);
+    expect(alone.woodAbove).toBeGreaterThan(0);
     expect(zs[0]).toBeLessThan(stockTop - 0.15 * IN + 1e-6);
     expect(zs.at(-1)).toBeCloseTo(stockTop - 0.2 * IN, 3);
     expect(firstRapid(alone.moves)).toBeGreaterThanOrEqual(stockTop);
@@ -930,6 +958,6 @@ describe('a round hole the bit’s own size', () => {
     const r = row(shelf(0.25 * IN, [[0, 0]], 10, { startDepth: 6, cutDepth: 4 }));
     expect(r.error).toBeNull();
     expect(Math.min(...r.moves.slice(0, r.moves.findIndex((m) => m.kind !== 'rapid')).map((m) => m.z))).toBeGreaterThan(18);
-    expect(r.warning).toBe(WOOD_ABOVE);
+    expect(r.woodAbove).toBeGreaterThan(0);
   });
 });
