@@ -255,8 +255,12 @@ export function pocket(region: Paths64, top: number, bottom: number, p: CutParam
   for (const z of levels ?? passDepths(top, bottom, p.stepdown)) {
     loops.forEach((pts, i) => {
       const start = pts[0]!;
+      // Within a pass a link stays down only for a short step to the next ring: a
+      // long one would slot full width across wood not cut yet, so it lifts. (The
+      // first ring of the next pass is reached across the floor just cleared.)
       const linked = (to: Pt) => !Number.isNaN(out.z) && out.z < out.safe - 1e-9 && segmentInside(linkArea, [out.x, out.y], to);
-      if (i > 0 && linked(start)) out.cut(start[0], start[1], z);
+      const near = (to: Pt) => Math.hypot(to[0] - out.x, to[1] - out.y) <= 2 * p.stepover + 1e-6;
+      if (i > 0 && near(start) && linked(start)) out.cut(start[0], start[1], z);
       else {
         // The first ring starts from the last pass's floor when it can; others come down from above.
         const goTo = (to: Pt) => (i === 0 && linked(to) ? out.cut(to[0], to[1]) : out.travelTo(to[0], to[1], approach));
