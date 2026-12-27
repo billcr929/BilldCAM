@@ -202,7 +202,7 @@ test('a wrong or missing size keeps the shape open with the box red', async ({ p
 test('Extrude keeps an offset that is showing, and picks it', async ({ page }) => {
   await circle(page, 2);
   await toolbar(page, 'Offset').click();
-  await page.getByLabel('Offset distance').fill('0.5');
+  await page.getByRole('group', { name: 'Offset' }).getByLabel('Distance').fill('0.5');
   await toolbar(page, 'Extrude').click();
   expect(await curves(page)).toBe(2);
   await expect(buildBar(page)).toBeVisible();

@@ -5,12 +5,12 @@ import { buildModel, depthLayers, faceAt, flipModel, sideEdges, standsOn, stepFa
 import type { BilldDocument, Level, OpKind, Side, StepKind, TextSpec } from '../core/model';
 import type { DepthMode } from '../views/depthColors';
 import { BuildBar, type BuildHandle, type BuildState, type BuildTarget, type FaceSlot } from './BuildBar';
-import { ShapeArrow } from './ShapeArrow';
-import { worldToScreen, type Camera2D, type Size } from '../views/camera2d';
+import { boxSpot, ShapeArrow } from './ShapeArrow';
+import { screenToWorld, worldToScreen, type Camera2D, type Size } from '../views/camera2d';
 import { DepthControl } from './DepthControl';
 import { findAreas, isSplit, loopTable, shapePicker } from '../core/areas';
 import { connectedChain, findLoops, loopsOf, loopsWithin, pointInPolygon, wholeShapes, type Region } from '../core/regions';
-import { boundsOf, pickableCurves } from '../core/sketchQuery';
+import { boundsOf, curvesInBox, pickableCurves, visibleCurves, type ResolvedCurve } from '../core/sketchQuery';
 import { AREA } from '../views/SketchView2D';
 import { DEFAULT_OPTIONS, isDrawTool, type ToolId, type ToolOptions } from '../views/tools';
 import { ModelView3D, type Projection, type View3DHandle } from '../views/ModelView3D';
@@ -31,7 +31,7 @@ import { TracePanel, type TraceBrush } from './TracePanel';
 import { isPicture, PICTURE_ACCEPT, useTrace } from './useTrace';
 import { distToCurve, resolveCurve } from '../core/sketchQuery';
 import { formatLength } from '../core/units';
-import { distToSegment, type Vec } from '../core/geometry';
+import { boxOf, distToSegment, type Box, type Vec } from '../core/geometry';
 import { SelectionBar, sizeFieldsOf, typeSize } from './SelectionBar';
 import { selectionSize } from '../core/shapeSize';
 import { TextPanel } from './TextPanel';
@@ -1810,14 +1810,30 @@ export function App({ autosave }: { autosave: Autosaver }) {
       />
     );
   };
+  /** The shown lines and the box around each, kept until the sketch changes. */
+  const lineBoxes = useRef<{ of: BilldDocument; lines: { curve: ResolvedCurve; box: Box }[] } | null>(null);
+  const linesIn = (now: BilldDocument, area: Box, tol: number): ResolvedCurve[] => {
+    if (lineBoxes.current?.of !== now) lineBoxes.current = { of: now, lines: visibleCurves(now).map((curve) => ({ curve, box: boundsOf([curve])! })) };
+    const close = lineBoxes.current.lines.filter(({ box }) => box.minX <= area.maxX && box.maxX >= area.minX && box.minY <= area.maxY && box.maxY >= area.minY).map((l) => l.curve);
+    const hit = new Set(curvesInBox(close, [area.minX, area.minY], [area.maxX, area.maxY], false, tol));
+    return close.filter((c) => hit.has(c.id));
+  };
   const arrow2d = (now: BilldDocument, cam: Camera2D, size: Size) => {
     const b = arrowBox(now);
     if (!b) return null;
-    // By the shape's top right corner, clear of of clicks on what is inside it.
     const [x, y] = worldToScreen(cam, size, b.maxX, b.maxY);
     const [left, bottom] = worldToScreen(cam, size, b.minX, b.minY);
     if (x < 0 || left > size.width || bottom < 0 || y > size.height) return null;
-    return shapeArrow(now, false, [x + 16, y], [0, -cam.scale], { w: size.width, h: size.height });
+    // Clear of the other shapes, so they can still be clicked.
+    const inWay = (px: Box) => {
+      const area = boxOf(screenToWorld(cam, size, px.minX, px.maxY), screenToWorld(cam, size, px.maxX, px.minY));
+      return linesIn(now, area, 1 / cam.scale).map((c) => {
+        const box = boundsOf([c])!;
+        return boxOf(worldToScreen(cam, size, box.minX, box.maxY), worldToScreen(cam, size, box.maxX, box.minY));
+      });
+    };
+    const at = boxSpot({ minX: left, minY: y, maxX: x, maxY: bottom }, { w: size.width, h: size.height }, inWay);
+    return shapeArrow(now, false, at, [0, -cam.scale], { w: size.width, h: size.height });
   };
   const arrow3d = (toScreen: (p: readonly [number, number, number]) => Vec, view: { w: number; h: number }) => {
     const b = arrowBox(doc);

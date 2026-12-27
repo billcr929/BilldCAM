@@ -5,7 +5,7 @@
 // shows it at the shape and passes changes on.
 
 import { useLayoutEffect, useRef, type KeyboardEvent, type PointerEvent } from 'react';
-import type { Vec } from '../core/geometry';
+import type { Box, Vec } from '../core/geometry';
 import type { StepKind } from '../core/model';
 import type { SizeField } from '../core/shapeSize';
 import { MM_PER_INCH, type Units } from '../core/units';
@@ -49,6 +49,11 @@ const TOP = 120;
 const BOXES = { w: 262, h: 84 };
 /** Where the boxes start, right of the arrow. */
 const BESIDE = 38;
+/** From the shape to its boxes, and how far above their spot they start, px. */
+const GAP = 16;
+const LIFT = 26;
+/** The furthest they go to get past a shape in the way, px. */
+const PAST = 150;
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
@@ -58,6 +63,34 @@ export function draggedTo(from: number, by: Vec, up: Vec, units: Units): number 
   return Math.round(mm / STEP[units]) * STEP[units];
 }
 
+/**
+ * Where the boxes go in 2D, px: by the shape's top right corner, unless they
+ * would cover another shape there. Then further down the side, past a shape
+ * that is near, or above, left of or below the picked one. With no clear spot, by the corner.
+ * `inWay` gives the box around each line that some boxes would cover.
+ */
+export function boxSpot(shape: Box, view: { readonly w: number; readonly h: number }, inWay: (boxes: Box) => readonly Box[]): Vec {
+  const boxes = ([x, y]: Vec): Box => ({ minX: x, minY: y - LIFT, maxX: x + BOXES.w, maxY: y - LIFT + BOXES.h });
+  const right = shape.maxX + GAP;
+  const beside: Vec = [clamp(right, 8, Math.max(8, view.w - BOXES.w - 8)), 0];
+  // Pushed back over the shape, they go below the handle at its corner.
+  const corner: Vec = [beside[0], clamp(shape.minY + (beside[0] < right ? 30 : 0), TOP, Math.max(TOP, view.h - BOXES.h))];
+  const near = inWay(boxes(corner));
+  if (!near.length) return corner;
+  const above = shape.minY - GAP - BOXES.h + LIFT;
+  const past = near.map((b) => b.maxX + GAP).filter((x) => x > corner[0] && x - corner[0] <= PAST);
+  const rows = [corner[1], (shape.minY + shape.maxY - BOXES.h) / 2 + LIFT, shape.maxY - BOXES.h + LIFT];
+  const spots: Vec[] = [
+    ...[corner[0], ...new Set(past.sort((a, b) => a - b))].flatMap((x) => rows.map((y): Vec => [x, y])),
+    [shape.maxX - BOXES.w, above],
+    [shape.minX, above],
+    [shape.minX - GAP - BOXES.w, corner[1]],
+    [shape.minX, shape.maxY + GAP + LIFT],
+  ];
+  const fits = ([x, y]: Vec) => x >= 8 && x + BOXES.w + 8 <= view.w && y >= TOP && y + BOXES.h <= view.h;
+  return spots.find((s) => fits(s) && !inWay(boxes(s)).length) ?? corner;
+}
+
 export function ShapeArrow({ onFace, at, up, view, units, sizes, of, state, length, onSize, onKind, onText, onDrag, onApply, onClose }: Props) {
   const down = state !== null && state.kind !== 'extrude' && state.side === 'top';
   const [text, setText] = useBoxText(state?.text ?? '');
@@ -65,8 +98,7 @@ export function ShapeArrow({ onFace, at, up, view, units, sizes, of, state, leng
   const w = BOXES.w + (onFace ? BESIDE : 0);
   // Room for OK is kept before it shows, so nothing moves under the cursor when a step opens.
   const x = clamp(at[0], 8, Math.max(8, view.w - w - 8));
-  // Pushed back over the shape, the boxes go below the handle at its corner.
-  const y = clamp(at[1] + (!onFace && x < at[0] ? 30 : 0), TOP, Math.max(TOP, view.h - BOXES.h));
+  const y = clamp(at[1], TOP, Math.max(TOP, view.h - BOXES.h));
 
   // A step opened with the mouse waits for its distance; one opened by typing already has the cursor.
   const open = state !== null;
@@ -114,7 +146,7 @@ export function ShapeArrow({ onFace, at, up, view, units, sizes, of, state, leng
       className="shape-arrow"
       role="group"
       aria-label="On the shape"
-      style={{ transform: `translate(${x}px, ${y - 26}px)` }}
+      style={{ transform: `translate(${x}px, ${y - LIFT}px)` }}
       onKeyDown={(e) => {
         if (e.key !== 'Escape' || !state || e.defaultPrevented) return;
         e.preventDefault();
