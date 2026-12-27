@@ -142,6 +142,13 @@ describe('several shapes in one toolpath', () => {
     expect(row.woodAbove).toBeCloseTo(3);
   });
 
+  it('needs a picked tab on each of them', () => {
+    const { doc, spec } = twoCircles();
+    const cut = (tabPoints: { x: number; y: number }[]) => planCam(run(doc, { type: 'addToolpath', toolpath: { ...spec, op: 'profileOutside', toolId: eighth, cutDepth: 0.75 * IN, tabs: 1, tabWidth: 1, tabPoints } })).rows[0]!;
+    expect(cut([{ x: -1.5 * IN, y: 0 }]).error).toBe('Pick a tab spot on every shape');
+    expect(cut([{ x: -1.5 * IN, y: 0 }, { x: 1.1 * IN, y: 0 }]).error).toBeNull();
+  });
+
   it('is refused under wood the model keeps, however deep it starts', () => {
     // A 10 mm board standing on nothing, 10 mm up: the bit can't get under it.
     const drawn = run(createDocument('in'), rectCommand(-40, -40, 40, 40), rectCommand(-20, -20, 20, 20));

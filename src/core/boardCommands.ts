@@ -143,7 +143,11 @@ function moveSetup(doc: BilldDocument, s: BoardSetup, moved: ReadonlySet<string>
   return {
     stock: { ...s.stock, ...(s.stock.exprs ? { exprs } : {}), size: size.kind === 'box' ? shift(size) : size.kind === 'side' ? { ...size, x: size.x + dx, y: size.y + dy } : size, xyZero },
     ...(s.sheets ? { sheets: { ...s.sheets, box: shift(s.sheets.box) } } : {}),
-    toolpaths: s.toolpaths.map((t) => (rekey[t.id] ? { ...t, key: rekey[t.id]! } : t)),
+    toolpaths: s.toolpaths.map((t) => ({
+      ...t,
+      ...(rekey[t.id] ? { key: rekey[t.id]! } : {}),
+      ...(t.tabPoints ? { tabPoints: t.tabPoints.map((q) => ({ x: q.x + dx, y: q.y + dy })) } : {}),
+    })),
   };
 }
 

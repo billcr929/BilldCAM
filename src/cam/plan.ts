@@ -716,6 +716,7 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
       if (nearest > PICK_REACH + radius) return { ...empty, tool, cut, error: 'A tab spot is off the cut: pick the tabs again' };
       picked[far.indexOf(nearest)]!.push([x, y]);
     }
+    if (picked.some((on) => !on.length)) return { ...empty, tool, cut, error: 'Pick a tab spot on every shape' };
   }
   const drills = tool.type === 'flat' && spec.op !== 'profileOutside' ? areas.filter((a) => sameSize(a, tool.diameter)) : [];
   const isDrill = (area: Paths64) => drills.length > 0 && (areas.length === 1 || drills.includes(area));
@@ -762,7 +763,7 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
       return null;
     }
     const k = Math.max(0, areas.indexOf(region));
-    if (tabs?.at) tabs = picked[k]!.length ? { ...tabs, at: picked[k]! } : null;
+    if (tabs?.at) tabs = { ...tabs, at: picked[k]! };
     // Pieces of one toolpath lift over each other's tabs, like separate toolpaths do.
     const others = [...work.others, ...work.mine.filter((_, i) => i !== k).flat()];
     const tabPlan: TabPlan = { centres: [], starts: [], span: 0, strips: (work.own[k] = []) };
