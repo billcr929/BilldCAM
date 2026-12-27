@@ -1,19 +1,23 @@
-// The arrow on a picked shape, in both views. Beside it is the shape's size
-// (Dia for a circle). Click the arrow to build up, click again to cut down, or
-// drag it as far as wanted. The step itself belongs to the build bar; this
-// only shows it at the shape and passes changes on.
+// The boxes on a picked shape, in both views: its size (Dia for a circle), and
+// right under that how far to build it, with extrude, cut and carve beside.
+// Click one, drag it as far as wanted, or type. In 3D an arrow also stands on
+// the face being moved. The step itself belongs to the build bar; this only
+// shows it at the shape and passes changes on.
 
-import type { PointerEvent } from 'react';
-import type { Vec } from '../core/geometry';
+import { useLayoutEffect, useRef, type KeyboardEvent, type PointerEvent } from 'react';
+import type { Box, Vec } from '../core/geometry';
 import type { StepKind } from '../core/model';
 import type { SizeField } from '../core/shapeSize';
 import { MM_PER_INCH, type Units } from '../core/units';
 import { KINDS, type BuildState } from './BuildBar';
 import { redBox, useBoxText } from './fields';
+import { Icon, type IconName } from './icons';
 import { SizeBox } from './SelectionBar';
 
 interface Props {
-  /** Where the arrow goes, px. */
+  /** In 3D: `at` is on the face being moved, and an arrow stands there. */
+  onFace: boolean;
+  /** Where the arrow or the boxes go, px. */
   at: Vec;
   /** How far, and which way, one mm up is on the screen, px. */
   up: Vec;
@@ -39,13 +43,17 @@ const SHORT: Partial<Record<SizeField, string>> = { diameter: 'Dia', radius: 'R'
 const DRAG_PX = 4;
 /** Dragging goes in steps of this much. */
 const STEP: Record<Units, number> = { in: 0.05 * MM_PER_INCH, mm: 1 };
-/** Room kept for the bars along the top, and for the arrow with its size boxes, px. */
+const ICON: Record<StepKind, IconName> = { extrude: 'ext', cut: 'cut', carve: 'carve' };
+/** Room kept for the bars along the top, and for the boxes, px. */
 const TOP = 120;
-const ROOM = { w: 170, h: 130 };
-/** Width of the boxes while a step is being built, and where they go beside the arrow or under it, px. */
-const OPEN_W = 310;
+const BOXES = { w: 262, h: 84 };
+/** Where the boxes start, right of the arrow. */
 const BESIDE = 38;
-const UNDER = 56;
+/** From the shape to its boxes, and how far above their spot they start, px. */
+const GAP = 16;
+const LIFT = 26;
+/** The furthest they go to get past a shape in the way, px. */
+const PAST = 150;
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
@@ -55,16 +63,56 @@ export function draggedTo(from: number, by: Vec, up: Vec, units: Units): number 
   return Math.round(mm / STEP[units]) * STEP[units];
 }
 
-export function ShapeArrow({ at, up, view, units, sizes, of, state, length, onSize, onKind, onText, onDrag, onApply, onClose }: Props) {
+/**
+ * Where the boxes go in 2D, px: by the shape's top right corner, unless they
+ * would cover another shape there. Then further down the side, past a shape
+ * that is near, or above, left of or below the picked one. With no clear spot, by the corner.
+ * `inWay` gives the box around each line that some boxes would cover.
+ */
+export function boxSpot(shape: Box, view: { readonly w: number; readonly h: number }, inWay: (boxes: Box) => readonly Box[]): Vec {
+  const boxes = ([x, y]: Vec): Box => ({ minX: x, minY: y - LIFT, maxX: x + BOXES.w, maxY: y - LIFT + BOXES.h });
+  const right = shape.maxX + GAP;
+  const beside: Vec = [clamp(right, 8, Math.max(8, view.w - BOXES.w - 8)), 0];
+  // Pushed back over the shape, they go below the handle at its corner.
+  const corner: Vec = [beside[0], clamp(shape.minY + (beside[0] < right ? 30 : 0), TOP, Math.max(TOP, view.h - BOXES.h))];
+  const near = inWay(boxes(corner));
+  if (!near.length) return corner;
+  const above = shape.minY - GAP - BOXES.h + LIFT;
+  const past = near.map((b) => b.maxX + GAP).filter((x) => x > corner[0] && x - corner[0] <= PAST);
+  const rows = [corner[1], (shape.minY + shape.maxY - BOXES.h) / 2 + LIFT, shape.maxY - BOXES.h + LIFT];
+  const spots: Vec[] = [
+    ...[corner[0], ...new Set(past.sort((a, b) => a - b))].flatMap((x) => rows.map((y): Vec => [x, y])),
+    [shape.maxX - BOXES.w, above],
+    [shape.minX, above],
+    [shape.minX - GAP - BOXES.w, corner[1]],
+    [shape.minX, shape.maxY + GAP + LIFT],
+  ];
+  const fits = ([x, y]: Vec) => x >= 8 && x + BOXES.w + 8 <= view.w && y >= TOP && y + BOXES.h <= view.h;
+  return spots.find((s) => fits(s) && !inWay(boxes(s)).length) ?? corner;
+}
+
+export function ShapeArrow({ onFace, at, up, view, units, sizes, of, state, length, onSize, onKind, onText, onDrag, onApply, onClose }: Props) {
   const down = state !== null && state.kind !== 'extrude' && state.side === 'top';
   const [text, setText] = useBoxText(state?.text ?? '');
-  const x = clamp(at[0], 8, Math.max(8, view.w - ROOM.w));
-  const y = clamp(at[1], TOP, Math.max(TOP, view.h - ROOM.h));
-  // The arrow stays under the cursor for the next click; the boxes go under it when there is no room beside it.
-  const beside = !state || x + BESIDE + OPEN_W <= view.w;
+  const box = useRef<HTMLInputElement>(null);
+  const w = BOXES.w + (onFace ? BESIDE : 0);
+  // Room for OK is kept before it shows, so nothing moves under the cursor when a step opens.
+  const x = clamp(at[0], 8, Math.max(8, view.w - w - 8));
+  const y = clamp(at[1], TOP, Math.max(TOP, view.h - BOXES.h));
 
-  const grab = (e: PointerEvent<HTMLButtonElement>) => {
+  // A step opened with the mouse waits for its distance; one opened by typing already has the cursor.
+  const open = state !== null;
+  useLayoutEffect(() => {
+    if (!open || document.activeElement instanceof HTMLInputElement) return;
+    box.current?.focus();
+    box.current?.select();
+  }, [open]);
+
+  /** Dragging any of them pulls; a plain click does `click`. */
+  const grab = (click: () => void) => (e: PointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0) return;
+    // The cursor stays in the box, not on the button.
+    e.preventDefault();
     const from: Vec = [e.clientX, e.clientY];
     let last: number | null = null;
     const move = (ev: globalThis.PointerEvent) => {
@@ -80,11 +128,16 @@ export function ShapeArrow({ at, up, view, units, sizes, of, state, length, onSi
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', end);
       window.removeEventListener('pointercancel', end);
-      if (last === null && ev.type === 'pointerup') flip();
+      if (last === null && ev.type === 'pointerup') click();
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', end);
     window.addEventListener('pointercancel', end);
+  };
+  const keyed = (click: () => void) => (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    click();
   };
   const flip = () => onKind(state?.kind === 'extrude' ? 'cut' : 'extrude');
 
@@ -93,28 +146,21 @@ export function ShapeArrow({ at, up, view, units, sizes, of, state, length, onSi
       className="shape-arrow"
       role="group"
       aria-label="On the shape"
-      style={{ transform: `translate(${x}px, ${y - 26}px)` }}
+      style={{ transform: `translate(${x}px, ${y - LIFT}px)` }}
       onKeyDown={(e) => {
         if (e.key !== 'Escape' || !state || e.defaultPrevented) return;
         e.preventDefault();
         onClose();
       }}
     >
-      <button
-        className={'pull' + (down ? ' cut' : '')}
-        aria-label={!state ? 'Pull up or down' : down ? 'Goes down' : 'Goes up'}
-        onPointerDown={grab}
-        onKeyDown={(e) => {
-          if (e.key !== 'Enter' && e.key !== ' ') return;
-          e.preventDefault();
-          flip();
-        }}
-      >
-        <svg width="26" height="48" viewBox="0 0 26 48" style={{ transform: `rotate(${(Math.atan2(up[0], -up[1]) * 180) / Math.PI + (down ? 180 : 0)}deg)` }}>
-          <path d="M13 2 L24 18 H17 V46 H9 V18 H2 Z" />
-        </svg>
-      </button>
-      <div className="shape-tag" style={beside ? { left: BESIDE, top: 0 } : { left: Math.max(8, view.w - OPEN_W - 8) - x, top: UNDER }}>
+      {onFace && (
+        <button className={'pull' + (down ? ' cut' : '')} aria-label={!state ? 'Pull up or down' : down ? 'Goes down' : 'Goes up'} onPointerDown={grab(flip)} onKeyDown={keyed(flip)}>
+          <svg width="26" height="48" viewBox="0 0 26 48" style={{ transform: `rotate(${(Math.atan2(up[0], -up[1]) * 180) / Math.PI + (down ? 180 : 0)}deg)` }}>
+            <path d="M13 2 L24 18 H17 V46 H9 V18 H2 Z" />
+          </svg>
+        </button>
+      )}
+      <div className="shape-tag" style={{ left: onFace ? BESIDE : 0, top: 0 }}>
         {sizes.length > 0 && (
           <div>
             {sizes.map(([field, label, mm]) => (
@@ -122,20 +168,14 @@ export function ShapeArrow({ at, up, view, units, sizes, of, state, length, onSi
             ))}
           </div>
         )}
-        {state && (
-          <div>
-            <div className="seg-group" role="group" aria-label="Kind">
-              {KINDS.map(([k, label]) => (
-                <button key={k} className={'seg' + (state.kind === k ? ' on' : '')} aria-pressed={state.kind === k} onClick={() => onKind(k)}>
-                  {label}
-                </button>
-              ))}
-            </div>
+        <div>
+          <label>
+            {down ? 'Down' : 'Up'}
             <input
+              ref={box}
               className="fld num"
               aria-label="How far"
-              autoFocus
-              {...redBox(state.wrong)}
+              {...redBox(state?.wrong ?? null)}
               value={text}
               onChange={(e) => {
                 setText(e.target.value);
@@ -143,16 +183,25 @@ export function ShapeArrow({ at, up, view, units, sizes, of, state, length, onSi
               }}
               onFocus={(e) => e.target.select()}
               onKeyDown={(e) => {
-                if (e.key !== 'Enter') return;
+                if (e.key !== 'Enter' || !state) return;
                 e.preventDefault();
                 onApply();
               }}
             />
+          </label>
+          <div className="seg-group" role="group" aria-label="Kind">
+            {KINDS.map(([k, label]) => (
+              <button key={k} className={'seg pick' + (state?.kind === k ? ' on' : '')} aria-label={`${label} shape`} title={label} aria-pressed={state?.kind === k} onPointerDown={grab(() => onKind(k))} onKeyDown={keyed(() => onKind(k))}>
+                <Icon name={ICON[k]} />
+              </button>
+            ))}
+          </div>
+          {state && (
             <button className="btn small pri" disabled={!state.ready} onClick={onApply}>
               OK
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </div>
   );

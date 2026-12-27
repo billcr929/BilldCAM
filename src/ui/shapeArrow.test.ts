@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { applyCommand, type Command } from '../core/commands';
 import { createDocument, type BilldDocument } from '../core/model';
+import type { Box } from '../core/geometry';
 import { findLoops } from '../core/regions';
 import { buildModel, standsOn } from '../core/solid';
-import { draggedTo } from './ShapeArrow';
+import { boxSpot, draggedTo } from './ShapeArrow';
 
 const run = (doc: BilldDocument, ...cmds: Command[]) =>
   cmds.reduce((d, c) => {
@@ -20,6 +21,32 @@ describe('dragging the arrow', () => {
     // Only the part along a slanted arrow counts.
     expect(draggedTo(10, [30, 0], [3, -3], 'mm')).toBe(15);
     expect(draggedTo(0, [30, 30], [3, -3], 'mm')).toBe(0);
+  });
+});
+
+describe('where the boxes go', () => {
+  const view = { w: 1000, h: 700 };
+  const shape: Box = { minX: 400, minY: 300, maxX: 500, maxY: 400 };
+  const inWay = (...lines: Box[]) => (b: Box) => lines.filter((l) => l.minX < b.maxX && l.maxX > b.minX && l.minY < b.maxY && l.maxY > b.minY);
+
+  it('is by the top right corner when nothing is there', () => {
+    expect(boxSpot(shape, view, inWay())).toEqual([516, 300]);
+  });
+  it('is past a shape close by', () => {
+    expect(boxSpot(shape, view, inWay({ minX: 520, minY: 250, maxX: 560, maxY: 450 }))).toEqual([576, 300]);
+  });
+  it('is further down the side when only the corner is taken', () => {
+    const [x, y] = boxSpot(shape, view, inWay({ minX: 600, minY: 200, maxX: 700, maxY: 290 }));
+    expect(x).toBe(516);
+    expect(y).toBeGreaterThan(300);
+  });
+  it('is above when the shape in the way reaches far', () => {
+    const [, y] = boxSpot(shape, view, inWay({ minX: 510, minY: 290, maxX: 900, maxY: 450 }));
+    expect(y).toBeLessThan(300);
+  });
+  it('is by the corner, inside the view, when no spot is clear', () => {
+    expect(boxSpot(shape, view, () => [{ minX: 0, minY: 0, maxX: 1000, maxY: 700 }])).toEqual([516, 300]);
+    expect(boxSpot({ ...shape, maxX: 950 }, view, () => [])).toEqual([730, 330]);
   });
 });
 

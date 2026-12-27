@@ -191,7 +191,7 @@ export function TextPanel({ units, draft, onChange: set, onPreview, onOK, onCanc
           <button className="btn" onClick={onCancel}>
             Cancel
           </button>
-          <button className="btn pri" disabled={!cmd || loading} onClick={() => cmd && onOK(cmd)}>
+          <button className="btn pri" data-build="keep" disabled={!cmd || loading} onClick={() => cmd && onOK(cmd)}>
             OK
           </button>
         </div>

@@ -72,16 +72,16 @@ To download a job from GitHub, open it and click the download button. To get the
 
 ## 2. Extrude from a shape
 
-**A round stand, built from the arrow beside a shape.** Switch on Extrude from a shape.
+**A round stand, built from the boxes on a shape.** Nothing to switch on.
 
-1. Draw a circle at 2.5, 2.5, 3 across, and click it. An arrow appears beside it.
-2. Click the arrow, type 0.75, Enter.
-3. Draw a 2" circle on the same centre and click it. Click the arrow twice so it points down, type 0.25, Enter.
+1. Draw a circle at 2.5, 2.5, 3 across, and click it. Its size appears beside it, with the extrude box and icons right under.
+2. Click the extrude icon, type 0.75, Enter.
+3. Draw a 2" circle on the same centre and click it. Click the cut icon, type 0.25, Enter.
 4. **Set up** the stock and click **OK**, then **Suggest** and **OK**. Simulate.
 
-![The arrow pointing down](images/shape-arrow.webp)
+![Cut, right under the size](images/shape-arrow.webp)
 
-**Look for:** one click on the arrow goes up, two go down. The recess starts at the top of the stand, not at the sketch.
+**Look for:** the box says Up for extrude and Down for cut. The recess starts at the top of the stand, not at the sketch.
 
 ![Finished stand](images/round-stand.webp)
 

@@ -106,7 +106,7 @@ test('extrudes only the overlap of two circles, and keeps it when a line is draw
   await page.keyboard.press('Delete');
   expect(await kinds(page)).toEqual(['circle', 'circle']);
 
-  await page.getByRole('button', { name: 'Extrude' }).click();
+  await page.getByRole('button', { name: 'Extrude', exact: true }).click();
   await page.getByRole('group', { name: 'Build' }).getByRole('button', { name: 'OK' }).click();
   const [step] = (await getDoc(page)).steps;
   expect(step!.profiles).toHaveLength(1);
@@ -154,7 +154,7 @@ test('trims a rounded rectangle: the rest stays put', async ({ page }) => {
   // The left half is still one area with its two round corners.
   await page.keyboard.press('s');
   await clickAt(page, 4, 5);
-  await page.getByRole('button', { name: 'Extrude' }).click();
+  await page.getByRole('button', { name: 'Extrude', exact: true }).click();
   await page.getByRole('group', { name: 'Build' }).getByRole('button', { name: 'OK' }).click();
   await expect(page.locator('.step-row.bad')).toHaveCount(0);
   expect((await getDoc(page)).steps).toHaveLength(1);

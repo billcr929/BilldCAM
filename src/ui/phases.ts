@@ -32,7 +32,7 @@ export const PHASES: readonly Phase[] = [
     test: 'Coaster',
     pieces: [
       always('sketch', 'Drawing', 'Lines, arcs, circles, rectangles, polygons, curves and offsets, on layers.', 'Coaster'),
-      always('build', 'Extrude, cut, carve', 'Builds the drawing up or down in 3D, from the toolbar or the arrow beside a shape.', 'Round stand'),
+      always('build', 'Extrude, cut, carve', 'Builds the drawing up or down in 3D, from the toolbar or the boxes on a shape.', 'Round stand'),
       always('stock', 'Stock setup', 'Stock size, material, X/Y zero, Z zero and safe Z.', 'Coaster'),
       always('cam', 'Pockets, outlines, holes', 'Toolpaths worked out from the 3D part, and Mach3 G-code.', 'Coaster'),
       part('simulator', 'Plays the job or any G-code file with a moving bit, and lists crashes and gouges.', 'Coaster'),

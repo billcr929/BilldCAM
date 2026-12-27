@@ -23,6 +23,8 @@ export interface BuildTarget {
   readonly fromShape?: boolean;
   /** Opened by dragging that arrow: the distance so far, mm. */
   readonly d?: number;
+  /** Opened by typing in the box on the shape: what is in it so far. */
+  readonly text?: string;
 }
 
 /** What the arrow on the shape shows of the step being built. */
@@ -113,7 +115,7 @@ export function BuildBar(props: Props) {
   const startZ = useLengthText(doc.units, was.startZ ?? (editing?.start.kind === 'height' ? { mm: editing.start.z } : '0'), lookup);
   const [startFace, setStartFace] = useState<Level | null>(editing?.start.kind === 'value' ? editing.start : null);
   const [goKind, setGoKind] = useState<Go['kind']>(editing?.go.kind ?? 'distance');
-  const dist = useLengthText(doc.units, was.d ?? (editing?.go.kind === 'distance' ? { mm: editing.go.d } : target.d !== undefined ? { mm: target.d } : DEFAULT_GO[doc.units][target.kind]), lookup);
+  const dist = useLengthText(doc.units, was.d ?? (editing?.go.kind === 'distance' ? { mm: editing.go.d } : target.text !== undefined ? target.text : target.d !== undefined ? { mm: target.d } : DEFAULT_GO[doc.units][target.kind]), lookup);
   const editTo = editing?.go.kind === 'upTo' ? editing.go.level : null;
   const [toMode, setToMode] = useState<'height' | 'face'>(editTo?.kind === 'value' ? 'face' : 'height');
   const toZ = useLengthText(doc.units, was.toZ ?? (editTo?.kind === 'height' ? { mm: editTo.z } : ''), lookup);

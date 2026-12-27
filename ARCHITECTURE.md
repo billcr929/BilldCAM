@@ -30,9 +30,11 @@ Everything drawn lives in `doc.sketch` (`src/core/model.ts`): a table of **point
 - Sizes typed while drawing go along in the same `addCurves` command (`sizes`) and stay as dimensions, so it is one step to undo. The app sends them only while the "Dimensions, constraints, fillets" section is on.
 - Keys: Esc backs out one step at a time (menu or drag, shape, tool or bar, then the selection). While a bar is open, a number or Enter typed with the drawing in focus goes to the bar's `data-keys="box"` input and `data-keys="ok"` button; a new bar with a main size box should mark them too.
 
-## The arrow on a shape
+## The boxes on a shape
 
-A picked closed shape has an arrow beside it in both views (`src/ui/ShapeArrow.tsx`): its size, a click for up or down, or a drag. It is a second handle on the build bar, not a second way to build: `BuildBar` owns the step, reports it with `onState` and takes changes through its `ref`. `standsOn` in `solid.ts` decides whether a new extrude starts on what is built (all of the shape stands on one height) or on the sketch. The 3D view places it with its `overlay` prop.
+A picked closed shape has its size beside it in both views, with how far to build and the extrude, cut and carve icons right under (`src/ui/ShapeArrow.tsx`). The icons can be dragged. In 2D `boxSpot` keeps the boxes off the other shapes, so those can still be clicked; in 3D an arrow also stands on the face being moved. It is a second handle on the build bar, not a second way to build: `BuildBar` owns the step, reports it with `onState` and takes changes through its `ref`. `standsOn` in `solid.ts` decides whether a new extrude starts on what is built (all of the shape stands on one height) or on the sketch. The 3D view places it with its `overlay` prop.
+
+Leaving a draw tool mid-shape keeps the shape. `pickTool` in `App.tsx` calls the 2D view's `finish()`, which commits what is typed, or turns the wrong or missing size red and returns false, and the tool stays. `keepSketch()` does the same for a build step and hands it the finished shape as its pick. Esc still drops the shape.
 
 ## Variables and equations
 
