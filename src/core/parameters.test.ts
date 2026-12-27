@@ -36,7 +36,7 @@ describe('the parameter list', () => {
       Extrude1: ['Distance'],
       Pocket1: ['Distance'],
       Carve1: ['Start height', 'To height', 'Wall angle'],
-      Stock: ['Width', 'Length', 'Left X', 'Front Y', 'Thickness', 'Safe Z'],
+      Stock: ['Width (X)', 'Depth (Y)', 'Left X', 'Front Y', 'Thickness', 'Safe Z'],
       Rim: [
         'Start depth', 'Cut depth', 'Spindle', 'Feed', 'Plunge', 'Pass depth', 'Stepover', 'Tabs',
         'Bottom finish passes', 'Bottom finish depth', 'Bottom finish stepover', 'Side finish passes', 'Side finish depth', 'Side finish stepover',

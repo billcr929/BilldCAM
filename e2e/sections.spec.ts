@@ -112,7 +112,7 @@ test('a saved job with V-carving and text opens, cuts and saves the same with ev
     await box.press('Enter');
   };
   await openSetup(page);
-  for (const [l, v] of [['Width', '8'], ['Length', '4'], ['Thickness', '0.75']] as const) await type(l, v);
+  for (const [l, v] of [['Width (X)', '8'], ['Depth (Y)', '4'], ['Thickness', '0.75']] as const) await type(l, v);
   await setup(page).getByRole('button', { name: 'OK' }).click();
   await pickTool(page, 'Text');
   const text = page.getByRole('complementary', { name: 'Text' });

@@ -12,7 +12,7 @@ describe('stock and toolpath commands', () => {
       const r = applyCommand(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN, over) });
       return r.ok ? null : r.error;
     };
-    expect(bad({ size: { kind: 'box', minX: 0, minY: 0, maxX: 0, maxY: 10 } })).toBe('Stock width and length must be more than zero');
+    expect(bad({ size: { kind: 'box', minX: 0, minY: 0, maxX: 0, maxY: 10 } })).toBe('Stock width and depth must be more than zero');
     expect(bad({ thickness: { kind: 'custom', t: 0 } })).toBe('Thickness must be more than zero');
     expect(bad({ xyZero: { kind: 'point', pointId: 'P999' } })).toBe('X/Y zero point is not in the sketch');
     expect(bad({ safeZ: -1 })).toBe('Safe Z must be more than zero');

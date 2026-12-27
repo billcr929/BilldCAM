@@ -57,8 +57,8 @@ async function build(page: Page, kind: 'Extrude' | 'Cut', at: readonly [number, 
 /** A 6 x 3 x 3/4 board. */
 async function part(page: Page) {
   await openSetup(page);
-  await type(page, 'Width', '8');
-  await type(page, 'Length', '6');
+  await type(page, 'Width (X)', '8');
+  await type(page, 'Depth (Y)', '6');
   await type(page, 'Thickness', '0.75');
   await setup(page).getByRole('button', { name: 'Go to', exact: true }).click();
   await type(page, 'End X', '1');
@@ -75,10 +75,10 @@ test('a side of a part gets its own stock, toolpaths and G-code', async ({ page 
   await expect(setup(page).getByRole('button', { name: 'OK' })).toBeDisabled();
   await click(page, 4, 1.1);
   await expect(setup(page).getByRole('textbox', { name: 'Stock name' })).toHaveValue('Extrude1 side');
-  await expect(setup(page).getByRole('textbox', { name: 'Width' })).toHaveValue('6.000');
-  await expect(setup(page).getByRole('textbox', { name: 'Length' })).toHaveValue('0.750');
+  await expect(setup(page).getByRole('textbox', { name: 'Width (X)' })).toHaveValue('6.000');
+  await expect(setup(page).getByRole('textbox', { name: 'Depth (Y)' })).toHaveValue('0.750');
   await setup(page).getByRole('button', { name: 'Y', exact: true }).click();
-  await expect(setup(page).getByRole('textbox', { name: 'Width' })).toHaveValue('0.750');
+  await expect(setup(page).getByRole('textbox', { name: 'Width (X)' })).toHaveValue('0.750');
   await setup(page).getByRole('button', { name: 'X', exact: true }).click();
   await setup(page).getByRole('button', { name: 'OK' }).click();
   await expect(list(page).getByRole('button', { name: /^Extrude1 side/ })).toContainText('6.000" × 0.750" × 3.000"');

@@ -44,7 +44,7 @@ async function click(page: Page, x: number, y: number) {
 /** 8 x 6 x 3/4 stock with a 3 x 2 rectangle on it. */
 async function start(page: Page) {
   await openSetup(page);
-  for (const [l, v] of [['Width', '8'], ['Length', '6'], ['Thickness', '0.75']] as const) await type(page, l, v);
+  for (const [l, v] of [['Width (X)', '8'], ['Depth (Y)', '6'], ['Thickness', '0.75']] as const) await type(page, l, v);
   await setup(page).getByRole('button', { name: 'OK' }).click();
   await page.waitForTimeout(150);
   await fit(page);
@@ -126,11 +126,11 @@ test('the plug’s stock: a margin, no size to type', async ({ page }) => {
   await ok(page);
   await stockList(page).getByRole('button', { name: /^Inlay 1 plug/ }).click();
   await stockList(page).getByRole('button', { name: 'Edit' }).click();
-  await expect(setup(page).getByRole('textbox', { name: 'Width' })).toBeDisabled();
+  await expect(setup(page).getByRole('textbox', { name: 'Width (X)' })).toBeDisabled();
   await expect(setup(page).getByRole('button', { name: 'Pick point' })).toHaveCount(0);
-  const before = Number(await setup(page).getByRole('textbox', { name: 'Width' }).inputValue());
+  const before = Number(await setup(page).getByRole('textbox', { name: 'Width (X)' }).inputValue());
   await type(page, 'Margin', '1');
-  await expect.poll(async () => Number(await setup(page).getByRole('textbox', { name: 'Width' }).inputValue())).toBeCloseTo(before + 1, 2);
+  await expect.poll(async () => Number(await setup(page).getByRole('textbox', { name: 'Width (X)' }).inputValue())).toBeCloseTo(before + 1, 2);
   await setup(page).getByRole('button', { name: 'OK' }).click();
   await expect(cam(page).locator('.tp-error')).toHaveCount(0);
   await cam(page).getByLabel('New toolpath').selectOption('pocket');

@@ -50,8 +50,8 @@ async function rect(page: Page, x0: number, y0: number, x1: number, y1: number) 
   await page.keyboard.press('Escape');
 }
 async function size(page: Page, w: string, l: string, t: string) {
-  await type(page, 'Width', w);
-  await type(page, 'Length', l);
+  await type(page, 'Width (X)', w);
+  await type(page, 'Depth (Y)', l);
   await type(page, 'Thickness', t);
   await setup(page).getByRole('button', { name: 'OK' }).click();
   await page.waitForTimeout(150);
@@ -63,7 +63,7 @@ async function twoBoards(page: Page) {
   await size(page, '8', '6', '0.75');
   await cam(page).getByRole('button', { name: 'Add stock' }).click();
   // The next board's size is the user's to enter too.
-  for (const l of ['Width', 'Length', 'Thickness']) await expect(setup(page).getByRole('textbox', { name: l })).toHaveValue('');
+  for (const l of ['Width (X)', 'Depth (Y)', 'Thickness']) await expect(setup(page).getByRole('textbox', { name: l })).toHaveValue('');
   await expect(setup(page).getByRole('button', { name: 'OK' })).toBeDisabled();
   await type(page, 'Stock name', 'Bottom');
   await size(page, '6', '6', '0.25');
@@ -153,7 +153,7 @@ test('growing a board pushes the next one aside; Remove and New job leave nothin
   await twoBoards(page);
   await boards(page).getByRole('button', { name: /^Stock 1/ }).click();
   await boards(page).getByRole('button', { name: 'Edit' }).click();
-  await type(page, 'Width', '20');
+  await type(page, 'Width (X)', '20');
   await setup(page).getByRole('button', { name: 'OK' }).click();
   expect((await getDoc(page)).boards!.find((b) => b.name === 'Bottom')!.setup!.stock.size.minX / 25.4).toBeCloseTo(22, 6);
   await page.keyboard.press('Control+z');

@@ -108,9 +108,9 @@ export function FusionDialog({ doc, from, stock, onAdd, onCancel }: Props) {
                   </label>
                   <span className="grow" />
                   <span className="muted">Stock</span>
-                  {size(g, 'width', 'Width')}
+                  {size(g, 'width', 'Width (X)')}
                   <span className="muted">×</span>
-                  {size(g, 'length', 'Length')}
+                  {size(g, 'length', 'Depth (Y)')}
                 </div>
                 {fit && ('error' in fit ? <div className="form-error">{fit.error}</div> : <div className="muted fusion-fit">{fit.sheets === 1 ? '1 sheet' : `${fit.sheets} sheets`}</div>)}
                 <ul>

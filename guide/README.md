@@ -16,6 +16,8 @@ One small practice project for each section that has a switch in Settings. Each 
 2. Make the project from the steps, or open the finished job from [practice](practice) and compare.
 3. Click **Simulate** and compare with the picture and with "Look for". Drag the time slider to see any moment.
 
+Pick a shape tool and the bar over the drawing has the ways to draw it: a rectangle from a corner, its center or 3 points; a circle from its center, 2 points or 3 points; an arc from 3 points or its center; a polygon to a corner, to a side, or along one edge. The steps here use the first one of each.
+
 Clicking a shape means clicking its line. "Click empty canvas" clears what is picked. Sizes are in inches. Places are X, Y from the zero corner; turn on **View > Snap to grid** or type sizes in the bar.
 
 To download a job from GitHub, open it and click the download button. To get them all, use **Code > Download ZIP** on the front page of the repository.
@@ -87,7 +89,7 @@ To download a job from GitHub, open it and click the download button. To get the
 
 **The coaster again, straight from its circles.** Switch on Toolpaths from shapes.
 
-1. **Set up** the stock first: Width 5, Length 5, Thickness 0.5, **OK**.
+1. **Set up** the stock first: Width (X) 5, Depth (Y) 5, Thickness 0.5, **OK**.
 2. Draw circles of 4 and 3.25 at 2.5, 2.5.
 3. Click the inner circle, then **Pocket**. Cut depth 0.2.
 4. Click the outer circle, then **Profile**. Cut depth `Stock.thickness`. Tick **Tabs**.
@@ -401,7 +403,7 @@ The 1/8" bit takes its shape and depth from the pocket. Change the pocket or its
 
 **A 56" coat rack on a machine that moves 32".** The job is cut in lengths, called tiles, and you slide the board along between them. Switch on Toolpaths from shapes and Tiling.
 
-1. **Set up** the stock: Width 60, Length 9, Thickness 0.75. Tiling **Along X**, Machine travel 32, Align by **Pins**. **OK**.
+1. **Set up** the stock: Width (X) 60, Depth (Y) 9, Thickness 0.75. Tiling **Along X**, Machine travel 32, Align by **Pins**. **OK**.
 2. Draw five circles, 1.5 across, at Y 4.5 and X 8, 19, 30, 41 and 52.
 3. Draw rectangles from 5, 6.1 to 55, 6.7 and from 2, 1.5 to 58, 7.5.
 4. Click each circle, then **Pocket**. Cut depth 0.4. Pocket the long thin rectangle 0.2 deep.

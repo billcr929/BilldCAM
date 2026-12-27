@@ -188,9 +188,9 @@ test('stock covers both parts, and a toolpath off the stock says so', async ({ p
   await page.getByRole('button', { name: 'Extrude', exact: true }).click();
   await build(page).getByRole('button', { name: 'OK' }).click();
   await openSetup(page);
-  await expect(setup(page).getByLabel('Width')).toHaveValue('9.500');
-  await setup(page).getByLabel('Width').fill('5');
-  await setup(page).getByLabel('Width').press('Enter');
+  await expect(setup(page).getByLabel('Width (X)')).toHaveValue('9.500');
+  await setup(page).getByLabel('Width (X)').fill('5');
+  await setup(page).getByLabel('Width (X)').press('Enter');
   await setup(page).getByRole('button', { name: 'OK' }).click();
   await cam(page).getByRole('button', { name: 'Suggest' }).click();
   await expect(cam(page).getByText('Extrude1 outline')).toHaveCount(1);

@@ -63,8 +63,8 @@ async function rect(page: Page, left: number, x0: number, y0: number, x1: number
   await page.keyboard.press('Escape');
 }
 async function size(page: Page, w: string, l: string, t: string) {
-  await type(page, 'Width', w);
-  await type(page, 'Length', l);
+  await type(page, 'Width (X)', w);
+  await type(page, 'Depth (Y)', l);
   await type(page, 'Thickness', t);
   await setup(page).getByRole('button', { name: 'OK' }).click();
   await page.waitForTimeout(150);

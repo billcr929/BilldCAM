@@ -42,8 +42,8 @@ async function numbers(page: Page) {
 /** A 5" board, 1/2" thick, round 0,0. */
 async function board(page: Page) {
   await openSetup(page);
-  await type(page, 'Width', '5');
-  await type(page, 'Length', '5');
+  await type(page, 'Width (X)', '5');
+  await type(page, 'Depth (Y)', '5');
   await type(page, 'Thickness', '0.5');
   await type(page, 'Left X', '-2.5');
   await type(page, 'Front Y', '-2.5');
@@ -64,11 +64,11 @@ async function circle(page: Page, diameter: string) {
 test('a new job opens on the drawing; stock setup then starts with empty sizes', async ({ page }) => {
   await expect(setup(page)).toHaveCount(0);
   await openSetup(page);
-  for (const l of ['Width', 'Length', 'Thickness']) await expect(setup(page).getByRole('textbox', { name: l })).toHaveValue('');
+  for (const l of ['Width (X)', 'Depth (Y)', 'Thickness']) await expect(setup(page).getByRole('textbox', { name: l })).toHaveValue('');
   await expect(setup(page).getByRole('button', { name: 'OK' })).toBeDisabled();
   await expect(setup(page).locator('.form-error')).toHaveCount(0);
-  await type(page, 'Width', '24');
-  await type(page, 'Length', '12');
+  await type(page, 'Width (X)', '24');
+  await type(page, 'Depth (Y)', '12');
   await expect(setup(page).getByRole('button', { name: 'OK' })).toBeDisabled();
   await type(page, 'Thickness', '0.75');
   expect((await getDoc(page)).stock).toBeNull();

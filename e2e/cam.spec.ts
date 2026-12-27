@@ -65,8 +65,8 @@ test('cuts the coaster: stock setup, show and OK, simulate, Mach3 G-code', async
   await cam(page).getByRole('button', { name: 'Set up' }).click();
   const setup = page.getByRole('group', { name: 'Stock setup' });
   await expect(setup.getByText('Circle 4.000" × 4.000"')).toBeVisible();
-  await expect(setup.getByLabel('Width')).toHaveValue('5.000');
-  await expect(setup.getByLabel('Length')).toHaveValue('5.000');
+  await expect(setup.getByLabel('Width (X)')).toHaveValue('5.000');
+  await expect(setup.getByLabel('Depth (Y)')).toHaveValue('5.000');
   await setup.getByRole('button', { name: 'Centre' }).click();
   await expect(setup.getByLabel('Material')).toHaveValue('hard-maple');
   await setup.getByRole('button', { name: 'OK' }).click();
@@ -222,8 +222,8 @@ test('picks X/Y zero by clicking a point, and draws stock as a rectangle', async
   await page.mouse.down();
   await page.mouse.move(x1, y1, { steps: 5 });
   await page.mouse.up();
-  await expect(setup.getByLabel('Width')).toHaveValue('6.000');
-  await expect(setup.getByLabel('Length')).toHaveValue('5.000');
+  await expect(setup.getByLabel('Width (X)')).toHaveValue('6.000');
+  await expect(setup.getByLabel('Depth (Y)')).toHaveValue('5.000');
   // The circle's centre point.
   await setup.getByRole('button', { name: 'Pick point' }).click();
   // The canvas changes size when picking starts; let it settle.
@@ -288,11 +288,11 @@ test('Size from a shape: picks a shape by clicking its outline or inside it', as
   // A click on the coaster's outline picks the coaster, not the rectangle around it.
   await clickAt(page, 2, 0);
   await expect(setup.getByText('Circle 4.000" × 4.000"')).toBeVisible();
-  await expect(setup.getByLabel('Width')).toHaveValue('5.000');
+  await expect(setup.getByLabel('Width (X)')).toHaveValue('5.000');
   // A click inside the rectangle, outside the coaster, picks the rectangle.
   await setup.getByRole('button', { name: 'Pick shape' }).click();
   await clickAt(page, 2.5, 2.5);
-  await expect(setup.getByLabel('Width')).toHaveValue('7.000');
+  await expect(setup.getByLabel('Width (X)')).toHaveValue('7.000');
 });
 
 test('a click as the 2D view comes back lands where it was made', async ({ page }) => {

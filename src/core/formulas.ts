@@ -30,8 +30,8 @@ export const STEP_BOXES: Boxes = {
 
 export const STOCK_BOXES: Boxes = {
   margin: { kind: 'length', label: 'Margin' },
-  width: { kind: 'length', label: 'Width' },
-  length: { kind: 'length', label: 'Length' },
+  width: { kind: 'length', label: 'Width (X)' },
+  length: { kind: 'length', label: 'Depth (Y)' },
   x: { kind: 'length', label: 'Left X' },
   y: { kind: 'length', label: 'Front Y' },
   thickness: { kind: 'length', label: 'Thickness' },

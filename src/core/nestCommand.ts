@@ -44,7 +44,7 @@ export function checkSheets(s: Sheets): string | null {
   const b = s.box;
   if (!Number.isInteger(s.count) || s.count < 1) return 'There must be at least one sheet';
   if (!Number.isInteger(s.active) || s.active < 0 || s.active >= s.count) return 'No such sheet';
-  if (![b.minX, b.minY, b.maxX, b.maxY].every(Number.isFinite) || b.maxX <= b.minX || b.maxY <= b.minY) return 'Sheet width and length must be more than zero';
+  if (![b.minX, b.minY, b.maxX, b.maxY].every(Number.isFinite) || b.maxX <= b.minX || b.maxY <= b.minY) return 'Sheet width and depth must be more than zero';
   if (!Number.isFinite(s.pitch) || s.pitch < b.maxX - b.minX) return 'The sheets would overlap';
   return null;
 }

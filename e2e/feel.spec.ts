@@ -274,3 +274,65 @@ test('a coaster from blank canvas to toolpaths, sizes typed', async ({ page }) =
   await expect(page.getByText('Enter the cut depth')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Simulate' })).toBeEnabled();
 });
+
+const way = (page: Page, name: string) => page.getByRole('group', { name: 'Draw from' }).getByRole('button', { name, exact: true }).click();
+
+test('a rectangle from its center, and the choice stays for the next one', async ({ page }) => {
+  await page.keyboard.press('r');
+  await way(page, 'Center');
+  await click(page, 5, 5);
+  await click(page, 8, 7);
+  const want = [[2, 3], [2, 7], [8, 3], [8, 7]];
+  expect((await corners(page)).sort()).toEqual(want);
+  await page.keyboard.press('c');
+  await page.keyboard.press('r');
+  await expect(page.getByRole('button', { name: 'Center', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  // Typed sizes are the whole width and height.
+  await click(page, 10, 10);
+  await page.keyboard.type('2');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('1');
+  await page.keyboard.press('Enter');
+  expect((await corners(page)).sort()).toEqual([...want, [11, 10.5], [11, 9.5], [9, 10.5], [9, 9.5]].sort());
+});
+
+test('a circle through three points, and an arc from its center typed size by size', async ({ page }) => {
+  await page.keyboard.press('c');
+  await way(page, '3 points');
+  await click(page, 6, 3);
+  await click(page, 3, 6);
+  expect(await curves(page)).toBe(0);
+  await click(page, 0, 3);
+  const [c] = Object.values((await getDoc(page)).sketch.curves);
+  expect(c!.kind).toBe('circle');
+  expect(c!.r! / 25.4).toBeCloseTo(3, 3);
+
+  await page.keyboard.press('a');
+  await way(page, 'Center');
+  await click(page, 8, 8);
+  await box(page, 'Radius').fill('2');
+  await box(page, 'Radius').press('Enter');
+  await box(page, 'Angle').fill('270');
+  await box(page, 'Angle').press('Enter');
+  await expect.poll(() => curves(page)).toBe(2);
+  expect(Object.values((await getDoc(page)).sketch.curves).map((k) => k.kind)).toEqual(['circle', 'arc']);
+});
+
+test('the origin shows over a shape and points the way when it is out of view', async ({ page }) => {
+  const color = async (x: number, y: number) => page.evaluate(([x, y]) => {
+    const el = document.querySelector('[data-testid="view-2d"]') as HTMLCanvasElement;
+    const k = el.width / el.clientWidth;
+    return [...el.getContext('2d')!.getImageData(Math.round(x! * k), Math.round(y! * k), 1, 1).data.slice(0, 3)];
+  }, [x, y]);
+  const b = (await canvas(page).boundingBox())!;
+  const [ox, oy] = await at(page, 0, 0);
+  const red = await color(ox - b.x + 20, oy - b.y);
+  expect(red[0]! - red[1]!).toBeGreaterThan(100);
+  // Now up and to the right of it: the marker's outline sits at the bottom left corner.
+  await page.evaluate(() => (window as unknown as W).billdcam.fitView(500, 500, 800, 800));
+  await expect.poll(async () => {
+    let dark = 0;
+    for (let x = 4; x < 26; x++) for (let y = 4; y < 26; y += 3) if ((await color(x, b.height - y))[0]! < 90) dark++;
+    return dark;
+  }).toBeGreaterThan(3);
+});

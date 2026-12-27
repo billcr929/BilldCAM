@@ -15,7 +15,7 @@ await inTheApp(['simulator', 'vectors'], async (page) => {
   };
 
   await button('Set up').click();
-  for (const [label, v] of [['Width', '5'], ['Length', '5'], ['Thickness', '0.5'], ['Left X', '-2.5'], ['Front Y', '-2.5']]) await type(label, v);
+  for (const [label, v] of [['Width (X)', '5'], ['Depth (Y)', '5'], ['Thickness', '0.5'], ['Left X', '-2.5'], ['Front Y', '-2.5']]) await type(label, v);
   await button('Centre').click();
   await button('OK').click();
   await page.waitForTimeout(500);
