@@ -908,7 +908,7 @@ function SettingsForm(props: SettingsProps) {
             setNumsOpen(!numsOpen);
           }}
         >
-          {showNums ? '▾' : '▸'} Bit numbers
+          {showNums ? '▾' : '▸'} Bit parameters
         </button>
         {!showNums && <span className="grow muted nums-sum">{numbersLine(cut, u, needsStepover(tp))}</span>}
       </div>
