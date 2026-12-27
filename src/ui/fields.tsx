@@ -296,6 +296,8 @@ export function CutFields(props: {
   exprs?: Exprs;
   /** Leave out the chip load row (the toolpath editor shows it under Advanced). */
   noChip?: boolean;
+  /** Leave out pass depth (the toolpath editor shows it under Multiple depths). */
+  noStepdown?: boolean;
 }) {
   const { units: u, value: v } = props;
   const per = u === 'in' ? 'in/min' : 'mm/min';
@@ -323,11 +325,11 @@ export function CutFields(props: {
         <OptField label="Plunge rate" value={rate(v.plunge)} placeholder={rate(d.plunge)} kind="rate" accept={above} {...box('plunge')} />
         <span className="muted">{per}</span>
       </div>
-      <div className="form-row">
+      {!props.noStepdown && <div className="form-row">
         <span className={cls('stepdown')}>Pass depth</span>
         <OptLength label="Pass depth" mm={v.stepdown} placeholder={d.stepdown} units={u} {...box('stepdown')} />
         <span className="muted">{u === 'in' ? 'in' : 'mm'}</span>
-      </div>
+      </div>}
       {props.pocket && (
         <div className="form-row">
             <span className={cls('stepover')}>Stepover</span>

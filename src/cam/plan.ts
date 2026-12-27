@@ -799,9 +799,14 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
     ...(spec.op === 'pocket' ? { cut: { moves: list.moves, r: radius } } : {}),
   });
   const seconds = moveSeconds(list.moves, { feed: cut.feed, plunge: cut.plunge, rapid: RAPID_SPEED });
-  const note = left?.whole ? { warning: 'Nothing cuts this deep first: it clears the whole pocket' } : rest ? { after: rest } : skipped ? { warning: 'The bit doesn’t fit in part of it' } : {};
+  // The start depth only counts once earlier toolpaths have taken the wood above it away: say so, or the box looks broken.
+  const fromTop = from > top + 1e-9 && !left ? { warning: FROM_TOP } : {};
+  const note = left?.whole ? { warning: 'Nothing cuts this deep first: it clears the whole pocket' } : rest ? { after: rest } : skipped ? { warning: 'The bit doesn’t fit in part of it' } : fromTop;
   return { feature, toolpath, spec, tool, cut, moves: list.moves, region, error: null, ...note, ...over, seconds, ...known };
 }
+
+/** A start depth with the wood above it still there. */
+export const FROM_TOP = 'Cuts from the top: no toolpath before it clears the wood above the start';
 
 /**
  * A pocket goes round the holes through its floor and leaves them to their own
@@ -816,7 +821,7 @@ function sayPlugs(rows: readonly PlannedRow[], features: ReadonlyMap<string, Cam
   const plugs = uncut.filter((f) => areaMm2(minus(f.region, drawn)) > MIN_AREA);
   return rows.map((r) => {
     const f = r.feature && features.get(r.feature.key);
-    if (f?.kind !== 'pocket' || r.error || r.warning || !r.moves.length) return r;
+    if (f?.kind !== 'pocket' || r.error || (r.warning && r.warning !== FROM_TOP) || !r.moves.length) return r;
     const inIt = plugs.filter((h) => areaMm2(meet(offset(h.region, 0.05), f.region)) > 0.01);
     return inIt.length ? { ...r, warning: `Leaves the wood in ${inIt.map((h) => h.name).join(', ')} standing: no toolpath cuts it` } : r;
   });

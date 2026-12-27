@@ -362,7 +362,7 @@ test('makes a toolpath by hand: pick shapes, depths, finishing, save to bit', as
   await expect(cam(page).getByLabel('Chip load')).toHaveCount(0);
   // Multiple depths: on, with the pass depth from the bit.
   await expect(cam(page).getByLabel('Multiple depths')).toBeChecked();
-  await expect(cam(page).getByLabel('Depth per pass')).toHaveValue('0.125');
+  await expect(cam(page).getByLabel('Pass depth', { exact: true })).toHaveValue('0.125');
   // A finishing stepdown and side finishing passes.
   await cam(page).getByLabel('Finishing stepdown').click();
   await cam(page).getByLabel('Finishing stepdown depth').fill('0.01');

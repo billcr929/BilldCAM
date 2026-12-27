@@ -483,4 +483,5 @@ select.fld { padding: 0 4px; }
 .dd-top { stroke: #177274; stroke-width: 1; stroke-dasharray: 3 2; }
 .dd-start { stroke: #8a8478; stroke-width: 1; stroke-dasharray: 2 2; }
 .dd-arrow { stroke: #177274; stroke-width: 1.5; }
+.dd-lead { stroke: #177274; stroke-width: 0.5; stroke-dasharray: 1 2; }
 .nums-sum { font-size: 11px; }
