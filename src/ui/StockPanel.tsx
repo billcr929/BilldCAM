@@ -152,11 +152,11 @@ export function StockPanel(props: Props) {
         )}
         {draft.size.kind === 'side' && <SideFields size={draft.size} part={partOfEdge(doc, draft.size.edge)} onSize={(size) => set({ size })} />}
         <div className="stock-grid">
-          <Under label="Width">
-            <LengthField label="Width" mm={rect ? rect.maxX - rect.minX : 0} units={u} disabled={!rect || sizeMode !== 'box'} {...linkedSize('width')} accept={above} onValue={(v, e) => setBox('width', v, e)} />
+          <Under label="Width (X)">
+            <LengthField label="Width (X)" mm={rect ? rect.maxX - rect.minX : 0} units={u} disabled={!rect || sizeMode !== 'box'} {...linkedSize('width')} accept={above} onValue={(v, e) => setBox('width', v, e)} />
           </Under>
-          <Under label="Length">
-            <LengthField label="Length" mm={rect ? rect.maxY - rect.minY : 0} units={u} disabled={!rect || sizeMode !== 'box'} {...linkedSize('length')} accept={above} onValue={(v, e) => setBox('length', v, e)} />
+          <Under label="Depth (Y)">
+            <LengthField label="Depth (Y)" mm={rect ? rect.maxY - rect.minY : 0} units={u} disabled={!rect || sizeMode !== 'box'} {...linkedSize('length')} accept={above} onValue={(v, e) => setBox('length', v, e)} />
           </Under>
           {sizeMode === 'box' && (
             <>

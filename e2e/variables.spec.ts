@@ -120,7 +120,7 @@ test('number boxes take variables, and follow them', async ({ page }) => {
   const setup = page.getByRole('group', { name: 'Stock setup' });
   await fill(page, setup.getByLabel('Margin'), 'thick');
   await expect(setup.getByLabel('Margin')).toHaveValue('thick');
-  await expect(setup.getByLabel('Width')).toHaveValue('4.500');
+  await expect(setup.getByLabel('Width (X)')).toHaveValue('4.500');
   await setup.getByRole('button', { name: 'OK' }).click();
 
   // A toolpath: the stepover is a percentage, the speed a plain number, and a length is refused there.

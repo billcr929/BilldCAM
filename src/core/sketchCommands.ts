@@ -26,9 +26,9 @@ export interface AddCurves {
   readonly sizes?: readonly DrawnSize[];
 }
 
-/** A typed size: a line's length or its angle from the X axis, or a circle's diameter. */
+/** A typed size: a line's length or its angle from the X axis, a circle's diameter, or an arc's radius. */
 export interface DrawnSize {
-  readonly kind: 'distance' | 'angle' | 'diameter';
+  readonly kind: 'distance' | 'angle' | 'diameter' | 'radius';
   /** Index into the command's `curves`. */
   readonly curve: number;
   /** mm, or degrees. */

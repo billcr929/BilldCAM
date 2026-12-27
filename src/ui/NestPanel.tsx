@@ -87,10 +87,10 @@ export function NestPanel({ doc, parts, draft, state, onDraft, onOK, onCancel }:
       </div>
       <div className="form">
         <div className="form-row">
-          <span className="form-label">Width</span>
+          <span className="form-label">Width (X)</span>
           {size('Sheet width', draft.width, (v) => set({ width: v }))}
-          <span className="form-label">Length</span>
-          {size('Sheet length', draft.length, (v) => set({ length: v }))}
+          <span className="form-label">Depth (Y)</span>
+          {size('Sheet depth', draft.length, (v) => set({ length: v }))}
         </div>
         <div className="form-row">
           <span className="form-label">Edge</span>

@@ -33,7 +33,7 @@ test('rest machining from the pocket’s settings', async ({ page }) => {
   await expect(page.getByRole('status')).toContainText('Imported');
   await openSetup(page);
   await setup(page).getByRole('button', { name: 'Size' }).click();
-  for (const [l, v] of [['Width', '6'], ['Length', '4'], ['Thickness', '0.75']] as const) await type(page, l, v);
+  for (const [l, v] of [['Width (X)', '6'], ['Depth (Y)', '4'], ['Thickness', '0.75']] as const) await type(page, l, v);
   await setup(page).getByRole('button', { name: 'OK' }).click();
   await page.keyboard.press('Control+a');
   await cam(page).getByLabel('New toolpath').selectOption('pocket');

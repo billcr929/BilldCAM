@@ -73,7 +73,7 @@ export function checkStock(doc: BilldDocument, s: Stock): string | null {
   const z = s.size;
   if (z.kind === 'box') {
     if (![z.minX, z.minY, z.maxX, z.maxY].every(Number.isFinite)) return 'Stock size is not a number';
-    if (z.maxX - z.minX <= 0 || z.maxY - z.minY <= 0) return 'Stock width and length must be more than zero';
+    if (z.maxX - z.minX <= 0 || z.maxY - z.minY <= 0) return 'Stock width and depth must be more than zero';
   } else if (z.kind === 'shape') {
     if (!Number.isFinite(z.margin) || z.margin < 0) return 'Margin can’t be less than zero';
   } else if (z.kind === 'inlay') {

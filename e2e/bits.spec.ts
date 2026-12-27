@@ -34,7 +34,7 @@ const getDoc = (page: Page) => page.evaluate(() => (window as unknown as { billd
 
 async function setUpStock(page: Page) {
   await openSetup(page);
-  for (const [label, v] of [['Width', '6'], ['Length', '6'], ['Thickness', '0.75']] as const) {
+  for (const [label, v] of [['Width (X)', '6'], ['Depth (Y)', '6'], ['Thickness', '0.75']] as const) {
     const box = setup(page).getByRole('textbox', { name: label, exact: true });
     await box.fill(v);
     await box.press('Enter');

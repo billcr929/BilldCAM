@@ -37,7 +37,7 @@ async function type(page: Page, label: string, v: string) {
 }
 async function board(page: Page, thickness = '0.75') {
   await openSetup(page);
-  for (const [l, v] of [['Width', '4'], ['Length', '4'], ['Thickness', thickness]] as const) await type(page, l, v);
+  for (const [l, v] of [['Width (X)', '4'], ['Depth (Y)', '4'], ['Thickness', thickness]] as const) await type(page, l, v);
   await setup(page).getByRole('button', { name: 'OK' }).click();
   await expect(page.getByTestId('stock-summary')).toBeVisible();
 }

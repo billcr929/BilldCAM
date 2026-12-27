@@ -187,8 +187,8 @@ test('carves imported artwork and cuts it out inside its outline', async ({ page
   // The size can be set before the thickness.
   const stock = page.getByRole('group', { name: 'Stock setup' });
   await stock.getByRole('button', { name: 'Size' }).click();
-  await stock.getByLabel('Width', { exact: true }).fill('7');
-  await stock.getByLabel('Width', { exact: true }).press('Enter');
+  await stock.getByLabel('Width (X)', { exact: true }).fill('7');
+  await stock.getByLabel('Width (X)', { exact: true }).press('Enter');
   await stock.getByRole('textbox', { name: 'Thickness' }).fill('19/32');
   await stock.getByRole('textbox', { name: 'Thickness' }).press('Enter');
   await stock.getByRole('button', { name: 'OK' }).click();

@@ -74,8 +74,7 @@ interface Scene {
   solid: THREE.Group;
   reliefs: THREE.Group;
   cam: THREE.Group;
-  /** The sketch's own axes step aside for the ones at the stock's zero. */
-  originHidden: boolean;
+  origin: THREE.Group;
   render(): void;
 }
 
@@ -223,7 +222,8 @@ function disposeGroup(group: THREE.Group) {
       o.geometry.dispose();
       (o.material as THREE.Material).dispose();
     }
-    if (o instanceof THREE.Line) {
+    if (o instanceof THREE.Points) (o.material as THREE.PointsMaterial).map?.dispose();
+    if (o instanceof THREE.Line || o instanceof THREE.Points) {
       o.geometry.dispose();
       (o.material as THREE.Material).dispose();
     }
@@ -247,18 +247,39 @@ function buildGrid(units: BilldDocument['units']): THREE.Group {
     return new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color }));
   };
   group.add(mk(minor, theme.gridMinor), mk(major, theme.gridMajor));
+  return group;
+}
+
+/** A round dot, so the origin shows from any side at any zoom. */
+function dot(): THREE.Points {
+  const n = 32;
+  const [ring, fill] = [new THREE.Color(theme.text), new THREE.Color(theme.canvas)];
+  const px = new Uint8Array(n * n * 4);
+  for (let i = 0; i < n * n; i++) {
+    const d = Math.hypot((i % n) - (n - 1) / 2, Math.floor(i / n) - (n - 1) / 2);
+    const c = d > 9 ? ring : fill;
+    px.set([c.r * 255, c.g * 255, c.b * 255, Math.max(0, Math.min(1, n / 2 - d)) * 255], i * 4);
+  }
+  const map = new THREE.DataTexture(px, n, n);
+  map.needsUpdate = true;
+  const g = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3()]);
+  const p = new THREE.Points(g, new THREE.PointsMaterial({ map, size: 10, sizeAttenuation: false, transparent: true, depthTest: false }));
+  p.renderOrder = 6;
+  return p;
+}
+
+/** The sketch's origin: its axes and a dot, seen through whatever is built over them. */
+export function buildOrigin(): THREE.Group {
   const axes = (to: [number, number, number], color: string) => {
     const g = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(...to)]);
-    const line = new THREE.Line(g, new THREE.LineBasicMaterial({ color }));
-    line.renderOrder = 1;
+    const line = new THREE.Line(g, new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true }));
+    line.renderOrder = 5;
     return line;
   };
   const a = MM_PER_INCH * 2;
   const origin = new THREE.Group();
-  origin.name = 'origin';
-  origin.add(axes([a, 0, 0.01], theme.axisX), axes([0, a, 0.01], theme.axisY), axes([0, 0, a], theme.axisZ));
-  group.add(origin);
-  return group;
+  origin.add(axes([a, 0, 0], theme.axisX), axes([0, a, 0], theme.axisY), axes([0, 0, a], theme.axisZ), dot());
+  return origin;
 }
 
 /**
@@ -376,7 +397,7 @@ export function pictureOfModel(doc: BilldDocument, model: BuiltModel, width: num
   camera.up.set(0, 0, 1);
   const controls = new OrbitControls(camera, renderer.domElement);
   const scene = litScene();
-  const parts = [buildGrid(doc.units), buildSketch(doc), buildSolid(model)];
+  const parts = [buildGrid(doc.units), buildSketch(doc), buildSolid(model), buildOrigin()];
   try {
     renderer.setSize(width, height, false);
     renderer.setClearColor(theme.canvas);
@@ -444,12 +465,10 @@ export function ModelView3D({ doc, model, projection, cam, reliefs, onZero, over
       solid: new THREE.Group(),
       reliefs: new THREE.Group(),
       cam: new THREE.Group(),
-      originHidden: false,
+      origin: buildOrigin(),
       render: () => {
         // From underneath, the grid would lie over the part.
         s.grid.visible = s.camera.position.z >= 0;
-        const origin = s.grid.getObjectByName('origin');
-        if (origin) origin.visible = !s.originHidden;
         renderer.render(scene, s.camera);
         onRender.current?.();
         const { clientWidth: w, clientHeight: h } = host;
@@ -460,6 +479,7 @@ export function ModelView3D({ doc, model, projection, cam, reliefs, onZero, over
         }
       },
     };
+    scene.add(s.origin);
     sceneRef.current = s;
     framed.current = boundsRef.current !== null;
     placeCamera(camera, controls, 'iso', boundsRef.current);
@@ -543,7 +563,8 @@ export function ModelView3D({ doc, model, projection, cam, reliefs, onZero, over
     s.scene.remove(s.cam);
     disposeGroup(s.cam);
     s.cam = cam ? buildCam(cam) : new THREE.Group();
-    s.originHidden = !!cam?.setup;
+    // Stock setup shows zero's own axes: only the dot is left here, so the two can't be mixed up.
+    for (const o of s.origin.children) o.visible = !cam?.setup || o instanceof THREE.Points;
     s.solid.visible = !cam?.sim;
     s.reliefs.visible = !cam?.sim;
     s.sketch.visible = !cam?.sim;

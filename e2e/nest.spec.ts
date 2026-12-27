@@ -61,7 +61,7 @@ test('nests copies onto sheets as one undo step', async ({ page }) => {
   await expect(nest(page).getByText('Enter the sheet size')).toBeVisible();
   await expect(nest(page).getByRole('button', { name: 'OK' })).toBeDisabled();
   await type(page, 'Sheet width', '12');
-  await type(page, 'Sheet length', '8');
+  await type(page, 'Sheet depth', '8');
   await expect(layout(page)).toContainText('2 parts · 1 sheet');
   await type(page, 'Quantity of Shape (1)', '9');
   await type(page, 'Quantity of Shape (2)', '9');
@@ -81,7 +81,7 @@ test('says when a part is too big, and Escape leaves the job alone', async ({ pa
   await drawParts(page);
   await pickTool(page, 'Nest');
   await type(page, 'Sheet width', '3.5');
-  await type(page, 'Sheet length', '3.5');
+  await type(page, 'Sheet depth', '3.5');
   await expect(nest(page).getByText('Shape (2) doesn’t fit the sheet')).toBeVisible();
   await expect(nest(page).getByRole('button', { name: 'OK' })).toBeDisabled();
   await type(page, 'Edge margin', '0.2');
@@ -103,7 +103,7 @@ test('one set of toolpaths cuts every sheet, each saved to its own file', async 
   await page.getByRole('group', { name: 'Build' }).getByRole('button', { name: 'OK' }).click();
   await pickTool(page, 'Nest');
   await type(page, 'Sheet width', '12');
-  await type(page, 'Sheet length', '8');
+  await type(page, 'Sheet depth', '8');
   await type(page, 'Quantity of Extrude1 (1)', '9');
   await type(page, 'Quantity of Extrude1 (2)', '9');
   await expect(layout(page)).toContainText('18 parts · 2 sheets');
@@ -112,8 +112,8 @@ test('one set of toolpaths cuts every sheet, each saved to its own file', async 
   // Stock starts as the sheet.
   await cam(page).getByRole('button', { name: 'Set up' }).click();
   const setup = page.getByRole('group', { name: 'Stock setup' });
-  await expect(setup.getByLabel('Width')).toHaveValue('12.000');
-  await expect(setup.getByLabel('Length')).toHaveValue('8.000');
+  await expect(setup.getByLabel('Width (X)')).toHaveValue('12.000');
+  await expect(setup.getByLabel('Depth (Y)')).toHaveValue('8.000');
   await setup.getByRole('button', { name: 'OK' }).click();
   await cam(page).getByRole('button', { name: 'Suggest' }).click();
   await cam(page).getByRole('button', { name: 'OK' }).click();

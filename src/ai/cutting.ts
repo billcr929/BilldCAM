@@ -56,8 +56,8 @@ function cuttingOf(doc: BilldDocument): Cutting {
       for (const [label, value] of Object.entries({ 'Machine travel': tiling?.reach, 'Pin diameter': pins?.diameter, 'Pins from end': pins?.end, 'Pins from near side': pins?.near, 'Pins from far side': pins?.far, 'Pins into table': pins?.into })) put(own, '', label, label, 'length', value);
       const why = typeof box === 'string' ? box : undefined;
       put(follows, '', 'thickness', 'Thickness', 'length', stock ? stock.top - stock.bottom : why);
-      put(follows, '', 'width', 'Width', 'length', stock ? stock.maxX - stock.minX : why);
-      put(follows, '', 'length', 'Length', 'length', stock ? stock.maxY - stock.minY : why);
+      put(follows, '', 'width', STOCK_BOXES.width!.label, 'length', stock ? stock.maxX - stock.minX : why);
+      put(follows, '', 'length', STOCK_BOXES.length!.label, 'length', stock ? stock.maxY - stock.minY : why);
       put(follows, '', 'x', 'X zero', 'length', stock ? stock.zero.x : why);
       put(follows, '', 'y', 'Y zero', 'length', stock ? stock.zero.y : why);
     }

@@ -31,20 +31,13 @@ import {
 } from '../core/sketchQuery';
 import { formatLength } from '../core/units';
 import { readBox } from '../core/expr';
-import { NumField, whole as wholeNumber, redBox } from '../ui/fields';
+import { NumField, Seg, whole as wholeNumber, redBox } from '../ui/fields';
 import { variableLookup } from '../core/variables';
 import { patternWith } from '../core/patterns';
 import { chooseGrid, fitBox, homeCamera, pan, screenToWorld, worldToScreen, zoomAt, type Camera2D, type Size } from './camera2d';
 import {
   buildCommand,
   chainReach,
-  drawnSizes,
-  clicksNeeded,
-  currentValues,
-  pickFromValues,
-  preview,
-  readout,
-  TOOL_FIELDS,
   isDrawTool,
   type FieldExprs,
   type FieldValues,
@@ -54,6 +47,7 @@ import {
   type ToolId,
   type ToolOptions,
 } from './tools';
+import { SHAPE_MODES, modeClicks, modeCommand, modeFields, modeOf, modePick, modePreview, modeReadout, modeSizes, modeValues, type ModePick } from './shapeModes';
 import { jobBounds } from '../cam/stock';
 import { theme } from '../ui/theme';
 import type { Shape } from '../core/solid';
@@ -389,7 +383,8 @@ export function SketchView2D(props: Props) {
     [home],
   );
 
-  const toolFields: readonly ToolField[] = isDrawTool(tool) ? TOOL_FIELDS[tool] : [];
+  const toolFields: readonly ToolField[] = isDrawTool(tool) ? modeFields(tool, options, picks.length) : [];
+  const ways = isDrawTool(tool) ? SHAPE_MODES[tool] : [];
 
   // Undo while drawing lines takes the last one away; carry on from where the chain now ends.
   useEffect(() => {
@@ -435,7 +430,7 @@ export function SketchView2D(props: Props) {
         setPicks(picks.slice(0, -1));
         return;
       }
-      if (e.key === 'Tab' && !e.shiftKey && toolFields.length > 0 && picks.length <= 1 && e.target === canvasRef.current) {
+      if (e.key === 'Tab' && !e.shiftKey && toolFields.length > 0 && e.target === canvasRef.current) {
         e.preventDefault();
         fieldRefs.current[0]?.focus();
         return;
@@ -446,7 +441,7 @@ export function SketchView2D(props: Props) {
       } else if (e.key === 'Escape' || (e.key === 'Enter' && tool === 'line')) {
         if (picks.length > 0) cancelShape();
         else if (e.key === 'Escape' && tool !== 'select') onToolDone();
-      } else if (picks.length <= 1 && tool !== 'select' && toolFields.length > 0 && /^[0-9.]$/.test(e.key) && !e.ctrlKey && !e.metaKey) {
+      } else if (tool !== 'select' && toolFields.length > 0 && /^[0-9.]$/.test(e.key) && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         e.stopImmediatePropagation();
         setFields((f) => ({ ...f, [toolFields[0]!.key]: e.key }));
@@ -481,10 +476,10 @@ export function SketchView2D(props: Props) {
   const refuse = (key: string, why: string) => setRefused((r) => ({ ...r, [key]: { text: fields[key] ?? '', why } }));
 
   /** Typed sizes, in mm and degrees; blank or unreadable boxes are left out. `exprs` gets the ones that use a variable. */
-  const typedValues = (onUnread?: (why: string, key: string) => void, exprs: FieldExprs = {}): FieldValues => {
+  const typedValues = (onUnread?: (why: string, key: string) => void, exprs: FieldExprs = {}, boxes = toolFields): FieldValues => {
     const out: FieldValues = {};
     const lookup = variableLookup(doc.variables);
-    for (const f of toolFields) {
+    for (const f of boxes) {
       const text = fields[f.key]?.trim();
       if (!text) continue;
       const v = readBox(f.kind === 'angle' ? text.replace('°', '') : text, f.kind === 'angle' ? 'number' : 'length', doc.units, lookup);
@@ -497,10 +492,10 @@ export function SketchView2D(props: Props) {
   };
 
   /** Where a click at `s` lands, with typed sizes applied. */
-  const cursorPick = (s: SnapTarget): Pick | null => {
+  const cursorPick = (s: SnapTarget): ModePick | null => {
     if (!isDrawTool(tool)) return null;
     const typed = typedValues();
-    if (picks.length === 1 && Object.keys(typed).length > 0) return pickFromValues(tool, picks[0]!.p, s.p, typed);
+    if (picks.length > 0 && Object.keys(typed).length > 0) return modePick(tool, options, picks.map((p) => p.p), s.p, typed);
     return { p: s.p, pointId: s.pointId };
   };
 
@@ -559,14 +554,15 @@ export function SketchView2D(props: Props) {
       const now = pr?.kind === 'board' && pr.moved ? boardMoved(camOverlay, pr.label.board!, pr.by) : camOverlay;
       overlay.current.show(ctx, [cam, size, dpr, now], (on) => drawCamOverlay(on, cam, size, now));
     }
+    drawOrigin(ctx, cam, size);
     if (props.nodeMode) nodes.draw(ctx);
     else if (tool === 'select') drawOpenEnds(ctx, cam, size, gaps);
     if (isDrawTool(tool) && hover) {
-      const cursor = cursorPick(hover.snapped ?? { kind: 'grid', p: hover.world })?.p ?? hover.snapped?.p ?? hover.world;
+      const cursor = cursorPick(hover.snapped ?? { kind: 'grid', p: hover.world }) ?? { p: hover.snapped?.p ?? hover.world };
       if (picks.length > 0) {
-        drawPreview(ctx, cam, size, preview(tool, picks, cursor, options));
-        const text = readout(tool, picks, cursor, doc.units);
-        if (text) drawLabel(ctx, worldToScreen(cam, size, cursor[0], cursor[1]), text);
+        drawPreview(ctx, cam, size, modePreview(tool, options, picks, cursor));
+        const text = modeReadout(tool, options, picks, cursor, doc.units);
+        if (text) drawLabel(ctx, worldToScreen(cam, size, cursor.p[0], cursor.p[1]), text);
       }
       if (hover.snapped && hover.snapped.kind !== 'grid') drawSnap(ctx, worldToScreen(cam, size, hover.snapped.p[0], hover.snapped.p[1]), hover.snapped.kind);
     }
@@ -612,7 +608,7 @@ export function SketchView2D(props: Props) {
   const nodes = useNodeEdit({ doc, shown, cam, size, pickable, picked: pickedIds, mode: props.nodeMode ?? null, targets, snapAt, onError, onPick: onSelect, onDrag: setDragCmd, onBox: setBox });
 
   /** A click while drawing. `from` is the clicks so far (the state, unless a typed size placed the first one too). */
-  const click = (pick: Pick, from: readonly Pick[] = picks) => {
+  const click = (pick: ModePick, from: readonly Pick[] = picks) => {
     if (!isDrawTool(tool)) return;
     const next = [...from, pick];
     if (next.length === 1) chain.current = { picks: next, at: 0 };
@@ -622,18 +618,19 @@ export function SketchView2D(props: Props) {
       else setPicks(next);
       return;
     }
-    if (next.length < clicksNeeded(tool)) {
+    if (next.length < modeClicks(tool, options)) {
       setPicks(next);
       return;
     }
-    const cmd = buildCommand(tool, next, options);
+    const cmd = modeCommand(tool, options, next);
     if (typeof cmd === 'string') {
       onError(cmd);
       return;
     }
     const exprs: FieldExprs = {};
-    const typed = typedValues(undefined, exprs);
-    const err = dispatch(props.keepSizes && cam ? { ...cmd, sizes: drawnSizes(tool, next[0]!.p, pick.p, typed, exprs, SIZE_GAP / cam.scale) } : cmd);
+    // Every box typed in, also those that went with an earlier click.
+    const typed = typedValues(undefined, exprs, next.slice(1).flatMap((_, i) => modeFields(tool, options, i + 1)));
+    const err = dispatch(props.keepSizes && cam ? { ...cmd, sizes: modeSizes(tool, options, next.map((p) => p.p), typed, exprs, SIZE_GAP / cam.scale) } : cmd);
     setFields({});
     if (err) {
       onError(err);
@@ -663,7 +660,7 @@ export function SketchView2D(props: Props) {
    * clicked yet, the shape starts at the origin and goes right and up.
    */
   const commitTyped = () => {
-    if (!isDrawTool(tool) || picks.length > 1) return;
+    if (!isDrawTool(tool)) return;
     const first: Pick = picks[0] ?? { p: [0, 0], pointId: pointAt(doc.sketch, [0, 0]) };
     const p0 = first.p;
     const cursor = picks.length === 0 ? p0 : (hover?.snapped?.p ?? hover?.world ?? [p0[0] + 1, p0[1]]);
@@ -674,7 +671,8 @@ export function SketchView2D(props: Props) {
       refuse(key, why);
     });
     if (unread) return onError(unread);
-    const pick = pickFromValues(tool, p0, cursor, typed);
+    const from = picks.length === 0 ? [first] : picks;
+    const pick = modePick(tool, options, from.map((p) => p.p), cursor, typed);
     if (!pick) {
       const why = 'Size must be more than zero';
       for (const f of toolFields) if (f.kind !== 'angle' && !((typed[f.key] ?? 1) > 0)) refuse(f.key, why);
@@ -682,7 +680,7 @@ export function SketchView2D(props: Props) {
       return;
     }
     if (picks.length === 0) chain.current = { picks: [first], at: 0 };
-    click(pick, [first]);
+    click(pick, from);
     canvasRef.current?.focus();
   };
 
@@ -1126,7 +1124,7 @@ export function SketchView2D(props: Props) {
       : tool === 'trim' && trimTarget
         ? 'pointer'
         : 'crosshair';
-  const hints = isDrawTool(tool) && picks.length === 1 && hover ? currentValues(tool, picks[0]!.p, hover.snapped?.p ?? hover.world) : {};
+  const hints = isDrawTool(tool) && picks.length > 0 && hover ? modeValues(tool, options, picks.map((p) => p.p), hover.snapped?.p ?? hover.world) : {};
   const hint = (f: ToolField): string => {
     const v = hints[f.key];
     if (v === undefined) return '';
@@ -1173,8 +1171,20 @@ export function SketchView2D(props: Props) {
           ))}
         </div>
       )}
-      {isDrawTool(tool) && (toolFields.length > 0 || tool === 'poly') && (
+      {isDrawTool(tool) && (toolFields.length > 0 || ways.length > 0) && (
         <div className="tool-opts" role="group" aria-label="Sizes">
+          {ways.length > 0 && (
+            <Seg
+              label="Draw from"
+              value={modeOf(tool, options)!}
+              options={ways}
+              onChange={(mode) => {
+                cancelShape();
+                onOptions({ ...options, modes: { ...options.modes, [tool]: mode } });
+                canvasRef.current?.focus();
+              }}
+            />
+          )}
           {tool === 'poly' && (
             <label>
               Sides
@@ -1191,7 +1201,6 @@ export function SketchView2D(props: Props) {
                 className="fld num"
                 aria-label={f.label}
                 placeholder={hint(f)}
-                disabled={picks.length > 1}
                 {...redBox(refused[f.key]?.text === fields[f.key] ? refused[f.key]?.why : null)}
                 value={fields[f.key] ?? ''}
                 // A click on the drawing would pass over a box that can't be read.
@@ -1232,12 +1241,57 @@ export function pictureOfSketch(doc: BilldDocument, size: Size, names: readonly 
   const cam = b ? fitBox(size, b.minX, b.minY, b.maxX, b.maxY, 60) : homeCamera(size, doc.units);
   drawScene(ctx, cam, size, doc);
   drawSketch(ctx, cam, size, doc, new Set(), false);
+  drawOrigin(ctx, cam, size);
   for (const n of names) {
     const [x, y] = worldToScreen(cam, size, n.at[0], n.at[1]);
     // Above the shape, so it doesn't hide a small one.
     drawLabel(ctx, [x - 10, y - 34], n.id);
   }
   return canvas.toDataURL('image/png');
+}
+
+/** How far the origin's marker stays off the edges of the view when the origin itself is outside it, px. */
+const ORIGIN_EDGE = 10;
+
+/** The origin, over everything drawn. Out of view, an arrow at the edge points to it, small enough to clear the buttons there. */
+function drawOrigin(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size) {
+  const [ox, oy] = worldToScreen(cam, size, 0, 0);
+  const stroke = (color: string, to: Vec) => {
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(ox, oy);
+    ctx.lineTo(...to);
+    ctx.stroke();
+  };
+  ctx.save();
+  ctx.lineWidth = 2;
+  // X red, Y green, as in the approved screens.
+  stroke(theme.axisX, [ox + 40, oy]);
+  stroke(theme.axisY, [ox, oy - 40]);
+  ctx.fillStyle = theme.canvas;
+  ctx.strokeStyle = theme.text;
+  ctx.lineWidth = 1.5;
+  if (ox >= 0 && oy >= 0 && ox <= size.width && oy <= size.height) {
+    ctx.beginPath();
+    ctx.arc(ox, oy, 3.5, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.stroke();
+  } else {
+    const inside = (v: number, max: number) => Math.max(ORIGIN_EDGE, Math.min(max - ORIGIN_EDGE, v));
+    const [x, y] = [inside(ox, size.width), inside(oy, size.height)];
+    ctx.translate(x, y);
+    ctx.rotate(Math.atan2(oy - y, ox - x));
+    ctx.beginPath();
+    ctx.moveTo(9, 0);
+    ctx.lineTo(-6, -7);
+    ctx.lineTo(-6, 7);
+    ctx.closePath();
+    ctx.fillStyle = theme.accent;
+    ctx.strokeStyle = theme.canvas;
+    ctx.stroke();
+    ctx.fill();
+  }
+  ctx.restore();
 }
 
 function drawScene(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, doc: BilldDocument) {
@@ -1267,21 +1321,6 @@ function drawScene(ctx: CanvasRenderingContext2D, cam: Camera2D, size: Size, doc
   };
   lines(grid.minor, theme.gridMinor);
   lines(grid.major, theme.gridMajor);
-
-  // Origin axes: X red, Y green, as in the approved screens.
-  const [ox, oy] = worldToScreen(cam, size, 0, 0);
-  const axis = 40;
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = theme.axisX;
-  ctx.beginPath();
-  ctx.moveTo(ox, oy);
-  ctx.lineTo(ox + axis, oy);
-  ctx.stroke();
-  ctx.strokeStyle = theme.axisY;
-  ctx.beginPath();
-  ctx.moveTo(ox, oy);
-  ctx.lineTo(ox, oy - axis);
-  ctx.stroke();
 
   // Major grid labels along the bottom and left edges.
   ctx.fillStyle = theme.textMuted;

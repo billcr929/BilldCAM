@@ -25,6 +25,8 @@ export interface Pick {
 export interface ToolOptions {
   /** Polygon sides, 3 to 64. */
   readonly sides: number;
+  /** How each shape is drawn, where it isn't the first way (see shapeModes.ts). */
+  readonly modes?: Partial<Record<DrawTool, string>>;
 }
 
 export const DEFAULT_OPTIONS: ToolOptions = { sides: 6 };

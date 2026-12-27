@@ -40,8 +40,8 @@ async function type(page: Page, label: string, v: string) {
   await box.press('Enter');
 }
 async function size(page: Page, w: string, l: string, t: string) {
-  await type(page, 'Width', w);
-  await type(page, 'Length', l);
+  await type(page, 'Width (X)', w);
+  await type(page, 'Depth (Y)', l);
   await type(page, 'Thickness', t);
 }
 
@@ -118,7 +118,7 @@ test('the tabs go between stocks and keep what was changed', async ({ page }) =>
   // Nothing typed yet: going back leaves no second stock behind.
   await tab(page, 'Stock 1').click();
   await expect(page.getByRole('tab')).toHaveCount(0);
-  await expect(setup(page).getByRole('textbox', { name: 'Width' })).toHaveValue('8.000');
+  await expect(setup(page).getByRole('textbox', { name: 'Width (X)' })).toHaveValue('8.000');
   expect((await getDoc(page)).boards).toBeUndefined();
 
   await page.getByRole('button', { name: 'Add stock' }).click();
@@ -132,12 +132,12 @@ test('the tabs go between stocks and keep what was changed', async ({ page }) =>
   await tab(page, 'Stock 1').click();
   await expect(setup(page).getByRole('textbox', { name: 'Stock name' })).toHaveValue('Stock 1');
   await expect(setup(page).getByRole('textbox', { name: 'Thickness' })).toHaveValue('0.750');
-  await type(page, 'Width', '9');
+  await type(page, 'Width (X)', '9');
   await tab(page, 'Lid').click();
-  await expect(setup(page).getByRole('textbox', { name: 'Width' })).toHaveValue('5.000');
+  await expect(setup(page).getByRole('textbox', { name: 'Width (X)' })).toHaveValue('5.000');
   expect(await width(page, 'Stock 1')).toBeCloseTo(9, 6);
   // Cancel drops only what was typed since.
-  await type(page, 'Width', '7');
+  await type(page, 'Width (X)', '7');
   await setup(page).getByRole('button', { name: 'Cancel' }).click();
   expect(await width(page, 'Lid')).toBeCloseTo(5, 6);
   expect((await getDoc(page)).boards!.map((b) => b.name)).toEqual(['Stock 1', 'Lid']);

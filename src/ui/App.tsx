@@ -2503,7 +2503,9 @@ export function App({ autosave }: { autosave: Autosaver }) {
           notes={stl.read.notes}
           onCancel={() => setStl(null)}
           onImport={(spec) => {
-            const at = shownStock ? { x: (shownStock.minX + shownStock.maxX) / 2, y: (shownStock.minY + shownStock.maxY) / 2 } : { x: 0, y: 0 };
+            // Worked out here: just after an edit, the plan still has the stock from before it.
+            const on = stockDraft ? shownStock : resolveStock(doc, modelOnBoard(doc, camModel(doc)));
+            const at = on && typeof on !== 'string' ? { x: (on.minX + on.maxX) / 2, y: (on.minY + on.maxY) / 2 } : { x: 0, y: 0 };
             const id = `R${doc.nextId}`;
             const err = store.dispatch({ type: 'addRelief', relief: { ...spec, ...at } });
             if (err) return showError(err);
