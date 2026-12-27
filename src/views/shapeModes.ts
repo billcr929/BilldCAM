@@ -25,13 +25,14 @@ import {
 
 export type ShapeMode = 'corner' | 'center' | 'p2' | 'p3' | 'side' | 'edge';
 
+/** Each has a picture with its clicks in src/ui/ShapeWays.tsx. */
 export const SHAPE_MODES: Readonly<Record<DrawTool, readonly (readonly [ShapeMode, string])[]>> = {
   line: [],
-  rect: [['corner', 'Corner'], ['center', 'Center'], ['p3', '3 points']],
-  circle: [['center', 'Center'], ['p2', '2 points'], ['p3', '3 points']],
-  arc: [['p3', '3 points'], ['center', 'Center']],
+  rect: [['corner', 'Corners'], ['center', 'Center'], ['p3', 'Angled']],
+  circle: [['center', 'Center'], ['p2', 'Side to side'], ['p3', '3 on edge']],
+  arc: [['p3', 'Ends first'], ['center', 'Center first']],
   // From the center to a corner, from the center to the middle of a side, or one side end to end.
-  poly: [['corner', 'Corner'], ['side', 'Side'], ['edge', 'Edge']],
+  poly: [['corner', 'To corner'], ['side', 'To side'], ['edge', 'One side']],
   curve: [],
 };
 

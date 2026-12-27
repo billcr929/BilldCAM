@@ -195,6 +195,15 @@ select.fld { padding: 0 4px; }
 .tb.con { min-width: 36px; height: 42px; padding: 0 4px; font-size: 10.5px; }
 .con-bar .btn { margin-left: 4px; }
 .tool-opts .seg { padding: 4px 9px; }
+.tool-opts:has(.shape-ways) { max-width: 294px; }
+.shape-ways { display: flex; gap: 4px; }
+.shape-way { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 6px; border: 1px solid transparent; border-radius: 5px; background: none; cursor: pointer; font-size: 12px; font-weight: 600; color: #3B4450; }
+.shape-way:hover { background: #EEF1F4; }
+.shape-way.on { border-color: #177274; background: #E3F1F1; color: #0F5153; }
+.shape-way path { fill: none; stroke: #1E2124; stroke-width: 1.5; }
+.shape-way path.guide { stroke: #8A929C; stroke-width: 1; stroke-dasharray: 3 2; }
+.shape-way circle { fill: #177274; }
+.shape-way text { fill: #fff; font-size: 9px; font-weight: 700; text-anchor: middle; }
 
 /* Stock setup and toolpath list (CAM panel) */
 .form { padding: 0 14px 4px; display: flex; flex-direction: column; gap: 8px; }

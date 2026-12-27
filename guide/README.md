@@ -16,7 +16,7 @@ One small practice project for each section that has a switch in Settings. Each 
 2. Make the project from the steps, or open the finished job from [practice](practice) and compare.
 3. Click **Simulate** and compare with the picture and with "Look for". Drag the time slider to see any moment.
 
-Pick a shape tool and the bar over the drawing has the ways to draw it: a rectangle from a corner, its center or 3 points; a circle from its center, 2 points or 3 points; an arc from 3 points or its center; a polygon to a corner, to a side, or along one edge. The steps here use the first one of each.
+Pick a shape tool and the bar over the drawing has the ways to draw it. Each has a picture with the clicks numbered in order. The steps here use the first one of each.
 
 Clicking a shape means clicking its line. "Click empty canvas" clears what is picked. Sizes are in inches. Places are X, Y from the zero corner; turn on **View > Snap to grid** or type sizes in the bar.
 

@@ -31,7 +31,8 @@ import {
 } from '../core/sketchQuery';
 import { formatLength } from '../core/units';
 import { readBox } from '../core/expr';
-import { NumField, Seg, whole as wholeNumber, redBox } from '../ui/fields';
+import { ShapeWays } from '../ui/ShapeWays';
+import { NumField, whole as wholeNumber, redBox } from '../ui/fields';
 import { variableLookup } from '../core/variables';
 import { patternWith } from '../core/patterns';
 import { chooseGrid, fitBox, homeCamera, pan, screenToWorld, worldToScreen, zoomAt, type Camera2D, type Size } from './camera2d';
@@ -1174,10 +1175,9 @@ export function SketchView2D(props: Props) {
       {isDrawTool(tool) && (toolFields.length > 0 || ways.length > 0) && (
         <div className="tool-opts" role="group" aria-label="Sizes">
           {ways.length > 0 && (
-            <Seg
-              label="Draw from"
+            <ShapeWays
+              tool={tool}
               value={modeOf(tool, options)!}
-              options={ways}
               onChange={(mode) => {
                 cancelShape();
                 onOptions({ ...options, modes: { ...options.modes, [tool]: mode } });
