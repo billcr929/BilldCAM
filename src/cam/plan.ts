@@ -77,8 +77,6 @@ export interface PlannedRow {
   readonly side: Side;
   /** Clearing for an inlay with no floor wide enough for its bit (the V-bit does it all), or rest machining with nothing left to cut. */
   readonly nothing?: boolean;
-  /** Rest machining: the toolpath whose leftovers it cuts, when any of that has been cut. For the note in the G-code. */
-  readonly after?: string;
 }
 
 /** What a two-sided job adds to the plan. */

@@ -46,7 +46,7 @@ export function postJob(doc: BilldDocument, plan: CamPlan, programName: string, 
     zero: box.zero,
     safe: box.safe,
     ...(end ? { end: { x: end.x, y: end.y, z: Math.max(box.safe, box.top + end.z) } } : {}),
-    operations: rows.map((r) => ({ name: r.spec.name, tool: r.tool!, cut: r.cut!, moves: r.moves, ...(r.after ? { after: r.after } : {}) })),
+    operations: rows.map((r) => ({ name: r.spec.name, tool: r.tool!, cut: r.cut!, moves: r.moves })),
   };
 }
 
