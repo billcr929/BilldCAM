@@ -2,19 +2,23 @@
 // As an administrator, WebView2 ignores the environment variable below: set the
 // policy that .github/workflows/ci.yml sets.
 
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { chromium } from '@playwright/test';
 
 const PORT = 9333;
 
 /** Run `check(page)` in the program at the path given on the command line, or the one `npx tauri build` made. `sections` are the parts switched on. */
 export async function inTheApp(sections, check) {
-  const app = spawn(process.argv[2] ?? 'src-tauri/target/release/billdcam.exe', [], {
+  const program = process.argv[2] ?? 'src-tauri/target/release/billdcam.exe';
+  // The Store's package has no path to start: Windows starts it by name, and Explorer ends at once.
+  const packaged = program.startsWith('shell:');
+  const app = spawn(packaged ? 'explorer.exe' : program, packaged ? [program] : [], {
     env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` },
     stdio: 'inherit',
   });
   let ended = false;
   app.on('exit', (code) => {
+    if (packaged) return;
     ended = true;
     if (code) console.log(`The program ended with ${code}`);
   });
@@ -48,7 +52,8 @@ export async function inTheApp(sections, check) {
     console.error(e);
     if (page) console.log('On screen:', await page.evaluate(() => document.body.innerText).catch(String));
   } finally {
-    app.kill();
+    if (packaged) execFileSync('taskkill', ['/F', '/IM', 'billdcam.exe']);
+    else app.kill();
   }
   process.exit(failed ? 1 : 0);
 }
