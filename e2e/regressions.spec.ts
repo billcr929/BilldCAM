@@ -264,6 +264,13 @@ test('Delete takes the picked toolpath, never the shapes behind it (Bill, 12-28)
   }
   const curves = Object.keys((await getDoc(page)).sketch.curves).length;
   expect((await getDoc(page)).toolpaths).toHaveLength(2);
+  // Shapes picked, a toolpath made from them, then Delete: the new toolpath goes, not the shapes.
+  await clickAt(page, 2, 0);
+  await cam(page).getByLabel('New toolpath').selectOption('profileOutside');
+  expect((await getDoc(page)).toolpaths).toHaveLength(3);
+  await page.locator('body').press('Delete');
+  expect((await getDoc(page)).toolpaths).toHaveLength(2);
+  expect(Object.keys((await getDoc(page)).sketch.curves)).toHaveLength(curves);
   // Shapes picked in the drawing first, then the row: the row wins.
   await clickAt(page, 2, 0);
   await pickRow(page);
@@ -279,5 +286,10 @@ test('Delete takes the picked toolpath, never the shapes behind it (Bill, 12-28)
   // Undo brings it back.
   await page.keyboard.press('Control+z');
   expect((await getDoc(page)).toolpaths).toHaveLength(1);
+  // Select all after the row: now it is the drawing's turn.
+  await pickRow(page);
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Delete');
+  expect(Object.keys((await getDoc(page)).sketch.curves)).toHaveLength(0);
   expect(errors).toEqual([]);
 });

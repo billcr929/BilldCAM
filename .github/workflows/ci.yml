@@ -91,3 +91,47 @@ jobs:
           Start-Sleep 5
           node e2e-app/clean.mjs "$env:LOCALAPPDATA/BilldCAM/billdcam.exe"
         timeout-minutes: 12
+
+  # Only for a build someone is going to install. Its fingerprints go in the log, to compare a download with.
+  scan-installer:
+    name: Virus scan
+    if: github.event_name == 'workflow_dispatch'
+    needs: windows-installer
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+    steps:
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $api = @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $all = Invoke-RestMethod "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID/artifacts" -Headers $api
+          $artifact = $all.artifacts | Where-Object name -eq 'BilldCAM-windows-installer' | Sort-Object created_at | Select-Object -Last 1
+          New-Item -ItemType Directory C:\scan, C:\control | Out-Null
+          Invoke-WebRequest $artifact.archive_download_url -Headers $api -OutFile C:\scan\installer.zip
+          "ZIP $((Get-FileHash C:\scan\installer.zip).Hash.ToLower())"
+          Expand-Archive C:\scan\installer.zip C:\scan\zip
+          $exe = Get-Item C:\scan\zip\*.exe
+          "EXE $((Get-FileHash $exe).Hash.ToLower())  $($exe.Name)"
+          7z x $exe -oC:\scan\unpacked -y | Out-Null
+          if ($LASTEXITCODE) { throw 'Could not unpack the installer' }
+          # The runner's image leaves whole drives out of scans.
+          $p = Get-MpPreference
+          if ($p.ExclusionPath) { Remove-MpPreference -ExclusionPath $p.ExclusionPath }
+          Set-MpPreference -DisableArchiveScanning $false -PUAProtection Enabled -SubmitSamplesConsent NeverSend
+          # The service can restart itself while it takes new definitions in.
+          foreach ($try in 1..8) { try { Update-MpSignature -ErrorAction Stop; break } catch { "Update try ${try}: $_"; Start-Sleep 20 } }
+          foreach ($try in 1..8) { try { $s = Get-MpComputerStatus -ErrorAction Stop; break } catch { Start-Sleep 15 } }
+          "DEFINITIONS $($s.AntivirusSignatureVersion) $($s.AntivirusSignatureLastUpdated)"
+          if (-not $s -or ((Get-Date) - $s.AntivirusSignatureLastUpdated).TotalDays -gt 2) { throw 'Old definitions' }
+          $mp = (Get-ChildItem 'C:\ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe' | Sort-Object FullName | Select-Object -Last 1).FullName
+          # First the harmless file every scanner must flag, or a clean answer means nothing.
+          Set-Content C:\control\test.txt ('X5O!P%@AP[4\PZX54(P^)7CC)7}$' + 'EICAR-STANDARD-' + 'ANTIVIRUS-TEST-FILE!$H+H*') -NoNewline
+          & $mp -Scan -ScanType 3 -File C:\control -DisableRemediation
+          if ($LASTEXITCODE -ne 2) { throw 'The scanner missed the test file' }
+          & $mp -Scan -ScanType 3 -File C:\scan -DisableRemediation
+          if ($LASTEXITCODE) { throw 'Defender flagged the installer or could not scan it' }
+          'CLEAN'
+          exit 0

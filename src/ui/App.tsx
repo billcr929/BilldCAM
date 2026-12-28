@@ -103,7 +103,7 @@ import { copyPath, unreadSettings } from '../core/unread';
 
 declare const __APP_VERSION__: string;
 /** Which joined test build this is: they share one version number. */
-const TEST_BUILD = 'Test build 9';
+const TEST_BUILD = 'Test build 10';
 
 /**
  * Stock setup with nothing to go by: the sizes are empty, for the user to enter. The
@@ -991,6 +991,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const selectAll = () => {
     if (nodesOn) return setNodes(new Set(curvesAtPoints(doc.sketch).keys()));
     setTool('select');
+    rowPickedLast.current = false;
     setSelection(new Set(pickable.map((c) => c.id)));
   };
 
@@ -1005,6 +1006,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
     // Leave the artwork picked and in proportion, ready to be sized and placed.
     const next = store.getDocument();
     const ids = Object.values(next.sketch.curves).filter((c) => c.layerId === next.activeLayerId).map((c) => c.id);
+    rowPickedLast.current = false;
     setSelection(new Set(ids));
     setLockSize(true);
     setToast(importedMessage(out, next, ids));
@@ -1345,6 +1347,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
     setTool('select');
     setOpenToolpath(id);
     setPickedRow(id);
+    rowPickedLast.current = true;
     setTpShapePick(null);
   };
   /** A face clicked for a toolpath's cut depth: down to it from where the toolpath starts, following the model. */
@@ -1388,6 +1391,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
     }
     setOpenToolpath(id);
     setPickedRow(id);
+    rowPickedLast.current = true;
     setTpShapePick(id);
     return id;
   };
@@ -1424,6 +1428,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
     setCamSide('top');
     setOpenToolpath(id);
     setPickedRow(id);
+    rowPickedLast.current = true;
   };
   const setZeroSpot = useCallback((fx: 0 | 0.5 | 1, fy: 0 | 0.5 | 1) => setStockDraft((d) => d && { ...d, xyZero: { kind: 'anchor', fx, fy } }), []);
   const camPick = useMemo((): CamPick | null => {
