@@ -269,7 +269,7 @@ on the computer. Browser tests run with every section on.
 
 ## The Microsoft Store package
 
-`store/pack.ps1` puts the installed program in an MSIX package for the Microsoft Store, which signs it and keeps it up to date. CI makes one on every run, and `store/try.ps1` installs it, cuts a pocket in it and runs Microsoft's certification kit on it. The name and publisher in it are for testing until Partner Center gives the real ones. The Store refuses a version that starts with 0. A packaged program's own files (autosave, bits, settings) are kept apart by Windows and go when it is removed, so nothing a user has to keep may live only there.
+`store/pack.ps1` puts the installed program in an MSIX package for the Microsoft Store, which signs it and keeps it up to date. CI makes one on every run, and `store/try.ps1` installs it, cuts a pocket in it and runs Microsoft's certification kit on it. The name and publisher in it are for testing until Partner Center gives the real ones. The Store refuses a version that starts with 0. A packaged program's own files (autosave, bits, settings) are kept apart by Windows and go when it is removed, so nothing a user has to keep may live only there. If the GitHub copy has been used on that computer, the packaged one opens and changes that copy's files instead.
 
 ## Units
 
