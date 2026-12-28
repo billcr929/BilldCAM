@@ -1084,6 +1084,13 @@ function SettingsForm(props: SettingsProps) {
               <OptLength label="Pass depth" mm={cut.stepdown} units={u} {...linked('stepdown')} onValue={(v, e) => patch({ stepdown: v === base.stepdown && !e ? undefined : v, exprs: { stepdown: e } })} />
             </div>
           )}
+          {(!tp.singleDepth || cut.stepdown === undefined) && (
+            // Bill (12-28): off, every pass is the depth typed and the last one smaller; on, all the same.
+            <label className="form-row check sub">
+              <input type="checkbox" checked={!!tp.evenPasses} onChange={(e) => patch({ evenPasses: e.target.checked ? true : undefined })} />
+              <span>Even passes</span>
+            </label>
+          )}
           {tp.op === 'pocket' && (
             <>
               <label className="form-row check">

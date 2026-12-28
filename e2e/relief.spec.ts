@@ -108,9 +108,9 @@ test('imports, places, roughs, finishes, simulates and saves a 3D carving', asyn
 
   await cam(page).getByRole('button', { name: 'Save G-code' }).click();
   const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'One file, tool changes' }).click();
+  await page.getByRole('button', { name: 'One file, pauses to change bits' }).click();
   const text = readFileSync((await (await download).path())!, 'utf8');
-  expect(text.match(/^T\d+ ?M0?6|M0?6 ?T\d+/gm)?.length ?? 0).toBeGreaterThan(0);
+  expect(text.match(/^N\d+ M0$/gm)?.length ?? 0).toBeGreaterThan(0);
   expect(text.length).toBeGreaterThan(100_000);
 });
 

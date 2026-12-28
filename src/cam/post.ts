@@ -64,7 +64,7 @@ export interface PostDefinition {
    * too, so every bit's length comes from the machine's tool table.
    */
   readonly toolChange: { readonly commands: readonly string[]; readonly loadFirst?: boolean } | null;
-  readonly stop: { readonly programEndCommand: string };
+  readonly stop: { readonly programEndCommand: string; /** Waits for Cycle Start. M0 when left out. */ readonly pauseCommand?: string };
 }
 
 export const MACH3: PostDefinition = mach3;
@@ -74,6 +74,15 @@ export const LINUXCNC: PostDefinition = linuxcnc;
 
 /** Every machine BilldCAM writes for, in the order shown. The first is the default. */
 export const MACHINES: readonly PostDefinition[] = [MACH3, MACH4, GRBL, LINUXCNC];
+
+/**
+ * How the checked toolpaths go into files (Bill, 12-28):
+ * - `single`: one file in cutting order. At each bit change it lifts, stops the spindle and pauses (M0) to change the bit and set Z.
+ * - `perTool`: one file per bit, each with every toolpath that uses it, in cutting order; files numbered by each bit's first use.
+ * - `perToolpath`: one file per toolpath, numbered in cutting order.
+ * - `perBit`: one file per run of toolpaths that share a bit (the simulator's files).
+ */
+export type FileMode = 'single' | 'perTool' | 'perToolpath' | 'perBit';
 
 export interface PostOperation {
   readonly name: string;
@@ -132,7 +141,7 @@ function feedOf(m: Move | ArcMove, cut: ResolvedCut, a: { x: number; y: number; 
  * Write one program. Operations that use different bits get a tool change
  * between them. `starts` is filled with the line each operation starts on.
  */
-export function writeProgram(job: PostJob, def: PostDefinition = MACH3, starts: number[] = []): string {
+export function writeProgram(job: PostJob, def: PostDefinition = MACH3, starts: number[] = [], pause = false): string {
   const inch = job.units === 'in';
   const dp = inch ? def.numberFormat.decimalPlaces.inch : def.numberFormat.decimalPlaces.mm;
   const k = inch ? 1 / MM_PER_INCH : 1;
@@ -184,7 +193,8 @@ export function writeProgram(job: PostJob, def: PostDefinition = MACH3, starts: 
     return { command: m.arc.cw ? def.motion.cwArcCommand : def.motion.ccwArcCommand, words: `I${fmt(c.x - ax)} J${fmt(c.y - ay)}` };
   };
   const change = def.toolChange;
-  const loadFirst = !!change?.loadFirst && job.operations.some((o) => o.tool.id !== job.operations[0]!.tool.id);
+  // Bit changes by hand load no bit at the start: the first one is already in.
+  const loadFirst = !pause && !!change?.loadFirst && job.operations.some((o) => o.tool.id !== job.operations[0]!.tool.id);
 
   job.operations.forEach((op, i) => {
     starts.push(lines.length + 1);
@@ -205,7 +215,17 @@ export function writeProgram(job: PostJob, def: PostDefinition = MACH3, starts: 
       if (!change) throw new Error(`${def.name} can't change bits inside a program`);
       // Lift before the bit comes out.
       if (toolId !== null) emit(`${def.motion.rapidCommand} Z${fmt(safeZ)}`);
-      for (const c of change.commands) emit(fill(c, opVars));
+      if (pause) {
+        // The spindle stops, the bit goes where the job ends (if set), and the program waits.
+        emit(def.feedSpeed.spindleOff);
+        if (job.end) {
+          const up = Math.max(safeZ, job.end.z - job.zero.z);
+          if (fmt(up) !== fmt(safeZ)) emit(`${def.motion.rapidCommand} Z${fmt(up)}`);
+          emit(`${def.motion.rapidCommand} X${fmt(job.end.x)} Y${fmt(job.end.y)}`);
+        }
+        emit(`${def.program.commentPrefix} ${safeComment(`Change to T${op.tool.number} ${op.tool.name}, set Z zero, then Cycle Start`, def)} ${def.program.commentSuffix}`);
+        emit(def.stop.pauseCommand ?? 'M0');
+      } else for (const c of change.commands) emit(fill(c, opVars));
       // After a tool change nothing is assumed about where the machine is:
       // the next move lifts to safe Z before going across, and feed is written again.
       g = '';
@@ -267,6 +287,11 @@ export interface GcodeFile {
   readonly text: string;
 }
 
+/** What each file cuts, in order. Kept out of the file itself so files compare and travel as plain text. */
+const cutBy = new WeakMap<GcodeFile, readonly PostOperation[]>();
+export const operationsOf = (f: GcodeFile): readonly PostOperation[] | undefined => cutBy.get(f);
+const withOps = (f: GcodeFile, ops: readonly PostOperation[]): GcodeFile => (cutBy.set(f, ops), f);
+
 /** File-name friendly text: letters, digits and dashes. */
 export function slug(text: string): string {
   return (
@@ -279,22 +304,23 @@ export function slug(text: string): string {
   );
 }
 
-/**
- * Split a job into files. `perBit`: one file for each run of operations that
- * share a bit, numbered in cutting order (job-1-1-4in-flat-end-mill.tap).
- * `single`: one file with tool changes, for machines that can do them.
- */
-export function gcodeFiles(job: PostJob, mode: 'perBit' | 'single', def: PostDefinition = MACH3): GcodeFile[] {
+/** Split a job into files, as `mode` says (see FileMode). */
+export function gcodeFiles(job: PostJob, mode: FileMode, def: PostDefinition = MACH3): GcodeFile[] {
   const base = slug(job.programName);
-  if ((mode === 'single' && def.toolChange) || job.operations.length === 0) return [{ name: `${base}.${def.fileExtension}`, text: writeProgram(job, def) }];
+  const ops = job.operations;
+  if ((mode === 'single' && def.toolChange) || ops.length === 0) return [withOps({ name: `${base}.${def.fileExtension}`, text: writeProgram(job, def, [], mode === 'single') }, ops)];
+  if (mode === 'perToolpath')
+    return ops.map((op, i) =>
+      withOps({ name: `${base}-${i + 1}-${slug(op.name)}.${def.fileExtension}`, text: writeProgram({ ...job, programName: `${job.programName} ${i + 1} ${op.name}`, operations: [op] }, def) }, [op]),
+    );
   const runs: PostOperation[][] = [];
-  for (const op of job.operations) {
-    const last = runs[runs.length - 1];
+  for (const op of ops) {
+    // One file per bit takes in every toolpath with that bit; otherwise only the ones straight after.
+    const last = mode === 'perTool' ? runs.find((r) => r[0]!.tool.id === op.tool.id) : runs[runs.length - 1];
     if (last && last[0]!.tool.id === op.tool.id) last.push(op);
     else runs.push([op]);
   }
-  return runs.map((ops, i) => ({
-    name: `${base}-${i + 1}-${slug(ops[0]!.tool.name)}.${def.fileExtension}`,
-    text: writeProgram({ ...job, programName: `${job.programName} ${i + 1} ${ops[0]!.tool.name}`, operations: ops }, def),
-  }));
+  return runs.map((run, i) =>
+    withOps({ name: `${base}-${i + 1}-${slug(run[0]!.tool.name)}.${def.fileExtension}`, text: writeProgram({ ...job, programName: `${job.programName} ${i + 1} ${run[0]!.tool.name}`, operations: run }, def) }, run),
+  );
 }

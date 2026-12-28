@@ -19,6 +19,8 @@ export interface CutParams {
   readonly stepover: number;
   /** Deepest single pass, mm. */
   readonly stepdown: number;
+  /** All passes the same depth, instead of `stepdown` each and a smaller last one. */
+  readonly evenPasses?: boolean;
   /**
    * Climb: with the spindle turning clockwise (M3), the material is on the
    * tool's right as it moves: clockwise around a part, counter-clockwise
@@ -197,7 +199,7 @@ function helixFor(pts: readonly Pt[], p: CutParams, allowed: Paths64): LoopPath 
 export function pocket(region: Paths64, top: number, bottom: number, p: CutParams, out: MoveList, levels?: readonly number[]): string | null {
   const rings = pocketRings(region, p);
   if (typeof rings === 'string') return rings;
-  const passes = levels ?? passDepths(top, bottom, p.stepdown);
+  const passes = levels ?? passDepths(top, bottom, p.stepdown, p.evenPasses);
   // Parts of the pocket the bit can't get between are finished one at a time, nearest next.
   const todo = pieces(rings.allowed).map((area) => ({ area, loops: [] as Ring[] }));
   for (const loop of rings.loops) {

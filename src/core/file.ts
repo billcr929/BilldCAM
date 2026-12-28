@@ -628,6 +628,7 @@ function parseToolpaths(raw: unknown, stock: Stock | null): Toolpath[] {
       ...opt('stepover', (v) => v >= 0.05 && v <= 0.9),
       ...opt('rampAngle', validRampAngle),
       ...(t.plungeStraight === true ? { plungeStraight: true } : {}),
+      ...(t.evenPasses === true ? { evenPasses: true } : {}),
       direction: t.direction === 'conventional' ? 'conventional' : 'climb',
       tabs: t.tabs,
       enabled: t.enabled !== false,

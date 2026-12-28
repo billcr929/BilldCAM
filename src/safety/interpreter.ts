@@ -86,6 +86,8 @@ export function interpret(gcode: string, dialect: Dialect = 'mach3'): Program {
   let spinning = false;
   let selected: number | null = null;
   let tool: number | null = null;
+  /** The bit a comment tells the operator to put in at the next M0. */
+  let asked: number | null = null;
   let operation = 0;
   let ended = false;
   let blendLimited = false;
@@ -97,6 +99,9 @@ export function interpret(gcode: string, dialect: Dialect = 'mach3'): Program {
     rawProblems(raw, dialect).forEach(bad);
     const op = /\(\s*Operation (\d+):/.exec(raw);
     if (op) operation = Number(op[1]);
+    // What the operator is told to put in at the next pause.
+    const told = /\(\s*Change to T(\d+)\b/.exec(raw);
+    if (told) asked = Number(told[1]);
     let text = raw.replace(/\([^()]*\)/g, ' ');
     if (/[()]/.test(text)) return void bad('Comment brackets don’t match');
     text = text.replace(/\s+/g, '').toUpperCase();
@@ -162,6 +167,12 @@ export function interpret(gcode: string, dialect: Dialect = 'mach3'): Program {
         if (selected === null) bad('M6 without a T');
         tool = selected;
         // The operator jogs, swaps the bit and touches off: position is anyone's guess.
+        at = { x: NaN, y: NaN, z: NaN };
+      } else if (m === 0) {
+        // A pause: the operator may swap the bit as told, jog and touch off Z.
+        if (spinning) bad('Pause with the spindle on');
+        if (asked !== null) tool = asked;
+        asked = null;
         at = { x: NaN, y: NaN, z: NaN };
       } else if (m === 30) {
         ended = true;

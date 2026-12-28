@@ -429,7 +429,7 @@ export function profile(
     const path = new LoopPath(pts);
     const L = path.length;
     const tabTop = liftFor[li]!;
-    const depths = passDepths(top, bottom, p.stepdown);
+    const depths = passDepths(top, bottom, p.stepdown, p.evenPasses);
     if (!depths.length) continue;
     // Come down only to just above wood known to be gone, then feed down.
     out.travelTo(pts[0]![0], pts[0]![1], Math.max(top, p.clear ?? top) + APPROACH);

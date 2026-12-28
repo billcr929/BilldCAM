@@ -92,7 +92,7 @@ test('an inlay: shapes and a few lengths in, two halves out', async ({ page }) =
   await page.getByRole('button', { name: 'All stock' }).click();
   const files: string[] = [];
   page.on('download', async (d) => files.push(d.suggestedFilename() + '\n' + readFileSync((await d.path())!, 'utf8')));
-  await page.getByRole('button', { name: 'One file, tool changes' }).click();
+  await page.getByRole('button', { name: 'One file, pauses to change bits' }).click();
   await expect.poll(() => files.length).toBe(2);
   expect(files.join('\n')).toContain('Inlay 1 pocket');
   expect(files.join('\n')).toContain('Inlay 1 cutout');

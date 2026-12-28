@@ -495,3 +495,4 @@ select.fld { padding: 0 4px; }
 .dd-arrow { stroke: #177274; stroke-width: 1.5; }
 .dd-lead { stroke: #177274; stroke-width: 0.5; stroke-dasharray: 1 2; }
 .nums-sum { font-size: 11px; }
+.gcode-ways { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }

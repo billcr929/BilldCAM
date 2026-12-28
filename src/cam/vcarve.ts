@@ -29,6 +29,8 @@ export interface VCut {
   readonly bit: VBit;
   /** Deepest single pass, mm. */
   readonly stepdown: number;
+  /** All passes the same depth, instead of `stepdown` each and a smaller last one. */
+  readonly evenPasses?: boolean;
   /** Distance between lines where the V-bit clears a flat floor, mm. */
   readonly stepover: number;
   /** Climb: the wall is on the bit's right as it moves (spindle turning clockwise). */
@@ -172,7 +174,7 @@ export function carveAlong(job: VCarveJob, parts: readonly CarvePart[], rMax: nu
   if (wide > cut.bit.diameter + 1e-6) return job.flatDepth === null ? 'The bit is too narrow for this shape; enter a flat depth' : 'The bit is too narrow to carve this deep';
 
   const out = new MoveList(job.safe);
-  const levels = passDepths(materialTop, bottom, cut.stepdown);
+  const levels = passDepths(materialTop, bottom, cut.stepdown, cut.evenPasses);
   for (const w of nearestFirst(work, (x) => x.lines[0]?.pts[0])) {
     /** True when the tip can move straight from a to b at height z without touching a wall. */
     const clearWay = (a: Tip, b: Tip, z: number) => {

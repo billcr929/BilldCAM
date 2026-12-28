@@ -20,12 +20,15 @@ export type Pt = readonly [number, number];
 /** How far above the top of the material a rapid move comes down to before plunging, mm. */
 export const APPROACH = 1;
 
-/** Heights of each pass from top down to bottom, evenly spaced, none deeper than `stepdown`. */
-export function passDepths(top: number, bottom: number, stepdown: number): number[] {
+/**
+ * Heights of each pass from top down to bottom, none deeper than `stepdown`.
+ * Bill (12-28): exactly `stepdown` each with a smaller last pass, or with `even` all the same depth.
+ */
+export function passDepths(top: number, bottom: number, stepdown: number, even = false): number[] {
   const depth = top - bottom;
   if (depth <= 1e-9) return [];
   const n = Math.max(1, Math.ceil(depth / stepdown - 1e-9));
-  return Array.from({ length: n }, (_, i) => (i === n - 1 ? bottom : top - (depth * (i + 1)) / n));
+  return Array.from({ length: n }, (_, i) => (i === n - 1 ? bottom : top - (even ? (depth * (i + 1)) / n : stepdown * (i + 1))));
 }
 
 /** Writes moves, dropping any that go nowhere. */

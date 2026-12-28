@@ -171,7 +171,10 @@ test('cuts the coaster: stock setup, show and OK, simulate, Mach3 G-code', async
   await expect(cam(page).getByLabel('Operation for Pocket1')).toBeVisible();
 
   // Save G-code: one bit, so one Mach3 file. It matches the golden file the unit tests check.
-  const [download] = await Promise.all([page.waitForEvent('download'), cam(page).getByRole('button', { name: 'Save G-code' }).click()]);
+  const wait = page.waitForEvent('download');
+  await cam(page).getByRole('button', { name: 'Save G-code' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'One file per bit' }).click();
+  const download = await wait;
   expect(download.suggestedFilename()).toBe('job-1-1-4in-flat-end-mill.tap');
   const text = readFileSync((await download.path())!, 'utf8');
   const golden = readFileSync('src/cam/golden/coaster-inch.tap', 'utf8');
@@ -180,7 +183,10 @@ test('cuts the coaster: stock setup, show and OK, simulate, Mach3 G-code', async
   // Another machine: the file follows it, and the choice is still there next time.
   await expect(cam(page).getByLabel('Machine')).toHaveValue('mach3');
   await cam(page).getByLabel('Machine').selectOption('GRBL');
-  const [nc] = await Promise.all([page.waitForEvent('download'), cam(page).getByRole('button', { name: 'Save G-code' }).click()]);
+  const waitNc = page.waitForEvent('download');
+  await cam(page).getByRole('button', { name: 'Save G-code' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'One file per bit' }).click();
+  const nc = await waitNc;
   expect(nc.suggestedFilename()).toBe('job-1-1-4in-flat-end-mill.nc');
   expect(readFileSync((await nc.path())!, 'utf8')).toMatch(/^\( Job: .*\)\nG90 G94 G17\nG91\.1\nG20\nG54\n/);
   await page.reload();
@@ -206,7 +212,7 @@ test('G-code always has the last edit, even when saved straight after it', async
       box.dispatchEvent(new Event('input', { bubbles: true }));
       box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
       [...document.querySelectorAll('button')].find((b) => b.textContent === 'Save G-code')!.click();
-    }),
+    }).then(() => page.getByRole('dialog').getByRole('button', { name: 'One file per bit' }).click()),
   ]);
   expect(readFileSync((await download.path())!, 'utf8')).toContain('F33.0000');
 });

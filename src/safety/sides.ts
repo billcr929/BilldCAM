@@ -114,5 +114,5 @@ export function sideJob(seed: number): Job {
     notes.push(`refused: ${row.spec.name}: ${row.error}`);
     doc = run(doc, { type: 'deleteToolpath', id: row.toolpath!.id });
   }
-  return { seed, doc, mode: r.chance(0.4) ? 'single' : 'perBit', partTop: deep, parts, cuts, notes };
+  return { seed, doc, mode: r.pick(['single', 'single', 'perBit', 'perBit', 'perTool', 'perToolpath'] as const), partTop: deep, parts, cuts, notes };
 }

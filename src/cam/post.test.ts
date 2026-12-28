@@ -4,7 +4,7 @@ import { exportGcode, postJob, simPrograms } from './export';
 import { planCam } from './plan';
 import { createGrid, simulate } from './sim';
 import type { StockBox } from './stock';
-import { GRBL, LINUXCNC, MACH4, MACHINES, gcodeFiles, slug, writeProgram, type PostDefinition, type PostJob } from './post';
+import { GRBL, LINUXCNC, MACH4, MACHINES, gcodeFiles, operationsOf, slug, writeProgram, type PostDefinition, type PostJob, type PostOperation } from './post';
 import { golden } from './testGolden';
 import { IN, centredStock, coasterWayA, run } from './testJobs';
 
@@ -106,16 +106,38 @@ describe('Mach3 program', () => {
     expect(text).not.toMatch(/F(?!20\.0000|60\.0000)\d/);
   });
 
-  it('splits by bit in cutting order, or writes one file with tool changes', () => {
+  it('splits by bit in cutting order, or writes one file that pauses to change bits', () => {
     const two: PostJob = { ...job, operations: [job.operations[0]!, { ...job.operations[1]!, tool: { ...job.operations[1]!.tool, id: 'em125', number: 2, name: '1/8" Flat End Mill' } }] };
     expect(gcodeFiles(two, 'perBit').map((f) => f.name)).toEqual(['coaster-1-1-4in-flat-end-mill.tap', 'coaster-2-1-8in-flat-end-mill.tap']);
     const single = gcodeFiles(two, 'single');
     expect(single.map((f) => f.name)).toEqual(['coaster.tap']);
-    // Lift, change, start the spindle, then lift to safe Z again before any move across.
-    expect(single[0]!.text).toMatch(/N\d+ G0 Z0\.2000\nN\d+ M5\nN\d+ M6 T2\nN\d+ G43 H2\nN\d+ M3 S18000\nN\d+ G0 Z0\.2000\nN\d+ X/);
+    // Bill (12-28): lift, stop the spindle, say which bit, pause; then start the spindle and lift to safe Z before any move across.
+    expect(single[0]!.text).toMatch(/N\d+ G0 Z0\.2000\nN\d+ M5\nN\d+ \( Change to T2 1\/8" Flat End Mill, set Z zero, then Cycle Start \)\nN\d+ M0\nN\d+ M3 S18000\nN\d+ G0 Z0\.2000\nN\d+ X/);
+    expect(single[0]!.text).not.toMatch(/M6|G43/);
     // The first move after the change states its feed again.
-    const after = single[0]!.text.split('M6 T2')[1]!;
+    const after = single[0]!.text.split('M0')[1]!;
     expect(after).toMatch(/F\d/);
+    // The tool table way, for machines set up for it.
+    expect(writeProgram(two)).toMatch(/N\d+ G0 Z0\.2000\nN\d+ M5\nN\d+ M6 T2\nN\d+ G43 H2\nN\d+ M3 S18000/);
+  });
+
+  it('pauses where the job ends, when an end position is set', () => {
+    const two: PostJob = { ...job, end: { x: 0, y: 100, z: job.safe + 50 }, operations: [job.operations[0]!, { ...job.operations[1]!, tool: { ...job.operations[1]!.tool, id: 'em125', number: 2, name: '1/8" Flat End Mill' } }] };
+    expect(gcodeFiles(two, 'single')[0]!.text).toMatch(/G0 Z0\.2000\nN\d+ M5\nN\d+ G0 Z2\.1685\nN\d+ G0 X0\.0000 Y3\.9370\nN\d+ \( Change to T2 [^)]*\)\nN\d+ M0\n/);
+  });
+
+  it('one file per bit takes in every toolpath with that bit; one per toolpath keeps them apart', () => {
+    const [a, b] = job.operations as [PostOperation, PostOperation];
+    const small = { ...b.tool, id: 'em125', number: 2, name: '1/8" Flat End Mill' };
+    const three: PostJob = { ...job, operations: [a, { ...b, tool: small }, { ...a, name: 'Again' }] };
+    const perTool = gcodeFiles(three, 'perTool');
+    expect(perTool.map((f) => f.name)).toEqual(['coaster-1-1-4in-flat-end-mill.tap', 'coaster-2-1-8in-flat-end-mill.tap']);
+    expect(perTool.map((f) => operationsOf(f)!.map((o) => o.name))).toEqual([[a.name, 'Again'], [b.name]]);
+    expect(perTool[0]!.text).not.toMatch(/M6|M0\n/);
+    expect(gcodeFiles(three, 'perBit')).toHaveLength(3);
+    const each = gcodeFiles(three, 'perToolpath');
+    expect(each.map((f) => f.name)).toEqual([`coaster-1-${slug(a.name)}.tap`, `coaster-2-${slug(b.name)}.tap`, 'coaster-3-again.tap']);
+    for (const f of each) expect(f.text.match(/\( Operation \d+:/g)).toHaveLength(1);
   });
 
   it('starts the spindle at the new speed when the same bit runs at another speed', () => {
@@ -172,10 +194,10 @@ describe('other machines', () => {
   });
 
   it.each([MACH4, LINUXCNC])('$name loads every bit, the first too, in one file', (machine) => {
-    const [file, ...more] = gcodeFiles(two, 'single', machine);
-    expect(more).toEqual([]);
-    expect(file!.text).toMatch(/M5\nT1 M6\nG43 H1\nM3 S18000\nG0 Z0\.2000\nX/);
-    expect(file!.text).toMatch(/G0 Z0\.2000\nM5\nT2 M6\nG43 H2\nM3 S18000\nG0 Z0\.2000\nX/);
+    // The tool table way: the machine takes each bit's length from its table.
+    const file = { text: writeProgram(two, machine) };
+    expect(file.text).toMatch(/M5\nT1 M6\nG43 H1\nM3 S18000\nG0 Z0\.2000\nX/);
+    expect(file.text).toMatch(/G0 Z0\.2000\nM5\nT2 M6\nG43 H2\nM3 S18000\nG0 Z0\.2000\nX/);
     // One bit in the job: it is already in, zeroed by hand.
     expect(writeProgram(job, machine)).not.toMatch(/M6|G43/);
   });

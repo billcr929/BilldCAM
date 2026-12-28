@@ -129,6 +129,7 @@ test('cuts a pocket on each face and saves a file for each side', async ({ page 
   const got: { name: string; text: string }[] = [];
   page.on('download', async (d) => got.push({ name: d.suggestedFilename(), text: readFileSync((await d.path())!, 'utf8') }));
   await cam(page).getByRole('button', { name: 'Save G-code' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'One file per bit' }).click();
   await expect.poll(() => got.length).toBe(2);
   got.sort((a, b) => a.name.localeCompare(b.name));
   expect(got.map((f) => f.name)).toEqual(['job-side-1-top-1-1-4in-flat-end-mill.tap', 'job-side-2-bottom-1-1-4in-flat-end-mill.tap']);

@@ -201,6 +201,7 @@ test('with everything off, the coaster made on screen gives the round 1 G-code',
   }
   const wait = page.waitForEvent('download');
   await cam.getByRole('button', { name: 'Save G-code' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'One file per bit' }).click();
   const text = readFileSync(await (await wait).path(), 'utf8');
   expect(text.replace('( Job: job ', '( Job: coaster ')).toBe(readFileSync('src/cam/golden/coaster-inch-plain.tap', 'utf8'));
 });

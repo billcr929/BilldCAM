@@ -83,7 +83,7 @@ async function gcode(page: Page) {
   page.on('download', keep);
   await cam(page).getByRole('button', { name: 'Save G-code' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'All stock' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'One file, tool changes' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'One file, pauses to change bits' }).click();
   await expect.poll(() => Object.keys(files).length, { timeout: 30_000 }).toBe(4);
   page.off('download', keep);
   return files;

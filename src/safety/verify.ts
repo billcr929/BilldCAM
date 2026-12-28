@@ -4,7 +4,7 @@
 import { exportGcode } from '../cam/export';
 import { planCam, type PlannedRow } from '../cam/plan';
 import { check, type Asked, type Danger, type Finding, type Grid, type ProgramFile } from './checker';
-import { MACH3, type PostDefinition } from '../cam/post';
+import { MACH3, operationsOf, type FileMode, type PostDefinition } from '../cam/post';
 import type { Dialect } from './interpreter';
 import type { Job } from './jobs';
 import type { BilldDocument } from '../core/model';
@@ -59,7 +59,7 @@ export function asked(row: PlannedRow): Asked {
 }
 
 /** The job's G-code, run through the checker. `cell` is how fine the wood is, mm. */
-export function cutJob(doc: BilldDocument, name: string, mode: 'perBit' | 'single', cellOf: (live: readonly PlannedRow[], stock: StockBox) => number, machine: PostDefinition = MACH3) {
+export function cutJob(doc: BilldDocument, name: string, mode: FileMode, cellOf: (live: readonly PlannedRow[], stock: StockBox) => number, machine: PostDefinition = MACH3) {
   const plan = planCam(doc);
   const stock = plan.stock;
   if (typeof stock === 'string') throw new Error(stock);
@@ -71,10 +71,13 @@ export function cutJob(doc: BilldDocument, name: string, mode: 'perBit' | 'singl
   if (typeof tiles === 'string') throw new Error(tiles);
   if (tiles && tiles.count > 1) return { ...checkTiles(doc, saved, live, tiles, stock, cellOf(live, stock), machine), live, rows: plan.rows, stock, files: saved };
 
+  // A file per bit takes toolpaths out of list order, so each is found by its moves.
   let next = 0;
   const files: ProgramFile[] = saved.map((f) => {
     const n = (f.text.match(/\(\s*Operation \d+:/g) ?? []).length;
-    const operations = live.slice(next, next + n).map(asked);
+    const rows = operationsOf(f) ? operationsOf(f)!.map((op) => live.find((r) => r.moves === op.moves)!) : live.slice(next, next + n);
+    if (rows.length !== n || rows.some((r) => !r)) throw new Error(`${f.name}: its toolpaths can't be found`);
+    const operations = rows.map(asked);
     next += n;
     return { gcode: f.text, bit: operations[0]!.bit, operations };
   });

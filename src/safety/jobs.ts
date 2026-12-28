@@ -6,6 +6,7 @@ import { applyCommand, type Command } from '../core/commands';
 import { createDocument, type BilldDocument, type Material, type Stock, type Tool, type Toolpath } from '../core/model';
 import { findLoops } from '../core/regions';
 import { planCam } from '../cam/plan';
+import type { FileMode } from '../cam/post';
 import { Rand, circle, randomShape, type Shape } from './shapes';
 
 export interface Cut {
@@ -24,7 +25,7 @@ export interface Cut {
 export interface Job {
   readonly seed: number;
   readonly doc: BilldDocument;
-  readonly mode: 'perBit' | 'single';
+  readonly mode: FileMode;
   readonly partTop: number;
   readonly parts: readonly { readonly key: string; readonly edge: Shape['edge']; readonly outline: Shape['outline'] }[];
   readonly cuts: readonly Cut[];
@@ -282,5 +283,5 @@ export function makeJob(seed: number, { drill = false } = {}): Job {
     notes.push(`refused: ${row.spec.name}: ${row.error}`);
     doc = run(doc, { type: 'deleteToolpath', id: row.toolpath!.id });
   }
-  return { seed, doc, mode: r.chance(0.4) ? 'single' : 'perBit', partTop: height, parts, cuts, notes };
+  return { seed, doc, mode: r.pick(['single', 'single', 'perBit', 'perBit', 'perTool', 'perToolpath'] as const), partTop: height, parts, cuts, notes };
 }

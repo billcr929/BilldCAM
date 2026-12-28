@@ -412,9 +412,9 @@ function carveOnce(job: VCarveJob): VCarveResult | string {
 }
 
 /** How an end mill cuts with a toolpath's settings, before any finish passes. */
-export function millParams(spec: Pick<ToolpathSpec, 'direction' | 'plungeStraight' | 'rampAngle'>, tool: Tool, cut: ResolvedCut, stock: StockBox): CutParams {
+export function millParams(spec: Pick<ToolpathSpec, 'direction' | 'plungeStraight' | 'rampAngle' | 'evenPasses'>, tool: Tool, cut: ResolvedCut, stock: StockBox): CutParams {
   // Nothing above the stock top is wood; below it nothing is assumed cleared by other toolpaths.
-  return { r: tool.diameter / 2, stepover: cut.stepover * tool.diameter, stepdown: cut.stepdown, climb: spec.direction === 'climb', clear: stock.woodTop ?? stock.top, ramp: spec.plungeStraight ? null : { angle: spec.rampAngle } };
+  return { r: tool.diameter / 2, stepover: cut.stepover * tool.diameter, stepdown: cut.stepdown, ...(spec.evenPasses ? { evenPasses: true } : {}), climb: spec.direction === 'climb', clear: stock.woodTop ?? stock.top, ramp: spec.plungeStraight ? null : { angle: spec.rampAngle } };
 }
 
 /** V-carve the area: to its outline at the start depth, and no deeper than the cut depth when one is set. */
@@ -431,7 +431,7 @@ function carveTarget(target: Target, spec: ToolpathSpec, tool: Tool, cut: Resolv
     top,
     materialTop,
     flatDepth: bottom === null ? null : top - bottom,
-    cut: { bit: { angle, diameter: tool.diameter }, stepdown: cut.stepdown, stepover: target.inlay ? floorStep(angle, step, target.inlay.inlay.glueGap) : step, climb: spec.direction === 'climb' },
+    cut: { bit: { angle, diameter: tool.diameter }, stepdown: cut.stepdown, ...(spec.evenPasses ? { evenPasses: true } : {}), stepover: target.inlay ? floorStep(angle, step, target.inlay.inlay.glueGap) : step, climb: spec.direction === 'climb' },
     clearing,
     safe: stock.safe,
     clearTop: stock.woodTop ?? stock.top,
@@ -482,7 +482,7 @@ function plugTarget(half: InlayHalf, spec: ToolpathSpec, tool: Tool, cut: Resolv
     glueGap: inlay.glueGap,
     sawGap: inlay.sawGap,
     margin: half.margin,
-    cut: { bit: { angle, diameter: tool.diameter }, stepdown: cut.stepdown, stepover: floorStep(angle, cut.stepover * tool.diameter, inlay.sawGap), climb: spec.direction === 'climb' },
+    cut: { bit: { angle, diameter: tool.diameter }, stepdown: cut.stepdown, ...(spec.evenPasses ? { evenPasses: true } : {}), stepover: floorStep(angle, cut.stepover * tool.diameter, inlay.sawGap), climb: spec.direction === 'climb' },
     clearing,
     safe: stock.safe,
   });
@@ -523,14 +523,14 @@ function sameSize(area: Paths64, d: number): boolean {
  * Straight down in steps of `stepdown`, lifting out each time to clear the chips.
  * `clear`: the height down to which rapids may come before the first plunge (wood below it may still be there).
  */
-export function drill(region: Paths64, from: number, bottom: number, stepdown: number, list: MoveList, clear = from) {
+export function drill(region: Paths64, from: number, bottom: number, stepdown: number, list: MoveList, clear = from, even = false) {
   for (const path of region) {
     const xs = path.map((p) => p.x / SCALE);
     const ys = path.map((p) => p.y / SCALE);
     const x = (Math.min(...xs) + Math.max(...xs)) / 2;
     const y = (Math.min(...ys) + Math.max(...ys)) / 2;
     let done = Math.max(from, clear);
-    for (const z of passDepths(from, bottom, stepdown)) {
+    for (const z of passDepths(from, bottom, stepdown, even)) {
       list.travelTo(x, y, done + APPROACH);
       list.plunge(z);
       done = z;
@@ -757,7 +757,7 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
   const cutWith = (region: Paths64, tabs: Tabs | null, list: MoveList): string | null => {
     if (isDrill(region)) {
       // The hole comes out whole: no loose middle to hold, and no wall left to finish.
-      drill(region, from, bottom, cut.stepdown, list, stock.woodTop ?? stock.top);
+      drill(region, from, bottom, cut.stepdown, list, stock.woodTop ?? stock.top, spec.evenPasses);
       return null;
     }
     const k = Math.max(0, areas.indexOf(region));
@@ -897,23 +897,16 @@ class Count {
   next = (): PlanStep => ({ at: ++this.at, of: Math.max(this.of, this.at) });
 }
 
-/** A turned-off cut whose tabs the cuts beside it still lift over. */
-const offCutOut = (t: Toolpath, spec: ToolpathSpec | string): spec is ToolpathSpec => typeof spec !== 'string' && spec.tabs > 0 && spec.op !== 'pocket' && spec.op !== 'vcarve' && !isReliefOp(t.op) && !leaderOf(t) && t.side !== 'bottom';
-
 /** A toolpath ready to be planned, more than once when its neighbours' tabs matter. */
 interface Planned {
   readonly spec: ToolpathSpec;
   readonly plan: (work: TabWork, cleared: Cleared) => PlannedRow;
-  /**
-   * A cut-out that is turned off: planned only so the others lift over its tabs
-   * whether it is on or not (Bill 12-27), then shown as this.
-   */
-  readonly off?: PlannedRow;
 }
 
 /**
- * Plan toolpaths that are cut in one job: each lifts over the others' tabs,
- * and a part whose tabs hold on to nothing is refused.
+ * Plan toolpaths that are cut in one job. Bill (12-28): each runs on its own, so
+ * a cut-out cuts straight through the tabs of the parts beside it, and whether
+ * its own tabs hold is judged from its own cut alone.
  */
 function* planTogether(
   list: readonly Planned[],
@@ -930,35 +923,24 @@ function* planTogether(
   for (const [i, x] of list.entries()) {
     yield count.next();
     seen.push([...cleared]);
-    // One turned off clears nothing for the others.
-    rows.push(x.plan({ others: [], own: strips[i]!, mine: [] }, x.off ? [...cleared] : cleared));
+    rows.push(x.plan({ others: [], own: strips[i]!, mine: [] }, cleared));
   }
-  // Where every tab stands is known only now: plan the cuts beside them again.
+  // Several parts in one cut-out: plan it again, lifting over its own tabs where the parts share a cut.
   for (const [i, x] of list.entries()) {
     const { error, region, tool } = rows[i]!;
-    if (x.off || x.spec.op === 'pocket' || error || !region || !tool) continue;
-    const near = boundsOf(region);
-    const others = strips
-      .filter((_, j) => j !== i && !rows[j]!.error)
-      .flat(2)
-      .filter((s) => {
-        const far = s.half + s.back + s.reach + 2 * tool.diameter;
-        return s.c[0] > near.minX - far && s.c[0] < near.maxX + far && s.c[1] > near.minY - far && s.c[1] < near.maxY + far;
-      });
-    if (others.length || strips[i]!.length > 1) {
-      count.more(1);
-      yield count.next();
-      rows[i] = x.plan({ others, own: [], mine: strips[i]! }, [...seen[i]!]);
-    }
+    if (x.spec.op === 'pocket' || error || !region || !tool || strips[i]!.length <= 1) continue;
+    count.more(1);
+    yield count.next();
+    rows[i] = x.plan({ others: [], own: [], mine: strips[i]! }, [...seen[i]!]);
   }
-  // Those turned off were only there for their tabs.
-  for (const [i, x] of list.entries()) if (x.off) rows[i] = x.off;
-  const held = rows.filter((r) => r.spec.op === 'profileOutside' && r.spec.tabs > 0 && r.through && !r.error && r.region && (r.spec.leaveBottom ?? 0) <= 0);
-  if (held.length === 0) return rows;
-  const cuts = [...under, ...rows.filter((r) => r.tool && r.moves.length > 0).map((r) => ({ moves: r.moves, r: reachLow(r, m) }))];
-  const parts = held.flatMap((r) => pieces(r.region!).map((area) => ({ r, area })));
-  const loose = looseParts(parts.map((p) => p.area), cuts, stock, Math.max(...held.map((r) => r.spec.tabHeight ?? m.tabHeight)));
-  const bad = new Set(parts.filter((_, i) => loose[i]).map((p) => p.r));
+  const held = rows.filter((r) => r.toolpath?.enabled && r.spec.op === 'profileOutside' && r.spec.tabs > 0 && r.through && !r.error && r.region && (r.spec.leaveBottom ?? 0) <= 0);
+  const bad = new Set<PlannedRow>();
+  for (const r of held) {
+    const parts = pieces(r.region!);
+    // The board's other face, cut first, counts: it is the same part.
+    const loose = looseParts(parts, [...under, { moves: r.moves, r: reachLow(r, m) }], stock, r.spec.tabHeight ?? m.tabHeight);
+    if (loose.some(Boolean)) bad.add(r);
+  }
   return rows.map((r) => (bad.has(r) ? { ...r, moves: [], seconds: 0, error: 'The tabs have nothing to hold on to: use more tabs or move the parts apart' } : r));
 }
 
@@ -1063,12 +1045,6 @@ function* planTwoSided(doc: BilldDocument, model: BuiltModel, full: StockBox, un
       .map(({ t, f: found, spec }): Planned => {
         const f = found && on(found, setup.side, setup.stock);
         const as = (row: PlannedRow): Planned => ({ spec: row.spec, plan: () => row });
-        // A cut-out turned off still has its tabs lifted over by its neighbours, so turning it off changes nothing else.
-        if (!t.enabled && offCutOut(t, spec) && !(f && f.side !== setup.side)) {
-          const next = neighbours(doc, t);
-          const beside = setup.turn ? turnPaths(next, setup.turn) : next;
-          return { spec, off: unplanned(f, t, spec, setup.side), plan: (work, cleared) => planRow(doc, { ...setup, cleared }, f, t, spec, m, values, beside, work) };
-        }
         if (!t.enabled || typeof spec === 'string') return as(unplanned(f, t, spec, setup.side));
         if (isReliefOp(t.op)) {
           if (setup.side === 'bottom') return as(unplanned(null, t, spec, 'bottom', '3D models are carved from the top'));
@@ -1201,8 +1177,6 @@ export function* planSteps(doc: BilldDocument, carver: Carver = carveNow): Gener
   const models = carvedRows(doc, stock, ready, m, values, carver);
   const jobs = ready.map(({ t, f, spec }): Planned => {
     const as = (row: PlannedRow): Planned => ({ spec: row.spec, plan: () => row });
-    // A cut-out turned off still has its tabs lifted over by its neighbours, so turning it off changes nothing else.
-    if (!t.enabled && !nested && offCutOut(t, spec)) return { spec, off: unplanned(f, t, spec, 'top'), plan: (work, cleared) => planRow(doc, { ...setup, cleared }, f, t, spec, m, values, neighbours(doc, t), work) };
     if (!t.enabled || typeof spec === 'string') return as(unplanned(f, t, spec, 'top'));
     if (t.side === 'bottom') return as(unplanned(f, t, spec, 'bottom', 'It cuts the bottom, but the stock is set to one side'));
     if (isReliefOp(t.op)) {

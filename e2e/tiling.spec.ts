@@ -60,6 +60,7 @@ test('a long board is cut in tiles', async ({ page }) => {
   const names: string[] = [];
   page.on('download', (d) => names.push(d.suggestedFilename()));
   await cam(page).getByRole('button', { name: 'Save G-code' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'One file per bit' }).click();
   await expect.poll(() => names.length).toBe(2);
   expect(names.sort()).toEqual([expect.stringContaining('tile-1-of-2'), expect.stringContaining('tile-2-of-2')]);
 

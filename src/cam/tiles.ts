@@ -478,7 +478,7 @@ function enterRun({ entry, start, moves }: Run, gone: Gone, { top, r, ramp, step
   }
   // Straight down, a pass at a time: beside an earlier groove the wood is part gone, but not all of it.
   let done = wood;
-  for (const down of passDepths(wood, z, stepdown)) {
+  for (const down of passDepths(wood, z, stepdown, true)) {
     list.travelTo(x, y, done + APPROACH);
     list.plunge(down);
     done = down;

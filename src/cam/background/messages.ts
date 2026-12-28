@@ -7,7 +7,7 @@ import type { BilldDocument } from '../../core/model';
 import { camModel, type CamFeature } from '../recognize';
 import { camValues, type CamPlan, type PlannedRow } from '../plan';
 import { modelOnBoard } from '../boards';
-import type { GcodeFile, PostDefinition } from '../post';
+import type { FileMode, GcodeFile, PostDefinition } from '../post';
 import type { Move } from '../moves';
 import { buffersOf, packMoves, unpackMoves, type PackedMoves } from '../relief/messages';
 import type { Patch } from './patch';
@@ -17,7 +17,7 @@ export interface FilesAsked {
   /** One name for every board, or null for the open one only. */
   readonly every: string | null;
   readonly programName: string;
-  readonly mode: 'perBit' | 'single';
+  readonly mode: FileMode;
   readonly machine: PostDefinition;
 }
 

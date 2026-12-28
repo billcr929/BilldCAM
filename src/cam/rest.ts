@@ -89,7 +89,7 @@ export function restPocket(region: Paths64, stockTop: number, bottom: number, p:
   }
   const runs: Run[] = [];
   let above = stockTop;
-  for (const z of passDepths(stockTop, bottom, p.stepdown)) {
+  for (const z of passDepths(stockTop, bottom, p.stepdown, p.evenPasses)) {
     const deep = cuts.filter((c) => c.floor <= z + LEVEL);
     const last = runs[runs.length - 1];
     // Going down, cuts only drop out, so the same number means the same ones.

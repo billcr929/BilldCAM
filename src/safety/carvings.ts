@@ -6,6 +6,7 @@
 import type { BilldDocument, Material, ReliefUp, Stock, Tool } from '../core/model';
 import { createDocument } from '../core/model';
 import { planCam } from '../cam/plan';
+import type { FileMode } from '../cam/post';
 import { importedRelief } from '../cam/relief/place';
 import { LEFT_OPEN, readStl } from '../cam/relief/stl';
 import type { Fault, Issue } from './verify';
@@ -20,7 +21,7 @@ type Soup = number[];
 export interface Carving {
   readonly seed: number;
   readonly doc: BilldDocument;
-  readonly mode: 'perBit' | 'single';
+  readonly mode: FileMode;
   /** The triangles each model was made from, before the file was damaged, in the file's units. */
   readonly soups: readonly Soup[];
   readonly notes: readonly string[];
@@ -192,7 +193,7 @@ export function makeCarving(seed: number): Carving {
     notes.push(`refused: ${bad.spec.name}: ${bad.error}`);
     doc = run(doc, { type: 'deleteToolpath', id: bad.toolpath!.id });
   }
-  return { seed, doc, mode: r.chance(0.4) ? 'single' : 'perBit', soups, notes, refused };
+  return { seed, doc, mode: r.pick(['single', 'single', 'perBit', 'perBit', 'perTool', 'perToolpath'] as const), soups, notes, refused };
 }
 
 type V3 = readonly [number, number, number];

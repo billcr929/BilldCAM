@@ -6,6 +6,8 @@ import type { BilldDocument, Material, Toolpath } from '../core/model';
 import { createDocument } from '../core/model';
 import { findLoops, pointInPolygon } from '../core/regions';
 import { exportGcode, postJob, simPrograms } from './export';
+import { passDepths } from './moves';
+import { parseDocument, serializeDocument } from '../core/file';
 import { depthsForShapes, planCam } from './plan';
 import { camModel } from './recognize';
 import { createGrid, simulate } from './sim';
@@ -167,22 +169,23 @@ describe('names in equations', () => {
   });
 });
 
-describe('one file with tool changes', () => {
-  it('loads the first bit and its length offset too', () => {
+describe('one file with bit changes', () => {
+  it('pauses once per change, after the spindle stops, and never loads a bit itself (Bill 12-28)', () => {
     let doc = acceptAll(run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN) }));
     doc = run(doc, { type: 'updateToolpath', id: doc.toolpaths[1]!.id, patch: { toolId: 'em125' } });
-    const [a, b] = doc.toolpaths.map((t) => doc.stock!.material.tools.find((x) => x.id === t.toolId)!.number);
+    const b = doc.stock!.material.tools.find((x) => x.id === doc.toolpaths[1]!.toolId)!;
     const single = exportGcode(doc, planCam(doc), 'x', 'single');
     if (typeof single === 'string') throw new Error(single);
     const text = single[0]!.text;
-    expect(text.match(/(M6 T|G43 H)\d+/g)).toEqual([`M6 T${a}`, `G43 H${a}`, `M6 T${b}`, `G43 H${b}`]);
-    // Before the spindle starts or anything moves.
-    expect(text.indexOf('M6')).toBeLessThan(text.search(/M3 |G0 /));
+    expect(text).not.toMatch(/M6|G43 H/);
+    expect(text.match(/M0\n/g)).toHaveLength(1);
+    expect(text).toMatch(new RegExp(`M5\\n[^\\n]*\\( Change to T${b.number} [^)]*\\)\\nN\\d+ M0\\n`));
     const perBit = exportGcode(doc, planCam(doc), 'x', 'perBit');
     if (typeof perBit === 'string') throw new Error(perBit);
-    expect(perBit.map((f) => f.text).join('')).not.toMatch(/M6|G43/);
+    expect(perBit.map((f) => f.text).join('')).not.toMatch(/M6|G43|M0\n/);
   });
 });
+
 
 describe('surfacing', () => {
   it('leaves nothing standing at the corners of the stock', () => {
@@ -258,7 +261,8 @@ describe('tabs between parts close together', () => {
   };
   const cutOut = (doc: BilldDocument, size = 200) => acceptAll(run(doc, { type: 'setStock', stock: centredStock(size) }));
   for (const times of [1.1, 1.5, 1.9]) {
-    for (const [how, make] of [['one Extrude', (r: [number, number, number, number][]) => parts(...r)], ['separate Extrudes', separate]] as const) {
+    // Bill (12-28): toolpaths run on their own, so only one toolpath's own parts share tabs; separate ones cut through each other's.
+    for (const [how, make] of [['one Extrude', (r: [number, number, number, number][]) => parts(...r)]] as const) {
       it(`${times} bit widths, ${how}: both cuts lift over the same tab`, () => {
         const rects = apart(times * D);
         const doc = cutOut(make(rects));
@@ -285,35 +289,26 @@ describe('tabs between parts close together', () => {
     }
   }
 
-  it('hold every part of a tight nest, with side finish passes too', () => {
+  it('hold every part of a tight nest in one toolpath, with side finish passes too', () => {
     const rects = grid3(D + IN / 8);
-    let doc = cutOut(separate(rects));
+    let doc = cutOut(parts(...rects));
     expect(stillHeld(doc, rects)).toEqual({ held: 9, errors: [], gouged: false });
     for (const t of doc.toolpaths) doc = run(doc, { type: 'updateToolpath', id: t.id, patch: { sideFinish: { passes: 1, step: 0.4, reverse: true } } });
     expect(stillHeld(doc, rects)).toEqual({ held: 9, errors: [], gouged: false });
   });
 
-  it('are lifted over whether the cut-out next door is on or off (Bill 12-27)', () => {
+  it('of the cut-out next door are cut through: its tabs, on or off, change nothing here (Bill 12-28)', () => {
     const rects = grid3(D + IN / 8);
     const doc = cutOut(separate(rects));
     const before = planCam(doc).rows;
-    const off = run(doc, { type: 'updateToolpath', id: doc.toolpaths[0]!.id, patch: { enabled: false } });
-    const after = planCam(off).rows;
-    for (let i = 1; i < before.length; i++) expect(after[i]!.moves).toEqual(before[i]!.moves);
-  });
-
-  it('are refused when nothing ties the part to the stock', () => {
-    // The neighbour is cut free with no tabs of its own on every side of the middle part.
-    const rects = grid3(D + IN / 8);
-    let doc = cutOut(separate(rects));
-    const middle = planCam(doc).rows.findIndex((r) => Math.max(...r.moves.map((m) => Math.abs(m.x))) < 30 && Math.max(...r.moves.map((m) => Math.abs(m.y))) < 30);
-    expect(middle).toBeGreaterThanOrEqual(0);
-    doc.toolpaths.forEach((t, i) => {
-      if (i !== middle) doc = run(doc, { type: 'updateToolpath', id: t.id, patch: { tabs: 0 } });
-    });
-    const rows = planCam(doc).rows;
-    expect(rows[middle]!.error).toBe('The tabs have nothing to hold on to: use more tabs or move the parts apart');
-    expect(rows[middle]!.moves).toEqual([]);
+    expect(before.every((r) => !r.error)).toBe(true);
+    for (const patch of [{ enabled: false }, { tabs: 0 }, { tabs: 7, tabWidth: 9 }]) {
+      const after = planCam(run(doc, { type: 'updateToolpath', id: doc.toolpaths[0]!.id, patch })).rows;
+      for (let i = 1; i < before.length; i++) {
+        expect(after[i]!.moves).toEqual(before[i]!.moves);
+        expect(after[i]!.error).toBeNull();
+      }
+    }
   });
 
   it('hold a part that is cleared to less than a tab’s height', () => {
@@ -443,5 +438,24 @@ describe('a hole through a pocket’s floor that nothing cuts', () => {
     void [_id, _key];
     const d = run(doc, { type: 'deleteToolpath', id: cutout.id }, { type: 'addToolpath', toolpath: { ...spec, name: 'By hand', shapes: [through!], cutDepth: 12 } });
     expect(warnings(d).map((w) => w[2])).toEqual([undefined, undefined, undefined]);
+  });
+});
+
+describe('pass depths (Bill 12-28)', () => {
+  it('cut the pass depth typed, with a smaller last pass, unless Even passes is ticked', () => {
+    expect(passDepths(0, -12.7, 5.08)).toEqual([-5.08, -10.16, -12.7]);
+    passDepths(0, -12.7, 5.08, true).forEach((z, i) => expect(z).toBeCloseTo((-12.7 * (i + 1)) / 3));
+    expect(passDepths(0, -10, 5)).toEqual([-5, -10]);
+  });
+
+  it('Even passes is kept in the job file and changes only that toolpath', () => {
+    const doc = acceptAll(run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN) }));
+    const even = run(doc, { type: 'updateToolpath', id: doc.toolpaths[0]!.id, patch: { evenPasses: true } });
+    expect(parseDocument(serializeDocument(even)).toolpaths[0]!.evenPasses).toBe(true);
+    const [a, b] = [planCam(doc).rows, planCam(even).rows];
+    expect(b[0]!.moves).not.toEqual(a[0]!.moves);
+    expect(b[1]!.moves).toEqual(a[1]!.moves);
+    const deepest = (rows: typeof a) => Math.max(...rows[0]!.moves.flatMap((m, i) => (i && m.kind !== 'rapid' ? [rows[0]!.moves[i - 1]!.z - m.z] : [])));
+    expect(deepest(b)).toBeLessThanOrEqual(deepest(a) + 1e-9);
   });
 });

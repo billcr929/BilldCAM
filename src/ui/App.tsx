@@ -61,6 +61,7 @@ import { BitLibraryScreen } from './BitLibraryScreen';
 import { BoxNamesContext, redBoxNear, stopAtRedBox, useLengthText, type BoxNames } from './fields';
 import { variableLookup } from '../core/variables';
 import { postJobs } from '../cam/export';
+import type { FileMode } from '../cam/post';
 import { layoutTiles } from '../cam/tiles';
 import { allToolpaths } from '../core/setups';
 import { followSides } from '../core/followSides';
@@ -1626,7 +1627,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
   };
   /** What this board's G-code files start with: the job, and the board when there are several. */
   const programName = () => [jobName(), activeBoard(store.getDocument())?.name].filter(Boolean).join(' ');
-  const saveGcode = async (mode: 'perBit' | 'single', all = false) => {
+  const saveGcode = async (mode: FileMode, all = false) => {
     setGcodeMenu(false);
     planner.want(store.getDocument(), store.opened);
     const files = await planner.files({ every: all ? jobName() : null, programName: programName(), mode, machine });
@@ -1648,16 +1649,16 @@ export function App({ autosave }: { autosave: Autosaver }) {
     }
     const { doc, plan } = await planNow();
     if (!plan) return;
-    // Files are per sheet and per face, so only bits that would share one matter.
-    let several: boolean;
-    if (doc.sheets && doc.sheets.count > 1) several = new Set(doc.toolpaths.filter((t) => t.enabled).map((t) => t.toolId)).size > 1;
+    // Files are per sheet and per face, so only toolpaths that would share one matter.
+    let many: boolean;
+    if (doc.sheets && doc.sheets.count > 1) many = doc.toolpaths.filter((t) => t.enabled).length > 1;
     else {
       const jobs = postJobs(doc, plan, jobName());
       if (typeof jobs === 'string') return showError(jobs);
-      several = jobs.some(({ job }) => new Set(job.operations.map((o) => o.tool.number)).size > 1);
+      many = jobs.some(({ job }) => job.operations.length > 1);
     }
     setSaveAll(false);
-    if ((several && machine.toolChange) || (doc.boards?.length ?? 0) > 1) setGcodeMenu(true);
+    if (many || (doc.boards?.length ?? 0) > 1) setGcodeMenu(true);
     else void saveGcode('perBit');
   };
 
@@ -2699,20 +2700,24 @@ export function App({ autosave }: { autosave: Autosaver }) {
                   onChange={(v) => setSaveAll(v === 'all')}
                 />
               </div>
-            ) : (
-              <p>This job uses more than one bit.</p>
-            )}
+            ) : null}
+            {/* Bill (12-28): every ticked toolpath, three ways. */}
+            <div className="gcode-ways">
+              {machine.toolChange && (
+                <button className="btn" onClick={() => void saveGcode('single', saveAll)}>
+                  One file, pauses to change bits
+                </button>
+              )}
+              <button className="btn pri" autoFocus onClick={() => void saveGcode('perTool', saveAll)}>
+                One file per bit
+              </button>
+              <button className="btn" onClick={() => void saveGcode('perToolpath', saveAll)}>
+                One file per toolpath
+              </button>
+            </div>
             <div className="modal-foot gap">
               <button className="btn" onClick={() => setGcodeMenu(false)}>
                 Cancel
-              </button>
-              {machine.toolChange && (
-                <button className="btn" onClick={() => void saveGcode('single', saveAll)}>
-                  One file, tool changes
-                </button>
-              )}
-              <button className="btn pri" autoFocus onClick={() => void saveGcode('perBit', saveAll)}>
-                One file per bit
               </button>
             </div>
           </div>

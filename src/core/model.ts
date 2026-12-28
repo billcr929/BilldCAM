@@ -565,6 +565,8 @@ export interface Toolpath {
   readonly carve?: ReliefCut;
   /** Go straight down into the material instead of ramping. */
   readonly plungeStraight?: boolean;
+  /** Bill (12-28): all passes the same depth. Unset: the pass depth typed each time, with a smaller last pass. */
+  readonly evenPasses?: boolean;
   /** Steepest ramp, degrees. Unset: each pass ramps down over a whole lap. */
   readonly rampAngle?: number;
   /**

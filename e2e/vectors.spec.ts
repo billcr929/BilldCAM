@@ -99,7 +99,10 @@ test('cuts the coaster from its two circles, same G-code as the built one', asyn
   await expect(cam(page).locator('.tp-error')).toHaveCount(0);
   expect((await getDoc(page)).steps).toEqual([]);
 
-  const [download] = await Promise.all([page.waitForEvent('download'), cam(page).getByRole('button', { name: 'Save G-code' }).click()]);
+  const wait = page.waitForEvent('download');
+  await cam(page).getByRole('button', { name: 'Save G-code' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'One file per bit' }).click();
+  const download = await wait;
   // Only the names differ.
   const moves = (t: string) => t.split('\n').filter((l) => !l.includes('(')).join('\n');
   expect(moves(readFileSync((await download.path())!, 'utf8'))).toBe(moves(readFileSync('src/cam/golden/coaster-inch.tap', 'utf8')));

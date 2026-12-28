@@ -4,6 +4,7 @@
 // compared with what was asked. The turning over is done here again from
 // scratch, not with src/cam/turn.ts.
 
+import { operationsOf } from '../cam/post';
 import { exportGcode } from '../cam/export';
 import { planCam, type PlannedRow } from '../cam/plan';
 import type { Side, TwoSided } from '../core/model';
@@ -129,7 +130,7 @@ export function verifyTwoSided(job: TwoSidedJob): { issues: Issue[]; moves: numb
     let next = 0;
     const files: ProgramFile[] = names.map((f) => {
       const n = (f.text.match(/\(\s*Operation \d+:/g) ?? []).length;
-      const operations = rows.slice(next, next + n).map(asked).map((a) => ({ ...a, passDepth: a.passDepth + Math.max(0, higher) }));
+      const operations = (operationsOf(f) ? operationsOf(f)!.map((op) => rows.find((r) => r.moves === op.moves)!) : rows.slice(next, next + n)).map(asked).map((a) => ({ ...a, passDepth: a.passDepth + Math.max(0, higher) }));
       next += n;
       return { gcode: f.text, bit: operations[0]!.bit, operations };
     });
