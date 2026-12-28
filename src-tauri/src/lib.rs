@@ -10,7 +10,10 @@ mod dialogs;
 mod files;
 mod fonts;
 mod fusion;
+mod issue;
 mod model;
+mod report;
+mod send;
 
 use autosave::{write_whole, Autosave, LeftCopy};
 use files::Picked;
@@ -27,6 +30,16 @@ use tauri::{ipc::Channel, Emitter, Manager, State};
 #[tauri::command]
 fn write_text_file(files: State<'_, Picked>, path: String, contents: String) -> Result<(), String> {
     write_whole(&files.to_write(&path)?, &contents).map_err(|e| format!("Could not save {path}: {e}"))
+}
+
+/// Write a file that isn't text where the user chose to save it. The bytes come
+/// as they are, with the path percent-encoded in a header.
+#[tauri::command(async)]
+fn write_binary_file(files: State<'_, Picked>, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(contents) = request.body() else { return Err("Could not save: nothing to write".into()) };
+    let path = request.headers().get("path").ok_or("Could not save: no name")?;
+    let path = percent_encoding::percent_decode(path.as_bytes()).decode_utf8().map_err(|e| e.to_string())?;
+    write_whole(&files.to_write(&path)?, contents).map_err(|e| format!("Could not save {path}: {e}"))
 }
 
 /// Read a text file the user chose to open.
@@ -218,6 +231,11 @@ pub fn run() {
             dialogs::ask_save,
             dialogs::ask_folder,
             write_text_file,
+            write_binary_file,
+            report::capture_window,
+            report::open_issue,
+            report::open_support,
+            report::send_report,
             read_text_file,
             read_binary_file,
             read_gcode_file,

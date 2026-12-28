@@ -71,8 +71,13 @@ Background remover model (src/clean/models/cutout.onnx.z)
 
 ureq (Rust crate, https://github.com/algesten/ureq) and sha2 (Rust crate,
 https://github.com/RustCrypto/hashes), used unchanged as dependencies to download
-and check that file
+and check that file, and (ureq) to send a bug report
   Each licensed under either the MIT License or the Apache License, Version 2.0.
+
+open (Rust crate, used unchanged as a dependency) opens a page in the user's browser
+  https://github.com/Byron/open-rs
+  Copyright (c) 2015 Sebastian Thiel
+  Licensed under the MIT License.
 
 planegcs, FreeCAD's 2D constraint solver (npm package @salusoft89/planegcs, used
 unchanged as a dependency and shipped as its own file, planegcs.wasm)

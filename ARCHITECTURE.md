@@ -277,6 +277,10 @@ The toolbar's groups, what each drop-down holds and which tools stand on the bar
 
 Stock setup is a screen of its own: while `stockDraft` in `App.tsx` is set, `StockBar` takes the toolbar's place, `StockPanel` the CAM panel's, and drawing and building wait. It uses the same 2D and 3D views as everything else. The 3D view gets zero's axes and the nine spots it can be set on from `zeroMarks` in `src/views/camOverlay.ts`. Nothing goes in the job before OK, or a click on another stock's tab. A side setup being made (`sideDraft`) is worked out as a draft job, so both views show the part standing up before OK.
 
+## Bugs and feedback
+
+Help > Bugs and feedback (`src/ui/ReportDialog.tsx`) sits outside `App`, so it also works from the crash screen and over the simulator. It makes one .zip: `report.txt`, the pictures with their marks burnt in, and the job only if ticked. It goes out only when the user presses Send, to the one address in `src-tauri/src/send.rs` (the BilldCAM Reports plugin on ibilldthis.com, kept outside this repository). Or the user saves it and attaches it to GitHub's new issue page, which the app opens in their browser with the text filled in. The picture is of BilldCAM's own window, never the rest of the screen (`src-tauri/src/report.rs`). What it can be about is `ABOUT` in `src/core/bugReport.ts`. The two choices about money open the address in `support-link.txt`, and are left out while that file is empty. Folder paths lose the user's name, and pictures lose anything but their pixels. Anything new that goes in a report must also show under "Details in the report".
+
 ## Folders
 
 | Folder | What it holds | Rules |

@@ -22,11 +22,13 @@ export async function tauri() {
   return { invoke };
 }
 
-function download(f: TextFile) {
-  const url = URL.createObjectURL(new Blob([f.text], { type: 'text/plain' }));
+const download = (f: TextFile) => downloadBlob(f.name, new Blob([f.text], { type: 'text/plain' }));
+
+function downloadBlob(name: string, data: Blob) {
+  const url = URL.createObjectURL(data);
   const a = document.createElement('a');
   a.href = url;
-  a.download = f.name;
+  a.download = name;
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -56,6 +58,60 @@ export async function saveFiles(files: readonly TextFile[], filter: Filter, fold
   if (!dir) return null;
   for (const f of files) await invoke('write_text_file', { path: join(dir, f.name), contents: f.text });
   return dir;
+}
+
+/** Save one file that isn't text. Returns its name, or null if the user cancelled. */
+export async function saveBytes(name: string, data: Blob, filter: Filter): Promise<string | null> {
+  if (!isTauri()) {
+    downloadBlob(name, data);
+    return name;
+  }
+  const { invoke } = await tauri();
+  const path = await invoke<string | null>('ask_save', { suggested: name, filters: [filter] });
+  if (!path) return null;
+  // Sent as they are: as JSON, a picture would be several times its size. Headers hold plain letters only.
+  await invoke('write_binary_file', new Uint8Array(await data.arrayBuffer()), { headers: { path: encodeURIComponent(path) } });
+  return baseName(path);
+}
+
+/** A picture of this window as it is now, or null where that can't be had. */
+export async function captureWindow(): Promise<Blob | null> {
+  if (!isTauri()) return null;
+  const { invoke } = await tauri();
+  return new Blob([await invoke<ArrayBuffer>('capture_window')], { type: 'image/png' });
+}
+
+/** Send a bug report to the website. The installed app holds the address itself (src-tauri/src/send.rs); this one is for the browser tests. */
+export async function sendReport(report: Blob, email: string): Promise<void> {
+  const from = encodeURIComponent(email);
+  if (isTauri()) {
+    const { invoke } = await tauri();
+    await invoke('send_report', new Uint8Array(await report.arrayBuffer()), { headers: { email: from } });
+    return;
+  }
+  const answer = await fetch('/test-reports', { method: 'POST', body: report, headers: { 'x-billdcam-email': from } });
+  const said = (await answer.json().catch(() => null)) as { ok?: boolean; message?: string } | null;
+  if (!said?.ok) throw new Error(`Not sent: ${said?.message ?? 'only the installed app can send'}`);
+}
+
+/** Open the page in support-link.txt in the user's own browser. The installed app holds the address itself. */
+export async function openSupport(url: string): Promise<void> {
+  if (!isTauri()) {
+    window.open(url, '_blank', 'noopener');
+    return;
+  }
+  const { invoke } = await tauri();
+  await invoke('open_support');
+}
+
+/** Open a new GitHub issue in the user's own browser. */
+export async function openIssue(url: string): Promise<void> {
+  if (!isTauri()) {
+    window.open(url, '_blank', 'noopener');
+    return;
+  }
+  const { invoke } = await tauri();
+  await invoke('open_issue', { url });
 }
 
 /** Save one file where askSavePath said, or back to a job that was opened. */

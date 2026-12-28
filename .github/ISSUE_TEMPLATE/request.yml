@@ -1,0 +1,15 @@
+name: Question or feature request
+description: Something is unclear, or BilldCAM should do something it doesn't
+title: ""
+body:
+  - type: markdown
+    attributes:
+      value: |
+        No GitHub account needed: **Help > Bugs and feedback** in BilldCAM sends the same thing privately. **Everything here is public.**
+  - type: textarea
+    id: what
+    attributes:
+      label: Question or request
+      description: For a feature, say what you make and what you'd use it for. Pictures can be dragged in or pasted.
+    validations:
+      required: true

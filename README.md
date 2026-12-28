@@ -25,6 +25,10 @@ Every change is built into a Windows installer by GitHub Actions:
 | Orbit | | Left drag |
 | Home view | Home key or the house button | Home key or the house button |
 
+## Bugs, questions and requests
+
+In BilldCAM, choose **Help > Bugs and feedback** (Ctrl+Shift+B). It takes a picture of the window, which you can draw on, and sends it privately with what you wrote. No account needed. You can also [open an issue](https://github.com/billcr929/BilldCAM/issues/new/choose) directly and drag pictures in. Issues are public.
+
 ## For developers
 
 BilldCAM is TypeScript (React, three.js) in a [Tauri 2](https://tauri.app) window.
@@ -40,7 +44,7 @@ npx tauri build      # installer
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for how the code is laid out and the rules every change follows.
 
-BilldCAM borrows proven parts from other open source projects, such as the toolpath engine and post-processors from [PureCutCNC](https://github.com/PureCutCNC/purecutcnc) and the sketch constraint solver from FreeCAD, and adapts them as needed. Each borrowed part keeps its license and credit in [NOTICE](NOTICE).
+BilldCAM borrows proven parts from other open source projects, such as the SVG and DXF import, the G-code reader and the Mach3 post-processor definition from [PureCutCNC](https://github.com/PureCutCNC/purecutcnc), and the sketch constraint solver from FreeCAD, and adapts them as needed. Each borrowed part keeps its license and credit in [NOTICE](NOTICE).
 
 Made by Bill for the "I Billd This" channel.
 
