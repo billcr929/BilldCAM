@@ -18,7 +18,7 @@ import { MIN_AREA, SCALE, areaMm2, centre, meet, minus, offset, pieces, rectPath
 import { RAPID_SPEED } from './gcode';
 import { APPROACH, MoveList, moveSeconds, passDepths, type Move, type Pt } from './moves';
 import { pocket, type CutParams } from './pocket';
-import { restPocket, type EarlierCut } from './rest';
+import { restPocket, sweptFloor, type EarlierCut } from './rest';
 import { distanceTo, PICK_REACH, profile, profileLoops, type TabPlan, type Tabs } from './profile';
 import { OPS_FOR, camModel, featureFor, recognize, uncutSteps, type CamFeature } from './recognize';
 import { boardSpans, boardUnder, boxesOverlap, modelOnBoard } from './boards';
@@ -835,7 +835,8 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
   // Areas left out still have their wood: a later toolpath must not come down fast into them.
   const skipped = !left && done.length < areas.length && areas.length > 1;
   cleared.push({
-    area: skipped ? done.reduce<Paths64>((all, a) => unite(all, reachedIn(a)), []) : reached,
+    // Rest machining leaves the middle to the bigger bit, which may not have been there yet.
+    area: left ? (sweptFloor({ moves: list.moves, r: radius })?.area ?? []) : skipped ? done.reduce<Paths64>((all, a) => unite(all, reachedIn(a)), []) : reached,
     floor: bottom,
     ...(spec.op === 'pocket' ? { cut: { moves: list.moves, r: radius } } : {}),
   });
