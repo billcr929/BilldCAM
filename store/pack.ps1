@@ -13,6 +13,7 @@ $layout = Join-Path $Out 'layout'
 New-Item -ItemType Directory -Force $layout | Out-Null
 Copy-Item "$Program/*" $layout -Recurse -Exclude 'uninstall.exe'
 Copy-Item "$PSScriptRoot/Assets" $layout -Recurse
+Copy-Item "$PSScriptRoot/../LICENSE" $layout
 
 $version = (Get-Content "$PSScriptRoot/../package.json" -Raw | ConvertFrom-Json).version
 if ($version.StartsWith('0.')) { Write-Warning "The Store refuses version $version; it has to start at 1." }

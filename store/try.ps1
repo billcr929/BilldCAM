@@ -4,7 +4,7 @@ param([Parameter(Mandatory)] [string] $Package)
 $ErrorActionPreference = 'Stop'
 
 $cert = New-SelfSignedCertificate -Type Custom -Subject 'CN=BilldCAM Test' -KeyUsage DigitalSignature -CertStoreLocation Cert:\CurrentUser\My -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
-Export-Certificate $cert -FilePath "$env:TEMP/billdcam-test.cer" | Out-Null
+Export-Certificate -Cert $cert -FilePath "$env:TEMP/billdcam-test.cer" | Out-Null
 Import-Certificate "$env:TEMP/billdcam-test.cer" -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
 $kit = Get-ChildItem "${env:ProgramFiles(x86)}/Windows Kits/10/bin/10.*/x64/signtool.exe" | Sort-Object { [version] $_.Directory.Parent.Name } | Select-Object -Last 1
 $signed = "$env:TEMP/billdcam-test.msix"

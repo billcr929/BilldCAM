@@ -1,0 +1,23 @@
+name: Store package try
+on:
+  push:
+    branches: [claude/project-thread-jo3iux]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  try:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: gh run download 52310017963 -n BilldCAM-store-package -D store-out
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: reg add HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments /v billdcam.exe /d --remote-debugging-port=9333 /f
+      - run: '& store/try.ps1 -Package store-out/BilldCAM.msix'
