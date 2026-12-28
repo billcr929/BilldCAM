@@ -88,3 +88,18 @@ jobs:
           Start-Sleep 5
           node e2e-app/clean.mjs "$env:LOCALAPPDATA/BilldCAM/billdcam.exe"
         timeout-minutes: 12
+      # The Microsoft Store's package of the same program, installed and tried the same way.
+      # The Store signs its own copy; this one is signed for the test only.
+      - run: |
+          & store/pack.ps1 -Program "$env:LOCALAPPDATA/BilldCAM" -Out store-out
+          # Left there, the installed program's files would be used in place of the package's own.
+          Remove-Item "$env:LOCALAPPDATA/com.billdcam.app" -Recurse -Force
+          & store/try.ps1 -Package store-out/BilldCAM.msix
+        timeout-minutes: 15
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: BilldCAM-store-package
+          path: store-out
+          if-no-files-found: ignore
+          retention-days: 30
