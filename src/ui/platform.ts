@@ -142,28 +142,34 @@ export async function openBytes(filter: Filter): Promise<{ path: string; data: U
   );
 }
 
+/** The browser's own file chooser. Empty if cancelled. */
+function browserFiles(accept: string, multiple: boolean): Promise<File[]> {
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = accept;
+    input.multiple = multiple;
+    // Kept on the page while the chooser is up: a loose input can be garbage collected, and then no chooser opens or the pick is lost.
+    input.hidden = true;
+    document.body.append(input);
+    input.oncancel = () => {
+      input.remove();
+      resolve([]);
+    };
+    input.onchange = () => {
+      input.remove();
+      resolve([...(input.files ?? [])]);
+    };
+    input.click();
+  });
+}
+
 type Invoke = <T>(cmd: string, args: Record<string, unknown>) => Promise<T>;
 
 async function pickFile<R>(filter: Filter, fromBrowser: (f: File, name: string) => Promise<R>, fromDisk: (path: string, invoke: Invoke) => Promise<R>): Promise<R | null> {
   if (!isTauri()) {
-    return new Promise((resolve) => {
-      const input = document.createElement('input');
-      input.type = 'file';
-      input.accept = filter.extensions.map((e) => '.' + e).join(',');
-      // Kept on the page while the chooser is up: a loose input can be garbage collected, and then no chooser opens.
-      input.hidden = true;
-      document.body.append(input);
-      input.oncancel = () => {
-        input.remove();
-        resolve(null);
-      };
-      input.onchange = async () => {
-        const f = input.files?.[0];
-        input.remove();
-        resolve(f ? await fromBrowser(f, f.name) : null);
-      };
-      input.click();
-    });
+    const [f] = await browserFiles(filter.extensions.map((e) => '.' + e).join(','), false);
+    return f ? fromBrowser(f, f.name) : null;
   }
   const { invoke } = await tauri();
   const [path] = await invoke<string[]>('ask_open', { filters: [filter], multiple: false });
@@ -217,16 +223,7 @@ export async function installFusionAddin(): Promise<string> {
 /** Ask for one or more G-code files, in name order; empty if cancelled. */
 export async function openGcodeFiles(): Promise<TextFile[]> {
   const byName = (a: TextFile, b: TextFile) => a.name.localeCompare(b.name, undefined, { numeric: true });
-  if (!isTauri()) {
-    return new Promise((resolve) => {
-      const input = document.createElement('input');
-      input.type = 'file';
-      input.multiple = true;
-      input.onchange = async () => resolve((await Promise.all([...(input.files ?? [])].map(async (f) => ({ name: f.name, text: await f.text() })))).sort(byName));
-      input.oncancel = () => resolve([]);
-      input.click();
-    });
-  }
+  if (!isTauri()) return (await Promise.all((await browserFiles('', true)).map(async (f) => ({ name: f.name, text: await f.text() })))).sort(byName);
   const { invoke } = await tauri();
   const filters = [
     { name: 'G-code', extensions: ['tap', 'nc', 'cnc', 'ngc', 'gcode', 'gc', 'g', 'txt', 'mmg', 'eia'] },
