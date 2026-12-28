@@ -82,10 +82,11 @@ describe('Mach3 program', () => {
       if (gm) g = gm[1]!;
       const zm = /Z(-?\d+\.\d+)/.exec(l);
       if (zm) {
+        const was = z;
         z = Number(zm[1]);
         expect(z).toBeGreaterThanOrEqual(-0.5);
-        // A rapid that moves Z down stops above the top of the stock.
-        if (g === 'G0') expect(z).toBeGreaterThan(0);
+        // A rapid that moves Z down stops above the top of the stock; one may go straight up out of the cut.
+        if (g === 'G0') expect(z > 0 || (z > was && !/X|Y/.test(l))).toBe(true);
       }
       if (g === 'G0' && /X|Y/.test(l)) expect(z).toBeCloseTo(0.2, 6);
     }

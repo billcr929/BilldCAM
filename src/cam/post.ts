@@ -245,7 +245,6 @@ export function writeProgram(job: PostJob, def: PostDefinition = MACH3, starts: 
       const my = m.y - job.zero.y;
       const mz = m.z - job.zero.z;
       const words: string[] = [];
-      const cmd = m.kind === 'rapid' ? def.motion.rapidCommand : def.motion.linearCommand;
       const first = Number.isNaN(z);
       if (first) {
         // Always reach safe height before the first move across.
@@ -259,8 +258,12 @@ export function writeProgram(job: PostJob, def: PostDefinition = MACH3, starts: 
       if (fmt(mz) !== fmt(z)) words.push(`Z${fmt(mz)}`);
       if (!words.length) continue;
       if (arc) words.push(arc.words);
+      // Bill (12-28): only cutting runs at a feed rate. Straight up out of the cut (over a tab, say) cuts nothing.
+      const up = !arc && words.length === 1 && words[0]!.startsWith('Z') && mz > z;
+      const rapid = m.kind === 'rapid' || up;
+      const cmd = rapid ? def.motion.rapidCommand : def.motion.linearCommand;
       const feed = fmt(feedOf(m, op.cut, { x, y, z }, { x: mx, y: my, z: mz }));
-      if (m.kind !== 'rapid' && feed !== f) {
+      if (!rapid && feed !== f) {
         words.push(`${def.feedSpeed.feedCommand}${feed}`);
         f = feed;
       }
