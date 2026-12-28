@@ -193,6 +193,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const setupFrom = useRef<{ stock: Stock; board: string | null; view: ViewMode } | null>(null);
   const [stockPick, setStockPick] = useState<StockPick | null>(null);
   const [pickedRow, setPickedRow] = useState<string | null>(null);
+  /** The toolpath list was clicked after the drawing: Delete is for the toolpath. */
+  const rowPickedLast = useRef(false);
   /** The face of a two-sided job the CAM panel lists, and the face the step being built is cut from. */
   const [camSideTab, setCamSide] = useState<Side>('top');
   const [buildSide, setBuildSide] = useState<Side>('top');
@@ -959,7 +961,19 @@ export function App({ autosave }: { autosave: Autosaver }) {
   };
   const toolDone = useCallback(() => setTool('select'), []);
 
+  /** The toolpath whose row was picked, unless something in the drawing was picked after it. */
+  const pickedToolpath = () => ((rowPickedLast.current || selectedCurves.size === 0) && pickedRow !== null ? doc.toolpaths.find((t) => t.key === pickedRow) : undefined);
   const deleteSelection = () => {
+    const tp = !tools.open ? pickedToolpath() : undefined;
+    if (tp) {
+      const err = store.dispatch({ type: 'deleteToolpath', id: tp.id });
+      if (err) showError(err);
+      else {
+        setPickedRow(null);
+        if (openToolpath === tp.id) setOpenToolpath(null);
+      }
+      return;
+    }
     if (tools.open) {
       tools.send({ type: 'deleteConstraints', ids: [tools.open] });
       return;
@@ -2024,7 +2038,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
         { label: 'Redo', shortcut: 'Ctrl+Y', disabled: !store.canRedo(), onSelect: store.redo },
         { separator: true, label: '' },
         { label: 'Select all', shortcut: 'Ctrl+A', onSelect: selectAll },
-        { label: 'Delete', shortcut: 'Del', disabled: selectedCurves.size === 0 && !pickedRelief, onSelect: deleteSelection },
+        { label: 'Delete', shortcut: 'Del', disabled: selectedCurves.size === 0 && !pickedRelief && !pickedToolpath(), onSelect: deleteSelection },
       ],
     },
     {
@@ -2191,7 +2205,10 @@ export function App({ autosave }: { autosave: Autosaver }) {
               ghostSolid={textDraft !== null}
               snapToGrid={snapToGrid}
               keepSizes={sections.has('dimensions')}
-              onSelect={offsetOpen ? (ids) => setSelection(wholeShapes(loops, selection, ids)) : setSelection}
+              onSelect={(ids) => {
+                rowPickedLast.current = false;
+                setSelection(offsetOpen ? wholeShapes(loops, selection, ids) : ids);
+              }}
               dispatch={dispatchDrawing}
               onError={showError}
               onToolDone={toolDone}
@@ -2460,7 +2477,11 @@ export function App({ autosave }: { autosave: Autosaver }) {
           expanded={openToolpath}
           onExpand={setOpenToolpath}
           picked={pickedRow}
-          onPick={setPickedRow}
+          onPick={(key) => {
+            setPickedRow(key);
+            // Bill (12-28): Delete takes what was picked last, so a picked toolpath, never the shapes behind it.
+            rowPickedLast.current = key !== null;
+          }}
           dispatch={store.dispatch}
           onError={showError}
           tiles={tiles}
