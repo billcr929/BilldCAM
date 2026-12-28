@@ -267,6 +267,10 @@ With everything off, the coaster's G-code is held to the byte by golden files (`
 `src/ui/sections.test.ts`, `e2e/sections.spec.ts`). The switches are kept
 on the computer. Browser tests run with every section on.
 
+## The Microsoft Store package
+
+`store/pack.ps1` puts the installed program in an MSIX package for the Microsoft Store, which signs it and keeps it up to date. CI makes one on every run, and `store/try.ps1` installs it, cuts a pocket in it and runs Microsoft's certification kit on it. The name and publisher in it are for testing until Partner Center gives the real ones. The Store refuses a version that starts with 0. A packaged program's own files (autosave, bits, settings) are kept apart by Windows and go when it is removed, so nothing a user has to keep may live only there.
+
 ## Units
 
 The model stores every length in millimetres. Units (`in` / `mm`, default inches) only change how numbers are shown and typed (`src/core/units.ts`).
