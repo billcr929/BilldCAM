@@ -151,8 +151,8 @@ export function verify(job: Job, machine: PostDefinition = MACH3): Verdict {
 
   for (const row of live) {
     const r = row.tool!.diameter / 2;
-    // A hole the bit's own size: nothing is left in it, whatever the operation.
-    const hole = job.cuts.find((c) => c.bit?.diameter === row.tool!.diameter && (row.feature ? row.feature.stepIds.includes(c.stepId) : c.key === row.spec.shapes?.[0]));
+    // A hole the bit's own size: nothing is left in it, whatever the operation. (Inside a bigger one cut round, it drops out with the middle.)
+    const hole = job.cuts.find((c) => c.bit?.diameter === row.tool!.diameter && (row.feature ? row.feature.stepIds.length === 1 && row.feature.stepIds[0] === c.stepId : c.key === row.spec.shapes?.[0]));
     if (hole && row.spec.op !== 'profileOutside') {
       const floor = Math.max(hole.floor, stock.bottom) + (row.spec.leaveBottom ?? 0) - zz;
       let left = 0;
