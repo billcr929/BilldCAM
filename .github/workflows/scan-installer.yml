@@ -1,0 +1,67 @@
+name: Scan installer
+
+# Scans one installer that CI already built with an up-to-date Microsoft Defender.
+on:
+  push:
+    branches: [claude/project-thread-729l2n]
+    paths: [.github/workflows/scan-installer.yml]
+
+permissions:
+  actions: read
+
+jobs:
+  scan:
+    name: Microsoft Defender
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ARTIFACT: '18057974112'
+      ZIP_SHA256: 5c153c63229ca4642a6e1306240af062d579c9c7b28e53aed054511eb0f545d2
+    steps:
+      - name: Get the installer CI built
+        shell: pwsh
+        run: |
+          $dir = 'C:\scan'
+          New-Item -ItemType Directory $dir | Out-Null
+          Invoke-WebRequest "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:ARTIFACT/zip" -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } -OutFile "$dir\installer.zip"
+          $sum = (Get-FileHash "$dir\installer.zip" -Algorithm SHA256).Hash.ToLower()
+          "ZIP    $sum  $((Get-Item "$dir\installer.zip").Length) bytes"
+          if ($sum -ne $env:ZIP_SHA256) { throw 'Not the same zip' }
+          Expand-Archive "$dir\installer.zip" "$dir\zip"
+          Get-ChildItem "$dir\zip" -Recurse -File | ForEach-Object {
+            "INSIDE $((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Length) bytes  $($_.Name)"
+            "SIGNED $((Get-AuthenticodeSignature $_.FullName).Status)"
+            7z x $_.FullName "-o$dir\unpacked" -y | Out-Null
+          }
+          Get-ChildItem "$dir\unpacked" -Recurse -File | ForEach-Object { "PART   $((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Length) bytes  $($_.FullName.Substring($dir.Length))" }
+      - name: Scan it
+        shell: pwsh
+        run: |
+          # The runner's image leaves whole drives out of scans.
+          $p = Get-MpPreference
+          "EXCLUDED before: $($p.ExclusionPath -join ', ')"
+          if ($p.ExclusionPath) { Remove-MpPreference -ExclusionPath $p.ExclusionPath }
+          if ($p.ExclusionProcess) { Remove-MpPreference -ExclusionProcess $p.ExclusionProcess }
+          if ($p.ExclusionExtension) { Remove-MpPreference -ExclusionExtension $p.ExclusionExtension }
+          Set-MpPreference -DisableArchiveScanning $false -PUAProtection Enabled -MAPSReporting Advanced -SubmitSamplesConsent NeverSend
+          "EXCLUDED after: $((Get-MpPreference).ExclusionPath -join ', ')"
+          Update-MpSignature
+          Get-MpComputerStatus | Format-List AMRunningMode, AMServiceEnabled, AntivirusEnabled, AMProductVersion, AMEngineVersion, AntivirusSignatureVersion, AntivirusSignatureLastUpdated
+          $mp = (Get-ChildItem 'C:\ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe' -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1).FullName
+          if (-not $mp) { $mp = 'C:\Program Files\Windows Defender\MpCmdRun.exe' }
+          # First the harmless file every scanner must flag, or a clean answer means nothing.
+          New-Item -ItemType Directory C:\control | Out-Null
+          Set-Content C:\control\test.txt ('X5O!P%@AP[4\PZX54(P^)7CC)7}$' + 'EICAR-STANDARD-' + 'ANTIVIRUS-TEST-FILE!$H+H*') -NoNewline
+          '--- test file'
+          & $mp -Scan -ScanType 3 -File C:\control -DisableRemediation
+          $control = $LASTEXITCODE
+          "CONTROL exit $control"
+          '--- installer'
+          & $mp -Scan -ScanType 3 -File C:\scan -DisableRemediation
+          $result = $LASTEXITCODE
+          "INSTALLER exit $result"
+          if ($control -ne 2) { throw 'The scanner missed the test file, so this scan proves nothing' }
+          if ($result -ne 0) { throw 'Defender flagged the installer or could not scan it' }
+          'RESULT nothing found'
+          exit 0
