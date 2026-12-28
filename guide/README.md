@@ -29,28 +29,27 @@ To download a job from GitHub, open it and click the download button. To get the
 | 3 | [Toolpaths from shapes](#3-toolpaths-from-shapes) | Coaster, no 3D | [coaster-from-shapes](practice/coaster-from-shapes.billd) |
 | 4 | [Material to leave](#4-material-to-leave) | Fit test | [fit-test](practice/fit-test.billd) |
 | 5 | [Ramps](#5-ramps) | Coaster with ramps | [coaster-with-ramps](practice/coaster-with-ramps.billd) |
-| 6 | [Arc moves (G2, G3)](#6-arc-moves-g2-g3) | Compare two files | uses section 3's |
-| 7 | [Nodes and close shapes](#7-nodes-and-close-shapes) | Leaf | [leaf](practice/leaf.billd), [leaf.svg](practice/leaf.svg) |
-| 8 | [V-carve](#8-v-carve) | Ring | [v-carved-ring](practice/v-carved-ring.billd) |
-| 9 | [V-carve clearing](#9-v-carve-clearing) | Sunk panel | [v-carved-panel](practice/v-carved-panel.billd) |
-| 10 | [Variables and parameter table](#10-variables-and-parameter-table) | Tray | [tray-with-variables](practice/tray-with-variables.billd) |
-| 11 | [Patterns](#11-patterns) | Bit holder | [bit-holder](practice/bit-holder.billd) |
-| 12 | [Nesting](#12-nesting) | Tags | [nested-tags](practice/nested-tags.billd) |
-| 13 | [Several stocks](#13-several-stocks) | Base and lid | [base-and-lid](practice/base-and-lid.billd) |
-| 14 | [Trim](#14-trim) | Trivet | [trimmed-trivet](practice/trimmed-trivet.billd) |
-| 15 | [Dimensions, constraints, fillets](#15-dimensions-constraints-fillets) | Shelf bracket | [shelf-bracket](practice/shelf-bracket.billd) |
-| 16 | [Text](#16-text) | Shop sign | [shop-sign](practice/shop-sign.billd) |
-| 17 | [Inlays](#17-inlays) | Pocket and plug | [inlay](practice/inlay.billd) |
-| 18 | [Trace picture](#18-trace-picture) | Star | [traced-star](practice/traced-star.billd), [star.png](practice/star.png) |
-| 19 | [Fusion import](#19-fusion-import) | Hinge plate | [hinge-plate](practice/hinge-plate.billd), [parts.billdparts](practice/parts.billdparts) |
-| 20 | [GRBL, Mach4, LinuxCNC](#20-grbl-mach4-linuxcnc) | Compare files | uses section 3's |
-| 21 | [Autosave](#21-autosave) | Recover a job | none |
-| 22 | [More bit types, import, export](#22-more-bit-types-import-export) | Move a bit | none |
-| 23 | [Two-sided parts](#23-two-sided-parts) | Block | [two-sided-block](practice/two-sided-block.billd) |
-| 24 | [3D carving](#24-3d-carving) | Dome | [dome](practice/dome.billd), [dome.stl](practice/dome.stl) |
-| 25 | [End position](#25-end-position) | Park the bit | [coaster-end-position](practice/coaster-end-position.billd) |
-| 26 | [Rest machining](#26-rest-machining) | Tight-cornered tray | [rest-tray](practice/rest-tray.billd) |
-| 27 | [Tiling](#27-tiling) | Coat rack | [coat-rack](practice/coat-rack.billd) |
+| 6 | [Nodes and close shapes](#6-nodes-and-close-shapes) | Leaf | [leaf](practice/leaf.billd), [leaf.svg](practice/leaf.svg) |
+| 7 | [V-carve](#7-v-carve) | Ring | [v-carved-ring](practice/v-carved-ring.billd) |
+| 8 | [V-carve clearing](#8-v-carve-clearing) | Sunk panel | [v-carved-panel](practice/v-carved-panel.billd) |
+| 9 | [Variables and parameter table](#9-variables-and-parameter-table) | Tray | [tray-with-variables](practice/tray-with-variables.billd) |
+| 10 | [Patterns](#10-patterns) | Bit holder | [bit-holder](practice/bit-holder.billd) |
+| 11 | [Nesting](#11-nesting) | Tags | [nested-tags](practice/nested-tags.billd) |
+| 12 | [Several stocks](#12-several-stocks) | Base and lid | [base-and-lid](practice/base-and-lid.billd) |
+| 13 | [Trim](#13-trim) | Trivet | [trimmed-trivet](practice/trimmed-trivet.billd) |
+| 14 | [Dimensions, constraints, fillets](#14-dimensions-constraints-fillets) | Shelf bracket | [shelf-bracket](practice/shelf-bracket.billd) |
+| 15 | [Text](#15-text) | Shop sign | [shop-sign](practice/shop-sign.billd) |
+| 16 | [Inlays](#16-inlays) | Pocket and plug | [inlay](practice/inlay.billd) |
+| 17 | [Trace picture](#17-trace-picture) | Star | [traced-star](practice/traced-star.billd), [star.png](practice/star.png) |
+| 18 | [Fusion import](#18-fusion-import) | Hinge plate | [hinge-plate](practice/hinge-plate.billd), [parts.billdparts](practice/parts.billdparts) |
+| 19 | [GRBL, Mach4, LinuxCNC](#19-grbl-mach4-linuxcnc) | Compare files | uses section 3's |
+| 20 | [Autosave](#20-autosave) | Recover a job | none |
+| 21 | [More bit types, import, export](#21-more-bit-types-import-export) | Move a bit | none |
+| 22 | [Two-sided parts](#22-two-sided-parts) | Block | [two-sided-block](practice/two-sided-block.billd) |
+| 23 | [3D carving](#23-3d-carving) | Dome | [dome](practice/dome.billd), [dome.stl](practice/dome.stl) |
+| 24 | [End position](#24-end-position) | Park the bit | [coaster-end-position](practice/coaster-end-position.billd) |
+| 25 | [Rest machining](#25-rest-machining) | Tight-cornered tray | [rest-tray](practice/rest-tray.billd) |
+| 26 | [Tiling](#26-tiling) | Coat rack | [coat-rack](practice/coat-rack.billd) |
 
 ## 1. Simulator playback
 
@@ -125,17 +124,7 @@ A number above 0 leaves wood for a later cut. A number below 0 cuts past the lin
 
 ![Coaster with ramps](images/coaster-with-ramps.webp)
 
-## 6. Arc moves (G2, G3)
-
-**The same cut as arcs in place of short lines.** Switch on Toolpaths from shapes.
-
-1. Open the job from section 3 and click **Save G-code**.
-2. Switch on Arc moves and save it again under another name.
-3. Open both files in a text editor.
-
-**Look for:** the first file has no G2 or G3 and is about 12,500 lines. The second has them and is about 300 lines. Both look the same in the simulator. Load the arc file in your machine's control program and check that its picture shows round circles before you run it.
-
-## 7. Nodes and close shapes
+## 6. Nodes and close shapes
 
 **Repair a drawing and change its shape.** Switch on Toolpaths from shapes and Nodes and close shapes.
 
@@ -150,7 +139,7 @@ A number above 0 leaves wood for a later cut. A number below 0 cuts past the lin
 
 ![Leaf](images/leaf.webp)
 
-## 8. V-carve
+## 7. V-carve
 
 **A ring that tapers to a point.** Switch on Toolpaths from shapes and V-carve.
 
@@ -161,7 +150,7 @@ A number above 0 leaves wood for a later cut. A number below 0 cuts past the lin
 
 ![V-carved ring](images/v-carved-ring.webp)
 
-## 9. V-carve clearing
+## 8. V-carve clearing
 
 **A flat panel with sloped walls and sharp corners.** Switch on Toolpaths from shapes and V-carve clearing.
 
@@ -172,7 +161,7 @@ A number above 0 leaves wood for a later cut. A number below 0 cuts past the lin
 
 ![V-carved panel](images/v-carved-panel.webp)
 
-## 10. Variables and parameter table
+## 9. Variables and parameter table
 
 **A tray that follows two numbers.** Switch on Toolpaths from shapes and Variables and parameter table.
 
@@ -187,7 +176,7 @@ A number above 0 leaves wood for a later cut. A number below 0 cuts past the lin
 
 ![Tray](images/tray-with-variables.webp)
 
-## 11. Patterns
+## 10. Patterns
 
 **A holder with eight holes from one circle.** Switch on Toolpaths from shapes and Patterns.
 
@@ -199,7 +188,7 @@ A number above 0 leaves wood for a later cut. A number below 0 cuts past the lin
 
 ![Bit holder](images/bit-holder.webp)
 
-## 12. Nesting
+## 11. Nesting
 
 **Six tags and six discs, packed onto sheets.** Switch on Toolpaths from shapes and Nesting.
 
@@ -213,7 +202,7 @@ A number above 0 leaves wood for a later cut. A number below 0 cuts past the lin
 
 ![Sheet of tags](images/nested-tags.webp)
 
-## 13. Several stocks
+## 12. Several stocks
 
 **Two boards of different thickness in one job.** Switch on Toolpaths from shapes and Several stocks.
 
@@ -226,7 +215,7 @@ A number above 0 leaves wood for a later cut. A number below 0 cuts past the lin
 
 ![Lid](images/base-and-lid.webp)
 
-## 14. Trim
+## 13. Trim
 
 **A trivet from two circles.** Switch on Toolpaths from shapes and Trim.
 
@@ -238,7 +227,7 @@ A number above 0 leaves wood for a later cut. A number below 0 cuts past the lin
 
 ![Trivet](images/trimmed-trivet.webp)
 
-## 15. Dimensions, constraints, fillets
+## 14. Dimensions, constraints, fillets
 
 **A rounded plate with a pocket for a square part.** Switch on Toolpaths from shapes and Dimensions, constraints, fillets.
 
@@ -253,7 +242,7 @@ A number above 0 leaves wood for a later cut. A number below 0 cuts past the lin
 
 ![Bracket](images/shelf-bracket.webp)
 
-## 16. Text
+## 15. Text
 
 **A V-carved sign.** Switch on Toolpaths from shapes, V-carve and Text.
 
@@ -267,7 +256,7 @@ The practice job uses Roboto Slab Bold. Another font gives other depths.
 
 ![Sign](images/shop-sign.webp)
 
-## 17. Inlays
+## 16. Inlays
 
 **A pocket and the plug that fills it.** Switch on Toolpaths from shapes and Inlays.
 
@@ -281,7 +270,7 @@ The practice job uses Roboto Slab Bold. Another font gives other depths.
 
 ![Inlay pocket](images/inlay.webp)
 
-## 18. Trace picture
+## 17. Trace picture
 
 **A star from a picture.** Switch on Toolpaths from shapes and Trace picture.
 
@@ -296,7 +285,7 @@ The practice job uses Roboto Slab Bold. Another font gives other depths.
 
 ![Star](images/traced-star.webp)
 
-## 19. Fusion import
+## 18. Fusion import
 
 **A plate with pockets and a hole, from an exported Fusion design.** Switch on Toolpaths from shapes and Fusion import. This has been tried with a made-up export file, not yet with Fusion itself.
 
@@ -311,7 +300,7 @@ The practice job uses Roboto Slab Bold. Another font gives other depths.
 
 ![Hinge plate](images/hinge-plate.webp)
 
-## 20. GRBL, Mach4, LinuxCNC
+## 19. GRBL, Mach4, LinuxCNC
 
 **The same job for another machine.** Switch on Toolpaths from shapes and GRBL, Mach4, LinuxCNC. Tried in software only, never on these machines. With a Mach3 machine, only check that Mach3 is still chosen.
 
@@ -320,7 +309,7 @@ The practice job uses Roboto Slab Bold. Another font gives other depths.
 
 **Look for:** Mach3 and Mach4 save `.tap`, GRBL `.nc` and LinuxCNC `.ngc`. Load the file in that machine's own simulator before the first cut in the air.
 
-## 21. Autosave
+## 20. Autosave
 
 **Get a job back after a crash.** Switch on Autosave.
 
@@ -330,7 +319,7 @@ The practice job uses Roboto Slab Bold. Another font gives other depths.
 
 **Look for:** a list called "Unsaved work" with your job in it. **Open** brings it back, and your last saved file is unchanged.
 
-## 22. More bit types, import, export
+## 21. More bit types, import, export
 
 **Add a bit and move it to another computer.** Switch on More bit types, import, export. Nothing to cut.
 
@@ -341,7 +330,7 @@ The practice job uses Roboto Slab Bold. Another font gives other depths.
 
 **Look for:** the bit comes back with the same sizes and numbers.
 
-## 23. Two-sided parts
+## 22. Two-sided parts
 
 **A block with a pocket in each face.** Switch on Toolpaths from shapes and Two-sided parts.
 
@@ -358,7 +347,7 @@ The practice job uses Roboto Slab Bold. Another font gives other depths.
 
 ![Block](images/two-sided-block.webp)
 
-## 24. 3D carving
+## 23. 3D carving
 
 **A shallow dome from an STL file.** Switch on Toolpaths from shapes and 3D carving.
 
@@ -371,7 +360,7 @@ The practice job uses Roboto Slab Bold. Another font gives other depths.
 
 ![Dome](images/dome.webp)
 
-## 25. End position
+## 24. End position
 
 **Move the bit out of the way when the job ends.** Switch on Toolpaths from shapes and End position.
 
@@ -384,7 +373,7 @@ Pick a spot your machine can reach. X and Y are measured from your zero, and the
 
 ![Coaster, bit parked](images/coaster-end-position.webp)
 
-## 26. Rest machining
+## 25. Rest machining
 
 **A tray with tighter corners.** Switch on Toolpaths from shapes and Rest machining.
 
@@ -399,7 +388,7 @@ The 1/8" bit takes its shape and depth from the pocket. Change the pocket or its
 
 ![Tray](images/rest-tray.webp)
 
-## 27. Tiling
+## 26. Tiling
 
 **A 56" coat rack on a machine that moves 32".** The job is cut in lengths, called tiles, and you slide the board along between them. Switch on Toolpaths from shapes and Tiling.
 

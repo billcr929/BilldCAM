@@ -130,11 +130,6 @@ test('a saved job with V-carving and text opens, cuts and saves the same with ev
     return readFileSync(await (await wait).path(), 'utf8');
   };
   const job = await save('File', 'Save as…');
-  // Arcs belong to the machine, not the job, and follow their own switch.
-  await openSettings(page);
-  await flip(page, 'Arc moves (G2, G3)');
-  await expect(settings(page).getByRole('status')).toHaveText('Arcs go out as short lines');
-  await closeSettings(page);
   const gcode = await save('CAM', 'Save G-code…');
   expect(gcode.split('\n').length).toBeGreaterThan(50);
 
@@ -207,7 +202,7 @@ test('with everything off, the coaster made on screen gives the round 1 G-code',
   const wait = page.waitForEvent('download');
   await cam.getByRole('button', { name: 'Save G-code' }).click();
   const text = readFileSync(await (await wait).path(), 'utf8');
-  expect(text.replace('( Job: job ', '( Job: coaster ')).toBe(readFileSync('src/cam/golden/coaster-inch-round1.tap', 'utf8'));
+  expect(text.replace('( Job: job ', '( Job: coaster ')).toBe(readFileSync('src/cam/golden/coaster-inch-plain.tap', 'utf8'));
 });
 
 test('typed sizes become dimensions only with that section on', async ({ page }) => {

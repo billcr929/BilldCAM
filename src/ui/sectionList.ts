@@ -6,7 +6,6 @@ export type SectionId =
   | 'vectors'
   | 'leave'
   | 'ramps'
-  | 'arcs'
   | 'nodes'
   | 'vcarve'
   | 'clearing'
@@ -44,7 +43,6 @@ export const SECTIONS: readonly Section[] = [
   { id: 'vectors', label: 'Toolpaths from shapes' },
   { id: 'leave', label: 'Material to leave' },
   { id: 'ramps', label: 'Ramps' },
-  { id: 'arcs', label: 'Arc moves (G2, G3)' },
   { id: 'nodes', label: 'Nodes and close shapes' },
   { id: 'vcarve', label: 'V-carve' },
   { id: 'clearing', label: 'V-carve clearing', needs: ['vcarve', 'ramps'] },

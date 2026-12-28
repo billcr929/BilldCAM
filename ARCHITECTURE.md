@@ -260,11 +260,11 @@ available. Three rules:
   start with (straight down while Ramps is off). It never edits a job.
 - What a job already uses stays available in it, whatever the switches say
   (`sectionsUsed`), so nothing in a job is ever hidden or left out.
-- Arcs and the machine are not part of a job. With Arc moves off, G-code has
-  short lines instead; with the other machines off, it is for Mach3.
+- The machine is not part of a job. With the other machines off, G-code is for
+  Mach3. Curves always go out as G2 and G3.
 
-With everything off, the coaster's G-code is the first release's, byte for
-byte (`src/ui/sections.test.ts`, `e2e/sections.spec.ts`). The switches are kept
+With everything off, the coaster's G-code is held to the byte by golden files (`coaster-*-plain.tap`,
+`src/ui/sections.test.ts`, `e2e/sections.spec.ts`). The switches are kept
 on the computer. Browser tests run with every section on.
 
 ## Units

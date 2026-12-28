@@ -49,11 +49,10 @@ export const PHASES: readonly Phase[] = [
   },
   {
     id: 'moves-bits',
-    label: 'Ramps, arcs and bits',
+    label: 'Ramps and bits',
     test: 'Coaster again',
     pieces: [
       part('ramps', 'The bit slopes into the wood instead of plunging.', 'Coaster with ramps'),
-      part('arcs', 'Curves go out as G2 and G3. Off, they are short lines.', 'Coaster, compare two files'),
       always('library', 'Bit library', 'Your bits, with starting values and your own numbers for each material.', 'Add one of your bits'),
     ],
   },

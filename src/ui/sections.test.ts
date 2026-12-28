@@ -20,19 +20,18 @@ const coaster = (sections: Sections, ...first: Command[]) => accepted(run(coaste
 const inch: Command = { type: 'setStock', stock: centredStock(5 * IN) };
 
 describe('everything off', () => {
-  // The files round 1 (PR 7) wrote, but for the first line: round 1 had % and a
-  // program number there, which other readers of Mach3 files refuse.
-  it('cuts the coaster with the round 1 G-code (inches)', () => {
+  // The coaster is the first job cut on a real machine, so its files only change on purpose.
+  it('cuts the coaster with the same G-code every time (inches)', () => {
     const doc = coaster(OFF, inch);
     const [file, ...more] = exportGcode(doc, planCam(doc), 'coaster', 'perBit', machineFor(MACHINES[0]!, OFF)) as { text: string }[];
     expect(more).toEqual([]);
-    golden('coaster-inch-round1.tap', file!.text);
+    golden('coaster-inch-plain.tap', file!.text);
   });
 
-  it('cuts the coaster with the round 1 G-code (millimetres, zero on the bottom corner)', () => {
+  it('cuts the coaster with the same G-code every time (millimetres, zero on the bottom corner)', () => {
     const doc = coaster(OFF, { type: 'setUnits', units: 'mm' }, { type: 'setStock', stock: centredStock(5 * IN, { xyZero: { kind: 'anchor', fx: 0, fy: 0 }, zZero: 'bottom' }) });
     const files = exportGcode(doc, planCam(doc), 'coaster', 'perBit', machineFor(MACHINES[0]!, OFF)) as { text: string }[];
-    golden('coaster-mm-corner-bottom-round1.tap', files[0]!.text);
+    golden('coaster-mm-corner-bottom-plain.tap', files[0]!.text);
   });
 
   it('a coaster made that way uses none of the sections', () => {
@@ -69,10 +68,8 @@ describe('a job that uses a section', () => {
     const doc = coaster(ALL_SECTIONS, inch);
     const sections = withNeeds(sectionsUsed(doc));
     expect([...sections]).toEqual(['ramps']);
-    // Arcs are the machine's side, like the choice of machine, so they follow their own switch.
     const write = (s: Sections) => exportGcode(doc, planCam(doc), 'coaster', 'perBit', machineFor(MACHINES[0]!, s));
-    expect(write(withNeeds([...sections, 'arcs']))).toEqual(write(ALL_SECTIONS));
-    expect(write(sections)).toEqual(write(toggleSection(ALL_SECTIONS, 'arcs')));
+    expect(write(sections)).toEqual(write(ALL_SECTIONS));
   });
 
   it('marks rest machining', () => {

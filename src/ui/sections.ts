@@ -81,13 +81,8 @@ export function startToolpath<T extends { readonly op: Toolpath['op'] }>(spec: T
   return sections.has('ramps') || !ramps(spec.op) ? spec : { ...spec, plungeStraight: true };
 }
 
-/** The machine G-code is written for: Mach3 while the others are off, and arcs as short lines while those are. Like the machine, this isn't kept in the job. */
-export function machineFor(picked: PostDefinition, sections: Sections): PostDefinition {
-  const m = sections.has('machines') ? picked : MACHINES[0]!;
-  if (sections.has('arcs')) return m;
-  // G91.1 only says how arcs are written, so it goes with them.
-  return { ...m, motion: { ...m.motion, arcInterpolation: false }, program: { ...m.program, header: m.program.header.filter((l) => l !== 'G91.1') } };
-}
+/** The machine G-code is written for: Mach3 while the others are off. This isn't kept in the job. */
+export const machineFor = (picked: PostDefinition, sections: Sections): PostDefinition => (sections.has('machines') ? picked : MACHINES[0]!);
 
 const KEY = 'billdcam.sections.v1';
 

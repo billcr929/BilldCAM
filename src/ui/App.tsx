@@ -951,7 +951,6 @@ export function App({ autosave }: { autosave: Autosaver }) {
       alsoOff.length ? `Also off: ${labelsOf(alsoOff)}` : '',
       kept.length ? `Still used by this job: ${labelsOf(kept)}` : '',
       off.includes('machines') && machineFor(pickedMachine, next).id !== pickedMachine.id ? 'G-code is now for Mach3' : '',
-      off.includes('arcs') ? 'Arcs go out as short lines' : '',
     ]
       .filter(Boolean)
       .join('. ');
