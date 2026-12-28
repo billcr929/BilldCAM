@@ -5,8 +5,8 @@
 // and where the pocket opens into another part (the far side of an island, the other end of a
 // neck) it clears that part from its edge inwards before going on out. The walls come last.
 //
-// Between rings the bit steps straight across, or first goes back along rings already cut.
-// It lifts only when that way round is long.
+// Between rings the bit steps straight across, or first goes a little way back along rings already
+// cut. When that way round is longer it lifts, so moves that cut nothing are rapids.
 
 import type { Paths64 } from 'clipper2-ts';
 import { SCALE, meet, minus, offset, sweptByLoops } from './clip';
@@ -39,8 +39,11 @@ export interface OrderOptions {
   readonly wood?: Paths64;
 }
 
-/** Further than this many tool radii over cut floor, lifting is quicker. */
-const STAY_DOWN = 16;
+/**
+ * Further than this many tool radii over cut floor, it lifts and goes there as a rapid. Bill (12-28):
+ * the machine "needs to be told when it's cutting and not cutting". That is quicker as well.
+ */
+const STAY_DOWN = 8;
 /** The longest step straight across to the next ring, in stepovers. */
 const STEP_ACROSS = 1.5;
 /** Distances this close are the same, mm: moving a job must not change which of two equal ways is taken. */
@@ -328,13 +331,11 @@ class RingMap {
 
 export interface RingOrder {
   readonly tracks: readonly Track[];
-  /** From the last ring back to the start of the first, for the next pass. Null: lift. */
-  readonly back: readonly Pt[] | null;
 }
 
 /** Rings in cutting order, with the way to each. */
 export function orderRings(rings: readonly Ring[], opts: OrderOptions): RingOrder {
-  if (rings.length === 0) return { tracks: [], back: null };
+  if (rings.length === 0) return { tracks: [] };
   const map = new RingMap(rings, opts);
   const cut = rings.map(() => false);
   const tracks: Track[] = [];
@@ -447,13 +448,20 @@ export function orderRings(rings: readonly Ring[], opts: OrderOptions): RingOrde
       const to = map.point({ ring, s: a });
       const step = map.stepOnto(ring, to, cut);
       const way = step && map.route(off, step, cut);
+      const skipped = air.to - air.from;
       if (way) {
         const walk = [map.point(off), ...way.way, to].reduce((s, p, i, all) => (i ? s + dist(all[i - 1]!, p) : 0), 0);
-        if (walk + length - (air.to - air.from) < length + dist(map.point(off), map.point(start))) {
+        if (walk + length - skipped < length + dist(map.point(off), map.point(start))) {
           via = [...(via ?? []), ...way.way];
           pts = part(air.to, air.from + length);
           end = { ring, s: b % length };
         }
+      } else if (step && skipped > STAY_DOWN * opts.r) {
+        // Too far round to stay down for, and too much air to cut through: lift to where the wood starts.
+        down = map.point(step);
+        via = null;
+        pts = part(air.to, air.from + length);
+        end = { ring, s: b % length };
       }
     }
     markCut(ring);
@@ -461,10 +469,7 @@ export function orderRings(rings: readonly Ring[], opts: OrderOptions): RingOrde
     at = end;
   }
 
-  const first = tracks[0]!.pts[0]!;
-  const firstRing = rings.findIndex((_, i) => dist(map.point(map.nearest(i, first)), first) < 1e-6);
-  const home = at && firstRing >= 0 ? map.route(at, map.nearest(firstRing, first), cut) : null;
-  return { tracks, back: home && home.way };
+  return { tracks };
 }
 
 /** Whether a point is in an area, on its edge included. */

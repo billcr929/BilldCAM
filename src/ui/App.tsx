@@ -103,7 +103,7 @@ import { copyPath, unreadSettings } from '../core/unread';
 
 declare const __APP_VERSION__: string;
 /** Which joined test build this is: they share one version number. */
-const TEST_BUILD = 'Test build 10';
+const TEST_BUILD = 'Test build 11';
 
 /**
  * Stock setup with nothing to go by: the sizes are empty, for the user to enter. The

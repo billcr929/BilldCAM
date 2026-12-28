@@ -64,13 +64,32 @@ describe('the order a pocket is cut in', () => {
 
   it('goes round a block in the middle without hopping between its sides', () => {
     const moves = cut(roundWithBlock, 1);
-    // Eight lifts and 1912 mm before.
-    expect(lifts(moves)).toBeLessThanOrEqual(2);
+    // Eight lifts and 1912 mm when rings went by distance from the wall alone.
+    expect(lifts(moves)).toBeLessThanOrEqual(4);
     const mm = moves.reduce((s, m, i) => (i && m.kind === 'cut' ? s + Math.hypot(m.x - moves[i - 1]!.x, m.y - moves[i - 1]!.y) : s), 0);
-    expect(mm).toBeLessThan(1500);
+    expect(mm).toBeLessThan(1350);
   });
 
-  it('needs one way in for two rooms joined by a neck', () => expect(lifts(cut(shapes['two rooms and a neck'], 1))).toBe(1));
+  it('goes down into wood once for two rooms joined by a neck', () => {
+    const moves = cut(shapes['two rooms and a neck'], 1);
+    const downs = moves.flatMap((m, i) => (m.kind === 'plunge' ? [i] : []));
+    // Later ways down are onto floor the bit has already been along.
+    const before = (i: number) => sweptByLines(joined(flat(moves.slice(0, i), 15)), 0.05);
+    for (const i of downs.slice(1)) expect(insideArea(before(i), moves[i]!.x, moves[i]!.y)).toBe(true);
+    expect(downs.length).toBeLessThanOrEqual(3);
+  });
+
+  it('goes over floor it has already cut as a rapid, unless it is only a little way', () => {
+    // Bill (12-28): it needs to be told when it's cutting and not cutting.
+    for (const region of Object.values(shapes)) {
+      const moves = cut(region, 3);
+      moves.forEach((m, i) => {
+        const next = moves.slice(i + 1).find((n) => n.x !== m.x || n.y !== m.y);
+        // From the end of a pass to the start of the one below.
+        if (m.kind === 'plunge' && m.z < 14.9 && next) expect(moves[i - 1]!.kind === 'rapid' || Math.hypot(m.x - moves[i - 2]!.x, m.y - moves[i - 2]!.y) <= 2 * p.stepover + 0.01).toBe(true);
+      });
+    }
+  });
 
   it('never crosses wood on a long link', () => {
     // Off the rings it only takes short steps, or goes over floor cut before in the pass.
@@ -90,7 +109,9 @@ describe('the order a pocket is cut in', () => {
 
   it('parts the bit can’t get between are finished one at a time', () => {
     const two = [rect(0, 0, 30, 30), rect(40, 0, 70, 30)];
-    expect(lifts(cut(two, 4))).toBe(2);
+    const moves = cut(two, 4);
+    const sides = moves.filter((m) => m.kind === 'cut').map((m) => m.x > 35);
+    expect(sides.filter((s, i) => i > 0 && s !== sides[i - 1])).toHaveLength(1);
   });
 
   it('is quicker than lifting to every ring', () => {
