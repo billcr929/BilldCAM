@@ -226,7 +226,7 @@ export function pocket(region: Paths64, top: number, bottom: number, p: CutParam
 }
 
 /** Every pass of one area the bit can go all over without lifting. */
-function clearArea({ tracks, back }: RingOrder, linkArea: Paths64, area: Paths64, passes: readonly number[], top: number, p: CutParams, out: MoveList) {
+function clearArea({ tracks }: RingOrder, linkArea: Paths64, area: Paths64, passes: readonly number[], top: number, p: CutParams, out: MoveList) {
   // Rapids come down to just above wood known to be gone: before the first
   // pass that is `clear` (never below the start), then the last finished pass.
   let approach = Math.max(top, p.clear ?? top) + APPROACH;
@@ -234,11 +234,11 @@ function clearArea({ tracks, back }: RingOrder, linkArea: Paths64, area: Paths64
   passes.forEach((z, pass) => {
     tracks.forEach(({ pts, via, down }, i) => {
       if (via === null && !down) {
-        // A new way in. The next pass gets there over the floor the last one cleared, when it can.
+        // A new way in. The next pass only stays down to get there when that is a short step: the
+        // floor on the way is cut already, so further is a rapid.
         const goTo = (to: Pt) => {
-          const stayDown = pass > 0 && i === 0;
-          if (stayDown && segmentInside(linkArea, [out.x, out.y], to)) out.cut(to[0], to[1]);
-          else if (stayDown && back && segmentInside(linkArea, back[back.length - 1] ?? [out.x, out.y], to)) for (const [x, y] of [...back, to]) out.cut(x, y);
+          const step = pass > 0 && i === 0 && Math.hypot(to[0] - out.x, to[1] - out.y) <= 2 * p.stepover;
+          if (step && segmentInside(linkArea, [out.x, out.y], to)) out.cut(to[0], to[1]);
           else out.travelTo(to[0], to[1], approach);
         };
         enter(pts, above, z, p, area, goTo, out);

@@ -74,9 +74,10 @@ describe('Mach3 program', () => {
     expect(lines.slice(-3)).toEqual([expect.stringMatching(/^N\d+ G0 Z0\.2000$/), expect.stringMatching(/^N\d+ M5$/), expect.stringMatching(/^N\d+ M30$/)]);
   });
 
-  it('never goes below the bottom of the stock, and rapids only at or above the top', () => {
+  it('never goes below the bottom of the stock, and rapids stay clear of the wood', () => {
     let g = '';
     let z = 0;
+    let floor = 0;
     for (const l of lines) {
       const gm = /\b(G[0-3])\b/.exec(l);
       if (gm) g = gm[1]!;
@@ -84,8 +85,9 @@ describe('Mach3 program', () => {
       if (zm) {
         z = Number(zm[1]);
         expect(z).toBeGreaterThanOrEqual(-0.5);
-        // A rapid that moves Z down stops above the top of the stock.
-        if (g === 'G0') expect(z).toBeGreaterThan(0);
+        // A rapid straight down stops 1 mm above the floor cut so far, or the top of the stock.
+        if (g === 'G0') expect(z).toBeGreaterThan(floor + 0.039);
+        else floor = Math.min(floor, z);
       }
       if (g === 'G0' && /X|Y/.test(l)) expect(z).toBeCloseTo(0.2, 6);
     }
