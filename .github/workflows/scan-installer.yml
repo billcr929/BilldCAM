@@ -46,7 +46,12 @@ jobs:
           if ($p.ExclusionExtension) { Remove-MpPreference -ExclusionExtension $p.ExclusionExtension }
           Set-MpPreference -DisableArchiveScanning $false -PUAProtection Enabled -MAPSReporting Advanced -SubmitSamplesConsent NeverSend
           "EXCLUDED after: $((Get-MpPreference).ExclusionPath -join ', ')"
-          Update-MpSignature
+          # The service can restart itself while it takes the update in.
+          foreach ($try in 1..8) {
+            try { Update-MpSignature -ErrorAction Stop; "Updated on try $try"; break } catch { "Update try ${try}: $_"; Start-Sleep 20; Start-Service WinDefend -ErrorAction SilentlyContinue }
+          }
+          foreach ($try in 1..8) { try { $s = Get-MpComputerStatus -ErrorAction Stop; break } catch { Start-Sleep 15 } }
+          if (((Get-Date) - $s.AntivirusSignatureLastUpdated).TotalDays -gt 2) { throw "Definitions are from $($s.AntivirusSignatureLastUpdated)" }
           Get-MpComputerStatus | Format-List AMRunningMode, AMServiceEnabled, AntivirusEnabled, AMProductVersion, AMEngineVersion, AntivirusSignatureVersion, AntivirusSignatureLastUpdated
           $mp = (Get-ChildItem 'C:\ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe' -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1).FullName
           if (-not $mp) { $mp = 'C:\Program Files\Windows Defender\MpCmdRun.exe' }
