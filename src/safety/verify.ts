@@ -58,6 +58,9 @@ export function asked(row: PlannedRow): Asked {
   };
 }
 
+/** How far below the top of the stock a toolpath starts, mm. */
+const startsBelow = (r: PlannedRow, stock: StockBox) => Math.max(0, stock.top - (r.depth ?? 0) - r.moves.reduce((z, m) => Math.min(z, m.z), Infinity) + (r.spec.leaveBottom ?? 0));
+
 /** The job's G-code, run through the checker. `cell` is how fine the wood is, mm. */
 export function cutJob(doc: BilldDocument, name: string, mode: FileMode, cellOf: (live: readonly PlannedRow[], stock: StockBox) => number, machine: PostDefinition = MACH3) {
   const plan = planCam(doc);
@@ -77,7 +80,8 @@ export function cutJob(doc: BilldDocument, name: string, mode: FileMode, cellOf:
     const n = (f.text.match(/\(\s*Operation \d+:/g) ?? []).length;
     const rows = operationsOf(f) ? operationsOf(f)!.map((op) => live.find((r) => r.moves === op.moves)!) : live.slice(next, next + n);
     if (rows.length !== n || rows.some((r) => !r)) throw new Error(`${f.name}: its toolpaths can't be found`);
-    const operations = rows.map(asked);
+    // What stands above a toolpath's start may be left to a file cut after this one.
+    const operations = rows.map((r) => (mode === 'perTool' && !r.woodAbove ? asked({ ...r, woodAbove: startsBelow(r, stock) }) : asked(r)));
     next += n;
     return { gcode: f.text, bit: operations[0]!.bit, operations };
   });

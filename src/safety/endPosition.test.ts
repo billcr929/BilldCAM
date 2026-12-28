@@ -31,7 +31,8 @@ describe.each(MACHINES.map((m) => [m.name, m] as const))('end position on %s', (
       expect(last.from.z).toBe(last.to.z);
       // Heights are above Z zero, which may be the top or the bottom of the stock.
       // The trips there to change bits (Bill 12-28), and the lift before each, don't count.
-      const atEnd = (m: (typeof motions)[number]) => Math.abs(m.to.x - endAt.x) < 1e-3 && Math.abs(m.to.y - endAt.y) < 1e-3;
+      // Inch files are rounded to 0.0001", so not quite there.
+      const atEnd = (m: (typeof motions)[number]) => Math.abs(m.to.x - endAt.x) < 0.005 && Math.abs(m.to.y - endAt.y) < 0.005;
       const trip = new Set(motions.flatMap((m, i) => (atEnd(m) ? [m, motions[i - 1]] : [])));
       const cutTop = Math.max(...motions.filter((m) => m.kind === 'rapid' && !trip.has(m)).map((m) => m.to.z));
       expect(last.to.z).toBeCloseTo(cutTop + Math.max(0, endAt.z - stock.safeZ), 1);
