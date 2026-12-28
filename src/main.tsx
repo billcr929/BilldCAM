@@ -9,6 +9,7 @@ import { DocumentStore } from './core/store';
 import { App } from './ui/App';
 import { Autosaver } from './ui/autosave';
 import { CrashScreen } from './ui/CrashScreen';
+import { ReportDialog } from './ui/ReportDialog';
 import { autosaveBackend } from './ui/platform';
 import { loadSettings } from './ui/settings';
 import { StoreContext } from './ui/useStore';
@@ -27,6 +28,8 @@ createRoot(document.getElementById('root') as HTMLElement).render(
       <CrashScreen store={store}>
         <App autosave={autosave} />
       </CrashScreen>
+      {/* Outside the crash screen, so a crash can be reported too. */}
+      <ReportDialog />
     </StoreContext.Provider>
   </StrictMode>,
 );

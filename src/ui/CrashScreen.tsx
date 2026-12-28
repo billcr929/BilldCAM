@@ -5,6 +5,7 @@
 import { Component, type ReactNode } from 'react';
 import { FILE_EXTENSION, serializeDocument } from '../core/file';
 import type { DocumentStore } from '../core/store';
+import { noteError, openReport } from './report';
 import { askSavePath, saveTo } from './platform';
 
 interface Props {
@@ -21,6 +22,10 @@ export class CrashScreen extends Component<Props, State> {
 
   static getDerivedStateFromError(e: unknown): Partial<State> {
     return { error: e instanceof Error ? e.message : String(e) };
+  }
+
+  override componentDidCatch(e: unknown) {
+    noteError(e);
   }
 
   /** Always asks where: the job may be what went wrong, so it never goes over the user's file by itself. */
@@ -47,6 +52,9 @@ export class CrashScreen extends Component<Props, State> {
           <p>{error}</p>
           {note && <p role="status">{note}</p>}
           <div className="modal-foot gap">
+            <button className="btn" onClick={openReport}>
+              Report a bug…
+            </button>
             <button className="btn" onClick={() => void this.save()}>
               Save a copy…
             </button>

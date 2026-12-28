@@ -68,7 +68,7 @@ jobs:
       - run: npm ci
       - run: npx tauri build
       # Paths, file locks and replacing files work differently on Windows, so test them there.
-      - run: cargo test --release --test autosave --test files --test model --test ai
+      - run: cargo test --release --test autosave --test files --test model --test ai --test report --test send
         working-directory: src-tauri
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -79,11 +79,14 @@ jobs:
       # The runner is an administrator, and WebView2 then takes extra arguments
       # only from this machine-wide policy, not from the environment.
       - run: reg add HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments /v billdcam.exe /d --remote-debugging-port=9333 /f
-      # The installed program: a pocket, simulated, then its model downloaded and a picture cleaned up. Not
+      # The installed program: a pocket, simulated, then a bug report's picture, then its model downloaded and a picture cleaned up. Not
       # the one in target/release: cargo test has built that again, without the page.
       - run: |
           Start-Process -Wait (Get-Item src-tauri/target/release/bundle/nsis/*.exe).FullName /S
           node e2e-app/cut.mjs "$env:LOCALAPPDATA/BilldCAM/billdcam.exe"
+          if ($LASTEXITCODE) { exit 1 }
+          Start-Sleep 5
+          node e2e-app/report.mjs "$env:LOCALAPPDATA/BilldCAM/billdcam.exe"
           if ($LASTEXITCODE) { exit 1 }
           Start-Sleep 5
           node e2e-app/clean.mjs "$env:LOCALAPPDATA/BilldCAM/billdcam.exe"

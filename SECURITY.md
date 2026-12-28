@@ -24,4 +24,5 @@ Only the newest version gets fixes. BilldCAM doesn't check for updates, so look 
 
 - It works offline. It has no accounts, ads or usage tracking.
 - It reads and writes only files you pick, its own folder (autosave copies and settings), your installed fonts, and, when you ask for it, Fusion's add-ins folder.
+- A bug report (Help > Bugs and feedback) goes to ibilldthis.com only when you press Send, and holds only what its window shows.
 - Its installer is built by GitHub Actions from the code in this repository.

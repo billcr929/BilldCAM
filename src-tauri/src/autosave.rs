@@ -31,14 +31,14 @@ pub struct LeftCopy {
 }
 
 /// Write the whole file or change nothing: a crash part way leaves the old file as it was.
-pub fn write_whole(path: &Path, contents: &str) -> io::Result<()> {
+pub fn write_whole(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
     // Follow a shortcut link to the real file instead of replacing the link.
     let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let mut name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?.to_os_string();
     name.push(format!(".{}.tmp", process::id()));
     let tmp = path.with_file_name(name);
     let written = File::create(&tmp).and_then(|mut f| {
-        f.write_all(contents.as_bytes())?;
+        f.write_all(contents.as_ref())?;
         f.sync_all()
     });
     let done = written.and_then(|()| fs::rename(&tmp, &path));

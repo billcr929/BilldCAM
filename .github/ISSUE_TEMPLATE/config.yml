@@ -1,0 +1,6 @@
+# The app's own reports open a plain issue with the text filled in.
+blank_issues_enabled: true
+contact_links:
+  - name: Security problem
+    url: https://github.com/billcr929/BilldCAM/security/advisories/new
+    about: Only the maintainers can see it.

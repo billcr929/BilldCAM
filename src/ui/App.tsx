@@ -55,6 +55,7 @@ import { boardSpan, defaultStockSize, jobBounds, modelHeight, resolveStock, stoc
 import { jobMaterial, keepBit, materialFrom, type BitLibrary } from '../cam/bitLibrary';
 import { loadLibrary, loadMachine, saveEndAt, saveTravel, saveLibrary, saveMachine } from './library';
 import { SectionsContext, labelsOf, loadSections, machineFor, saveSections, sectionsUsed, startToolpath, withNeeds, type SectionId, type Sections } from './sections';
+import { openReport, setReportContext } from './report';
 import { SettingsScreen } from './SettingsScreen';
 import { loadSettings, saveSettings } from './settings';
 import { BitLibraryScreen } from './BitLibraryScreen';
@@ -1994,6 +1995,9 @@ export function App({ autosave }: { autosave: Autosaver }) {
     return () => window.removeEventListener('keydown', onKey);
   });
 
+  // Any new picture of the app is of this job, with these parts on.
+  useEffect(() => setReportContext({ job: baseName(jobPath ?? suggestedPath ?? 'Untitled.billd'), build: TEST_BUILD, view: sim ? 'simulator' : view, sections: [...sections] }));
+
   /** Menu items of a section, while it can be used. */
   const only = (id: SectionId, ...items: MenuItem[]) => (sections.has(id) ? items : []);
   const ops = ALL_OPS.filter((op) => op !== 'vcarve' || sections.has('vcarve'));
@@ -2076,7 +2080,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
       ],
     },
     { label: 'Settings', onSelect: () => setSettingsOpen(true) },
-    { label: 'Help', items: [{ label: 'About BilldCAM', onSelect: () => setAbout(true) }] },
+    { label: 'Help', items: [{ label: 'Bugs and feedback…', shortcut: 'Ctrl+Shift+B', onSelect: openReport }, { separator: true, label: '' }, { label: 'About BilldCAM', onSelect: () => setAbout(true) }] },
   ];
 
   const toolInUse = textDraft ? 'text' : tools.mode ? tools.mode : nesting ? 'nest' : nodesOn ? 'nodes' : closeOpen ? 'close' : offsetOpen ? 'off' : pattern && !pattern.id ? 'pat' : inlayDraft?.id === null ? 'inlay' : build && !build.stepId ? (build.kind === 'extrude' ? 'ext' : build.kind) : tool;
