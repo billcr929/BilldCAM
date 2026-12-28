@@ -644,7 +644,7 @@ describe('safe to run, round 2', () => {
         const p = { r: 3.175, stepover: so * 6.35, stepdown: 3, climb: true };
         const res = pocketRings(region, p);
         if (typeof res === 'string') throw new Error(res);
-        const swept = sweptByLoops(res.loops.map((l) => l.map(([x, y]) => ({ x: Math.round(x * 1000), y: Math.round(y * 1000) }))), p.r);
+        const swept = sweptByLoops(res.loops.map((l) => l.pts.map(([x, y]) => ({ x: Math.round(x * 1000), y: Math.round(y * 1000) }))), p.r);
         expect(areaMm2(minus(offset(res.allowed, p.r), swept)), `stepover ${so}, width ${w}`).toBeLessThan(0.05);
       }
     }

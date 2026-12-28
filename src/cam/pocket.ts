@@ -1,14 +1,15 @@
 // Pocket clearing: rings offset inward from the walls, cut from the middle out
 // so the last ring of every pass runs along the walls and leaves them clean.
 //
-// Each pass: ramp down in the middle (see ramp.ts), cut each ring, step out to the next ring
-// along a straight move that stays inside the area the tool may be in, and
-// finish on the wall ring. The next pass starts from there. Nothing ever goes
-// outside the area shrunk by the tool radius, so walls can't be gouged.
+// Each pass: ramp down in the middle (see ramp.ts), cut the rings in the order
+// pocketOrder.ts works out, staying down between them, and finish on the wall
+// rings. The next pass starts from there. Nothing ever goes outside the area
+// shrunk by the tool radius, so walls can't be gouged.
 
 import { PointInPolygonResult, areaPaths, pointInPolygon, type Path64, type Paths64 } from 'clipper2-ts';
-import { MIN_AREA, SCALE, areaMm2, meet, minus, offset, pieces, simplifyLoops, sweptByLoops } from './clip';
+import { MIN_AREA, SCALE, areaMm2, meet, minus, offset, pieces, rememberFor, simplifyLoops, sweptByLoops } from './clip';
 import { APPROACH, passDepths, type MoveList, type Pt } from './moves';
+import { orderRings, type Ring, type RingOrder } from './pocketOrder';
 import { LoopPath, helixLoop, rampAlong, rampLength, type Ramp } from './ramp';
 
 export interface CutParams {
@@ -36,12 +37,6 @@ export interface CutParams {
   readonly centres?: Paths64;
   /** The wood there is to clear, when some is already gone (rest machining). */
   readonly wood?: Paths64;
-}
-
-interface Loop {
-  pts: Pt[];
-  /** Order to cut in: larger first. */
-  rank: number;
 }
 
 const toPts = (p: Path64): Pt[] => p.map((q) => [q.x / SCALE, q.y / SCALE] as const);
@@ -78,20 +73,6 @@ export function segmentInside(area: Paths64, a: Pt, b: Pt): boolean {
   return true;
 }
 
-/** Start a closed loop at its point nearest p. */
-function rotateTo(pts: Pt[], p: Pt): Pt[] {
-  let best = 0;
-  let bd = Infinity;
-  pts.forEach((q, i) => {
-    const d = (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2;
-    if (d < bd) {
-      bd = d;
-      best = i;
-    }
-  });
-  return [...pts.slice(best), ...pts.slice(0, best)];
-}
-
 /** Half the width of a leftover too thin to be wood, mm: curves rounded to short lines leave these along long walls. */
 const HAIRLINE = 0.01;
 
@@ -110,11 +91,11 @@ function allCut(reach: Paths64, loops: readonly { rank: number; path: Path64 }[]
   return pieces(rest).every((piece) => areaMm2(piece) < 0.005 || areaMm2(offset(piece, -HAIRLINE / 2)) === 0);
 }
 
-/** The rings of one pass, in cutting order, or why the area can't be pocketed. */
-export function pocketRings(region: Paths64, p: CutParams): { loops: Pt[][]; allowed: Paths64 } | string {
+/** The rings of one pass, in no order, or why the area can't be pocketed. */
+export function pocketRings(region: Paths64, p: CutParams): { loops: Ring[]; allowed: Paths64 } | string {
   const allowed = p.centres ?? offset(region, -p.r);
   if (areaMm2(allowed) < MIN_AREA) return 'The bit is too big to fit';
-  const loops: Loop[] = [];
+  const loops: Ring[] = [];
   for (let k = 0; ; k++) {
     const ring = k === 0 ? allowed : offset(allowed, -k * p.stepover);
     if (areaMm2(ring) < 1e-6) break;
@@ -125,7 +106,7 @@ export function pocketRings(region: Paths64, p: CutParams): { loops: Pt[][]; all
   // between rings when the stepover is over half the bit) is cleared with
   // rings of its own, until nothing the tool can reach is left standing.
   const reach = p.wood ? meet(offset(allowed, p.r), p.wood) : offset(allowed, p.r);
-  const toPaths = (ls: readonly Loop[]) => ls.map((l) => l.pts.map(([x, y]) => ({ x: Math.round(x * SCALE), y: Math.round(y * SCALE) })));
+  const toPaths = (ls: readonly Ring[]) => ls.map((l) => l.pts.map(([x, y]) => ({ x: Math.round(x * SCALE), y: Math.round(y * SCALE) })));
   for (let round = 0; ; round++) {
     if (round === 0 && allCut(reach, loops.map((l) => ({ rank: l.rank, path: toPaths([l])[0]! })), p.r)) break;
     const left = pieces(minus(reach, sweptByLoops(toPaths(loops), p.r))).filter((piece) => areaMm2(piece) > 0.01 && areaMm2(offset(piece, -HAIRLINE)) > 0);
@@ -157,37 +138,7 @@ export function pocketRings(region: Paths64, p: CutParams): { loops: Pt[][]; all
       }
     }
   }
-  loops.sort((a, b) => b.rank - a.rank);
-  // Within one rank, go to the nearest ring next.
-  const ordered: Pt[][] = [];
-  let at: Pt | null = null;
-  let i = 0;
-  while (i < loops.length) {
-    let j = i;
-    while (j < loops.length && loops[j]!.rank === loops[i]!.rank) j++;
-    const group = loops.slice(i, j);
-    while (group.length) {
-      let best = 0;
-      if (at) {
-        let bd = Infinity;
-        group.forEach((l, gi) => {
-          for (const q of l.pts) {
-            const d = (q[0] - at![0]) ** 2 + (q[1] - at![1]) ** 2;
-            if (d < bd) {
-              bd = d;
-              best = gi;
-            }
-          }
-        });
-      }
-      const l = group.splice(best, 1)[0]!;
-      const pts: Pt[] = at ? rotateTo(l.pts, at) : l.pts;
-      ordered.push(pts);
-      at = pts[0]!;
-    }
-    i = j;
-  }
-  return { loops: ordered, allowed };
+  return { loops, allowed };
 }
 
 /**
@@ -195,7 +146,7 @@ export function pocketRings(region: Paths64, p: CutParams): { loops: Pt[][]; all
  * by ramping along the ring, else down a helix, else straight down. The bit is
  * brought to the ramp's start by `goTo`, at a height where nothing is left to cut.
  */
-function enter(pts: Pt[], z0: number, z: number, p: CutParams, allowed: Paths64, goTo: (at: Pt) => void, out: MoveList) {
+function enter(pts: readonly Pt[], z0: number, z: number, p: CutParams, allowed: Paths64, goTo: (at: Pt) => void, out: MoveList) {
   const start = pts[0]!;
   if (p.ramp && z0 - z > 1e-9) {
     const path = new LoopPath(pts);
@@ -227,7 +178,7 @@ function enter(pts: Pt[], z0: number, z: number, p: CutParams, allowed: Paths64,
 }
 
 /** The widest helix round a small ring that stays inside the area, or null. Narrower than the bit, so it leaves no core. */
-function helixFor(pts: Pt[], p: CutParams, allowed: Paths64): LoopPath | null {
+function helixFor(pts: readonly Pt[], p: CutParams, allowed: Paths64): LoopPath | null {
   const cx = pts.reduce((s, q) => s + q[0], 0) / pts.length;
   const cy = pts.reduce((s, q) => s + q[1], 0) / pts.length;
   const area = pts.reduce((s, a, i) => s + a[0] * pts[(i + 1) % pts.length]![1] - pts[(i + 1) % pts.length]![0] * a[1], 0);
@@ -246,32 +197,57 @@ function helixFor(pts: Pt[], p: CutParams, allowed: Paths64): LoopPath | null {
 export function pocket(region: Paths64, top: number, bottom: number, p: CutParams, out: MoveList, levels?: readonly number[]): string | null {
   const rings = pocketRings(region, p);
   if (typeof rings === 'string') return rings;
-  const { loops, allowed } = rings;
-  const linkArea = offset(allowed, 0.005);
+  const passes = levels ?? passDepths(top, bottom, p.stepdown);
+  // Parts of the pocket the bit can't get between are finished one at a time, nearest next.
+  const todo = pieces(rings.allowed).map((area) => ({ area, loops: [] as Ring[] }));
+  for (const loop of rings.loops) {
+    const [x, y] = loop.pts[0]!;
+    // A ring on the very edge can round to just outside.
+    (todo.find((t) => insideArea(t.area, x, y)) ?? todo.find((t) => insideArea(offset(t.area, 0.01), x, y)) ?? todo[0]!).loops.push(loop);
+  }
+  while (todo.length) {
+    const far = (t: (typeof todo)[number]) => (Number.isNaN(out.x) || !t.loops.length ? 0 : Math.min(...t.loops.map((l) => Math.hypot(l.pts[0]![0] - out.x, l.pts[0]![1] - out.y))));
+    const away = todo.map(far);
+    const [{ area, loops }] = todo.splice(away.indexOf(Math.min(...away)), 1) as [(typeof todo)[number]];
+    if (!loops.length) continue;
+    const linkArea = offset(area, 0.005);
+    const order = rememberFor(
+      `order ${p.r} ${p.stepover} ${p.climb} ${p.wood !== undefined}`,
+      [rings.allowed, area, p.wood ?? []],
+      () => orderRings(loops, { r: p.r, stepover: p.stepover, inside: (a, b) => segmentInside(linkArea, a, b), wood: p.wood }),
+      (o) => o.tracks.reduce((n, t) => n + t.pts.length + (t.via?.length ?? 0), 0),
+    );
+    clearArea(order, linkArea, area, passes, top, p, out);
+  }
+  out.retract();
+  return null;
+}
+
+/** Every pass of one area the bit can go all over without lifting. */
+function clearArea({ tracks, back }: RingOrder, linkArea: Paths64, area: Paths64, passes: readonly number[], top: number, p: CutParams, out: MoveList) {
   // Rapids come down to just above wood known to be gone: before the first
   // pass that is `clear` (never below the start), then the last finished pass.
   let approach = Math.max(top, p.clear ?? top) + APPROACH;
   let above = top;
-  for (const z of levels ?? passDepths(top, bottom, p.stepdown)) {
-    loops.forEach((pts, i) => {
-      const start = pts[0]!;
-      // Within a pass a link stays down only for a short step to the next ring: a
-      // long one would slot full width across wood not cut yet, so it lifts. (The
-      // first ring of the next pass is reached across the floor just cleared.)
-      const linked = (to: Pt) => !Number.isNaN(out.z) && out.z < out.safe - 1e-9 && segmentInside(linkArea, [out.x, out.y], to);
-      const near = (to: Pt) => Math.hypot(to[0] - out.x, to[1] - out.y) <= 2 * p.stepover + 1e-6;
-      if (i > 0 && near(start) && linked(start)) out.cut(start[0], start[1], z);
-      else {
-        // The first ring starts from the last pass's floor when it can; others come down from above.
-        const goTo = (to: Pt) => (i === 0 && linked(to) ? out.cut(to[0], to[1]) : out.travelTo(to[0], to[1], approach));
-        enter(pts, above, z, p, allowed, goTo, out);
+  passes.forEach((z, pass) => {
+    tracks.forEach(({ pts, via, down }, i) => {
+      if (via === null && !down) {
+        // A new way in. The next pass gets there over the floor the last one cleared, when it can.
+        const goTo = (to: Pt) => {
+          const stayDown = pass > 0 && i === 0;
+          if (stayDown && segmentInside(linkArea, [out.x, out.y], to)) out.cut(to[0], to[1]);
+          else if (stayDown && back && segmentInside(linkArea, back[back.length - 1] ?? [out.x, out.y], to)) for (const [x, y] of [...back, to]) out.cut(x, y);
+          else out.travelTo(to[0], to[1], approach);
+        };
+        enter(pts, above, z, p, area, goTo, out);
+      } else if (down) {
+        // Down onto floor cut in this pass, then across.
+        out.travelTo(down[0], down[1], approach);
+        out.plunge(z);
       }
-      for (let k = 1; k < pts.length; k++) out.cut(pts[k]![0], pts[k]![1], z);
-      out.cut(start[0], start[1], z);
+      for (const [x, y] of [...(via ?? []), ...pts]) out.cut(x, y, z);
     });
     approach = Math.min(approach, z + APPROACH);
     above = z;
-  }
-  out.retract();
-  return null;
+  });
 }

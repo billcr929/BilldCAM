@@ -36,6 +36,9 @@ export const areaMm2 = (p: Paths64) => Math.abs(areaPaths(p)) / (SCALE * SCALE);
 const memo = new AreaMemo(4_000_000);
 const known = (op: string, areas: readonly Paths64[], work: () => Paths64) => memo.ask(op, areas, work, corners);
 
+/** An answer of any kind worked out from areas and the numbers in `op`, remembered with the rest. `sizeOf` counts its points. */
+export const rememberFor = <R>(op: string, areas: readonly Paths64[], work: () => R, sizeOf: (r: R) => number): R => memo.ask(op, areas, work, sizeOf);
+
 export const unite = (a: Paths64, b: Paths64 = []) => known('unite', [a, b], () => union(a, b, FillRule.NonZero));
 export const minus = (a: Paths64, b: Paths64) => known('minus', [a, b], () => difference(a, b, FillRule.NonZero));
 export const meet = (a: Paths64, b: Paths64) => known('meet', [a, b], () => intersect(a, b, FillRule.NonZero));
