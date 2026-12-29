@@ -783,7 +783,9 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
     for (let k = 1; !error && sf && k <= sf.passes + (sf.repeat ? 1 : 0); k++) {
       list.stage++;
       const left = sideLeave - Math.min(k, sf.passes) * sf.step!;
-      const fp = { ...p, r: radius + Math.max(0, left), climb: sf.reverse ? !climb : climb, stepdown: sf.depth ?? p.stepdown };
+      const again = k > sf.passes;
+      // Bill (12-28): a repeat runs where the last pass already cut, so it comes down there at rapid and goes round once at the bottom.
+      const fp = { ...p, r: radius + Math.max(0, left), climb: sf.reverse ? !climb : climb, stepdown: again ? Infinity : (sf.depth ?? p.stepdown), ...(again ? { ramp: null, clear: bottom } : {}) };
       error = profile(region, from, bottom, side, fp, tabs, list, tabPlan, others);
     }
     list.feed = undefined;
