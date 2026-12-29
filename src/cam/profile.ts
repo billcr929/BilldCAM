@@ -432,7 +432,8 @@ export function profile(
     const depths = passDepths(top, bottom, p.stepdown, p.evenPasses);
     if (!depths.length) continue;
     // Come down only to just above wood known to be gone, then feed down.
-    out.travelTo(pts[0]![0], pts[0]![1], Math.max(top, p.clear ?? top) + APPROACH);
+    // Below `top` only where that wood is known to be gone, as for a repeat of a finishing pass.
+    out.travelTo(pts[0]![0], pts[0]![1], (p.clear ?? top) + APPROACH);
     let from = 0;
     let z0 = top;
     let slope = 0;
