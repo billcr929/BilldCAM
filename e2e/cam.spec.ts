@@ -522,3 +522,76 @@ test('a job with settings this version can’t read opens only as a copy', async
   const [download] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')]);
   expect(download.suggestedFilename()).toBe('cabinet (copy).billd');
 });
+
+test('Save and Cancel at the bottom of a toolpath’s settings (Bill, 12-30)', async ({ page }) => {
+  await buildCoaster(page);
+  await cam(page).getByRole('button', { name: 'Set up' }).click();
+  await page.getByRole('group', { name: 'Stock setup' }).getByRole('button', { name: 'OK' }).click();
+  await cam(page).getByRole('button', { name: 'Suggest' }).click();
+  await cam(page).getByRole('button', { name: 'OK' }).click();
+  const toolpaths = () => page.evaluate(() => (window as unknown as { billdcam: { getDocument(): { toolpaths: { name: string; feed?: number }[] } } }).billdcam.getDocument().toolpaths);
+  const before = await toolpaths();
+
+  // Cancel: the changes show while editing, then the toolpath is as it was.
+  await cam(page).getByRole('button', { name: 'Settings for Pocket1' }).click();
+  await cam(page).getByLabel('Toolpath name').fill('Changed');
+  await cam(page).getByLabel('Toolpath name').press('Enter');
+  await cam(page).getByLabel('Feed rate').fill('33');
+  await cam(page).getByLabel('Feed rate').press('Enter');
+  await expect(cam(page).getByText('Changed')).toBeVisible();
+  await cam(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(cam(page).getByLabel('Toolpath name')).toHaveCount(0);
+  expect(await toolpaths()).toEqual(before);
+
+  // Save keeps them and closes.
+  await cam(page).getByRole('button', { name: 'Settings for Pocket1' }).click();
+  await cam(page).getByLabel('Feed rate').fill('33');
+  await cam(page).getByLabel('Feed rate').press('Enter');
+  await cam(page).getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(cam(page).getByLabel('Toolpath name')).toHaveCount(0);
+  expect((await toolpaths()).find((t) => t.name === 'Pocket1')!.feed).toBeCloseTo(33 * 25.4, 3);
+
+  // A new toolpath is not kept on Cancel.
+  await cam(page).getByLabel('New toolpath').selectOption('pocket');
+  await clickAt(page, 0.5, 0.5);
+  await expect(cam(page).getByText('Pocket 2')).toBeVisible();
+  await cam(page).getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(cam(page).getByText('Pocket 2')).toHaveCount(0);
+  expect(await toolpaths()).toHaveLength(2);
+});
+
+test('saves G-code for the selected toolpaths only (Bill, 12-30)', async ({ page }) => {
+  await buildCoaster(page);
+  await cam(page).getByRole('button', { name: 'Set up' }).click();
+  await page.getByRole('group', { name: 'Stock setup' }).getByRole('button', { name: 'OK' }).click();
+  await cam(page).getByRole('button', { name: 'Suggest' }).click();
+  await cam(page).getByRole('button', { name: 'OK' }).click();
+  const names = async () => {
+    const wait = page.waitForEvent('download');
+    await page.getByRole('dialog').getByRole('button', { name: 'One file per toolpath' }).click();
+    return [(await wait).suggestedFilename()];
+  };
+  // Nothing picked: no box, every ticked toolpath.
+  await cam(page).getByRole('button', { name: 'Save G-code' }).click();
+  await expect(page.getByRole('dialog').getByLabel('Selected toolpaths only')).toHaveCount(0);
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+
+  // One picked, the box ticked: one file.
+  await page.getByTestId('toolpath-1').locator('.tp-main').click({ position: { x: 40, y: 8 } });
+  await cam(page).getByRole('button', { name: 'Save G-code' }).click();
+  await page.getByRole('dialog').getByLabel('Selected toolpaths only').check();
+  expect(await names()).toEqual([expect.stringContaining('extrude1-outline')]);
+
+  // Ctrl picks a second row as well: both are saved.
+  await page.getByTestId('toolpath-0').locator('.tp-main').click({ position: { x: 40, y: 8 }, modifiers: ['Control'] });
+  await expect(page.locator('.tp-row.picked')).toHaveCount(2);
+  await cam(page).getByRole('button', { name: 'Save G-code' }).click();
+  await page.getByRole('dialog').getByLabel('Selected toolpaths only').check();
+  const downloads: string[] = [];
+  page.on('download', (d) => downloads.push(d.suggestedFilename()));
+  await page.getByRole('dialog').getByRole('button', { name: 'One file per toolpath' }).click();
+  await expect.poll(() => downloads.length).toBe(2);
+  // Without the box, every ticked toolpath again.
+  await cam(page).getByRole('button', { name: 'Save G-code' }).click();
+  await expect(page.getByRole('dialog').getByLabel('Selected toolpaths only')).not.toBeChecked();
+});

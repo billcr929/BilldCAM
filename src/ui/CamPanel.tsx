@@ -71,9 +71,14 @@ interface Props {
   /** The toolpath (id) whose settings are open. */
   expanded: string | null;
   onExpand(id: string | null): void;
+  /** Close the open toolpath's settings: keep the changes, or put it back as it was when they opened. */
+  onEndEdit?(keep: boolean): void;
   /** The row picked in the list (feature key), drawn stronger on the canvas. */
   picked: string | null;
   onPick(key: string | null): void;
+  /** Rows picked with Ctrl or Shift as well. */
+  morePicked?: readonly string[];
+  onPickMore?(key: string): void;
   dispatch(cmd: Command): string | null;
   onError(message: string): void;
   /** How a job longer than the machine is split, or why it can't be. */
@@ -249,7 +254,7 @@ export function CamPanel(props: Props) {
         key={key + (tp?.id ?? 'new')}
         className={
           'tp-row' +
-          (picked === key ? ' picked' : '') +
+          (picked === key || props.morePicked?.includes(key) ? ' picked' : '') +
           (r.error && !r.pending ? ' bad' : '') +
           (tp && !tp.enabled ? ' off' : '') +
           (drag && dropAt === index && drag !== tp?.id ? (dropBelow ? ' drop-after' : ' drop-before') : '')
@@ -281,7 +286,13 @@ export function CamPanel(props: Props) {
         }}
         onDragEnd={endDrag}
       >
-        <div className="tp-main" onClick={() => onPick(picked === key ? null : key)}>
+        <div
+          className="tp-main"
+          onClick={(e) => {
+            if ((e.ctrlKey || e.metaKey || e.shiftKey) && !proposal && props.onPickMore) props.onPickMore(key);
+            else onPick(picked === key && !props.morePicked?.length ? null : key);
+          }}
+        >
           {!proposal && (
             <span
               className="drag-handle"
@@ -380,6 +391,7 @@ export function CamPanel(props: Props) {
             sides={!!two}
             onSide={props.onSide}
             onInlay={props.onInlay}
+            onEndEdit={props.onEndEdit}
           />
         )}
       </li>
@@ -786,6 +798,7 @@ interface SettingsProps {
   sides: boolean;
   onSide(side: Side): void;
   onInlay(id: string): void;
+  onEndEdit?(keep: boolean): void;
 }
 
 function SettingsForm(props: SettingsProps) {
@@ -1218,6 +1231,18 @@ function SettingsForm(props: SettingsProps) {
           </button>
         )}
       </div>
+      {props.onEndEdit && (
+        // Bill (12-30): changes show as they are made; Save keeps them, Cancel puts the toolpath back as it was.
+        <div className="form-row tp-foot">
+          <span className="grow" />
+          <button className="btn" onClick={() => props.onEndEdit!(false)}>
+            Cancel
+          </button>
+          <button className="btn pri" onClick={() => props.onEndEdit!(true)}>
+            Save
+          </button>
+        </div>
+      )}
     </div>
   );
 }

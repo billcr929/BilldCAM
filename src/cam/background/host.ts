@@ -133,12 +133,17 @@ export class PlanHost {
     this.say({ kind: 'plan', seq, plan: p.plan }, p.hand);
   }
 
-  private async makeFiles({ ask: { id, ask }, doc, plan }: PlanHost['files'][number]) {
+  private async makeFiles({ ask: { id, ask }, doc: whole, plan: wholePlan }: PlanHost['files'][number]) {
     const { seq } = this;
     const { carver, atOnce } = this.carve;
-    const { every, programName, mode, machine } = ask;
+    const { every, programName, mode, machine, only } = ask;
+    // Bill (12-30): selected toolpaths only. Each plans the same alone (they are independent), so the others are simply left out.
+    const doc = only ? onlyThese(whole, only) : whole;
+    const plan = only ? undefined : wholePlan;
+    // Other boards' toolpaths can't be picked here, so only the open board.
+    const all = only ? null : every;
     const steps = function* (): Generator<PlanStep, readonly GcodeFile[] | string> {
-      if (every !== null && doc.boards) return yield* boardSteps(doc, every, mode, machine, atOnce);
+      if (all !== null && doc.boards) return yield* boardSteps(doc, all, mode, machine, atOnce);
       if (doc.sheets && doc.sheets.count > 1) return yield* sheetSteps(doc, programName, mode, machine, atOnce);
       return exportGcode(doc, plan ?? (yield* planSteps(doc, carver)), programName, mode, machine);
     };
@@ -155,3 +160,6 @@ export class PlanHost {
     this.say({ kind: 'inlay', id: now.ask.id, problem });
   }
 }
+
+/** The job with every toolpath but these unticked. */
+export const onlyThese = (doc: BilldDocument, ids: readonly string[]): BilldDocument => ({ ...doc, toolpaths: doc.toolpaths.map((t) => (t.enabled && !ids.includes(t.id) ? { ...t, enabled: false } : t)) });
