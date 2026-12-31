@@ -8,6 +8,7 @@ import type { Vec } from '../core/geometry';
 import type { BilldDocument } from '../core/model';
 import { boundsOf, resolveCurve } from '../core/sketchQuery';
 import { resizeCommand, selectionSize, type SelectionSize, type SizeField } from '../core/shapeSize';
+import { AnchorGrid } from './AnchorGrid';
 import { backToDrawing, redBox, useBoxText, useLengthText, useRefused } from './fields';
 import { formatLength, type Units } from '../core/units';
 import { readBox, type BoxKind } from '../core/expr';
@@ -18,6 +19,9 @@ interface Props {
   selection: ReadonlySet<string>;
   /** How many things are picked (an area counts once), for the label. */
   count: number;
+  /** The spot on what is picked that a drag goes by. */
+  dragFrom: { readonly fx: number; readonly fy: number };
+  onDragFrom(fx: number, fy: number): void;
   /** Width and height change together. */
   lock: boolean;
   onLock(lock: boolean): void;
@@ -32,7 +36,7 @@ interface Props {
   onError(message: string): void;
 }
 
-export function SelectionBar({ doc, selection, count, lock, onLock, open, onCloseShapes, hasText, onEditText, dispatch, onError }: Props) {
+export function SelectionBar({ doc, selection, count, dragFrom, onDragFrom, lock, onLock, open, onCloseShapes, hasText, onEditText, dispatch, onError }: Props) {
   const names = variableLookup(doc.variables);
   const dx = useLengthText(doc.units, '', names);
   const dy = useLengthText(doc.units, '', names);
@@ -153,6 +157,11 @@ export function SelectionBar({ doc, selection, count, lock, onLock, open, onClos
       <button className="btn small" onClick={() => send(mirrorAbout(center, 'y'))}>
         Flip V
       </button>
+      <span className="opts-sep" />
+      <span className="drag-from">
+        Drag from
+        <AnchorGrid label="Drag from" fx={dragFrom.fx} fy={dragFrom.fy} onPick={onDragFrom} />
+      </span>
       {open > 0 && (
         <>
           <span className="opts-sep" />

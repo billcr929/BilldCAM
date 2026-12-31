@@ -219,6 +219,10 @@ select.fld { padding: 0 4px; }
 .anchor-grid { display: grid; grid-template-columns: repeat(3, 22px); grid-template-rows: repeat(3, 22px); gap: 0; padding: 6px; border: 1.5px dashed #B07A3B; border-radius: 3px; background: rgba(176,122,59,.06); }
 .anchor { width: 22px; height: 22px; border: none; background: none; cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0; }
 .anchor::before { content: ''; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid #8A929C; background: #fff; }
+.drag-from { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: #3B4450; }
+.drag-from .anchor-grid { grid-template-columns: repeat(3, 15px); grid-template-rows: repeat(3, 15px); padding: 1px; border: 1px solid #C9CED5; background: none; }
+.drag-from .anchor { width: 15px; height: 15px; }
+.drag-from .anchor::before { width: 7px; height: 7px; }
 .anchor.on::before { background: #177274; border-color: #177274; }
 .stock-sum { display: flex; flex-direction: column; gap: 2px; }
 .tp-list { list-style: none; margin: 0; padding: 0 6px; }

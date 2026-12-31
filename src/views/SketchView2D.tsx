@@ -7,8 +7,8 @@
 
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { applyCommand, type Command } from '../core/commands';
-import { scaleAbout, stretchAbout, translate } from '../core/editCommands';
-import { arcThrough, dist, sub, type Box, type Vec } from '../core/geometry';
+import { lettingGo, scaleAbout, stretchAbout, translate } from '../core/editCommands';
+import { add, arcThrough, dist, sub, type Box, type Vec } from '../core/geometry';
 import { curveEnds, curvePointIds, type BilldDocument } from '../core/model';
 import type { AddCurves } from '../core/sketchCommands';
 import { isSplit, shapePicker } from '../core/areas';
@@ -82,6 +82,8 @@ interface Props {
   options: ToolOptions;
   onOptions(options: ToolOptions): void;
   selection: ReadonlySet<string>;
+  /** Which point of what is dragged lands on snaps: 0 to 1 across and up its box. */
+  dragFrom: { readonly fx: number; readonly fy: number };
   /** Closed areas of the sketch, worked out by the app from the model. */
   regions: readonly Region[];
   /** The sketch with a pattern being set up; its copies (`dashed`) are drawn dashed. */
@@ -222,7 +224,8 @@ interface Hover {
 type Press =
   | { kind: 'box'; screen: Vec; world: Vec }
   | { kind: 'point'; screen: Vec; world: Vec; pointId: string; moved: boolean }
-  | { kind: 'move'; screen: Vec; world: Vec; grab: Vec; ids: string[]; moved: boolean }
+  /** `base`: the point of what is dragged that lands on snaps, chosen in the selection bar. */
+  | { kind: 'move'; screen: Vec; world: Vec; base: Vec; ids: string[]; snaps: readonly SnapTarget[]; moved: boolean }
   | { kind: 'resize'; screen: Vec; world: Vec; ids: string[]; box: Box; handle: Handle; even: boolean; grab: Vec; moved: boolean }
   | { kind: 'radius'; screen: Vec; world: Vec; id: string; center: Vec; r: number; moved: boolean }
   | { kind: 'offset'; screen: Vec; world: Vec; moved: boolean }
@@ -303,6 +306,8 @@ export function SketchView2D(props: Props) {
     );
   const docBox = useMemo(() => boxIn(doc), [doc, pickedIds]);
   const shownBox = useMemo(() => (shown === doc ? docBox : boxIn(shown)), [shown, doc, docBox, pickedIds]);
+  /** The point a drag of what is in this box goes by. */
+  const dragBase = (b: Box): Vec => [b.minX + (b.maxX - b.minX) * props.dragFrom.fx, b.minY + (b.maxY - b.minY) * props.dragFrom.fy];
   const handleSpots = (b: Box): { h: Handle; s: Vec }[] => {
     if (!cam) return [];
     return HANDLES.map((h) => {
@@ -577,6 +582,7 @@ export function SketchView2D(props: Props) {
     if (showHandles) {
       const b = shownBox;
       if (b) drawHandles(ctx, handleSpots(b).map((x) => x.s));
+      if (b) drawDragBase(ctx, worldToScreen(cam, size, ...dragBase(b)));
       const pr = press.current;
       if (b && hover && pr && (pr.kind === 'resize' || pr.kind === 'radius') && pr.moved) {
         const text =
@@ -729,6 +735,24 @@ export function SketchView2D(props: Props) {
     return out;
   };
 
+  /** Is this the centre of a picked circle or arc? */
+  const pickedCenter = (pointId: string): boolean =>
+    selectedCurveIds().some((id) => {
+      const c = doc.sketch.curves[id];
+      return (c?.kind === 'circle' || c?.kind === 'arc') && c.center === pointId;
+    });
+
+
+  const startMove = (screen: Vec, world: Vec, ids: string[]): Press => {
+    const b = boundsOf(ids.flatMap((id) => (doc.sketch.curves[id] ? [resolveCurve(doc.sketch, doc.sketch.curves[id]!)] : [])));
+    // It lands on everything that stays where it is.
+    const moving = movingPoints(ids);
+    for (const p of lettingGo(doc, ids).keys()) moving.delete(p);
+    const picked = new Set(ids);
+    const curves = Object.fromEntries(Object.entries(doc.sketch.curves).filter(([id, c]) => !picked.has(id) && !curvePointIds(c).some((p) => moving.has(p))));
+    return { kind: 'move', screen, world, base: b ? dragBase(b) : world, ids, snaps: snapTargets({ ...doc, sketch: { ...doc.sketch, curves } }), moved: false };
+  };
+
   const overLabel = (screen: Vec): BoardLabel | null =>
     cam && tool === 'select' && !offsetMode && props.boardLabels && camOverlay?.labels ? labelAt(cam, size, camOverlay.labels, screen) : null;
 
@@ -818,6 +842,9 @@ export function SketchView2D(props: Props) {
       // The handle sits a little outside the box: drag the box edge, not the handle, onto snaps.
       const grab = sub(world, handleAt(b, handle.h));
       press.current = { kind: 'resize', screen, world, ids, box: b, handle: handle.h, even, grab, moved: false };
+    } else if (grab?.pointId && !e.shiftKey && !e.altKey && pickedCenter(grab.pointId)) {
+      // The centre of a picked circle moves what is picked, not the other circles on that centre.
+      press.current = startMove(screen, world, selectedCurveIds());
     } else if (grab?.pointId && !e.shiftKey && !e.altKey) {
       press.current = { kind: 'point', screen, world, pointId: grab.pointId, moved: false };
     } else if (hit && hit.kind === 'circle' && !e.shiftKey && !e.altKey && selectedCurveIds().every((id) => id === hit.id)) {
@@ -826,7 +853,7 @@ export function SketchView2D(props: Props) {
       onSelect(new Set([hit.id]));
     } else if (hit && !e.shiftKey && !e.altKey) {
       const ids = selection.has(hit.id) ? selectedCurveIds() : [...whole(hit.id)];
-      press.current = { kind: 'move', screen, world, grab: snapAt(world).p, ids, moved: false };
+      press.current = startMove(screen, world, ids);
     } else {
       const r = !e.shiftKey && !e.altKey && !offsetMode && !props.picking ? reliefAt(world) : null;
       if (r && r.id === props.relief) press.current = { kind: 'relief', screen, world, grab: snapAt(world).p, id: r.id, from: [r.x, r.y], moved: false };
@@ -923,9 +950,8 @@ export function SketchView2D(props: Props) {
       }
       if (pr.kind === 'move' && far) {
         pr.moved = true;
-        const skip = movingPoints(pr.ids);
-        const s = snapAt(world, targets.filter((t) => !(t.pointId && skip.has(t.pointId)) && t.kind !== 'mid' && t.kind !== 'quad'));
-        const [dx, dy] = sub(s.p, pr.grab);
+        const s = snapAt(add(pr.base, sub(world, pr.world)), pr.snaps);
+        const [dx, dy] = sub(s.p, pr.base);
         setDragCmd({ type: 'transformCurves', ids: pr.ids, m: translate(dx, dy) });
         setHover({ world, screen, snapped: s, curveId: null, areaKey: null });
         return;
@@ -1600,6 +1626,21 @@ function drawDepth(
     ctx.fill('evenodd');
   }
   ctx.restore();
+}
+
+/** The point a drag goes by. */
+function drawDragBase(ctx: CanvasRenderingContext2D, [x, y]: Vec) {
+  ctx.strokeStyle = theme.accent;
+  ctx.fillStyle = theme.canvas;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(x, y, 5, 0, 2 * Math.PI);
+  ctx.fill();
+  ctx.moveTo(x - 8, y);
+  ctx.lineTo(x + 8, y);
+  ctx.moveTo(x, y - 8);
+  ctx.lineTo(x, y + 8);
+  ctx.stroke();
 }
 
 function drawHandles(ctx: CanvasRenderingContext2D, spots: readonly Vec[]) {

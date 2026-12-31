@@ -146,3 +146,47 @@ describe('curves', () => {
     expect(xy(moved, 'P4')).toEqual([15, 5]);
   });
 });
+
+describe('moving something that shares a point with others', () => {
+  const at = (doc: BilldDocument, id: string) => resolveCurve(doc.sketch, doc.sketch.curves[id]!);
+  const move = (doc: BilldDocument, ids: string[], dx = 5, dy = 3) => run(doc, { type: 'transformCurves', ids, m: translate(dx, dy) });
+  // Two circles on one centre, P2: C3 (r 10), C4 (r 6).
+  const rings = run(createDocument(), { type: 'addCurves', points: [{ x: 0, y: 0 }], curves: [{ kind: 'circle', center: 0, r: 10 }, { kind: 'circle', center: 0, r: 6 }] });
+
+  it('leaves the other circle on the same centre where it is, whichever is picked', () => {
+    for (const [mine, other] of [['C3', 'C4'], ['C4', 'C3']] as const) {
+      const d = move(deepFreeze(rings), [mine]);
+      expect(at(d, mine)).toMatchObject({ center: [5, 3] });
+      expect(at(d, other)).toEqual(at(rings, other));
+    }
+  });
+  it('keeps them together when both are picked, or when one is only sized', () => {
+    const both = move(rings, ['C3', 'C4']);
+    expect(both.sketch.points).toEqual({ P2: { id: 'P2', x: 5, y: 3 } });
+    const sized = run(rings, { type: 'transformCurves', ids: ['C4'], m: scaleAbout([0, 0], 1.2) });
+    expect(sized.sketch.points).toEqual(rings.sketch.points);
+  });
+  // C4 is on corner P3 of the square.
+  const corner = run(base, { type: 'addCurves', points: [{ id: 'P3' }], curves: [{ kind: 'circle', center: 0, r: 2 }] });
+  const hole = Object.values(corner.sketch.curves).find((c) => c.kind === 'circle' && c.center === 'P3')!.id;
+  it('takes a circle off a corner and leaves the square, and the other way round', () => {
+    const off = move(corner, [hole]);
+    for (const id of ['C6', 'C7', 'C8', 'C9']) expect(at(off, id)).toEqual(at(corner, id));
+    expect(at(off, hole)).toMatchObject({ center: [15, 3] });
+    const left = move(corner, ['C6', 'C7', 'C8', 'C9']);
+    expect(at(left, hole)).toEqual(at(corner, hole));
+    // The corner keeps its name, for fillets and dimensions.
+    expect(xy(left, 'P3')).toEqual([15, 3]);
+  });
+  it('parts two whole shapes that meet at a corner', () => {
+    const two = run(base, { type: 'addCurves', points: [{ id: 'P4' }, { x: 20, y: 10 }, { x: 20, y: 20 }], curves: [{ kind: 'line', a: 0, b: 1 }, { kind: 'line', a: 1, b: 2 }, { kind: 'line', a: 2, b: 0 }] });
+    const tri = Object.keys(two.sketch.curves).filter((id) => !base.sketch.curves[id]);
+    const d = move(two, tri);
+    for (const id of ['C6', 'C7', 'C8', 'C9']) expect(at(d, id)).toEqual(at(two, id));
+  });
+  it('still stretches the lines joined to one that moves', () => {
+    const d = move(base, ['C6'], 0, -4);
+    expect(xy(d, 'P2')).toEqual([0, -4]);
+    expect(at(d, 'C7')).toMatchObject({ a: [10, -4], b: [10, 10] });
+  });
+});

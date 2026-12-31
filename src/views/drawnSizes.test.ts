@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { applyCommand, type Command } from '../core/commands';
 import { dimensionShape } from '../core/dimensionPlace';
 import type { Vec } from '../core/geometry';
+import { translate } from '../core/editCommands';
 import { createDocument, type BilldDocument, type Dimension } from '../core/model';
 import { resizeCommand, selectionSize } from '../core/shapeSize';
 import { loadSolver } from '../core/solver';
@@ -139,4 +140,20 @@ describe('sizes typed while drawing', () => {
     if (cmd.type !== 'addCurves') throw new Error();
     expect(applyCommand(start, { ...cmd, sizes: [{ ...cmd.sizes![0]!, curve: 3 }] }).ok).toBe(false);
   });
+});
+
+it('moves one of two typed circles on a centre by itself, sizes kept', () => {
+  const one = draw(start, 'circle', [10, 10], [15, 10], { diameter: 20 });
+  const [center] = Object.keys(one.sketch.points);
+  const cmd = command('circle', [10, 10], [15, 10], { diameter: 12 }) as Extract<Command, { type: 'addCurves' }>;
+  const two = run(one, { ...cmd, points: [{ id: center! }] });
+  const ids = Object.keys(two.sketch.curves);
+  const moved = run(two, { type: 'transformCurves', ids: [ids[1]!], m: translate(7, -2) });
+  const where = ids.map((id) => {
+    const c = moved.sketch.curves[id]!;
+    if (c.kind !== 'circle') throw new Error('not a circle');
+    return [c.r, moved.sketch.points[c.center]!.x, moved.sketch.points[c.center]!.y];
+  });
+  expect(where).toEqual([[10, 10, 10], [6, 17, 8]]);
+  expect(dims(moved).map((d) => d.value)).toEqual([20, 12]);
 });

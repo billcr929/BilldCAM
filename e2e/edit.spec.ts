@@ -189,7 +189,7 @@ test('drags the selection handles to stretch and scale', async ({ page }) => {
   ].sort((a, b) => a[0]! - b[0]! || a[1]! - b[1]!));
   await expect(page.getByRole('group', { name: 'Selection' }).getByLabel('W')).toHaveValue('4.000');
   // Typing a height stretches about the middle.
-  const h = page.getByRole('group', { name: 'Selection' }).getByLabel('H');
+  const h = page.getByRole('group', { name: 'Selection' }).getByLabel('H', { exact: true });
   await h.fill('3');
   await h.press('Enter');
   expect(inches(await getDoc(page))[0]).toEqual([1, 0]);

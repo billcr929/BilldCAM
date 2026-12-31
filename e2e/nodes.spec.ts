@@ -59,7 +59,7 @@ test('imported artwork comes in picked, and sizes in proportion', async ({ page 
   await expect(sel).toContainText('4 selected');
   await sel.getByLabel('W').fill('4');
   await sel.getByLabel('W').press('Enter');
-  await expect(sel.getByLabel('H')).toHaveValue('2.000');
+  await expect(sel.getByLabel('H', { exact: true })).toHaveValue('2.000');
 });
 
 test('closes gaps in imported shapes', async ({ page }) => {

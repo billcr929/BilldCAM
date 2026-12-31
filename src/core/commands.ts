@@ -3,7 +3,7 @@
 // It is pure: same document + same command = same result, nothing mutated.
 
 import { LAYER_COLORS, curvePointIds, type BilldDocument, type Layer, findLayer } from './model';
-import { type MovePoints, type TransformCurves } from './editCommands';
+import { letGo, type MovePoints, type TransformCurves } from './editCommands';
 import { addCurves, withoutLayerCurves, type AddCurves, type DeleteCurves } from './sketchCommands';
 import { applyNodeCommand, tidyImport, type NodeCommand } from './nodeCommands';
 import type { TrimCurve } from './trim';
@@ -96,6 +96,18 @@ const LETTERS = 'Part of text; convert it to shapes first';
 
 /** Run a command, then bring every number that comes from an equation up to date, and the sketch in line with its dimensions and constraints. */
 export function applyCommand(doc: BilldDocument, cmd: Command): CommandResult {
+  if (cmd.type === 'transformCurves') {
+    // Shapes that only share a point come apart first, so the rest sees a plain move.
+    const apart = letGo(doc, { ...cmd, ids: cmd.ids.filter((id) => !patternOf(doc, id)) });
+    if (apart !== doc) {
+      const r = change(apart, cmd);
+      return r.ok ? r : fail(doc, r.error);
+    }
+  }
+  return change(doc, cmd);
+}
+
+function change(doc: BilldDocument, cmd: Command): CommandResult {
   const r = run(doc, cmd);
   if (!r.ok || r.doc === doc) return r;
   const held = keepsSides(doc, r.doc, cmd);

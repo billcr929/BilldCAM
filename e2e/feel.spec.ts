@@ -336,3 +336,33 @@ test('the origin shows over a shape and points the way when it is out of view', 
     return dark;
   }).toBeGreaterThan(3);
 });
+
+test('dragging one of two circles on a centre moves it alone, by its middle or another spot', async ({ page }) => {
+  await page.keyboard.press('c');
+  for (const r of [3, 2]) {
+    await click(page, 5, 5);
+    await click(page, 5 + r, 5);
+  }
+  await page.keyboard.press('Escape');
+  expect(Object.keys((await getDoc(page)).sketch.points)).toHaveLength(1);
+  const circles = async () => {
+    const { points, curves } = (await getDoc(page)).sketch as unknown as { points: Record<string, { x: number; y: number }>; curves: Record<string, { center: string; r: number }> };
+    return Object.values(curves).map((c) => [c.r, points[c.center]!.x, points[c.center]!.y].map((v) => Number((v / 25.4).toFixed(3))));
+  };
+  const drag = async (from: [number, number], to: [number, number]) => {
+    await page.mouse.move(...(await at(page, ...from)));
+    await page.mouse.down();
+    await page.mouse.move(...(await at(page, ...to)), { steps: 5 });
+    await page.mouse.up();
+  };
+  await click(page, 7, 5);
+  await drag([5, 5], [8, 9]);
+  expect(await circles()).toEqual([[3, 5, 5], [2, 8, 9]]);
+
+  // By its bottom left corner: that is what lands on the origin.
+  await page.getByRole('group', { name: 'Drag from' }).getByRole('button', { name: 'Front left' }).click();
+  await drag([8, 9], [2.02, 2.03]);
+  expect(await circles()).toEqual([[3, 5, 5], [2, 2, 2]]);
+  await page.keyboard.press('Control+z');
+  expect(await circles()).toEqual([[3, 5, 5], [2, 8, 9]]);
+});

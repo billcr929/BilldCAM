@@ -151,6 +151,8 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const [nodesOn, setNodesOn] = useState(false);
   const [rawNodes, setNodes] = useState<ReadonlySet<string>>(new Set());
   /** Width and height of the selection change together. */
+  /** Where on a shape a drag goes by; the middle until another spot is picked. */
+  const [dragFrom, setDragFrom] = useState({ fx: 0.5, fy: 0.5 });
   const [lockSize, setLockSize] = useState(false);
   const [ghost, setGhost] = useState<AddCurves | null>(null);
   /** The text being typed, in the text panel. */
@@ -2209,6 +2211,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
               onPattern={sections.has('patterns') ? openPattern : undefined}
               ghostSolid={textDraft !== null}
               snapToGrid={snapToGrid}
+              dragFrom={dragFrom}
               keepSizes={sections.has('dimensions')}
               onSelect={(ids) => {
                 rowPickedLast.current = false;
@@ -2361,7 +2364,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
             <DepthControl mode={shownDepth} onMode={setDepthMode} levels={depthLevels} units={doc.units} under={depthSide === 'bottom'} />
           )}
           {view === '2d' && !stockDraft && !offsetOpen && !closeOpen && !nodesOn && !build && !pattern && !nesting && !inlayDraft && !tools.mode && !textDraft && tool === 'select' && selectedCurves.size > 0 && (
-            <SelectionBar doc={doc} selection={selectedCurves} count={pickedCount} lock={lockSize} onLock={setLockSize} open={sections.has('nodes') ? openCount : 0} onCloseShapes={openCloseShapes} hasText={pickedTexts.length > 0} onEditText={pickedTexts.length === 1 && pickedCount === 1 ? () => openText(pickedTexts[0]!.id) : undefined} dispatch={store.dispatch} onError={showError} />
+            <SelectionBar doc={doc} selection={selectedCurves} count={pickedCount} dragFrom={dragFrom} onDragFrom={(fx, fy) => setDragFrom({ fx, fy })} lock={lockSize} onLock={setLockSize} open={sections.has('nodes') ? openCount : 0} onCloseShapes={openCloseShapes} hasText={pickedTexts.length > 0} onEditText={pickedTexts.length === 1 && pickedCount === 1 ? () => openText(pickedTexts[0]!.id) : undefined} dispatch={store.dispatch} onError={showError} />
           )}
           {toast && (
             <div className="toast" role="status">

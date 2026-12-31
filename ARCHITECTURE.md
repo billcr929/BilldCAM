@@ -15,6 +15,8 @@ What is *not* in the model: camera position, zoom, which view is showing, which 
 
 Everything drawn lives in `doc.sketch` (`src/core/model.ts`): a table of **points** and a table of **curves** (line, arc, circle) that refer to points by id. Curves that meet share one point, so a rectangle is 4 points and 4 lines. This is what lets later stages find closed areas, drag a corner, and hand the sketch to the constraint solver.
 
+Moving picked curves (`transformCurves`) first lets go of points they only share by chance (`letGo` in `editCommands.ts`): circles on one centre, a circle on a corner, two whole shapes meeting at a corner. A line that ends on a picked one still stretches along.
+
 - Curves are line, arc, circle and cubic Bézier (whose two handles are sketch points too).
 - Areas (`src/core/regions.ts`) are worked out from the sketch whenever it changes and are never saved: closed loops, with the loops directly inside them as holes.
 - Crossing lines (`src/core/areas.ts`): `findAreas` gives the areas you see when lines cross without sharing a point. The sketch is not cut up; each area's key names the pieces round it by the crossings they run between, so a build step keeps its area while lines move or more are drawn, and turns red when the area is gone. `src/core/intersect.ts` finds the crossings.
