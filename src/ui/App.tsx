@@ -230,7 +230,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
   /** The toolpath whose settings are open in the CAM panel. */
   const [openToolpath, setOpenToolpath] = useState<string | null>(null);
   /** Bill (12-30): how the open toolpath and those following it were when its settings opened, for Cancel. Empty: it was new. */
-  const editStart = useRef<{ id: string; toolpaths: readonly Toolpath[] } | null>(null);
+  const editStart = useRef<{ id: string; toolpaths: readonly Toolpath[]; sketch: BilldDocument['sketch']; stock: BilldDocument['stock'] } | null>(null);
   /** A toolpath just made, so Cancel takes it away. */
   const freshToolpath = useRef<string | null>(null);
   useEffect(() => {
@@ -239,8 +239,9 @@ export function App({ autosave }: { autosave: Autosaver }) {
       return;
     }
     if (editStart.current?.id === openToolpath) return;
-    const mine = store.getDocument().toolpaths.filter((t) => t.id === openToolpath || leaderOf(t) === openToolpath);
-    editStart.current = { id: openToolpath, toolpaths: freshToolpath.current === openToolpath ? [] : mine };
+    const { toolpaths, sketch, stock } = store.getDocument();
+    const mine = toolpaths.filter((t) => t.id === openToolpath || leaderOf(t) === openToolpath);
+    editStart.current = { id: openToolpath, toolpaths: freshToolpath.current === openToolpath ? [] : mine, sketch, stock };
     freshToolpath.current = null;
   }, [openToolpath, store]);
   const endEdit = (keep: boolean) => {
@@ -250,7 +251,19 @@ export function App({ autosave }: { autosave: Autosaver }) {
     setTabPick(null);
     setOpenToolpath(null);
     if (keep || !start) return;
-    const err = store.dispatch({ type: 'restoreToolpath', id: start.id, toolpaths: start.toolpaths });
+    const now = store.getDocument();
+    // The drawing or its board moved meanwhile: what the toolpath cuts and its tab spots went along, so they stay.
+    const moved = now.sketch !== start.sketch || now.stock !== start.stock;
+    const back = !moved
+      ? start.toolpaths
+      : start.toolpaths.map((t) => {
+          const at = now.toolpaths.find((x) => x.id === t.id);
+          if (!at) return t;
+          const { shapes: _s, tabPoints: _t, ...rest } = t;
+          void [_s, _t];
+          return { ...rest, key: at.key, ...(at.shapes ? { shapes: at.shapes } : {}), ...(at.tabPoints ? { tabPoints: at.tabPoints } : {}) };
+        });
+    const err = store.dispatch({ type: 'restoreToolpath', id: start.id, toolpaths: back });
     if (err) showError(err);
     else if (!start.toolpaths.length) setPickedRow(null);
   };
@@ -1761,6 +1774,9 @@ export function App({ autosave }: { autosave: Autosaver }) {
     closeBars();
     setBitsOpen(null);
     setTpShapePick(null);
+    // Its settings belong to the job before: Cancel must not put them into this one.
+    setOpenToolpath(null);
+    editStart.current = null;
     setPickedRow(null);
     setPickedRelief(null);
     setTool('select');

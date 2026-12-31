@@ -560,6 +560,24 @@ test('Save and Cancel at the bottom of a toolpath’s settings (Bill, 12-30)', a
   expect(await toolpaths()).toHaveLength(2);
 });
 
+test('settings open for one job close when another is opened', async ({ page }) => {
+  await buildCoaster(page);
+  await cam(page).getByRole('button', { name: 'Set up' }).click();
+  await page.getByRole('group', { name: 'Stock setup' }).getByRole('button', { name: 'OK' }).click();
+  await cam(page).getByRole('button', { name: 'Suggest' }).click();
+  await cam(page).getByRole('button', { name: 'OK' }).click();
+  const [saved] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')]);
+  const path = await saved.path();
+  await cam(page).getByRole('button', { name: 'Settings for Pocket1' }).click();
+  await expect(cam(page).getByLabel('Toolpath name')).toBeVisible();
+  await page.getByRole('menuitem', { name: 'File' }).click();
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('menuitem', { name: 'Open…' }).click()]);
+  await chooser.setFiles(path);
+  // Its Cancel would have put the first job's toolpath into the second.
+  await expect(cam(page).getByLabel('Toolpath name')).toHaveCount(0);
+  await expect(cam(page).getByRole('button', { name: 'Settings for Pocket1' })).toBeVisible();
+});
+
 test('saves G-code for the selected toolpaths only (Bill, 12-30)', async ({ page }) => {
   await buildCoaster(page);
   await cam(page).getByRole('button', { name: 'Set up' }).click();
