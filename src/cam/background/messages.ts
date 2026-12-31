@@ -19,6 +19,8 @@ export interface FilesAsked {
   readonly programName: string;
   readonly mode: FileMode;
   readonly machine: PostDefinition;
+  /** Only these toolpaths (ids), of those ticked; absent: every ticked one. */
+  readonly only?: readonly string[];
 }
 
 export type ToPlanner =

@@ -30,6 +30,8 @@ export type CamCommand =
   /** Clean up behind a pocket with a smaller end mill, or (null) don't. */
   | { readonly type: 'setRest'; readonly id: string; readonly toolId: string | null }
   | { readonly type: 'deleteToolpath'; readonly id: string }
+  /** Put a toolpath and those that follow it back as they were (none: take it away), where it is in the cutting order. Cancel in its settings. */
+  | { readonly type: 'restoreToolpath'; readonly id: string; readonly toolpaths: readonly Toolpath[] }
   /** Put a toolpath at another place in the cutting order (0 = first). */
   | { readonly type: 'moveToolpath'; readonly id: string; readonly to: number };
 
@@ -417,6 +419,14 @@ export function applyCamCommand(doc: BilldDocument, cmd: CamCommand): Result {
       const [t] = list.splice(from, 1);
       list.splice(to, 0, t!);
       return { ok: true, doc: { ...doc, toolpaths: list } };
+    }
+    case 'restoreToolpath': {
+      if (cmd.toolpaths.some((t) => t.id !== cmd.id && leaderOf(t) !== cmd.id)) return { ok: false, error: 'Only that toolpath and those that follow it can be put back' };
+      const mine = (t: Toolpath) => t.id === cmd.id || leaderOf(t) === cmd.id;
+      const at = doc.toolpaths.findIndex(mine);
+      const rest = doc.toolpaths.filter((t) => !mine(t));
+      const where = at < 0 ? rest.length : doc.toolpaths.slice(0, at).filter((t) => !mine(t)).length;
+      return { ok: true, doc: { ...doc, toolpaths: [...rest.slice(0, where), ...cmd.toolpaths, ...rest.slice(where)] } };
     }
     case 'deleteToolpath':
       if (!doc.toolpaths.some((t) => t.id === cmd.id)) return { ok: false, error: 'That toolpath is gone' };

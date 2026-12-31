@@ -516,3 +516,4 @@ select.fld { padding: 0 4px; }
 .report summary { font-size: 12px; font-weight: 600; color: #3B4450; cursor: pointer; }
 .report pre { margin: 6px 0 0; padding: 8px; background: #F4F5F7; border-radius: 4px; font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow: auto; user-select: text; }
 .modal .report-bad { color: #B4532A; }
+.tp-foot { margin-top: 10px; gap: 8px; }

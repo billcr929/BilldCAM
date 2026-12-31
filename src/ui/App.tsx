@@ -2,7 +2,7 @@ import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, use
 import { applyCommand, type Command } from '../core/commands';
 import { profilesFromSelection, selectionFromProfiles, toolpathShapes } from '../core/picks';
 import { buildModel, depthLayers, faceAt, flipModel, sideEdges, standsOn, stepFace, topView } from '../core/solid';
-import type { BilldDocument, Level, OpKind, Side, StepKind, TextSpec } from '../core/model';
+import type { BilldDocument, Level, OpKind, Side, StepKind, TextSpec, Toolpath } from '../core/model';
 import type { DepthMode } from '../views/depthColors';
 import { BuildBar, type BuildHandle, type BuildState, type BuildTarget, type FaceSlot } from './BuildBar';
 import { boxSpot, ShapeArrow } from './ShapeArrow';
@@ -15,7 +15,7 @@ import { AREA } from '../views/SketchView2D';
 import { DEFAULT_OPTIONS, isDrawTool, type ToolId, type ToolOptions } from '../views/tools';
 import { ModelView3D, type Projection, type View3DHandle } from '../views/ModelView3D';
 import { SketchView2D, type ViewHandle } from '../views/SketchView2D';
-import { bitFor, isReliefOp } from '../core/camCommands';
+import { bitFor, isReliefOp, leaderOf } from '../core/camCommands';
 import { ALL_OPS, CARVE_OPS, CamPanel, OP_NAMES } from './CamPanel';
 import { Icon } from './icons';
 import { ParameterTable } from './ParameterTable';
@@ -194,7 +194,23 @@ export function App({ autosave }: { autosave: Autosaver }) {
   /** How stock setup opened: with what stock, for which board, and from which view. */
   const setupFrom = useRef<{ stock: Stock; board: string | null; view: ViewMode } | null>(null);
   const [stockPick, setStockPick] = useState<StockPick | null>(null);
-  const [pickedRow, setPickedRow] = useState<string | null>(null);
+  const [pickedRow, setPickedRowOnly] = useState<string | null>(null);
+  /** Bill (12-30): more toolpath rows picked with Ctrl or Shift, after pickedRow. */
+  const [morePicked, setMorePicked] = useState<readonly string[]>([]);
+  const setPickedRow = useCallback((k: string | null | ((was: string | null) => string | null)) => {
+    setPickedRowOnly(k);
+    setMorePicked([]);
+  }, []);
+  /** Ctrl or Shift on a row: add it to those picked, or take it out. */
+  const pickMore = (key: string) => {
+    rowPickedLast.current = true;
+    if (pickedRow === null) return setPickedRowOnly(key);
+    if (key === pickedRow) {
+      setPickedRowOnly(morePicked[0] ?? null);
+      return setMorePicked(morePicked.slice(1));
+    }
+    setMorePicked(morePicked.includes(key) ? morePicked.filter((k) => k !== key) : [...morePicked, key]);
+  };
   /** The toolpath list was clicked after the drawing: Delete is for the toolpath. */
   const rowPickedLast = useRef(false);
   /** The face of a two-sided job the CAM panel lists, and the face the step being built is cut from. */
@@ -213,6 +229,31 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const [tabPick, setTabPick] = useState<string | null>(null);
   /** The toolpath whose settings are open in the CAM panel. */
   const [openToolpath, setOpenToolpath] = useState<string | null>(null);
+  /** Bill (12-30): how the open toolpath and those following it were when its settings opened, for Cancel. Empty: it was new. */
+  const editStart = useRef<{ id: string; toolpaths: readonly Toolpath[] } | null>(null);
+  /** A toolpath just made, so Cancel takes it away. */
+  const freshToolpath = useRef<string | null>(null);
+  useEffect(() => {
+    if (openToolpath === null) {
+      editStart.current = null;
+      return;
+    }
+    if (editStart.current?.id === openToolpath) return;
+    const mine = store.getDocument().toolpaths.filter((t) => t.id === openToolpath || leaderOf(t) === openToolpath);
+    editStart.current = { id: openToolpath, toolpaths: freshToolpath.current === openToolpath ? [] : mine };
+    freshToolpath.current = null;
+  }, [openToolpath, store]);
+  const endEdit = (keep: boolean) => {
+    const start = editStart.current;
+    setTpShapePick(null);
+    setDepthPick(null);
+    setTabPick(null);
+    setOpenToolpath(null);
+    if (keep || !start) return;
+    const err = store.dispatch({ type: 'restoreToolpath', id: start.id, toolpaths: start.toolpaths });
+    if (err) showError(err);
+    else if (!start.toolpaths.length) setPickedRow(null);
+  };
   /** The bit library screen, and the toolpath it is picking a bit for. */
   const [bitsOpen, setBitsOpen] = useState<{ toolpath: string | null } | null>(null);
   /** The finished cut shown in the 3D view, with the simulator switched off. */
@@ -237,6 +278,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const [gcodeMenu, setGcodeMenu] = useState(false);
   /** Save G-code for the open board only, or for every board. */
   const [saveAll, setSaveAll] = useState(false);
+  const [savePicked, setSavePicked] = useState(false);
   /** Stock setup is for a new board, not the open one. */
   const [adding, setAddingBoard] = useState(false);
   // Undo can take the only stock away meanwhile; then the one being set up is the first.
@@ -964,16 +1006,19 @@ export function App({ autosave }: { autosave: Autosaver }) {
   const toolDone = useCallback(() => setTool('select'), []);
 
   /** The toolpath whose row was picked, unless something in the drawing was picked after it. */
+  const pickedToolpaths = () => (pickedRow === null ? [] : [pickedRow, ...morePicked].flatMap((k) => doc.toolpaths.filter((t) => t.key === k)));
   const pickedToolpath = () => ((rowPickedLast.current || selectedCurves.size === 0) && pickedRow !== null ? doc.toolpaths.find((t) => t.key === pickedRow) : undefined);
   const deleteSelection = () => {
     const tp = !tools.open ? pickedToolpath() : undefined;
     if (tp) {
-      const err = store.dispatch({ type: 'deleteToolpath', id: tp.id });
-      if (err) showError(err);
-      else {
-        setPickedRow(null);
-        if (openToolpath === tp.id) setOpenToolpath(null);
+      for (const t of pickedToolpaths()) {
+        // Deleting one may have taken another that follows it.
+        if (!store.getDocument().toolpaths.some((x) => x.id === t.id)) continue;
+        const err = store.dispatch({ type: 'deleteToolpath', id: t.id });
+        if (err) showError(err);
+        else if (openToolpath === t.id) setOpenToolpath(null);
       }
+      setPickedRow(null);
       return;
     }
     if (tools.open) {
@@ -1347,6 +1392,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
     closeTrace();
     closeBars();
     setTool('select');
+    freshToolpath.current = id;
     setOpenToolpath(id);
     setPickedRow(id);
     rowPickedLast.current = true;
@@ -1391,6 +1437,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
       showError(err);
       return null;
     }
+    freshToolpath.current = id;
     setOpenToolpath(id);
     setPickedRow(id);
     rowPickedLast.current = true;
@@ -1428,6 +1475,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
     setTpShapePick(null);
     // Models are carved from the top.
     setCamSide('top');
+    freshToolpath.current = id;
     setOpenToolpath(id);
     setPickedRow(id);
     rowPickedLast.current = true;
@@ -1649,10 +1697,11 @@ export function App({ autosave }: { autosave: Autosaver }) {
   };
   /** What this board's G-code files start with: the job, and the board when there are several. */
   const programName = () => [jobName(), activeBoard(store.getDocument())?.name].filter(Boolean).join(' ');
-  const saveGcode = async (mode: FileMode, all = false) => {
+  const saveGcode = async (mode: FileMode, all = false, picked = false) => {
     setGcodeMenu(false);
     planner.want(store.getDocument(), store.opened);
-    const files = await planner.files({ every: all ? jobName() : null, programName: programName(), mode, machine });
+    const only = picked ? pickedToolpaths().map((t) => t.id) : undefined;
+    const files = await planner.files({ every: all && !only ? jobName() : null, programName: programName(), mode, machine, ...(only ? { only } : {}) });
     if (files === null) return;
     if (typeof files === 'string') return showError(files);
     try {
@@ -1680,6 +1729,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
       many = jobs.some(({ job }) => job.operations.length > 1);
     }
     setSaveAll(false);
+    setSavePicked(false);
     if (many || (doc.boards?.length ?? 0) > 1) setGcodeMenu(true);
     else void saveGcode('perBit');
   };
@@ -2484,7 +2534,10 @@ export function App({ autosave }: { autosave: Autosaver }) {
           onNewToolpath={(op) => (isReliefOp(op) ? newCarving(op) : void newToolpath(op))}
           expanded={openToolpath}
           onExpand={setOpenToolpath}
+          onEndEdit={endEdit}
           picked={pickedRow}
+          morePicked={morePicked}
+          onPickMore={pickMore}
           onPick={(key) => {
             setPickedRow(key);
             // Bill (12-28): Delete takes what was picked last, so a picked toolpath, never the shapes behind it.
@@ -2721,7 +2774,7 @@ export function App({ autosave }: { autosave: Autosaver }) {
             <div id="gcode-title" className="strong">
               Save G-code
             </div>
-            {(doc.boards?.length ?? 0) > 1 ? (
+            {(doc.boards?.length ?? 0) > 1 && !savePicked ? (
               <div className="form-row board-name">
                 <Seg
                   label="Stock to save"
@@ -2734,17 +2787,24 @@ export function App({ autosave }: { autosave: Autosaver }) {
                 />
               </div>
             ) : null}
+            {pickedToolpaths().some((t) => t.enabled) && (
+              // Bill (12-30): only the toolpaths picked in the list (Ctrl or Shift picks more), any of the three ways.
+              <label className="check">
+                <input type="checkbox" checked={savePicked} onChange={(e) => setSavePicked(e.target.checked)} />
+                Selected toolpaths only
+              </label>
+            )}
             {/* Bill (12-28): every ticked toolpath, three ways. */}
             <div className="gcode-ways">
               {machine.toolChange && (
-                <button className="btn" onClick={() => void saveGcode('single', saveAll)}>
+                <button className="btn" onClick={() => void saveGcode('single', saveAll, savePicked)}>
                   One file, pauses to change bits
                 </button>
               )}
-              <button className="btn pri" autoFocus onClick={() => void saveGcode('perTool', saveAll)}>
+              <button className="btn pri" autoFocus onClick={() => void saveGcode('perTool', saveAll, savePicked)}>
                 One file per bit
               </button>
-              <button className="btn" onClick={() => void saveGcode('perToolpath', saveAll)}>
+              <button className="btn" onClick={() => void saveGcode('perToolpath', saveAll, savePicked)}>
                 One file per toolpath
               </button>
             </div>
