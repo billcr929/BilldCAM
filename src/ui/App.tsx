@@ -103,7 +103,7 @@ import { copyPath, unreadSettings } from '../core/unread';
 
 declare const __APP_VERSION__: string;
 /** Which joined test build this is: they share one version number. */
-const TEST_BUILD = 'Test build 11';
+const TEST_BUILD = 'Test build 12';
 
 /**
  * Stock setup with nothing to go by: the sizes are empty, for the user to enter. The
@@ -150,9 +150,9 @@ export function App({ autosave }: { autosave: Autosaver }) {
   /** Editing shapes node by node, and the nodes picked. */
   const [nodesOn, setNodesOn] = useState(false);
   const [rawNodes, setNodes] = useState<ReadonlySet<string>>(new Set());
-  /** Width and height of the selection change together. */
   /** Where on a shape a drag goes by; the middle until another spot is picked. */
   const [dragFrom, setDragFrom] = useState({ fx: 0.5, fy: 0.5 });
+  /** Width and height of the selection change together. */
   const [lockSize, setLockSize] = useState(false);
   const [ghost, setGhost] = useState<AddCurves | null>(null);
   /** The text being typed, in the text panel. */
