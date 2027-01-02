@@ -278,6 +278,12 @@ export function makeJob(seed: number, { drill = false } = {}): Job {
     doc = run(doc, { type: 'moveToolpath', id: t.id, to: r.int(0, doc.toolpaths.length - 1) });
     notes.push(`moved ${t.name}`);
   }
+  // Told to turn tabs off (a hole the bit's size is drilled), the user does.
+  for (const row of planCam(doc).rows) {
+    if (!row.error?.endsWith('Turn tabs off.')) continue;
+    notes.push(`tabs off: ${row.spec.name}`);
+    doc = run(doc, { type: 'updateToolpath', id: row.toolpath!.id, patch: { tabs: 0, tabPoints: undefined } });
+  }
   // A toolpath the app refuses (bit too big, say) can't be saved, so drop it as the user would.
   for (const row of planCam(doc).rows) {
     if (!row.error) continue;

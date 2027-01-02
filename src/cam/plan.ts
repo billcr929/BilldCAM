@@ -757,6 +757,9 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
   // Separate areas are finished one at a time, nearest next, instead of hopping between them on every pass.
   const cutWith = (region: Paths64, tabs: Tabs | null, list: MoveList): string | null => {
     if (isDrill(region)) {
+      // Bill (12-27): ticked tabs are never dropped without a word. A hole the bit's own size has nothing for them to hold.
+      const wanted = tabs && tabs.count > 0 && (!tabs.at || (picked[Math.max(0, areas.indexOf(region))]?.length ?? 0) > 0);
+      if (wanted) return 'This hole is the bit’s own size, so it is drilled and has nothing for a tab to hold. Turn tabs off.';
       // The hole comes out whole: no loose middle to hold, and no wall left to finish.
       drill(region, from, bottom, cut.stepdown, list, stock.woodTop ?? stock.top, spec.evenPasses);
       return null;
