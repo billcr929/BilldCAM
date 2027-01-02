@@ -927,6 +927,30 @@ describe('material to leave', () => {
     expect(off.moves.filter((m) => m.kind !== 'rapid').every((m) => Math.hypot(m.x, m.y) < 0.01)).toBe(true);
   });
 
+  it('with holes that aren’t drilled too, evenly spaced tabs go on those; a picked one on the drilled hole says why', () => {
+    let doc = run(
+      createDocument('in'),
+      { type: 'addCurves', points: [{ x: 0, y: 0 }], curves: [{ kind: 'circle', center: 0, r: 3.18 }] },
+      { type: 'addCurves', points: [{ x: 40, y: 0 }], curves: [{ kind: 'circle', center: 0, r: 15 }] },
+    );
+    const keys = findLoops(doc, true).map((l) => l.key);
+    doc = run(
+      doc,
+      { type: 'setStock', stock: centredStock(120, { thickness: { kind: 'custom', t: 0.5 * IN } }) },
+      { type: 'addToolpath', toolpath: { name: 'Holes', op: 'profileInside', toolId: 'em250', direction: 'climb', tabs: 2, enabled: true, shapes: keys, cutDepthExpr: 'Stock.thickness' } },
+    );
+    const id = doc.toolpaths[0]!.id;
+    const row = planCam(doc).rows[0]!;
+    expect(row.error).toBeNull();
+    // Cut round the big hole, rising over its tabs; the small one drilled.
+    expect(row.moves.some((m) => m.kind === 'cut' && m.x > 20 && m.z > 0.01 && m.z < 0.2 * IN)).toBe(true);
+    expect(row.moves.some((m) => m.kind === 'plunge' && Math.hypot(m.x, m.y) < 0.01)).toBe(true);
+    const spot = (...at: [number, number][]) => planCam(run(doc, { type: 'updateToolpath', id, patch: { tabPoints: at.map(([x, y]) => ({ x, y })), tabs: at.length } })).rows[0]!.error;
+    // The drilled hole needs no spot of its own.
+    expect(spot([40 + 15, 0])).toBeNull();
+    expect(spot([40 + 15, 0], [3.18, 0])).toBe('This hole is the bit’s own size, so it is drilled and has nothing for a tab to hold. Turn tabs off.');
+  });
+
   it('works on a job with no 3D steps: a cutout of a drawn shape, straight through, with tabs', () => {
     let doc = run(createDocument('in'), rectCommand(-40, -30, 40, 30));
     const [key] = findLoops(doc, true).map((l) => l.key) as [string];
