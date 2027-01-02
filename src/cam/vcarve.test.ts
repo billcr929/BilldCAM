@@ -150,6 +150,24 @@ describe('passes', () => {
     expect(worst).toBeGreaterThan(1);
     expect(worst).toBeLessThan(stepdown + tol);
   });
+
+  // Bill (12-28): only cutting runs at a feed rate.
+  it.each([
+    ['V-bit alone', null],
+    ['after an end mill', MILL],
+  ] as const)('later passes come down at rapid to just above the last one, and never into wood, %s', (_, clearing) => {
+    const region = star(5, 20, 8);
+    const res = vcarve({ region, top: TOP, flatDepth: 6, cut: { ...V60, stepdown: 1.5 }, clearing, safe: SAFE });
+    if (typeof res === 'string') throw new Error(res);
+    checkRapids(res.carve, region, { r: 15, angle: 60 });
+    const downs = res.carve.filter((m, i) => i > 0 && m.kind === 'plunge' && res.carve[i - 1]!.kind === 'rapid').length;
+    expect(downs).toBeGreaterThan(3);
+    res.carve.forEach((m, i) => {
+      const a = res.carve[i - 1];
+      // 1 mm of room, then at most one pass of wood.
+      if (a && m.kind === 'plunge') expect(a.z - m.z).toBeLessThan(1 + 1.5 + 1e-6);
+    });
+  });
 });
 
 describe('cut direction', () => {

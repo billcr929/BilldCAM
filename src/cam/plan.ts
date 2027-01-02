@@ -431,7 +431,7 @@ function carveTarget(target: Target, spec: ToolpathSpec, tool: Tool, cut: Resolv
     top,
     materialTop,
     flatDepth: bottom === null ? null : top - bottom,
-    cut: { bit: { angle, diameter: tool.diameter }, stepdown: cut.stepdown, ...(spec.evenPasses ? { evenPasses: true } : {}), stepover: target.inlay ? floorStep(angle, step, target.inlay.inlay.glueGap) : step, climb: spec.direction === 'climb' },
+    cut: { bit: { angle, diameter: tool.diameter }, stepdown: spec.singleDepth ? 1e6 : cut.stepdown, ...(spec.evenPasses ? { evenPasses: true } : {}), stepover: target.inlay ? floorStep(angle, step, target.inlay.inlay.glueGap) : step, climb: spec.direction === 'climb' },
     clearing,
     safe: stock.safe,
     clearTop: stock.woodTop ?? stock.top,
