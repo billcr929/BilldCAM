@@ -8,7 +8,7 @@ import { pocketRings } from './pocket';
 import { profile, type TabPlan } from './profile';
 import { MoveList } from './moves';
 import type { Command } from '../core/commands';
-import { postJob, simPrograms } from './export';
+import { exportGcode, postJob, simPrograms } from './export';
 import { depthsForShapes, planCam, proposalFor, type CamPlan } from './plan';
 import { camModel, recognize } from './recognize';
 import { resolveStock, type StockBox } from './stock';
@@ -16,6 +16,7 @@ import { MATERIALS } from './materials';
 import { createGrid, heightAt, simulate, type SimGrid } from './sim';
 import { HARD_MAPLE, IN, centredStock, coasterWayA, coasterWayB, rectCommand, run } from './testJobs';
 import { createDocument } from '../core/model';
+import { parseDocument, serializeDocument } from '../core/file';
 
 const r4 = (v: number) => Math.round(v * 1e4) / 1e4;
 
@@ -151,9 +152,10 @@ describe('proposals', () => {
     ]);
   });
 
-  it('ships no cutting numbers: a toolpath with none set says what to enter, and no G-code is written', () => {
+  it('a bit with no numbers says what to enter, and no G-code is written', () => {
     for (const m of MATERIALS) expect(m.cuts).toEqual([]);
-    const stock = centredStock(5 * IN, { material: MATERIALS[0]! });
+    const blank = { ...MATERIALS[0]!, tools: MATERIALS[0]!.tools.map(({ start: _start, ...t }) => t) };
+    const stock = centredStock(5 * IN, { material: blank });
     const doc = accepted(run(coasterWayA(), { type: 'setStock', stock }));
     const plan = planCam(doc);
     expect(plan.rows.map((r) => r.error)).toEqual([
@@ -165,6 +167,16 @@ describe('proposals', () => {
     const tp = doc.toolpaths[1]!;
     const d2 = run(doc, { type: 'updateToolpath', id: tp.id, patch: { rpm: 18000, feed: 1500, plunge: 500, stepdown: 3 } });
     expect(planCam(d2).rows[1]!.error).toBeNull();
+  });
+
+  it('cuts with the bit’s starting values until the user’s own numbers for the material', () => {
+    const doc = accepted(run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN, { material: MATERIALS[0]! }) }));
+    expect(planCam(doc).rows.map((r) => r.error)).toEqual([null, null]);
+    expect(planCam(doc).rows[0]!.cut).toEqual(MATERIALS[0]!.tools[0]!.start);
+    const mine = run(doc, { type: 'setStock', stock: { ...doc.stock!, material: { ...MATERIALS[0]!, cuts: [{ toolId: 'em250', feed: 1000 }] } } });
+    expect(planCam(mine).rows[0]!.cut).toEqual({ ...MATERIALS[0]!.tools[0]!.start, feed: 1000 });
+    const own = run(mine, { type: 'updateToolpath', id: mine.toolpaths[0]!.id, patch: { feed: 900 } });
+    expect(planCam(own).rows[0]!.cut!.feed).toBe(900);
   });
 
   it('keeps accepted toolpaths tied to their feature and flags them when it is gone', () => {
@@ -217,8 +229,12 @@ describe('cutting the coaster, checked by simulating the G-code', () => {
       for (let i = 0; i < grid.nx; i++) {
         const x = grid.x0 + i * grid.cell;
         const y = grid.y0 + j * grid.cell;
-        const top = modelTop(doc, x, y);
+        let top = modelTop(doc, x, y);
         if (top === null) continue;
+        // The model's circle is made of short lines, a hair inside the true one
+        // the arcs follow. Right at the pocket wall, go by the true circle.
+        const wall = Math.hypot(x, y) - 1.625 * IN;
+        if (Math.abs(wall) < 0.02) top = wall < 0 ? 0.3 * IN : 0.5 * IN;
         // The outline's edge cells straddle the wall; skip the last 0.3 mm.
         if (Math.hypot(x, y) > 2 * IN - 0.3) continue;
         worst = Math.min(worst, grid.h[j * grid.nx + i]! - top);
@@ -344,11 +360,76 @@ describe('toolpaths made by hand', () => {
       toolpath: { name: 'Mine', op: 'pocket', toolId: 'em250', direction: 'climb', tabs: 0, enabled: true, shapes: [inner!.key], ...over },
     });
 
+  it("Bill's pocket panel: one depth, a finishing stepdown, and side passes at their own feed with a repeat", () => {
+    const levels = (d: BilldDocument) => [...new Set(planCam(d).rows[0]!.moves.filter((m) => m.kind === 'cut').map((m) => r4(m.z / IN)))].sort((a, b) => b - a);
+    // Multiple depths off: the whole 0.2" in one go.
+    expect(levels(make({ cutDepth: 0.2 * IN, singleDepth: true }))).toEqual([0.3]);
+    expect(levels(make({ cutDepth: 0.2 * IN })).length).toBeGreaterThan(1);
+    // A finishing stepdown with no stepover of its own uses the toolpath's.
+    const fin = planCam(make({ cutDepth: 0.2 * IN, bottomFinish: { passes: 1, leave: 0.02 * IN } })).rows[0]!;
+    expect(fin.error).toBeNull();
+    expect(levels(make({ cutDepth: 0.2 * IN, bottomFinish: { passes: 1, leave: 0.02 * IN } }))).toContain(0.32);
+    // Side passes: their moves carry their feed, come after all the roughing, and the repeat goes round once more.
+    const side = (repeat: boolean) => planCam(make({ cutDepth: 0.2 * IN, sideFinish: { passes: 2, step: 0.01 * IN, reverse: false, feed: 30 * IN, ...(repeat ? { repeat } : {}) } })).rows[0]!;
+    const once = side(false);
+    expect(once.error).toBeNull();
+    const firstFinish = once.moves.findIndex((m) => m.feed !== undefined);
+    expect(firstFinish).toBeGreaterThan(0);
+    expect(once.moves.slice(firstFinish).every((m) => m.kind === 'rapid' || m.feed === 30 * IN)).toBe(true);
+    expect(once.moves.slice(0, firstFinish).some((m) => m.kind === 'cut' && Math.abs(m.z - 0.3 * IN) < 1e-6)).toBe(true);
+    const finishCuts = (r: typeof once) => r.moves.filter((m) => m.feed !== undefined && m.kind === 'cut').length;
+    expect(finishCuts(side(true))).toBeGreaterThan(finishCuts(once));
+    // The G-code writes the finish feed.
+    const slow = make({ cutDepth: 0.2 * IN, sideFinish: { passes: 1, step: 0.01 * IN, reverse: false, feed: 30 * IN } });
+    const files = exportGcode(slow, planCam(slow), 't', 'perBit');
+    if (typeof files === 'string') throw new Error(files);
+    expect(files[0]!.text).toMatch(/F30(\.0*)?\b/);
+    // The time shown counts it, and it has the same limit as any other feed.
+    const at = (feed?: number) => planCam(make({ cutDepth: 0.2 * IN, sideFinish: { passes: 1, step: 0.01 * IN, reverse: false, ...(feed ? { feed } : {}) } })).rows[0]!;
+    expect(at(5 * IN).seconds).toBeGreaterThan(at().seconds + 30);
+    expect(at(1e9).error).toBe('Feed is too high');
+    // Saved with the job.
+    const kept = make({ cutDepth: 0.2 * IN, singleDepth: true, sideFinish: { passes: 1, step: 0.01 * IN, reverse: false, feed: 30 * IN, repeat: true } });
+    const back = parseDocument(serializeDocument(kept));
+    expect(back.toolpaths[0]).toMatchObject({ singleDepth: true, sideFinish: { feed: 30 * IN, repeat: true } });
+  });
+
   it('says what is missing: shapes, cut depth, room in the stock', () => {
     expect(planCam(make({ shapes: [] })).rows[0]!.error).toBe('Pick the shapes to cut');
     expect(planCam(make({})).rows[0]!.error).toBe('Enter the cut depth');
-    expect(planCam(make({ cutDepth: 0.6 * IN })).rows[0]!.error).toBe('It cuts deeper than the stock');
+    // Bill (12-27): a cut may go as deep as typed, into the spoilboard; the safety check knows how far.
+    const below = planCam(make({ op: 'profileOutside', shapes: [outer!.key], cutDepth: 0.6 * IN })).rows[0]!;
+    expect(below.error).toBeNull();
+    expect(below.into).toBeCloseTo(0.1 * IN, 6);
     expect(planCam(make({ shapes: ['nope'], cutDepth: 0.1 })).rows[0]!.error).toBe('A picked shape is gone from the sketch');
+  });
+
+  it('tabs go on whenever ticked, with their own width and height, evenly or at picked spots', () => {
+    const cutOut = (more: Record<string, unknown>) => {
+      const doc = run(make({ cutDepth: 0.2 * IN }), { type: 'addToolpath', toolpath: { name: 'Cut out', op: 'profileOutside', toolId: 'em250', direction: 'climb', tabs: 3, enabled: true, shapes: [outer!.key], cutDepth: 0.5 * IN, stepdown: 0.2 * IN, ...more } });
+      return planCam(doc).rows[1]!;
+    };
+    const bumps = (r: { moves: readonly { kind: string; z: number }[] }, h: number) => {
+      const low = Math.min(...r.moves.filter((m) => m.kind !== 'rapid').map((m) => m.z));
+      return r.moves.filter((m) => m.kind === 'cut' && Math.abs(m.z - (low + h)) < 0.05).length;
+    };
+    // Bill's cut stopped 0.005" short of going through, and its tabs were gone.
+    const short = cutOut({ cutDepth: 0.495 * IN });
+    expect(short.through).toBe(false);
+    expect(bumps(short, 0.125 * IN)).toBeGreaterThan(0);
+    // Its own height, from the bottom of the board even when the cut goes below it.
+    const tall = cutOut({ tabHeight: 0.2 * IN, cutDepth: 0.55 * IN });
+    expect(tall.error).toBeNull();
+    expect(bumps(tall, 0.25 * IN)).toBeGreaterThan(0);
+    // Picked spots: one tab each, nearest spot of the cut.
+    const picked = cutOut({ tabPoints: [{ x: 0, y: 2.1 * IN }, { x: 0, y: -2.1 * IN }] });
+    expect(picked.error).toBeNull();
+    const at = picked.moves.filter((m) => m.kind === 'cut' && m.z > 0.05 && m.z < 0.2 * IN);
+    expect(at.length).toBeGreaterThan(0);
+    expect(at.every((m) => Math.abs(m.x) < 0.6 * IN)).toBe(true);
+    // Tabs are never lost without a word.
+    expect(cutOut({ tabPoints: [] }).error).toBe('Pick where the tabs go');
+    expect(cutOut({ tabPoints: [{ x: 0, y: 2.1 * IN }, { x: 0, y: 4 * IN }] }).error).toBe('A tab spot is off the cut: pick the tabs again');
   });
 
   it('pockets a picked shape to the depth typed in, and a hand-made outside profile goes through with tabs', () => {
@@ -385,7 +466,8 @@ describe('toolpaths made by hand', () => {
   it('roughs leaving allowances, then finishes the floor and walls to size', () => {
     const plain = planCam(make({ cutDepth: 0.2 * IN })).rows[0]!;
     const fin = make({ cutDepth: 0.2 * IN, bottomFinish: { passes: 1, leave: 0.01 * IN }, sideFinish: { passes: 2, step: 0.005 * IN, reverse: true } });
-    expect(planCam(make({ cutDepth: 0.2 * IN, bottomFinish: { passes: 1, leave: 0 } })).rows[0]!.error).toBe('Enter the bottom finish stepover');
+    // A floor finish with no stepover of its own uses the toolpath's.
+    expect(planCam(make({ cutDepth: 0.2 * IN, bottomFinish: { passes: 1, leave: 0 } })).rows[0]!.error).toBeNull();
     expect(planCam(make({ cutDepth: 0.2 * IN, sideFinish: { passes: 1, reverse: false } })).rows[0]!.error).toBe('Enter the side finish step');
     const d2 = run(fin, { type: 'updateToolpath', id: fin.toolpaths[0]!.id, patch: { bottomFinish: { passes: 1, leave: 0.01 * IN, stepover: 0.2 } } });
     const row = planCam(d2).rows[0]!;
@@ -413,7 +495,7 @@ describe('toolpaths made by hand', () => {
     const b = planCam(make({ cutDepth: 0.2 * IN })).rows[0]!;
     expect(a.moves).toEqual(b.moves);
     expect(planCam(make({ cutDepthExpr: 'Pocket1.depth / 2' })).rows[0]!.moves.filter((m) => m.kind === 'cut').every((m) => m.z >= 0.4 * IN - 1e-9)).toBe(true);
-    expect(planCam(make({ cutDepthExpr: 'Pocket9.depth' })).rows[0]!.error).toBe('Cut depth: No value called pocket9.depth');
+    expect(planCam(make({ cutDepthExpr: 'Pocket9.depth' })).rows[0]!.error).toBe('Cut depth: No value called Pocket9.depth');
   });
 
   it('bottom finish passes share the floor allowance', () => {
@@ -562,7 +644,7 @@ describe('safe to run, round 2', () => {
         const p = { r: 3.175, stepover: so * 6.35, stepdown: 3, climb: true };
         const res = pocketRings(region, p);
         if (typeof res === 'string') throw new Error(res);
-        const swept = sweptByLoops(res.loops.map((l) => l.map(([x, y]) => ({ x: Math.round(x * 1000), y: Math.round(y * 1000) }))), p.r);
+        const swept = sweptByLoops(res.loops.map((l) => l.pts.map(([x, y]) => ({ x: Math.round(x * 1000), y: Math.round(y * 1000) }))), p.r);
         expect(areaMm2(minus(offset(res.allowed, p.r), swept)), `stepover ${so}, width ${w}`).toBeLessThan(0.05);
       }
     }
@@ -636,7 +718,7 @@ describe('safe to run, round 2', () => {
       });
       return best;
     };
-    const shared: TabPlan = { centres: [], starts: [], span: 0 };
+    const shared: TabPlan = { centres: [], starts: [], span: 0, strips: [] };
     const rough = new MoveList(30);
     expect(profile(region(0), 18, 0, 'inside', { ...p, r: 3.675 }, tabs, rough, shared)).toBeNull();
     expect(shared.centres).toHaveLength(2);
@@ -715,31 +797,170 @@ describe('safe to run, round 2', () => {
     const doc = run(d0, pk('Big', 'em250', { cutDepth: 8 }), pk('Small', 'em125', { startDepth: 8, cutDepth: 4 }));
     const rows = planCam(doc).rows;
     expect(rows[1]!.error).toBeNull();
+    // The big bit left wood in the corners, so the small one's row says so; it still starts at its own start depth.
+    expect(rows[1]!.woodAbove).toBeGreaterThan(0);
     const zs = [...new Set(rows[1]!.moves.filter((m) => m.kind === 'cut').map((m) => r4(m.z)))].sort((a, b) => b - a);
-    // The small bit steps down from the stock top in its own pass depth.
-    expect(zs[0]).toBeGreaterThanOrEqual(18 - 0.0625 * IN - 1e-4);
-    zs.forEach((z, i) => i > 0 && expect(zs[i - 1]! - z).toBeLessThanOrEqual(0.0625 * IN + 1e-4));
+    expect(zs[0]).toBeLessThan(18 - 8 + 1e-4);
   });
 
-  it('uncleared wood above a start depth is cut in passes, never in one bite', () => {
+  it('a start depth is kept whatever is ticked: wood above it is only warned about, and never rapided into', () => {
     const base = run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN) });
     const [inner] = [...findLoops(base, true)].sort((a, b) => a.area - b.area);
     const tp = (name: string, startDepth: number | undefined, cutDepth: number) => ({ type: 'addToolpath' as const, toolpath: { name, op: 'pocket' as const, toolId: 'em250', direction: 'climb' as const, tabs: 0, enabled: true, shapes: [inner!.key], ...(startDepth ? { startDepth } : {}), cutDepth } });
     const levels = (row: { moves: readonly { kind: string; z: number }[] }) => [...new Set(row.moves.filter((m) => m.kind === 'cut').map((m) => r4(m.z)))].sort((a, b) => b - a);
-    const step = 0.125 * IN;
+    const firstRapid = (moves: readonly { kind: string; z: number }[]) => Math.min(...moves.slice(0, moves.findIndex((m) => m.kind !== 'rapid')).map((m) => m.z));
     const alone = planCam(run(base, tp('Deep', 0.15 * IN, 0.05 * IN))).rows[0]!;
     const zs = levels(alone);
-    expect(zs[0]).toBeGreaterThanOrEqual(r4(stockTop - step) - 1e-4);
-    zs.forEach((z, i) => i > 0 && expect(zs[i - 1]! - z).toBeLessThanOrEqual(step + 1e-4));
+    expect(alone.woodAbove).toBeGreaterThan(0);
+    expect(zs[0]).toBeLessThan(stockTop - 0.15 * IN + 1e-6);
     expect(zs.at(-1)).toBeCloseTo(stockTop - 0.2 * IN, 3);
+    expect(firstRapid(alone.moves)).toBeGreaterThanOrEqual(stockTop);
     // Also when the floor finish takes the whole depth and there's no roughing.
     const fin = planCam(run(base, { ...tp('Fin', 0.15 * IN, 0.02 * IN), toolpath: { ...tp('Fin', 0.15 * IN, 0.02 * IN).toolpath, bottomFinish: { passes: 2, leave: 0.03 * IN, stepover: 0.3 } } })).rows[0]!;
     expect(fin.error).toBeNull();
-    const fz = levels(fin);
-    expect(fz[0]).toBeGreaterThanOrEqual(r4(stockTop - step) - 1e-4);
-    fz.forEach((z, i) => i > 0 && expect(fz[i - 1]! - z).toBeLessThanOrEqual(step + 1e-4));
-    // Once an earlier toolpath cleared it, the later one starts at its start depth.
+    expect(levels(fin)[0]).toBeLessThan(stockTop - 0.15 * IN + 1e-6);
+    expect(firstRapid(fin.moves)).toBeGreaterThanOrEqual(stockTop);
+    // Bill (12-27): turning the toolpath above on or off doesn't change this one's moves, only the warning.
     const after = planCam(run(base, tp('Top', undefined, 0.15 * IN), tp('Deep', 0.15 * IN, 0.05 * IN))).rows[1]!;
-    expect(levels(after)[0]).toBeLessThan(stockTop - 0.15 * IN + 1e-6);
+    expect(after.warning).toBeUndefined();
+    expect(after.moves).toEqual(alone.moves);
+  });
+});
+
+describe('material to leave', () => {
+  const base = run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN) });
+  const loops = [...findLoops(base, true)].sort((a, b) => a.area - b.area);
+  const inner = loops[0]!.key;
+  const outer = loops[loops.length - 1]!.key;
+  const add = (t: Record<string, unknown>) => run(base, { type: 'addToolpath', toolpath: { name: 'L', toolId: 'em250', direction: 'climb', tabs: 0, enabled: true, ...t } as never });
+  const cuts = (d: BilldDocument) => planCam(d).rows[0]!.moves.filter((m) => m.kind === 'cut');
+  const extent = (d: BilldDocument) => Math.max(...cuts(d).map((m) => m.x));
+  const low = (d: BilldDocument) => Math.min(...cuts(d).map((m) => m.z));
+
+  it('moves the walls and floor of a pocket, both ways', () => {
+    const plain = add({ op: 'pocket', shapes: [inner], cutDepth: 0.2 * IN });
+    const leave = add({ op: 'pocket', shapes: [inner], cutDepth: 0.2 * IN, leaveSides: 1, leaveBottom: 0.5 });
+    expect(extent(plain) - extent(leave)).toBeCloseTo(1, 1);
+    expect(low(leave) - low(plain)).toBeCloseTo(0.5, 6);
+  });
+
+  it('a negative number on a cutout cuts past the line and into the spoilboard, keeping the tabs on the stock bottom', () => {
+    const plain = add({ op: 'profileOutside', shapes: [outer], cutDepth: 0.5 * IN, tabs: 2 });
+    const over = add({ op: 'profileOutside', shapes: [outer], cutDepth: 0.5 * IN, tabs: 2, leaveSides: -0.3, leaveBottom: -0.4 });
+    const row = planCam(over).rows[0]!;
+    expect(row.error).toBeNull();
+    expect(extent(plain) - extent(over)).toBeCloseTo(0.3, 1);
+    expect(low(over)).toBeCloseTo(-0.4, 6);
+    // Tabs still stand 1/8" above the stock bottom, not above the deeper cut.
+    const tabTop = 0.125 * IN;
+    expect(cuts(plain).some((m) => Math.abs(m.z - tabTop) < 1e-6)).toBe(true);
+    expect(cuts(over).some((m) => Math.abs(m.z - tabTop) < 1e-6)).toBe(true);
+    expect(cuts(over).some((m) => Math.abs(m.z - (tabTop - 0.4)) < 1e-6)).toBe(false);
+  });
+
+  it('an overcut asked for is not called a gouge, but a positive leave still is checked', () => {
+    // The pocket's own walls are the part: cutting 0.3 mm past them is what was asked.
+    const over = add({ op: 'pocket', shapes: [inner], cutDepth: 0.2 * IN, leaveSides: -0.3 });
+    expect(planCam(over).rows[0]!.error).toBeNull();
+    expect(planCam(add({ op: 'pocket', shapes: [inner], cutDepth: 0.2 * IN, leaveBottom: 0.2 * IN })).rows[0]!.error).toBe('Material to leave on the bottom is as deep as the cut');
+  });
+
+  it('works on a job with no 3D steps: a cutout of a drawn shape, straight through, with tabs', () => {
+    let doc = run(createDocument('in'), rectCommand(-40, -30, 40, 30));
+    const [key] = findLoops(doc, true).map((l) => l.key) as [string];
+    doc = run(
+      doc,
+      { type: 'setStock', stock: centredStock(120, { thickness: { kind: 'custom', t: 0.5 * IN } }) },
+      { type: 'addToolpath', toolpath: { name: 'Cut', op: 'profileOutside', toolId: 'em250', direction: 'climb', tabs: 3, enabled: true, shapes: [key], cutDepthExpr: 'Stock.thickness', leaveSides: -0.05 * IN } },
+    );
+    const row = planCam(doc).rows[0]!;
+    expect(row.error).toBeNull();
+    expect(row.through).toBe(true);
+    const xs = row.moves.filter((m) => m.kind === 'cut').map((m) => m.x);
+    expect(Math.max(...xs)).toBeCloseTo(40 + 3.175 - 0.05 * IN, 1);
+  });
+
+  it('saves and opens', () => {
+    const d = add({ op: 'pocket', shapes: [inner], cutDepth: 0.2 * IN, leaveSides: -0.3, leaveBottom: 0.25 });
+    const back = parseDocument(serializeDocument(d));
+    expect(back.toolpaths[0]!.leaveSides).toBe(-0.3);
+    expect(back.toolpaths[0]!.leaveBottom).toBe(0.25);
+  });
+});
+
+describe('a round hole the bit’s own size', () => {
+  /** A 100 mm square, 18 thick, with holes cut in it by one step, each a circle of diameter `d`. */
+  function shelf(d: number, at: readonly (readonly [number, number])[], depth: number | null, patch: object = {}): BilldDocument {
+    let doc = run(createDocument('in'), rectCommand(-50, -50, 50, 50));
+    for (const [x, y] of at) doc = run(doc, { type: 'addCurves', points: [{ x, y }], curves: [{ kind: 'circle', center: 0, r: d / 2 }] });
+    const [part, ...holes] = findLoops(doc, true).sort((a, b) => b.area - a.area);
+    doc = run(
+      doc,
+      { type: 'addStep', kind: 'extrude', profiles: [{ kind: 'shape', key: part!.key }], start: { kind: 'sketch' }, go: { kind: 'distance', d: 18 } },
+      { type: 'addStep', kind: 'cut', profiles: holes.map((h) => ({ kind: 'shape' as const, key: h.key })), start: { kind: 'top' }, go: depth === null ? { kind: 'through' } : { kind: 'distance', d: depth } },
+      { type: 'setStock', stock: centredStock(130) },
+    );
+    const plan = planCam(doc);
+    doc = run(doc, { type: 'acceptToolpaths', toolpaths: plan.proposals.map((p) => ({ ...p.spec, toolId: 'em250' })) });
+    const t = doc.toolpaths.find((x) => x.op !== 'profileOutside')!;
+    return Object.keys(patch).length ? run(doc, { type: 'updateToolpath', id: t.id, patch }) : doc;
+  }
+  const row = (doc: BilldDocument) => planCam(doc).rows.find((r) => r.spec.op !== 'profileOutside')!;
+
+  it('is drilled straight down in passes, lifting out between them', () => {
+    const r = row(shelf(0.25 * IN, [[10, 20]], 10));
+    expect(r.error).toBeNull();
+    expect(new Set(r.moves.map((m) => `${r4(m.x)},${r4(m.y)}`))).toEqual(new Set(['10,20']));
+    expect(new Set(r.moves.map((m) => m.kind))).toEqual(new Set(['rapid', 'plunge']));
+    const downs = r.moves.filter((m) => m.kind === 'plunge').map((m) => r4(m.z));
+    expect(downs.at(-1)).toBe(8);
+    downs.forEach((z, i) => expect((downs[i - 1] ?? 18) - z).toBeLessThanOrEqual(0.125 * IN + 1e-9));
+    // Out of the wood after every pass.
+    r.moves.forEach((m, i) => m.kind === 'plunge' && expect(r.moves[i + 1]).toMatchObject({ kind: 'rapid', x: m.x, y: m.y }));
+  });
+
+  it('goes for every hole of the step, through or not, pocketed or profiled, tabs or not', () => {
+    const at = [[-30, 0], [0, 0], [30, 0]] as const;
+    for (const op of ['pocket', 'profileInside'] as const) {
+      // One toolpath for a step's holes when they stop short, one each when they go through.
+      for (const [depth, spots] of [[10, 3], [null, 1]] as const) {
+        const r = row(shelf(0.25 * IN, at, depth, { op, tabs: 0 }));
+        expect([r.error, new Set(r.moves.map((m) => r4(m.x))).size]).toEqual([null, spots]);
+      }
+    }
+    const tabbed = row(shelf(0.25 * IN, [[0, 0]], null, { op: 'profileInside', tabs: 3, sideFinish: { passes: 1, step: 0.3, reverse: false } }));
+    expect(tabbed.error).toBeNull();
+    expect(r4(Math.min(...tabbed.moves.map((m) => m.z)))).toBe(0);
+  });
+
+  it('still refuses a bit bigger than the hole, and goes round a hole bigger than the bit', () => {
+    expect(row(shelf(6, [[0, 0]], 10)).error).toBe('The bit is too big to fit');
+    expect(row(shelf(6.3, [[0, 0]], 10)).error).toBe('The bit is too big to fit');
+    expect(row(shelf(6.6, [[0, 0]], 10)).moves.some((m) => m.kind === 'cut' || m.kind === 'ramp')).toBe(true);
+  });
+
+  it('follows material to leave on the sides', () => {
+    // 0.2 a side off a 6.75 hole leaves 6.35.
+    expect(row(shelf(6.75, [[0, 0]], 10, { leaveSides: 0.2 })).moves.every((m) => m.kind === 'rapid' || m.kind === 'plunge')).toBe(true);
+    expect(row(shelf(0.25 * IN, [[0, 0]], 10, { leaveSides: 0.2 })).error).toBe('The bit is too big to fit');
+  });
+
+  it('only for round holes', () => {
+    const doc = run(createDocument('in'), rectCommand(-50, -50, 50, 50), rectCommand(0, 0, 0.25 * IN, 0.25 * IN));
+    const [part, slot] = findLoops(doc, true).sort((a, b) => b.area - a.area);
+    const d2 = run(
+      doc,
+      { type: 'addStep', kind: 'extrude', profiles: [{ kind: 'shape', key: part!.key }], start: { kind: 'sketch' }, go: { kind: 'distance', d: 18 } },
+      { type: 'addStep', kind: 'cut', profiles: [{ kind: 'shape', key: slot!.key }], start: { kind: 'top' }, go: { kind: 'distance', d: 5 } },
+      { type: 'setStock', stock: centredStock(130) },
+    );
+    expect(planCam(d2).proposals.find((p) => p.spec.op === 'pocket')!.error).toBe('The bit is too big to fit');
+  });
+
+  it('says so when wood is still standing above the start depth, and never rapids into it', () => {
+    const r = row(shelf(0.25 * IN, [[0, 0]], 10, { startDepth: 6, cutDepth: 4 }));
+    expect(r.error).toBeNull();
+    expect(Math.min(...r.moves.slice(0, r.moves.findIndex((m) => m.kind !== 'rapid')).map((m) => m.z))).toBeGreaterThan(18);
+    expect(r.woodAbove).toBeGreaterThan(0);
   });
 });

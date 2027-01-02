@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { pickTool } from './ui';
 
 // Drawing tests. Each test shows a 12" x 12" area from the origin, so
 // inches are turned into screen positions with the same fit the app uses.
@@ -40,7 +41,7 @@ async function clickAt(page: Page, xIn: number, yIn: number) {
 }
 
 test('draws a rectangle on the grid, then undoes it', async ({ page }) => {
-  await page.getByRole('button', { name: 'Rectangle' }).click();
+  await page.getByTitle('Rectangle (R)').click();
   await clickAt(page, 1, 1);
   await clickAt(page, 5, 3);
   const doc = await getDoc(page);
@@ -89,7 +90,7 @@ test('draws an arc and a polygon', async ({ page }) => {
   await clickAt(page, 6, 2);
   await clickAt(page, 4, 4);
   await page.getByRole('button', { name: 'Polygon' }).click();
-  await page.getByLabel('Sides').fill('8');
+  await page.getByRole('textbox', { name: 'Sides' }).fill('8');
   await clickAt(page, 9, 9);
   await clickAt(page, 10, 9);
   const doc = await getDoc(page);
@@ -218,7 +219,7 @@ test('offsets a rectangle outward with round corners, as one undo step', async (
 });
 
 test('draws a smooth curve through clicks and closes it on its start', async ({ page }) => {
-  await page.getByRole('button', { name: 'Curve' }).click();
+  await pickTool(page, 'Curve');
   await clickAt(page, 2, 2);
   await clickAt(page, 5, 3);
   await clickAt(page, 4, 6);

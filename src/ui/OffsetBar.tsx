@@ -1,21 +1,25 @@
 // Offset the selected closed shapes. Shows the result dashed until Apply.
 
+import type { BoxValue } from '../core/expr';
 import { useEffect, useMemo, useState } from 'react';
+import { offsetAreas } from '../core/areaOffset';
 import type { BilldDocument } from '../core/model';
-import { offsetSelection, type Corners } from '../core/offset';
+import { mergeAdds, offsetSelection, type Corners } from '../core/offset';
 import type { Loop } from '../core/regions';
 import type { AddCurves } from '../core/sketchCommands';
-import { parseLength } from '../core/units';
+import { redBox } from './fields';
 
 export type Side = 'out' | 'in';
 
 interface Props {
   doc: BilldDocument;
-  distance: string;
+  distance: { readonly text: string; readonly read: BoxValue | string; readonly mm?: number };
   side: Side;
   onDistance(text: string): void;
   onSide(side: Side): void;
   curveIds: ReadonlySet<string>;
+  /** Picked areas that crossing lines bound. */
+  areaKeys: readonly string[];
   loops: readonly Loop[];
   onPreview(cmd: AddCurves | null): void;
   onApply(cmd: AddCurves): void;
@@ -23,21 +27,30 @@ interface Props {
 }
 
 // Distance and side live in App so a drag on the canvas can set them too.
-export function OffsetBar({ doc, distance, side, onDistance: setDistance, onSide: setSide, curveIds, loops, onPreview, onApply, onClose }: Props) {
+export function OffsetBar({ doc, distance, side, onDistance: setDistance, onSide: setSide, curveIds, areaKeys, loops, onPreview, onApply, onClose }: Props) {
   const [corners, setCorners] = useState<Corners>('round');
 
   const result = useMemo(() => {
-    const d = parseLength(distance, doc.units);
-    if (curveIds.size === 0) return 'No shapes selected';
-    if (!distance.trim()) return null;
-    if (d === null || d <= 0) return 'Distance must be more than zero';
-    return offsetSelection(doc, [...curveIds], loops, side === 'out' ? d : -d, corners);
-  }, [distance, side, corners, doc, curveIds, loops]);
+    if (curveIds.size === 0 && areaKeys.length === 0) return 'No shapes selected';
+    if (!distance.text.trim()) return null;
+    const d = distance.read;
+    if (typeof d === 'string') return `Distance: ${d}`;
+    if (d.value <= 0) return 'Distance must be more than zero';
+    const by = side === 'out' ? d.value : -d.value;
+    const shapes = curveIds.size > 0 ? offsetSelection(doc, [...curveIds], loops, by, corners) : null;
+    if (typeof shapes === 'string') return shapes;
+    const areas = areaKeys.length > 0 ? offsetAreas(doc, areaKeys, by, corners) : null;
+    if (typeof areas === 'string') return areas;
+    return mergeAdds([shapes, areas].filter((a) => a !== null));
+  }, [distance.text, distance.mm, side, corners, doc, curveIds, areaKeys, loops]);
 
   useEffect(() => {
     onPreview(result && typeof result !== 'string' ? result : null);
   }, [result, onPreview]);
   useEffect(() => () => onPreview(null), [onPreview]);
+
+  // With something picked, only the distance can be what's wrong.
+  const wrong = distance.text.trim() && (curveIds.size > 0 || areaKeys.length > 0) && typeof result === 'string' ? result : null;
 
   const apply = () => {
     if (result && typeof result !== 'string') onApply(result);
@@ -53,7 +66,9 @@ export function OffsetBar({ doc, distance, side, onDistance: setDistance, onSide
           className="fld num"
           aria-label="Distance"
           autoFocus
-          value={distance}
+          data-keys="box"
+          {...redBox(wrong)}
+          value={distance.text}
           onChange={(e) => setDistance(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
@@ -84,7 +99,7 @@ export function OffsetBar({ doc, distance, side, onDistance: setDistance, onSide
       </div>
       {typeof result === 'string' && <span className="opts-error">{result}</span>}
       <span className="opts-sep" />
-      <button className="btn small pri" disabled={!result || typeof result === 'string'} onClick={apply}>
+      <button className="btn small pri" data-keys="ok" data-build="keep" disabled={!result || typeof result === 'string'} onClick={apply}>
         Apply
       </button>
       <button className="btn small" onClick={onClose}>

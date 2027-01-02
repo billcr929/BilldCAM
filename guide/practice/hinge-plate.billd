@@ -1,0 +1,533 @@
+{
+  "format": "billdcam",
+  "version": 1,
+  "units": "in",
+  "layers": [
+    {
+      "id": "L2",
+      "name": "0.500\" MDF",
+      "color": "#177274",
+      "visible": true,
+      "locked": false
+    },
+    {
+      "id": "L1",
+      "name": "Layer 1",
+      "color": "#1E2124",
+      "visible": true,
+      "locked": false
+    }
+  ],
+  "activeLayerId": "L2",
+  "sketch": {
+    "points": {
+      "P3": {
+        "id": "P3",
+        "x": 215.89999999999998,
+        "y": 12.7
+      },
+      "P4": {
+        "id": "P4",
+        "x": 63.499999999999986,
+        "y": 12.7
+      },
+      "P5": {
+        "id": "P5",
+        "x": 63.499999999999986,
+        "y": 38.099999999999994
+      },
+      "P6": {
+        "id": "P6",
+        "x": 50.8,
+        "y": 38.099999999999994
+      },
+      "P7": {
+        "id": "P7",
+        "x": 50.8,
+        "y": 12.7
+      },
+      "P8": {
+        "id": "P8",
+        "x": 12.7,
+        "y": 12.7
+      },
+      "P9": {
+        "id": "P9",
+        "x": 12.7,
+        "y": 165.1
+      },
+      "P10": {
+        "id": "P10",
+        "x": 215.89999999999998,
+        "y": 165.1
+      },
+      "P11": {
+        "id": "P11",
+        "x": 88.89999999999999,
+        "y": 139.7
+      },
+      "P12": {
+        "id": "P12",
+        "x": 190.49999999999997,
+        "y": 139.7
+      },
+      "P13": {
+        "id": "P13",
+        "x": 88.89999999999999,
+        "y": 38.099999999999994
+      },
+      "P14": {
+        "id": "P14",
+        "x": 190.49999999999997,
+        "y": 38.099999999999994
+      },
+      "P15": {
+        "id": "P15",
+        "x": 50.8,
+        "y": 127
+      },
+      "P16": {
+        "id": "P16",
+        "x": 139.7,
+        "y": 88.9
+      }
+    },
+    "curves": {
+      "C17": {
+        "id": "C17",
+        "layerId": "L2",
+        "kind": "line",
+        "a": "P3",
+        "b": "P4"
+      },
+      "C18": {
+        "id": "C18",
+        "layerId": "L2",
+        "kind": "line",
+        "a": "P5",
+        "b": "P4"
+      },
+      "C19": {
+        "id": "C19",
+        "layerId": "L2",
+        "kind": "line",
+        "a": "P6",
+        "b": "P5"
+      },
+      "C20": {
+        "id": "C20",
+        "layerId": "L2",
+        "kind": "line",
+        "a": "P6",
+        "b": "P7"
+      },
+      "C21": {
+        "id": "C21",
+        "layerId": "L2",
+        "kind": "line",
+        "a": "P7",
+        "b": "P8"
+      },
+      "C22": {
+        "id": "C22",
+        "layerId": "L2",
+        "kind": "line",
+        "a": "P9",
+        "b": "P8"
+      },
+      "C23": {
+        "id": "C23",
+        "layerId": "L2",
+        "kind": "line",
+        "a": "P10",
+        "b": "P9"
+      },
+      "C24": {
+        "id": "C24",
+        "layerId": "L2",
+        "kind": "line",
+        "a": "P10",
+        "b": "P3"
+      },
+      "C25": {
+        "id": "C25",
+        "layerId": "L2",
+        "kind": "line",
+        "a": "P11",
+        "b": "P12"
+      },
+      "C26": {
+        "id": "C26",
+        "layerId": "L2",
+        "kind": "line",
+        "a": "P11",
+        "b": "P13"
+      },
+      "C27": {
+        "id": "C27",
+        "layerId": "L2",
+        "kind": "line",
+        "a": "P12",
+        "b": "P14"
+      },
+      "C28": {
+        "id": "C28",
+        "layerId": "L2",
+        "kind": "line",
+        "a": "P13",
+        "b": "P14"
+      },
+      "C29": {
+        "id": "C29",
+        "layerId": "L2",
+        "kind": "circle",
+        "center": "P15",
+        "r": 9.525
+      },
+      "C30": {
+        "id": "C30",
+        "layerId": "L2",
+        "kind": "circle",
+        "center": "P16",
+        "r": 19.05
+      },
+      "C31": {
+        "id": "C31",
+        "layerId": "L2",
+        "kind": "circle",
+        "center": "P15",
+        "r": 3.175
+      },
+      "C32": {
+        "id": "C32",
+        "layerId": "L2",
+        "kind": "circle",
+        "center": "P16",
+        "r": 6.35
+      }
+    }
+  },
+  "variables": [],
+  "patterns": [],
+  "constraints": {},
+  "fillets": [],
+  "texts": [],
+  "steps": [
+    {
+      "id": "S33",
+      "name": "Hinge plate",
+      "autoName": false,
+      "kind": "extrude",
+      "profiles": [
+        {
+          "kind": "area",
+          "key": "C17,C18,C19,C20,C21,C22,C23,C24",
+          "holes": [
+            "C31",
+            "C32"
+          ]
+        }
+      ],
+      "start": {
+        "kind": "sketch"
+      },
+      "go": {
+        "kind": "distance",
+        "d": 12.7
+      },
+      "enabled": true
+    },
+    {
+      "id": "S34",
+      "name": "Hinge plate Pocket1",
+      "autoName": false,
+      "kind": "cut",
+      "profiles": [
+        {
+          "kind": "area",
+          "key": "C25,C26,C27,C28",
+          "holes": [
+            "C30"
+          ]
+        }
+      ],
+      "start": {
+        "kind": "top"
+      },
+      "go": {
+        "kind": "distance",
+        "d": 5.08
+      },
+      "enabled": true
+    },
+    {
+      "id": "S35",
+      "name": "Hinge plate Pocket2",
+      "autoName": false,
+      "kind": "cut",
+      "profiles": [
+        {
+          "kind": "area",
+          "key": "C29",
+          "holes": [
+            "C31"
+          ]
+        }
+      ],
+      "start": {
+        "kind": "top"
+      },
+      "go": {
+        "kind": "distance",
+        "d": 6.35
+      },
+      "enabled": true
+    },
+    {
+      "id": "S36",
+      "name": "Hinge plate Pocket3",
+      "autoName": false,
+      "kind": "cut",
+      "profiles": [
+        {
+          "kind": "area",
+          "key": "C30",
+          "holes": [
+            "C32"
+          ]
+        }
+      ],
+      "start": {
+        "kind": "top"
+      },
+      "go": {
+        "kind": "distance",
+        "d": 10.16
+      },
+      "enabled": true
+    }
+  ],
+  "stock": {
+    "zZero": "top",
+    "xyZero": {
+      "kind": "anchor",
+      "fx": 0,
+      "fy": 0
+    },
+    "safeZ": 5.08,
+    "material": {
+      "id": "hard-maple",
+      "name": "Hard maple",
+      "pocketTool": "em250",
+      "profileTool": "em250",
+      "cuts": [],
+      "tabWidth": 9.524999999999999,
+      "tabHeight": 3.175,
+      "tools": [
+        {
+          "id": "em250",
+          "name": "1/4\" Flat End Mill",
+          "type": "flat",
+          "diameter": 6.35,
+          "flutes": 2,
+          "number": 1,
+          "start": {
+            "rpm": 14000,
+            "feed": 2032,
+            "plunge": 508,
+            "stepdown": 1.5875,
+            "stepover": 0.4
+          }
+        },
+        {
+          "id": "em125",
+          "name": "1/8\" Flat End Mill",
+          "type": "flat",
+          "diameter": 3.175,
+          "flutes": 2,
+          "number": 2,
+          "start": {
+            "rpm": 14000,
+            "feed": 1016,
+            "plunge": 254,
+            "stepdown": 0.79375,
+            "stepover": 0.4
+          }
+        },
+        {
+          "id": "em063",
+          "name": "1/16\" Flat End Mill",
+          "type": "flat",
+          "diameter": 1.5875,
+          "flutes": 2,
+          "number": 3,
+          "start": {
+            "rpm": 14000,
+            "feed": 508,
+            "plunge": 127,
+            "stepdown": 0.396875,
+            "stepover": 0.4
+          }
+        },
+        {
+          "id": "sf1000",
+          "name": "1\" Surfacing",
+          "type": "flat",
+          "diameter": 25.4,
+          "flutes": 2,
+          "number": 4,
+          "start": {
+            "rpm": 10000,
+            "feed": 1524,
+            "plunge": 381,
+            "stepdown": 1.5875,
+            "stepover": 0.4
+          }
+        },
+        {
+          "id": "bn125",
+          "name": "1/8\" Ball Nose",
+          "type": "ball",
+          "diameter": 3.175,
+          "flutes": 2,
+          "number": 5,
+          "start": {
+            "rpm": 14000,
+            "feed": 1016,
+            "plunge": 254,
+            "stepdown": 0.79375,
+            "stepover": 0.1
+          }
+        },
+        {
+          "id": "bn250",
+          "name": "1/4\" Ball Nose",
+          "type": "ball",
+          "diameter": 6.35,
+          "flutes": 2,
+          "number": 6,
+          "start": {
+            "rpm": 14000,
+            "feed": 2032,
+            "plunge": 508,
+            "stepdown": 1.5875,
+            "stepover": 0.1
+          }
+        },
+        {
+          "id": "vb60",
+          "name": "60° V-bit",
+          "type": "vbit",
+          "diameter": 12.7,
+          "flutes": 2,
+          "number": 7,
+          "angle": 60,
+          "start": {
+            "rpm": 14000,
+            "feed": 2032,
+            "plunge": 508,
+            "stepdown": 1.5875,
+            "stepover": 0.1
+          }
+        },
+        {
+          "id": "vb90",
+          "name": "90° V-bit",
+          "type": "vbit",
+          "diameter": 12.7,
+          "flutes": 2,
+          "number": 8,
+          "angle": 90,
+          "start": {
+            "rpm": 14000,
+            "feed": 2032,
+            "plunge": 508,
+            "stepdown": 1.5875,
+            "stepover": 0.1
+          }
+        }
+      ]
+    },
+    "size": {
+      "kind": "box",
+      "minX": 0,
+      "minY": 0,
+      "maxX": 254,
+      "maxY": 203.2
+    },
+    "thickness": {
+      "kind": "custom",
+      "t": 12.7
+    },
+    "modelAt": "top"
+  },
+  "toolpaths": [
+    {
+      "key": "pocket:S34:12.7",
+      "name": "Hinge plate Pocket1",
+      "op": "pocket",
+      "toolId": "em250",
+      "direction": "climb",
+      "tabs": 0,
+      "enabled": true,
+      "plungeStraight": true,
+      "id": "T37"
+    },
+    {
+      "key": "pocket:S35:12.7",
+      "name": "Hinge plate Pocket2",
+      "op": "pocket",
+      "toolId": "em250",
+      "direction": "climb",
+      "tabs": 0,
+      "enabled": true,
+      "plungeStraight": true,
+      "id": "T38"
+    },
+    {
+      "key": "pocket:S36:7.62",
+      "name": "Hinge plate Pocket3",
+      "op": "pocket",
+      "toolId": "em250",
+      "direction": "climb",
+      "tabs": 0,
+      "enabled": true,
+      "plungeStraight": true,
+      "id": "T39"
+    },
+    {
+      "key": "hole:around:C31:1",
+      "name": "Hole (1)",
+      "op": "profileInside",
+      "toolId": "em125",
+      "direction": "climb",
+      "tabs": 0,
+      "enabled": true,
+      "plungeStraight": true,
+      "id": "T40"
+    },
+    {
+      "key": "hole:around:C32:1",
+      "name": "Hole (2)",
+      "op": "profileInside",
+      "toolId": "em250",
+      "direction": "climb",
+      "tabs": 0,
+      "enabled": true,
+      "plungeStraight": true,
+      "id": "T41"
+    },
+    {
+      "key": "outline:S33",
+      "name": "Hinge plate outline",
+      "op": "profileOutside",
+      "toolId": "em250",
+      "direction": "climb",
+      "tabs": 8,
+      "enabled": true,
+      "plungeStraight": true,
+      "id": "T42"
+    }
+  ],
+  "nextId": 43
+}

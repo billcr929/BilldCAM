@@ -75,6 +75,70 @@ function lockedLayerOf(doc: BilldDocument, curves: Iterable<SketchCurve>): strin
   return null;
 }
 
+/**
+ * Shared points the picked curves let go of when they move, and the other
+ * curves that stay behind there. Things are only joined end to end: a circle
+ * on the same centre as another, or two whole shapes that meet at a corner,
+ * move by themselves. A line that ends on a picked one still stretches along.
+ */
+export function lettingGo(doc: BilldDocument, ids: readonly string[]): Map<string, readonly SketchCurve[]> {
+  const picked = new Set(ids);
+  const shared = new Set(ids.flatMap((id) => (doc.sketch.curves[id] ? curvePointIds(doc.sketch.curves[id]!) : [])));
+  const at = new Map<string, { mine: number; ends: SketchCurve[]; centers: SketchCurve[] }>();
+  for (const c of Object.values(doc.sketch.curves)) {
+    for (const p of curvePointIds(c)) {
+      if (!shared.has(p)) continue;
+      const u = at.get(p) ?? { mine: 0, ends: [], centers: [] };
+      at.set(p, u);
+      const center = (c.kind === 'circle' || c.kind === 'arc') && c.center === p;
+      if (picked.has(c.id)) u.mine += center ? 0 : 1;
+      else (center ? u.centers : u.ends).push(c);
+    }
+  }
+  const out = new Map<string, readonly SketchCurve[]>();
+  for (const [p, { mine, ends, centers }] of at) {
+    const stay = mine === 0 || (mine > 1 && ends.length > 1) ? [...centers, ...ends] : centers;
+    if (stay.length) out.set(p, stay);
+  }
+  return out;
+}
+
+/** The same drawing, with a point of their own for curves about to move away from others (see lettingGo). */
+export function letGo(doc: BilldDocument, cmd: TransformCurves): BilldDocument {
+  const points: Record<string, SketchPoint> = { ...doc.sketch.points };
+  const curves: Record<string, SketchCurve> = { ...doc.sketch.curves };
+  let nextId = doc.nextId;
+  for (const [id, stay] of lettingGo(doc, cmd.ids)) {
+    const p = points[id]!;
+    // What doesn't move, like the centre of a circle being sized, can stay shared.
+    if (!(dist(apply(cmd.m, [p.x, p.y]), [p.x, p.y]) > 1e-9)) continue;
+    const staying = new Set(stay.map((c) => c.id));
+    const moving = cmd.ids.map((c) => curves[c]).filter((c): c is SketchCurve => !!c && curvePointIds(c).includes(id));
+    const endsHere = (c: SketchCurve) => !((c.kind === 'circle' || c.kind === 'arc') && c.center === id);
+    const users = Object.values(curves).filter((c) => curvePointIds(c).includes(id));
+    // The point's name stays with the ends that meet there: corners and dimensions know it by that. Else with what doesn't move.
+    const ends = moving.some(endsHere) && !stay.some(endsHere);
+    const to = `P${nextId++}`;
+    points[to] = { id: to, x: p.x, y: p.y };
+    for (const c of users) if (staying.has(c.id) === ends) curves[c.id] = withPoint(c, id, to);
+  }
+  return nextId === doc.nextId ? doc : { ...doc, sketch: { points, curves }, nextId };
+}
+
+function withPoint(c: SketchCurve, from: string, to: string): SketchCurve {
+  const p = (id: string) => (id === from ? to : id);
+  switch (c.kind) {
+    case 'line':
+      return { ...c, a: p(c.a), b: p(c.b) };
+    case 'circle':
+      return { ...c, center: p(c.center) };
+    case 'arc':
+      return { ...c, center: p(c.center), start: p(c.start), end: p(c.end) };
+    case 'bezier':
+      return { ...c, a: p(c.a), b: p(c.b), c1: p(c.c1), c2: p(c.c2) };
+  }
+}
+
 export function transformCurves(doc: BilldDocument, cmd: TransformCurves): Result {
   const sim = checkTransform(cmd.m);
   if (typeof sim === 'string') return { ok: false, error: sim };

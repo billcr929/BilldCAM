@@ -1,6 +1,6 @@
 /**
  * Copyright 2026 Franja (Frank) Povazanj
- * Modified for BilldCAM, 2026: only the geometry helpers are kept.
+ * Modified for BilldCAM, 2026: only the geometry helpers are kept, with stretched arcs added.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -62,7 +62,52 @@ export function applyMatrixToPoint(point: Point, matrix: AffineMatrix2D): Point 
   }
 }
 
-export function transformProfile(profile: SketchProfile, matrix: AffineMatrix2D): SketchProfile {
+/** Part of an ellipse as Bézier curves: the points center + u cos t + v sin t, from t = `from` on. */
+export function ellipticalArc(center: Point, u: Point, v: Point, from: number, sweep: number): { start: Point; segments: Segment[] } {
+  // Eighths follow it to a few millionths of its size.
+  const count = Math.max(1, Math.ceil(Math.abs(sweep) / (Math.PI / 4) - 1e-9))
+  const step = sweep / count
+  const k = (4 / 3) * Math.tan(step / 4)
+  const at = (t: number): Point => ({ x: center.x + u.x * Math.cos(t) + v.x * Math.sin(t), y: center.y + u.y * Math.cos(t) + v.y * Math.sin(t) })
+  const slope = (t: number): Point => ({ x: v.x * Math.cos(t) - u.x * Math.sin(t), y: v.y * Math.cos(t) - u.y * Math.sin(t) })
+  const segments = Array.from({ length: count }, (_, i): Segment => {
+    const [t0, t1] = [from + i * step, from + (i + 1) * step]
+    const [p, q, dp, dq] = [at(t0), at(t1), slope(t0), slope(t1)]
+    return { type: 'bezier', control1: { x: p.x + k * dp.x, y: p.y + k * dp.y }, control2: { x: q.x - k * dq.x, y: q.y - k * dq.y }, to: q }
+  })
+  return { start: at(from), segments }
+}
+
+/** Whether circles are still circles after this: it stretches nothing. */
+function keepsCircles({ a, b, c, d }: AffineMatrix2D): boolean {
+  const x = Math.hypot(a, b)
+  return Math.abs(x - Math.hypot(c, d)) <= 1e-6 * x && Math.abs(a * c + b * d) <= 1e-6 * x * x
+}
+
+/** The same profile with its circles and arcs as Bézier curves, which can be stretched. */
+function withoutArcs(profile: SketchProfile): SketchProfile {
+  let here = profile.start
+  const segments = profile.segments.flatMap((segment): Segment[] => {
+    const from = here
+    here = segmentEndPoint(segment, profile.start)
+    if (segment.type !== 'arc' && segment.type !== 'circle') return [segment]
+    const { center } = segment
+    const [x, y] = [from.x - center.x, from.y - center.y]
+    const whole = 2 * Math.PI
+    let sweep = whole
+    if (segment.type === 'arc') {
+      const turn = Math.atan2(here.y - center.y, here.x - center.x) - Math.atan2(y, x)
+      sweep = segment.clockwise ? -((((-turn) % whole) + whole) % whole) : ((turn % whole) + whole) % whole
+    }
+    const pieces = ellipticalArc(center, { x, y }, { x: -y, y: x }, 0, sweep).segments
+    // Ending just where it did, so it still meets what comes next.
+    return [...pieces.slice(0, -1), { ...pieces[pieces.length - 1], to: here }]
+  })
+  return { ...profile, segments }
+}
+
+export function transformProfile(original: SketchProfile, matrix: AffineMatrix2D): SketchProfile {
+  const profile = keepsCircles(matrix) ? original : withoutArcs(original)
   const transformPoint = (point: Point) => applyMatrixToPoint(point, matrix)
   const det = matrix.a * matrix.d - matrix.b * matrix.c
   const reflected = det < 0

@@ -8,11 +8,12 @@ SVG and DXF import (src/import/svg.ts, dxf.ts, normalize.ts, types.ts)
   Copied from PureCutCNC, https://github.com/PureCutCNC/purecutcnc
   Copyright 2026 Franja (Frank) Povazanj
   Licensed under the Apache License, Version 2.0.
-  Changes: text import removed, trimmed to the geometry helpers BilldCAM uses,
+  Changes: text import removed; units, style sheets, hidden artwork, clones,
+  skews and packed arc flags read as a browser does; trimmed to the geometry helpers BilldCAM uses,
   and pointed at a small profile type in src/import/profile.ts.
 
 Mach3 post-processor definition (src/cam/post/mach3.json)
-  Copied unchanged from PureCutCNC, https://github.com/PureCutCNC/purecutcnc
+  Copied from PureCutCNC with one field added (toolChange.loadFirst), https://github.com/PureCutCNC/purecutcnc
   (src/engine/gcode/definitions/mach3.json)
   Copyright 2026 Franja (Frank) Povazanj
   Licensed under the Apache License, Version 2.0.
@@ -29,3 +30,61 @@ Clipper2 polygon clipping (npm package clipper2-ts, used unchanged as a dependen
   https://github.com/PolyClipping/Clipper2
   Copyright Angus Johnson 2010-2025
   Licensed under the Boost Software License 1.0.
+
+HarfBuzz text shaping (npm package harfbuzzjs, used unchanged as a dependency)
+  https://github.com/harfbuzz/harfbuzzjs, a WebAssembly build of
+  https://github.com/harfbuzz/harfbuzz
+  Copyright (c) 2019-2026 The harfbuzzjs project authors, and the HarfBuzz authors
+  harfbuzzjs is licensed under the MIT License, HarfBuzz under the "Old MIT" license.
+
+fontdb installed-font list (Rust crate fontdb, used unchanged as a dependency)
+  https://github.com/RazrFalcon/fontdb
+  Copyright (c) 2020 Yevhenii Reizner
+  Licensed under the MIT License.
+
+Delaunator triangulation (npm package delaunator, used unchanged as a dependency)
+  https://github.com/mapbox/delaunator
+  Copyright (c) 2026, Mapbox
+  Licensed under the ISC License.
+  It uses robust-predicates (https://github.com/mourner/robust-predicates), public domain (Unlicense).
+
+ONNX Runtime (npm package onnxruntime-web, used unchanged as a dependency), runs
+the two models below
+  https://github.com/microsoft/onnxruntime
+  Copyright (c) Microsoft Corporation
+  Licensed under the MIT License.
+
+Picture upscaler model (src/clean/models/upscale.onnx)
+  The weights of realesr-animevideov3 from Real-ESRGAN, https://github.com/xinntao/Real-ESRGAN,
+  converted to ONNX without changing them (tools/clean-models/upscale.py)
+  Copyright (c) 2021, Xintao Wang. All rights reserved.
+  Licensed under the BSD 3-Clause License (licenses/Real-ESRGAN-BSD-3-Clause.txt).
+
+Background remover model (src/clean/models/cutout.onnx.z)
+  The layout of BiRefNet lite, https://github.com/ZhengPeng7/BiRefNet, rearranged to
+  need less memory (tools/clean-models/cutout.py). It holds no weights: those are
+  a separate file the user can choose to download, published at
+  https://github.com/danielgatis/rembg/releases/tag/v0.0.0
+  Copyright (c) 2024 ZhengPeng
+  Licensed under the MIT License (licenses/BiRefNet-MIT.txt). Its author states that
+  the released weights may be used commercially under that license.
+
+ureq (Rust crate, https://github.com/algesten/ureq) and sha2 (Rust crate,
+https://github.com/RustCrypto/hashes), used unchanged as dependencies to download
+and check that file, and (ureq) to send a bug report
+  Each licensed under either the MIT License or the Apache License, Version 2.0.
+
+open (Rust crate, used unchanged as a dependency) opens a page in the user's browser
+  https://github.com/Byron/open-rs
+  Copyright (c) 2015 Sebastian Thiel
+  Licensed under the MIT License.
+
+planegcs, FreeCAD's 2D constraint solver (npm package @salusoft89/planegcs, used
+unchanged as a dependency and shipped as its own file, planegcs.wasm)
+  https://github.com/Salusoft89/planegcs, a WebAssembly build of
+  https://github.com/FreeCAD/FreeCAD (src/Mod/Sketcher/App/planegcs)
+  Copyright Konstantinos Poulios, Abdullah Tahiri and the FreeCAD contributors;
+  WebAssembly bindings copyright 2023 Miroslav Sery, Salusoft89
+  Licensed under the GNU Lesser General Public License, version 2.1 or later
+  (licenses/planegcs-LGPL-2.1.txt). Only this library is under that license;
+  you may replace it with your own build.

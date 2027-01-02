@@ -1,0 +1,468 @@
+{
+  "format": "billdcam",
+  "version": 1,
+  "units": "in",
+  "layers": [
+    {
+      "id": "L1",
+      "name": "Layer 1",
+      "color": "#1E2124",
+      "visible": true,
+      "locked": false
+    }
+  ],
+  "activeLayerId": "L1",
+  "sketch": {
+    "points": {
+      "P2": {
+        "id": "P2",
+        "x": 50.8,
+        "y": 50.8
+      },
+      "P3": {
+        "id": "P3",
+        "x": 101.6,
+        "y": 50.8
+      },
+      "P4": {
+        "id": "P4",
+        "x": 101.6,
+        "y": 76.19999999999999
+      },
+      "P5": {
+        "id": "P5",
+        "x": 50.8,
+        "y": 76.19999999999999
+      }
+    },
+    "curves": {
+      "C6": {
+        "id": "C6",
+        "layerId": "L1",
+        "kind": "line",
+        "a": "P2",
+        "b": "P3"
+      },
+      "C7": {
+        "id": "C7",
+        "layerId": "L1",
+        "kind": "line",
+        "a": "P3",
+        "b": "P4"
+      },
+      "C8": {
+        "id": "C8",
+        "layerId": "L1",
+        "kind": "line",
+        "a": "P4",
+        "b": "P5"
+      },
+      "C9": {
+        "id": "C9",
+        "layerId": "L1",
+        "kind": "line",
+        "a": "P5",
+        "b": "P2"
+      }
+    }
+  },
+  "variables": [],
+  "patterns": [],
+  "constraints": {},
+  "fillets": [],
+  "texts": [],
+  "steps": [],
+  "stock": {
+    "size": {
+      "kind": "box",
+      "minX": 0,
+      "minY": 0,
+      "maxX": 152.39999999999998,
+      "maxY": 127
+    },
+    "thickness": {
+      "kind": "custom",
+      "t": 19.049999999999997
+    },
+    "modelAt": "top",
+    "zZero": "top",
+    "xyZero": {
+      "kind": "anchor",
+      "fx": 0,
+      "fy": 0
+    },
+    "safeZ": 5.08,
+    "material": {
+      "id": "hard-maple",
+      "name": "Hard maple",
+      "pocketTool": "em250",
+      "profileTool": "em250",
+      "cuts": [],
+      "tabWidth": 9.524999999999999,
+      "tabHeight": 3.175,
+      "tools": [
+        {
+          "id": "em250",
+          "name": "1/4\" Flat End Mill",
+          "type": "flat",
+          "diameter": 6.35,
+          "flutes": 2,
+          "number": 1,
+          "start": {
+            "rpm": 14000,
+            "feed": 2032,
+            "plunge": 508,
+            "stepdown": 1.5875,
+            "stepover": 0.4
+          }
+        },
+        {
+          "id": "em125",
+          "name": "1/8\" Flat End Mill",
+          "type": "flat",
+          "diameter": 3.175,
+          "flutes": 2,
+          "number": 2,
+          "start": {
+            "rpm": 14000,
+            "feed": 1016,
+            "plunge": 254,
+            "stepdown": 0.79375,
+            "stepover": 0.4
+          }
+        },
+        {
+          "id": "em063",
+          "name": "1/16\" Flat End Mill",
+          "type": "flat",
+          "diameter": 1.5875,
+          "flutes": 2,
+          "number": 3,
+          "start": {
+            "rpm": 14000,
+            "feed": 508,
+            "plunge": 127,
+            "stepdown": 0.396875,
+            "stepover": 0.4
+          }
+        },
+        {
+          "id": "sf1000",
+          "name": "1\" Surfacing",
+          "type": "flat",
+          "diameter": 25.4,
+          "flutes": 2,
+          "number": 4,
+          "start": {
+            "rpm": 10000,
+            "feed": 1524,
+            "plunge": 381,
+            "stepdown": 1.5875,
+            "stepover": 0.4
+          }
+        },
+        {
+          "id": "bn125",
+          "name": "1/8\" Ball Nose",
+          "type": "ball",
+          "diameter": 3.175,
+          "flutes": 2,
+          "number": 5,
+          "start": {
+            "rpm": 14000,
+            "feed": 1016,
+            "plunge": 254,
+            "stepdown": 0.79375,
+            "stepover": 0.1
+          }
+        },
+        {
+          "id": "bn250",
+          "name": "1/4\" Ball Nose",
+          "type": "ball",
+          "diameter": 6.35,
+          "flutes": 2,
+          "number": 6,
+          "start": {
+            "rpm": 14000,
+            "feed": 2032,
+            "plunge": 508,
+            "stepdown": 1.5875,
+            "stepover": 0.1
+          }
+        },
+        {
+          "id": "vb60",
+          "name": "60° V-bit",
+          "type": "vbit",
+          "diameter": 12.7,
+          "flutes": 2,
+          "number": 7,
+          "angle": 60,
+          "start": {
+            "rpm": 14000,
+            "feed": 2032,
+            "plunge": 508,
+            "stepdown": 1.5875,
+            "stepover": 0.1
+          }
+        },
+        {
+          "id": "vb90",
+          "name": "90° V-bit",
+          "type": "vbit",
+          "diameter": 12.7,
+          "flutes": 2,
+          "number": 8,
+          "angle": 90,
+          "start": {
+            "rpm": 14000,
+            "feed": 2032,
+            "plunge": 508,
+            "stepdown": 1.5875,
+            "stepover": 0.1
+          }
+        }
+      ]
+    }
+  },
+  "toolpaths": [
+    {
+      "id": "T12",
+      "key": "T12",
+      "name": "Inlay 1 pocket clearing",
+      "op": "pocket",
+      "toolId": "em250",
+      "direction": "climb",
+      "tabs": 0,
+      "enabled": true,
+      "clears": "T11"
+    },
+    {
+      "id": "T11",
+      "key": "T11",
+      "name": "Inlay 1 pocket",
+      "op": "vcarve",
+      "toolId": "vb60",
+      "direction": "climb",
+      "tabs": 0,
+      "enabled": true,
+      "inlay": "N10"
+    }
+  ],
+  "nextId": 18,
+  "boards": [
+    {
+      "id": "B16",
+      "name": "Stock 1",
+      "setup": null
+    },
+    {
+      "id": "B17",
+      "name": "Inlay 1 plug",
+      "setup": {
+        "stock": {
+          "size": {
+            "kind": "inlay",
+            "margin": 12.7
+          },
+          "thickness": {
+            "kind": "custom",
+            "t": 19.049999999999997
+          },
+          "modelAt": "top",
+          "zZero": "top",
+          "xyZero": {
+            "kind": "anchor",
+            "fx": 0,
+            "fy": 0
+          },
+          "safeZ": 5.08,
+          "material": {
+            "id": "hard-maple",
+            "name": "Hard maple",
+            "pocketTool": "em250",
+            "profileTool": "em250",
+            "cuts": [],
+            "tabWidth": 9.524999999999999,
+            "tabHeight": 3.175,
+            "tools": [
+              {
+                "id": "em250",
+                "name": "1/4\" Flat End Mill",
+                "type": "flat",
+                "diameter": 6.35,
+                "flutes": 2,
+                "number": 1,
+                "start": {
+                  "rpm": 14000,
+                  "feed": 2032,
+                  "plunge": 508,
+                  "stepdown": 1.5875,
+                  "stepover": 0.4
+                }
+              },
+              {
+                "id": "em125",
+                "name": "1/8\" Flat End Mill",
+                "type": "flat",
+                "diameter": 3.175,
+                "flutes": 2,
+                "number": 2,
+                "start": {
+                  "rpm": 14000,
+                  "feed": 1016,
+                  "plunge": 254,
+                  "stepdown": 0.79375,
+                  "stepover": 0.4
+                }
+              },
+              {
+                "id": "em063",
+                "name": "1/16\" Flat End Mill",
+                "type": "flat",
+                "diameter": 1.5875,
+                "flutes": 2,
+                "number": 3,
+                "start": {
+                  "rpm": 14000,
+                  "feed": 508,
+                  "plunge": 127,
+                  "stepdown": 0.396875,
+                  "stepover": 0.4
+                }
+              },
+              {
+                "id": "sf1000",
+                "name": "1\" Surfacing",
+                "type": "flat",
+                "diameter": 25.4,
+                "flutes": 2,
+                "number": 4,
+                "start": {
+                  "rpm": 10000,
+                  "feed": 1524,
+                  "plunge": 381,
+                  "stepdown": 1.5875,
+                  "stepover": 0.4
+                }
+              },
+              {
+                "id": "bn125",
+                "name": "1/8\" Ball Nose",
+                "type": "ball",
+                "diameter": 3.175,
+                "flutes": 2,
+                "number": 5,
+                "start": {
+                  "rpm": 14000,
+                  "feed": 1016,
+                  "plunge": 254,
+                  "stepdown": 0.79375,
+                  "stepover": 0.1
+                }
+              },
+              {
+                "id": "bn250",
+                "name": "1/4\" Ball Nose",
+                "type": "ball",
+                "diameter": 6.35,
+                "flutes": 2,
+                "number": 6,
+                "start": {
+                  "rpm": 14000,
+                  "feed": 2032,
+                  "plunge": 508,
+                  "stepdown": 1.5875,
+                  "stepover": 0.1
+                }
+              },
+              {
+                "id": "vb60",
+                "name": "60° V-bit",
+                "type": "vbit",
+                "diameter": 12.7,
+                "flutes": 2,
+                "number": 7,
+                "angle": 60,
+                "start": {
+                  "rpm": 14000,
+                  "feed": 2032,
+                  "plunge": 508,
+                  "stepdown": 1.5875,
+                  "stepover": 0.1
+                }
+              },
+              {
+                "id": "vb90",
+                "name": "90° V-bit",
+                "type": "vbit",
+                "diameter": 12.7,
+                "flutes": 2,
+                "number": 8,
+                "angle": 90,
+                "start": {
+                  "rpm": 14000,
+                  "feed": 2032,
+                  "plunge": 508,
+                  "stepdown": 1.5875,
+                  "stepover": 0.1
+                }
+              }
+            ]
+          }
+        },
+        "toolpaths": [
+          {
+            "id": "T14",
+            "key": "T14",
+            "name": "Inlay 1 plug clearing",
+            "op": "pocket",
+            "toolId": "em250",
+            "direction": "climb",
+            "tabs": 0,
+            "enabled": true,
+            "clears": "T13"
+          },
+          {
+            "id": "T13",
+            "key": "T13",
+            "name": "Inlay 1 plug",
+            "op": "vcarve",
+            "toolId": "vb60",
+            "direction": "climb",
+            "tabs": 0,
+            "enabled": true,
+            "inlay": "N10"
+          },
+          {
+            "id": "T15",
+            "key": "T15",
+            "name": "Inlay 1 cutout",
+            "op": "profileOutside",
+            "toolId": "em250",
+            "direction": "climb",
+            "tabs": 4,
+            "enabled": true,
+            "inlay": "N10"
+          }
+        ]
+      },
+      "inlay": "N10"
+    }
+  ],
+  "inlays": [
+    {
+      "id": "N10",
+      "name": "Inlay 1",
+      "kind": "v",
+      "shapes": [
+        "C6,C7,C8,C9"
+      ],
+      "pocketDepth": 5.08,
+      "glueGap": 0.508,
+      "sawGap": 2.54,
+      "clearance": 0.127
+    }
+  ]
+}

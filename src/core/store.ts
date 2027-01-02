@@ -24,6 +24,8 @@ export class DocumentStore {
   private listeners = new Set<Listener>();
   private changeCount = 0;
   private savedAt = 0;
+  /** Counts the jobs opened, so views can tell another job from an edit. */
+  opened = 0;
 
   constructor(doc: BilldDocument = createDocument()) {
     this.doc = deepFreeze(doc);
@@ -33,7 +35,14 @@ export class DocumentStore {
 
   /** Run a command. Returns an error message if the command was refused. */
   dispatch = (cmd: Command): string | null => {
-    const result = applyCommand(this.doc, cmd);
+    let result: ReturnType<typeof applyCommand>;
+    try {
+      result = applyCommand(this.doc, cmd);
+    } catch (e) {
+      // A fault in here leaves the job as it was; say so instead of doing nothing.
+      console.error(e);
+      return `That didn’t work: ${e instanceof Error ? e.message : String(e)}`;
+    }
     if (!result.ok) return result.error;
     if (result.doc === this.doc) return null;
     if (isUndoable(cmd)) {
@@ -62,16 +71,21 @@ export class DocumentStore {
     this.set(this.keepViewOnly(next));
   };
 
-  /** Start over with a different document (New or Open). Clears history. */
-  replace = (doc: BilldDocument): void => {
+  /** Start over with a different document (New or Open). Clears history. `unsaved`: it isn't in a file yet (recovered work). */
+  replace = (doc: BilldDocument, unsaved = false): void => {
     this.past = [];
     this.future = [];
+    this.opened++;
+    // Set before listeners run, so they see the right isDirty().
+    this.savedAt = unsaved ? -1 : this.changeCount + 1;
     this.set(doc);
-    this.savedAt = this.changeCount;
   };
 
-  markSaved = (): void => {
+  /** `doc` is now in a file. If the job was edited while it was being written, it still counts as unsaved. */
+  markSaved = (doc: BilldDocument = this.doc): void => {
+    if (doc !== this.doc) return;
     this.savedAt = this.changeCount;
+    for (const l of this.listeners) l(this.doc);
   };
 
   isDirty = (): boolean => this.changeCount !== this.savedAt;

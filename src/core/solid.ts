@@ -5,7 +5,8 @@
 // model is kept as a stack of slabs: between two heights, the part's cross
 // section is the same everywhere. An extrude adds its area to the slabs it
 // spans. A cut or carve removes its area from its floor all the way up, the way
-// a router bit coming down from above would. Polygon maths is done by Clipper2
+// a router bit coming down from above would; one made from underneath removes it
+// from its floor all the way down. Polygon maths is done by Clipper2
 // in whole micrometres, so results don't drift with rounding.
 //
 // Heights are millimetres above the sketch (Z = 0), the model's own measuring
@@ -28,8 +29,14 @@ import {
   type PolyPath64,
 } from 'clipper2-ts';
 import type { Vec } from './geometry';
-import type { BilldDocument, BuildStep, Level, Profile } from './model';
-import { findLoops, type Loop } from './regions';
+import { remember } from './memo';
+import type { BilldDocument, BuildStep, Level, Profile, Side } from './model';
+import { withCopies } from './patterns';
+import { loopTable, type LoopTable } from './areas';
+import { shapesDependOn } from './regions';
+import { facing, partsFromAbove, standUp, type SideBody } from './sideView';
+import { sideSizes, type SideEdge } from './sides';
+import type { SideSize } from './model';
 
 /** Clipper units per mm: one micrometre. */
 export const SCALE = 1000;
@@ -74,10 +81,11 @@ const toVec = (p: { x: number; y: number }): Vec => [p.x / SCALE, p.y / SCALE];
 
 class StepError extends Error {}
 
-/** The flat area a step works on, or a StepError saying why it can't be found. */
-function footprint(profiles: readonly Profile[], loops: ReadonlyMap<string, Loop>): Paths64 {
-  if (profiles.length === 0) throw new StepError('Nothing picked');
-  let out: Paths64 = [];
+/** The flat area a step works on, with the copies patterns make of it, or a StepError saying why it can't be found. */
+function footprint(doc: BilldDocument, picked: readonly Profile[], loops: LoopTable): Paths64 {
+  if (picked.length === 0) throw new StepError('Nothing picked');
+  const profiles = withCopies(doc, picked);
+  const all: Paths64 = [];
   for (const p of profiles) {
     const outer = loops.get(p.key);
     if (!outer) throw new StepError('A shape it used is gone; pick again');
@@ -87,8 +95,10 @@ function footprint(profiles: readonly Profile[], loops: ReadonlyMap<string, Loop
       if (holes.some((h) => !h)) throw new StepError('A shape it used is gone; pick again');
       piece = difference(piece, holes.map((h) => toPath(h!.polygon)), FillRule.NonZero);
     }
-    out = union(out, piece, FillRule.NonZero);
+    all.push(...piece);
   }
+  // Outlines run one way and holes the other, so one union joins them all.
+  const out = union(all, FillRule.NonZero);
   if (area(out) < MIN_AREA) throw new StepError('The picked area is empty');
   return out;
 }
@@ -129,6 +139,11 @@ class Stack {
     for (const s of this.slabs) if (s.z0 >= z - Z_TOL) s.paths = difference(s.paths, f, FillRule.NonZero);
   }
 
+  /** Turn it upside down: heights change sign. Cuts from underneath are made this way up. */
+  flip() {
+    this.slabs = this.slabs.map((s) => ({ z0: -s.z1, z1: -s.z0, paths: s.paths })).reverse();
+  }
+
   /** Top of the material under `f`, or null if there is none. */
   topUnder(f: Paths64): number | null {
     for (let i = this.slabs.length - 1; i >= 0; i--) {
@@ -158,40 +173,57 @@ class Stack {
   }
 }
 
-export function buildModel(doc: BilldDocument): BuiltModel {
-  const loops = new Map(findLoops(doc, true).map((l) => [l.key, l]));
-  const stack = new Stack();
-  const results: StepResult[] = [];
-  const index = new Map(doc.steps.map((s, i) => [s.id, i]));
+/** The job's area for a part stood on its side, µm. */
+function sideArea(s: SideSize): Paths64 {
+  const [x1, y1] = [s.x + s.w + 2 * s.margin, s.y + s.l + 2 * s.margin];
+  return [toPath([[s.x, s.y], [x1, s.y], [x1, y1], [s.x, y1]])];
+}
 
-  const levelZ = (l: Level, i: number): number => {
-    if (l.kind === 'height') return l.z;
-    const j = index.get(l.stepId);
-    if (j === undefined) throw new StepError('It uses a step that was deleted');
-    if (j >= i) throw new StepError(`It uses ${doc.steps[j]!.name}, which comes after it`);
-    const r = results[j]!;
-    const z = l.value === 'top' ? r.top : r.bottom;
-    if (z === null) throw new StepError(`It uses ${doc.steps[j]!.name}, which has a problem`);
-    return z;
-  };
+/** The parts as drawn, without the ones stood on their side; carved slopes are left out, as they are for CAM. */
+function drawnSlabs(doc: BilldDocument): readonly Slab[] {
+  return runSteps({ ...doc, steps: doc.steps.map((s) => (s.kind === 'carve' && s.enabled ? { ...s, enabled: false } : s)) }, 'drawn', false).stack.slabs;
+}
 
-  doc.steps.forEach((step, i) => {
-    try {
-      const f = footprint(step.profiles, loops);
-      const { top, bottom } = heights(step, f, stack, (l) => levelZ(l, i));
-      if (top - bottom < Z_TOL) throw new StepError('It has no height');
-      if (step.enabled) {
-        if (step.kind === 'extrude') stack.add(f, bottom, top);
-        else if (step.kind === 'carve' && (step.wallAngle ?? 0) > 0) carveTapered(stack, f, top, bottom, step.wallAngle!);
-        else stack.cut(f, bottom);
-      }
-      results.push({ id: step.id, top, bottom, error: null });
-    } catch (e) {
-      if (!(e instanceof StepError)) throw e;
-      results.push({ id: step.id, top: null, bottom: null, error: e.message });
-    }
+/**
+ * The part a side setup shows, stood up, or null when its edge isn't on the
+ * outside of a part any more. `solid` is the form that is cut (see standUp).
+ */
+function standUpFrom(doc: BilldDocument, slabs: readonly Slab[], parts: readonly Paths64[], s: Pick<SideSize, 'edge' | 'turned'>, solid: boolean): SideBody | null {
+  const c = doc.sketch.curves[s.edge];
+  if (c?.kind !== 'line') return null;
+  const [a, b] = [doc.sketch.points[c.a]!, doc.sketch.points[c.b]!];
+  const f = facing(parts, [a.x, a.y], [b.x, b.y]);
+  return f && standUp(slabs, f, s.turned, solid);
+}
+
+/** Every side setup's part, stood up, in the order asked. */
+export function stoodUp(doc: BilldDocument, sizes: readonly Pick<SideSize, 'edge' | 'turned'>[]): (SideBody | null)[] {
+  const slabs = drawnSlabs(doc);
+  const parts = partsFromAbove(slabs);
+  return sizes.map((s) => standUpFrom(doc, slabs, parts, s, true));
+}
+
+/** The lines a side can be picked by: straight ones on the outside of a part. */
+export function sideEdges(doc: BilldDocument): SideEdge[] {
+  const parts = partsFromAbove(drawnSlabs(doc));
+  const shown = new Set(sideSizes(doc).flatMap((s) => s.curves));
+  return Object.values(doc.sketch.curves).flatMap((c) => {
+    if (c.kind !== 'line' || shown.has(c.id)) return [];
+    const [p, q] = [doc.sketch.points[c.a]!, doc.sketch.points[c.b]!];
+    const [a, b]: [Vec, Vec] = [[p.x, p.y], [q.x, q.y]];
+    return facing(parts, a, b) ? [{ id: c.id, a, b }] : [];
   });
+}
 
+/** `forCam`: parts stood on their side keep full wood wherever a side is curved or slanted (see standUp). */
+export function buildModel(doc: BilldDocument, forCam = false): BuiltModel {
+  return Object.isFrozen(doc.sketch) ? knownModel(doc, forCam) : build(doc, forCam);
+}
+
+const knownModel = remember(6, (doc: BilldDocument, forCam: boolean) => [forCam, doc.steps, doc.patterns, ...shapesDependOn(doc, true), ...sideSizes(doc)], build);
+
+function build(doc: BilldDocument, forCam: boolean): BuiltModel {
+  const { stack, results } = runSteps(doc, 'all', forCam);
   stack.tidy();
   const slabs = stack.slabs;
   return {
@@ -200,6 +232,102 @@ export function buildModel(doc: BilldDocument): BuiltModel {
     zMax: slabs.length ? slabs[slabs.length - 1]!.z1 : null,
     slabs,
   };
+}
+
+/**
+ * Runs the feature list. Steps drawn on a side setup work on the part standing
+ * there, so they come after all the others (`drawn` leaves them out).
+ */
+function runSteps(doc: BilldDocument, which: 'all' | 'drawn', forCam: boolean): { stack: Stack; results: StepResult[] } {
+  const loops = loopTable(doc);
+  const stack = new Stack();
+  const results: StepResult[] = [];
+  const sides = sideSizes(doc).filter((s) => s.w > 0);
+  const index = new Map(doc.steps.map((s, i) => [s.id, i]));
+
+  const levelZ = (l: Level, i: number): number => {
+    if (l.kind === 'height') return l.z;
+    const j = index.get(l.stepId);
+    if (j === undefined) throw new StepError('It uses a step that was deleted');
+    if (j >= i) throw new StepError(`It uses ${doc.steps[j]!.name}, which comes after it`);
+    const r = results[j];
+    if (!r) throw new StepError(`It uses ${doc.steps[j]!.name}, which is on a side setup`);
+    const z = l.value === 'top' ? r.top : r.bottom;
+    if (z === null) throw new StepError(`It uses ${doc.steps[j]!.name}, which has a problem`);
+    return z;
+  };
+
+  /** On a side setup, on the drawn parts, or both. */
+  const placeOf = (step: BuildStep): 'side' | 'drawn' | 'both' => {
+    if (!sides.length) return 'drawn';
+    try {
+      const f = footprint(doc, step.profiles, loops);
+      const on = sides.reduce((sum, s) => sum + area(intersect(f, sideArea(s), FillRule.NonZero)), 0);
+      return on < MIN_AREA ? 'drawn' : area(f) - on < MIN_AREA + area(f) * 1e-6 ? 'side' : 'both';
+    } catch (e) {
+      if (e instanceof StepError) return 'drawn';
+      throw e;
+    }
+  };
+
+  const runStep = (step: BuildStep, i: number) => {
+    // From underneath: the same work, done with the part upside down.
+    const under = step.side === 'bottom' && step.kind !== 'extrude';
+    if (under) stack.flip();
+    try {
+      const f = footprint(doc, step.profiles, loops);
+      const { top, bottom } = heights(step, f, stack, (l) => (under ? -levelZ(l, i) : levelZ(l, i)));
+      if (top - bottom < Z_TOL) throw new StepError('It has no height');
+      if (step.enabled) {
+        if (step.kind === 'extrude') stack.add(f, bottom, top);
+        else if (step.kind === 'carve' && (step.wallAngle ?? 0) > 0) carveTapered(stack, f, top, bottom, step.wallAngle!);
+        else stack.cut(f, bottom);
+      }
+      results[i] = under ? { id: step.id, top: -bottom, bottom: -top, error: null } : { id: step.id, top, bottom, error: null };
+    } catch (e) {
+      if (!(e instanceof StepError)) throw e;
+      results[i] = { id: step.id, top: null, bottom: null, error: e.message };
+    } finally {
+      if (under) stack.flip();
+    }
+  };
+
+  const later: number[] = [];
+  doc.steps.forEach((step, i) => {
+    const place = placeOf(step);
+    if (place === 'drawn') runStep(step, i);
+    else if (place === 'side') later.push(i);
+    else results[i] = { id: step.id, top: null, bottom: null, error: 'It is on two stock setups' };
+  });
+  if (which === 'drawn' || !sides.length) return { stack, results };
+
+  // Stand the parts up beside the others, then work on them.
+  const carved = doc.steps.some((s) => s.kind === 'carve' && s.enabled);
+  const slabs = carved ? drawnSlabs(doc) : stack.slabs.map((s) => ({ ...s }));
+  const parts = partsFromAbove(slabs);
+  for (const s of sides) {
+    const body = standUpFrom(doc, slabs, parts, s, forCam);
+    const [dx, dy] = [Math.round((s.x + s.margin) * SCALE), Math.round((s.y + s.margin) * SCALE)];
+    for (const b of body?.slabs ?? []) stack.add(b.paths.map((path) => path.map((p) => ({ x: p.x + dx, y: p.y + dy }))), b.z0, b.z1);
+  }
+  for (const i of later) runStep(doc.steps[i]!, i);
+  return { stack, results };
+}
+
+/** The model upside down: each height z becomes zSum - z. Seen from above, so left and right stay put. */
+export function flipModel(model: BuiltModel, zSum = 0): BuiltModel {
+  const z = (v: number | null) => (v === null ? null : zSum - v);
+  return {
+    steps: model.steps.map((s) => ({ ...s, top: z(s.bottom), bottom: z(s.top) })),
+    zMin: z(model.zMax),
+    zMax: z(model.zMin),
+    slabs: model.slabs.map((s) => ({ z0: zSum - s.z1, z1: zSum - s.z0, paths: s.paths })).reverse(),
+  };
+}
+
+/** The height a step stops at: an extrude's top, or the floor of a cut (above its opening when cut from underneath). */
+export function stepFace(s: Pick<BuildStep, 'kind' | 'side'>): 'top' | 'bottom' {
+  return s.kind === 'extrude' || s.side === 'bottom' ? 'top' : 'bottom';
 }
 
 /** Height of each layer of a sloped carve wall, mm. Smaller looks smoother and costs more. */
@@ -350,19 +478,34 @@ export function depthLayers(model: BuiltModel): { readonly z: number; readonly s
 }
 
 /** The step's flat area in Clipper units (µm), or null when it can't be found. */
-export function stepPaths(doc: BilldDocument, profiles: readonly Profile[], loops = new Map(findLoops(doc, true).map((l) => [l.key, l]))): Paths64 | null {
+export function stepPaths(doc: BilldDocument, profiles: readonly Profile[], loops: LoopTable = loopTable(doc)): Paths64 | null {
   try {
-    return footprint(profiles, loops);
+    return footprint(doc, profiles, loops);
   } catch (e) {
     if (e instanceof StepError) return null;
     throw e;
   }
 }
 
+/**
+ * The height of the material the whole of this area stands on, or null when
+ * any of it is over nothing or it lies across different heights.
+ */
+export function standsOn(doc: BilldDocument, profiles: readonly Profile[], model: BuiltModel): number | null {
+  const f = stepPaths(doc, profiles);
+  if (!f) return null;
+  for (let i = model.slabs.length - 1; i >= 0; i--) {
+    const s = model.slabs[i]!;
+    const there = s.paths.length ? area(intersect(f, s.paths, FillRule.NonZero)) : 0;
+    if (there > MIN_AREA) return area(f) - there < MIN_AREA ? s.z1 : null;
+  }
+  return null;
+}
+
 /** The step's flat area in mm, for drawing it picked or in a preview. */
 export function stepFootprint(doc: BilldDocument, profiles: readonly Profile[]): Shape[] | string {
   try {
-    const f = footprint(profiles, new Map(findLoops(doc, true).map((l) => [l.key, l])));
+    const f = footprint(doc, profiles, loopTable(doc));
     return shapes(ClipType.Union, f, []);
   } catch (e) {
     if (e instanceof StepError) return e.message;
@@ -384,31 +527,34 @@ function shapeContains(s: Shape, p: Vec): boolean {
 }
 
 /**
- * The face you see from above at point p, as a value a step can start from or go to:
+ * The face you see from above (or from underneath) at point p, as a value a step can start from or go to:
  * the latest step above `before` whose top (extrude) or floor (cut, carve) is that face.
  * A face no step names (it can happen where steps overlap) comes back as its height.
  * Null where nothing is built.
  */
-export function faceAt(doc: BilldDocument, p: Vec, before: number = doc.steps.length): Level | null {
+export function faceAt(doc: BilldDocument, p: Vec, before: number = doc.steps.length, side: Side = 'top'): Level | null {
   const earlier = { ...doc, steps: doc.steps.slice(0, before) };
   const model = buildModel(earlier);
-  const level = topView(model).find((l) => l.shapes.some((s) => shapeContains(s, p)));
-  if (!level) return null;
-  const loops = new Map(findLoops(doc, true).map((l) => [l.key, l]));
+  const under = side === 'bottom';
+  const seen = topView(under ? flipModel(model) : model).find((l) => l.shapes.some((s) => shapeContains(s, p)));
+  if (!seen) return null;
+  const level = { z: under ? -seen.z : seen.z };
+  const loops = loopTable(doc);
   const here: Paths64 = [toPath([[p[0] - 0.001, p[1] - 0.001], [p[0] + 0.001, p[1] - 0.001], [p[0] + 0.001, p[1] + 0.001], [p[0] - 0.001, p[1] + 0.001]])];
   for (let j = earlier.steps.length - 1; j >= 0; j--) {
     const s = earlier.steps[j]!;
     const r = model.steps[j]!;
     if (!s.enabled || r.error || r.top === null || r.bottom === null) continue;
-    const z = s.kind === 'extrude' ? r.top : r.bottom;
-    if (Math.abs(z - level.z) > Z_TOL) continue;
+    // From underneath an extrude shows its bottom.
+    const value = s.kind === 'extrude' ? (under ? 'bottom' : 'top') : stepFace(s);
+    if (Math.abs(r[value]! - level.z) > Z_TOL) continue;
     let f: Paths64;
     try {
-      f = footprint(s.profiles, loops);
+      f = footprint(doc, s.profiles, loops);
     } catch {
       continue;
     }
-    if (area(intersect(f, here, FillRule.NonZero)) > 0) return { kind: 'value', stepId: s.id, value: s.kind === 'extrude' ? 'top' : 'bottom' };
+    if (area(intersect(f, here, FillRule.NonZero)) > 0) return { kind: 'value', stepId: s.id, value };
   }
   return { kind: 'height', z: level.z };
 }

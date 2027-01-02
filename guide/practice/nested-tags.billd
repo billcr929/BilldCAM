@@ -1,0 +1,595 @@
+{
+  "format": "billdcam",
+  "version": 1,
+  "units": "in",
+  "layers": [
+    {
+      "id": "L1",
+      "name": "Layer 1",
+      "color": "#1E2124",
+      "visible": true,
+      "locked": false
+    }
+  ],
+  "activeLayerId": "L1",
+  "sketch": {
+    "points": {
+      "P2": {
+        "id": "P2",
+        "x": 112.695,
+        "y": 83.396
+      },
+      "P3": {
+        "id": "P3",
+        "x": 112.695,
+        "y": 134.196
+      },
+      "P4": {
+        "id": "P4",
+        "x": 87.295,
+        "y": 134.196
+      },
+      "P5": {
+        "id": "P5",
+        "x": 87.295,
+        "y": 83.396
+      },
+      "P10": {
+        "id": "P10",
+        "x": 58.244,
+        "y": 120.66499999999999
+      },
+      "P15": {
+        "id": "P15",
+        "x": 188.398,
+        "y": 12.689999999999998
+      },
+      "P16": {
+        "id": "P16",
+        "x": 188.398,
+        "y": 63.48999999999999
+      },
+      "P18": {
+        "id": "P18",
+        "x": 162.998,
+        "y": 63.48999999999999
+      },
+      "P20": {
+        "id": "P20",
+        "x": 162.998,
+        "y": 12.689999999999998
+      },
+      "P23": {
+        "id": "P23",
+        "x": 98.72,
+        "y": 12.689999999999998
+      },
+      "P24": {
+        "id": "P24",
+        "x": 149.51999999999998,
+        "y": 12.689999999999998
+      },
+      "P26": {
+        "id": "P26",
+        "x": 149.51999999999998,
+        "y": 38.089999999999996
+      },
+      "P28": {
+        "id": "P28",
+        "x": 98.72,
+        "y": 38.089999999999996
+      },
+      "P31": {
+        "id": "P31",
+        "x": 31.739999999999995,
+        "y": 80.173
+      },
+      "P33": {
+        "id": "P33",
+        "x": 147.62,
+        "y": 82.53999999999999
+      },
+      "P34": {
+        "id": "P34",
+        "x": 147.62,
+        "y": 133.33999999999997
+      },
+      "P36": {
+        "id": "P36",
+        "x": 122.22000000000001,
+        "y": 133.33999999999997
+      },
+      "P38": {
+        "id": "P38",
+        "x": 122.22000000000001,
+        "y": 82.53999999999999
+      },
+      "P41": {
+        "id": "P41",
+        "x": 31.739999999999995,
+        "y": 31.734999999999996
+      },
+      "P43": {
+        "id": "P43",
+        "x": 102.672,
+        "y": 47.614999999999995
+      },
+      "P44": {
+        "id": "P44",
+        "x": 153.47199999999998,
+        "y": 47.614999999999995
+      },
+      "P46": {
+        "id": "P46",
+        "x": 153.47199999999998,
+        "y": 73.015
+      },
+      "P48": {
+        "id": "P48",
+        "x": 102.672,
+        "y": 73.015
+      },
+      "P51": {
+        "id": "P51",
+        "x": 73.622,
+        "y": 56.077999999999996
+      },
+      "P53": {
+        "id": "P53",
+        "x": 182.545,
+        "y": 82.53999999999999
+      },
+      "P54": {
+        "id": "P54",
+        "x": 182.545,
+        "y": 133.33999999999997
+      },
+      "P56": {
+        "id": "P56",
+        "x": 157.14499999999998,
+        "y": 133.33999999999997
+      },
+      "P58": {
+        "id": "P58",
+        "x": 157.14499999999998,
+        "y": 82.53999999999999
+      },
+      "P61": {
+        "id": "P61",
+        "x": 285.74,
+        "y": 31.734999999999996
+      },
+      "P63": {
+        "id": "P63",
+        "x": 285.74,
+        "y": 80.173
+      }
+    },
+    "curves": {
+      "C6": {
+        "id": "C6",
+        "layerId": "L1",
+        "kind": "line",
+        "a": "P2",
+        "b": "P3"
+      },
+      "C7": {
+        "id": "C7",
+        "layerId": "L1",
+        "kind": "line",
+        "a": "P3",
+        "b": "P4"
+      },
+      "C8": {
+        "id": "C8",
+        "layerId": "L1",
+        "kind": "line",
+        "a": "P4",
+        "b": "P5"
+      },
+      "C9": {
+        "id": "C9",
+        "layerId": "L1",
+        "kind": "line",
+        "a": "P5",
+        "b": "P2"
+      },
+      "C11": {
+        "id": "C11",
+        "layerId": "L1",
+        "kind": "circle",
+        "center": "P10",
+        "r": 19.05000000000001
+      },
+      "C14": {
+        "id": "C14",
+        "layerId": "L1",
+        "kind": "line",
+        "a": "P15",
+        "b": "P16"
+      },
+      "C17": {
+        "id": "C17",
+        "layerId": "L1",
+        "kind": "line",
+        "a": "P16",
+        "b": "P18"
+      },
+      "C19": {
+        "id": "C19",
+        "layerId": "L1",
+        "kind": "line",
+        "a": "P18",
+        "b": "P20"
+      },
+      "C21": {
+        "id": "C21",
+        "layerId": "L1",
+        "kind": "line",
+        "a": "P20",
+        "b": "P15"
+      },
+      "C22": {
+        "id": "C22",
+        "layerId": "L1",
+        "kind": "line",
+        "a": "P23",
+        "b": "P24"
+      },
+      "C25": {
+        "id": "C25",
+        "layerId": "L1",
+        "kind": "line",
+        "a": "P24",
+        "b": "P26"
+      },
+      "C27": {
+        "id": "C27",
+        "layerId": "L1",
+        "kind": "line",
+        "a": "P26",
+        "b": "P28"
+      },
+      "C29": {
+        "id": "C29",
+        "layerId": "L1",
+        "kind": "line",
+        "a": "P28",
+        "b": "P23"
+      },
+      "C30": {
+        "id": "C30",
+        "layerId": "L1",
+        "kind": "circle",
+        "center": "P31",
+        "r": 19.05000000000001
+      },
+      "C32": {
+        "id": "C32",
+        "layerId": "L1",
+        "kind": "line",
+        "a": "P33",
+        "b": "P34"
+      },
+      "C35": {
+        "id": "C35",
+        "layerId": "L1",
+        "kind": "line",
+        "a": "P34",
+        "b": "P36"
+      },
+      "C37": {
+        "id": "C37",
+        "layerId": "L1",
+        "kind": "line",
+        "a": "P36",
+        "b": "P38"
+      },
+      "C39": {
+        "id": "C39",
+        "layerId": "L1",
+        "kind": "line",
+        "a": "P38",
+        "b": "P33"
+      },
+      "C40": {
+        "id": "C40",
+        "layerId": "L1",
+        "kind": "circle",
+        "center": "P41",
+        "r": 19.05000000000001
+      },
+      "C42": {
+        "id": "C42",
+        "layerId": "L1",
+        "kind": "line",
+        "a": "P43",
+        "b": "P44"
+      },
+      "C45": {
+        "id": "C45",
+        "layerId": "L1",
+        "kind": "line",
+        "a": "P44",
+        "b": "P46"
+      },
+      "C47": {
+        "id": "C47",
+        "layerId": "L1",
+        "kind": "line",
+        "a": "P46",
+        "b": "P48"
+      },
+      "C49": {
+        "id": "C49",
+        "layerId": "L1",
+        "kind": "line",
+        "a": "P48",
+        "b": "P43"
+      },
+      "C50": {
+        "id": "C50",
+        "layerId": "L1",
+        "kind": "circle",
+        "center": "P51",
+        "r": 19.05000000000001
+      },
+      "C52": {
+        "id": "C52",
+        "layerId": "L1",
+        "kind": "line",
+        "a": "P53",
+        "b": "P54"
+      },
+      "C55": {
+        "id": "C55",
+        "layerId": "L1",
+        "kind": "line",
+        "a": "P54",
+        "b": "P56"
+      },
+      "C57": {
+        "id": "C57",
+        "layerId": "L1",
+        "kind": "line",
+        "a": "P56",
+        "b": "P58"
+      },
+      "C59": {
+        "id": "C59",
+        "layerId": "L1",
+        "kind": "line",
+        "a": "P58",
+        "b": "P53"
+      },
+      "C60": {
+        "id": "C60",
+        "layerId": "L1",
+        "kind": "circle",
+        "center": "P61",
+        "r": 19.05000000000001
+      },
+      "C62": {
+        "id": "C62",
+        "layerId": "L1",
+        "kind": "circle",
+        "center": "P63",
+        "r": 19.05000000000001
+      }
+    }
+  },
+  "variables": [],
+  "patterns": [],
+  "constraints": {},
+  "fillets": [],
+  "texts": [],
+  "steps": [],
+  "stock": {
+    "size": {
+      "kind": "box",
+      "minX": 0,
+      "minY": 0,
+      "maxX": 203.2,
+      "maxY": 152.39999999999998
+    },
+    "thickness": {
+      "kind": "custom",
+      "t": 6.35
+    },
+    "modelAt": "top",
+    "zZero": "top",
+    "xyZero": {
+      "kind": "anchor",
+      "fx": 0,
+      "fy": 0
+    },
+    "safeZ": 5.08,
+    "material": {
+      "id": "hard-maple",
+      "name": "Hard maple",
+      "pocketTool": "em250",
+      "profileTool": "em250",
+      "cuts": [],
+      "tabWidth": 9.524999999999999,
+      "tabHeight": 3.175,
+      "tools": [
+        {
+          "id": "em250",
+          "name": "1/4\" Flat End Mill",
+          "type": "flat",
+          "diameter": 6.35,
+          "flutes": 2,
+          "number": 1,
+          "start": {
+            "rpm": 14000,
+            "feed": 2032,
+            "plunge": 508,
+            "stepdown": 1.5875,
+            "stepover": 0.4
+          }
+        },
+        {
+          "id": "em125",
+          "name": "1/8\" Flat End Mill",
+          "type": "flat",
+          "diameter": 3.175,
+          "flutes": 2,
+          "number": 2,
+          "start": {
+            "rpm": 14000,
+            "feed": 1016,
+            "plunge": 254,
+            "stepdown": 0.79375,
+            "stepover": 0.4
+          }
+        },
+        {
+          "id": "em063",
+          "name": "1/16\" Flat End Mill",
+          "type": "flat",
+          "diameter": 1.5875,
+          "flutes": 2,
+          "number": 3,
+          "start": {
+            "rpm": 14000,
+            "feed": 508,
+            "plunge": 127,
+            "stepdown": 0.396875,
+            "stepover": 0.4
+          }
+        },
+        {
+          "id": "sf1000",
+          "name": "1\" Surfacing",
+          "type": "flat",
+          "diameter": 25.4,
+          "flutes": 2,
+          "number": 4,
+          "start": {
+            "rpm": 10000,
+            "feed": 1524,
+            "plunge": 381,
+            "stepdown": 1.5875,
+            "stepover": 0.4
+          }
+        },
+        {
+          "id": "bn125",
+          "name": "1/8\" Ball Nose",
+          "type": "ball",
+          "diameter": 3.175,
+          "flutes": 2,
+          "number": 5,
+          "start": {
+            "rpm": 14000,
+            "feed": 1016,
+            "plunge": 254,
+            "stepdown": 0.79375,
+            "stepover": 0.1
+          }
+        },
+        {
+          "id": "bn250",
+          "name": "1/4\" Ball Nose",
+          "type": "ball",
+          "diameter": 6.35,
+          "flutes": 2,
+          "number": 6,
+          "start": {
+            "rpm": 14000,
+            "feed": 2032,
+            "plunge": 508,
+            "stepdown": 1.5875,
+            "stepover": 0.1
+          }
+        },
+        {
+          "id": "vb60",
+          "name": "60° V-bit",
+          "type": "vbit",
+          "diameter": 12.7,
+          "flutes": 2,
+          "number": 7,
+          "angle": 60,
+          "start": {
+            "rpm": 14000,
+            "feed": 2032,
+            "plunge": 508,
+            "stepdown": 1.5875,
+            "stepover": 0.1
+          }
+        },
+        {
+          "id": "vb90",
+          "name": "90° V-bit",
+          "type": "vbit",
+          "diameter": 12.7,
+          "flutes": 2,
+          "number": 8,
+          "angle": 90,
+          "start": {
+            "rpm": 14000,
+            "feed": 2032,
+            "plunge": 508,
+            "stepdown": 1.5875,
+            "stepover": 0.1
+          }
+        }
+      ]
+    }
+  },
+  "toolpaths": [
+    {
+      "name": "Profile outside 1",
+      "op": "profileOutside",
+      "toolId": "em250",
+      "direction": "climb",
+      "tabs": 4,
+      "enabled": true,
+      "shapes": [
+        "C6,C7,C8,C9",
+        "C14,C17,C19,C21",
+        "C22,C25,C27,C29",
+        "C32,C35,C37,C39",
+        "C42,C45,C47,C49",
+        "C52,C55,C57,C59"
+      ],
+      "plungeStraight": true,
+      "id": "T12",
+      "key": "T12",
+      "cutDepthExpr": "Stock.thickness"
+    },
+    {
+      "name": "Profile outside 2",
+      "op": "profileOutside",
+      "toolId": "em250",
+      "direction": "climb",
+      "tabs": 4,
+      "enabled": true,
+      "shapes": [
+        "C11",
+        "C30",
+        "C40",
+        "C50",
+        "C60",
+        "C62"
+      ],
+      "plungeStraight": true,
+      "id": "T13",
+      "key": "T13",
+      "cutDepthExpr": "Stock.thickness"
+    }
+  ],
+  "nextId": 64,
+  "sheets": {
+    "count": 2,
+    "pitch": 254,
+    "active": 0,
+    "box": {
+      "minX": 0,
+      "minY": 0,
+      "maxX": 203.2,
+      "maxY": 152.39999999999998
+    }
+  }
+}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyCommand, type Command } from './commands';
 import { createDocument, type BilldDocument } from './model';
-import { connectedChain, findLoops, findRegions, regionArea, regionAt, shapeAndInside } from './regions';
+import { connectedChain, findLoops, findRegions, regionArea, regionAt, shapeAndInside, wholeShapes } from './regions';
 
 function run(doc: BilldDocument, ...cmds: Command[]): BilldDocument {
   for (const cmd of cmds) {
@@ -19,6 +19,15 @@ const rect = (x0: number, y0: number, x1: number, y1: number): Command => ({
 const circle = (x: number, y: number, r: number): Command => ({ type: 'addCurves', points: [{ x, y }], curves: [{ kind: 'circle', center: 0, r }] });
 
 describe('areas', () => {
+  it('two rectangles snapped side by side are two shapes, not one', () => {
+    for (const second of [rect(10, 0, 25, 10), rect(-15, 0, 0, 10), rect(0, 10, 10, 20), rect(0, -8, 10, 0)]) {
+      const loops = findLoops(run(createDocument(), rect(0, 0, 10, 10), second));
+      expect(loops).toHaveLength(2);
+      expect(new Set(loops.flatMap((l) => l.curveIds)).size).toBe(8);
+      expect(loops.map((l) => l.curveIds.length)).toEqual([4, 4]);
+    }
+  });
+
   it('the coaster: two circles make a ring and a disc', () => {
     const doc = run(createDocument(), circle(0, 0, 50.8), circle(0, 0, 41.275));
     const regions = findRegions(findLoops(doc));
@@ -30,6 +39,14 @@ describe('areas', () => {
     expect(regionArea(ring)).toBeCloseTo(Math.PI * (50.8 ** 2 - 41.275 ** 2), -1);
     expect(regionArea(disc)).toBeCloseTo(Math.PI * 41.275 ** 2, -1);
     expect(regionAt(regions, [60, 0])).toBeNull();
+  });
+
+  it('rectangles drawn side by side are two areas, whichever way round they are drawn', () => {
+    for (const second of [rect(10, 0, 20, 5), rect(20, 0, 10, 5), rect(0, 5, 10, 12), rect(-8, 0, 0, 5)]) {
+      const loops = findLoops(run(createDocument(), rect(0, 0, 10, 5), second));
+      expect(loops).toHaveLength(2);
+      expect(Math.min(...loops.map((l) => l.area))).toBeGreaterThan(39);
+    }
   });
 
   it('a rectangle is one area; open chains are none', () => {
@@ -151,5 +168,24 @@ describe('areas with curves', () => {
     expect(connectedChain(linked, o[2]!).sort()).toEqual([...o].sort());
     expect(connectedChain(linked, ii[0]!).sort()).toEqual([...ii].sort());
     expect(connectedChain(linked, link[0]!)).toEqual(link);
+  });
+});
+
+describe('wholeShapes', () => {
+  const doc = run(createDocument(), rect(0, 0, 10, 10), circle(30, 0, 5));
+  const loops = findLoops(doc);
+  const square = loops.find((l) => l.curveIds.length === 4)!.curveIds;
+  const round = loops.find((l) => l.curveIds.length === 1)!.curveIds;
+  const set = (...ids: readonly string[]) => new Set(ids);
+
+  it('one line picks its shape, and taking one away takes the shape', () => {
+    expect(wholeShapes(loops, set(), set(square[0]!))).toEqual(set(...square));
+    expect(wholeShapes(loops, set(...square, ...round), set(...square.slice(1), ...round))).toEqual(set(...round));
+  });
+  it('a line two shapes share stays on its own', () => {
+    const [a, b] = [set('C1', 'C2', 'C3'), set('C3', 'C4', 'C5')];
+    const two = [{ ...loops[0]!, curveIds: [...a] }, { ...loops[0]!, curveIds: [...b] }];
+    expect(wholeShapes(two, set(), set('C3'))).toEqual(set('C3'));
+    expect(wholeShapes(two, set(), set('C1'))).toEqual(a);
   });
 });

@@ -2,7 +2,7 @@
 // Orbit: left drag. Pan: middle or right drag. Zoom: mouse wheel.
 // Z is up, like the machine.
 
-import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { BilldDocument } from '../core/model';
@@ -13,17 +13,32 @@ import { MM_PER_INCH } from '../core/units';
 import { theme } from '../ui/theme';
 import type { Move } from '../cam/moves';
 import type { SimGrid } from '../cam/sim';
-import { PATH_COLOR, STOCK_COLOR } from './camOverlay';
+import { meshOf, placeMesh } from '../cam/relief/place';
+import { meshBounds, type Mesh } from '../cam/relief/drop';
+import type { Relief } from '../core/model';
+import { PATH_COLOR, STOCK_COLOR, type SetupMarks } from './camOverlay';
+import { spotName } from '../ui/AnchorGrid';
+import { cutMesh } from './simView';
 
 /** What CAM adds to the 3D view: the stock block, toolpaths, and a simulated cut. */
 export interface Cam3D {
   readonly stock: { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number; readonly bottom: number; readonly top: number } | null;
+  /** The other boards of the job, outlined fainter. */
+  readonly others?: readonly NonNullable<Cam3D['stock']>[];
   readonly paths: readonly { readonly moves: readonly Move[]; readonly on: boolean }[];
-  /** When set, the simulated stock is shown in place of the model. */
+  /** When set, a finished cut is shown in place of the model. */
   readonly sim: SimGrid | null;
+  /** Set while the stock is being set up. */
+  readonly setup?: SetupMarks;
 }
 
-export type ViewPreset = 'top' | 'front' | 'iso';
+export interface PlacedRelief {
+  readonly relief: Relief;
+  readonly top: number;
+}
+
+/** `bottom` is the underside as a page turned left to right shows it; `bottomFlipped`, turned front to back. */
+export type ViewPreset = 'top' | 'bottom' | 'bottomFlipped' | 'front' | 'iso';
 /** Perspective shows depth; orthographic keeps parallel walls parallel (true sizes from the top or front). */
 export type Projection = 'perspective' | 'orthographic';
 
@@ -38,6 +53,12 @@ interface Props {
   model: BuiltModel;
   projection: Projection;
   cam?: Cam3D | null;
+  /** The 3D models to show, each with the height of its highest point. */
+  reliefs?: readonly PlacedRelief[];
+  /** A spot for X/Y zero was clicked. */
+  onZero?(fx: 0 | 0.5 | 1, fy: 0 | 0.5 | 1): void;
+  /** Drawn over the picture, and again whenever the view turns. `toScreen` takes mm to pixels. */
+  overlay?(toScreen: (p: readonly [number, number, number]) => Vec, size: { readonly w: number; readonly h: number }): ReactNode;
   ref?: Ref<View3DHandle>;
 }
 
@@ -51,7 +72,9 @@ interface Scene {
   grid: THREE.Group;
   sketch: THREE.Group;
   solid: THREE.Group;
+  reliefs: THREE.Group;
   cam: THREE.Group;
+  origin: THREE.Group;
   render(): void;
 }
 
@@ -70,15 +93,34 @@ function setOrthoSize(c: THREE.OrthographicCamera, half: number, aspect: number)
   c.updateProjectionMatrix();
 }
 
+type SceneBounds = NonNullable<ReturnType<typeof modelBounds>>;
+
+/** The box around the built model and the 3D models, or null when there are none. */
+function boundsOfAll(model: BuiltModel, meshes: readonly Mesh[]): SceneBounds | null {
+  const all = [modelBounds(model), ...meshes.map((m) => {
+    const b = meshBounds(m);
+    return { min: [b.minX, b.minY, b.minZ], max: [b.maxX, b.maxY, b.maxZ] };
+  })].filter((b) => b !== null);
+  if (all.length === 0) return null;
+  const side = (k: 'min' | 'max') => [0, 1, 2].map((i) => Math[k](...all.map((b) => b[k][i]!))) as [number, number, number];
+  return { min: side('min'), max: side('max') };
+}
+
+/** What Home shows: the stock on its own while it is set up or simulated, among several, or with no model yet; else the models. */
+function sceneBounds(model: BuiltModel, meshes: readonly Mesh[], cam: Cam3D | null | undefined): SceneBounds | null {
+  const st = cam?.stock;
+  const models = st && (cam.sim || cam.setup || (cam.others?.length ?? 0) > 0) ? null : boundsOfAll(model, meshes);
+  return models ?? (st ? { min: [st.minX, st.minY, st.bottom], max: [st.maxX, st.maxY, st.top] } : null);
+}
+
 /** Look at the model (or the empty working area) from above, the front, or at an angle. */
-export function placeCamera(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera, controls: OrbitControls, preset: ViewPreset, model?: BuiltModel) {
-  const b = model ? modelBounds(model) : null;
+export function placeCamera(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera, controls: OrbitControls, preset: ViewPreset, b: SceneBounds | null) {
   const target = b ? new THREE.Vector3((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2) : new THREE.Vector3(0, 0, 0);
   // Far enough back that the model's widest side fills about two thirds of the view.
   const span = b ? Math.max(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]) : AREA;
   const d = b ? Math.max(span * 2.4, 60) : AREA * 2.6;
   const dir =
-    preset === 'top' ? new THREE.Vector3(0, -0.0001, 1) : preset === 'front' ? new THREE.Vector3(0, -1, 0.0001) : new THREE.Vector3(-0.7, -1, 0.75);
+    preset === 'top' ? new THREE.Vector3(0, -0.0001, 1) : preset === 'bottom' ? new THREE.Vector3(0, 0.0001, -1) : preset === 'bottomFlipped' ? new THREE.Vector3(0, -0.0001, -1) : preset === 'front' ? new THREE.Vector3(0, -1, 0.0001) : new THREE.Vector3(-0.7, -1, 0.75);
   camera.position.copy(target).addScaledVector(dir.normalize(), d);
   if (camera instanceof THREE.OrthographicCamera) {
     // Show the same area the perspective camera would at its target.
@@ -180,7 +222,8 @@ function disposeGroup(group: THREE.Group) {
       o.geometry.dispose();
       (o.material as THREE.Material).dispose();
     }
-    if (o instanceof THREE.Line) {
+    if (o instanceof THREE.Points) (o.material as THREE.PointsMaterial).map?.dispose();
+    if (o instanceof THREE.Line || o instanceof THREE.Points) {
       o.geometry.dispose();
       (o.material as THREE.Material).dispose();
     }
@@ -204,15 +247,39 @@ function buildGrid(units: BilldDocument['units']): THREE.Group {
     return new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color }));
   };
   group.add(mk(minor, theme.gridMinor), mk(major, theme.gridMajor));
+  return group;
+}
+
+/** A round dot, so the origin shows from any side at any zoom. */
+function dot(): THREE.Points {
+  const n = 32;
+  const [ring, fill] = [new THREE.Color(theme.text), new THREE.Color(theme.canvas)];
+  const px = new Uint8Array(n * n * 4);
+  for (let i = 0; i < n * n; i++) {
+    const d = Math.hypot((i % n) - (n - 1) / 2, Math.floor(i / n) - (n - 1) / 2);
+    const c = d > 9 ? ring : fill;
+    px.set([c.r * 255, c.g * 255, c.b * 255, Math.max(0, Math.min(1, n / 2 - d)) * 255], i * 4);
+  }
+  const map = new THREE.DataTexture(px, n, n);
+  map.needsUpdate = true;
+  const g = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3()]);
+  const p = new THREE.Points(g, new THREE.PointsMaterial({ map, size: 10, sizeAttenuation: false, transparent: true, depthTest: false }));
+  p.renderOrder = 6;
+  return p;
+}
+
+/** The sketch's origin: its axes and a dot, seen through whatever is built over them. */
+export function buildOrigin(): THREE.Group {
   const axes = (to: [number, number, number], color: string) => {
     const g = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(...to)]);
-    const line = new THREE.Line(g, new THREE.LineBasicMaterial({ color }));
-    line.renderOrder = 1;
+    const line = new THREE.Line(g, new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true }));
+    line.renderOrder = 5;
     return line;
   };
   const a = MM_PER_INCH * 2;
-  group.add(axes([a, 0, 0.01], theme.axisX), axes([0, a, 0.01], theme.axisY), axes([0, 0, a], theme.axisZ));
-  return group;
+  const origin = new THREE.Group();
+  origin.add(axes([a, 0, 0], theme.axisX), axes([0, a, 0], theme.axisY), axes([0, 0, a], theme.axisZ), dot());
+  return origin;
 }
 
 /**
@@ -242,15 +309,42 @@ export function switchCamera(
   to.lookAt(target);
 }
 
-/** The stock as an outlined box, toolpath lines, and the simulated cut. */
+/** The 3D models, flat-shaded so every facet shows as it is. */
+function buildReliefs(meshes: readonly Mesh[]): THREE.Group {
+  const group = new THREE.Group();
+  for (const m of meshes) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(m.verts, 3));
+    g.setIndex(new THREE.BufferAttribute(m.tris, 1));
+    // Faces of a messy file may look either way.
+    group.add(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: WOOD, roughness: 0.85, metalness: 0, flatShading: true, side: THREE.DoubleSide })));
+  }
+  return group;
+}
+
+/** How long zero's axes are drawn on a board. */
+const axisReach = (s: NonNullable<Cam3D['stock']>) => 0.15 * Math.max(s.maxX - s.minX, s.maxY - s.minY);
+
+/** The stock as an outlined box, toolpath lines, and a finished cut that isn't playing. */
 export function buildCam(cam: Cam3D): THREE.Group {
   const group = new THREE.Group();
   const st = cam.stock;
-  if (st && !cam.sim) {
-    const box = new THREE.BoxGeometry(st.maxX - st.minX, st.maxY - st.minY, st.top - st.bottom);
-    box.translate((st.minX + st.maxX) / 2, (st.minY + st.maxY) / 2, (st.bottom + st.top) / 2);
-    group.add(new THREE.LineSegments(new THREE.EdgesGeometry(box), new THREE.LineBasicMaterial({ color: STOCK_COLOR })));
+  for (const s of cam.sim ? [] : [...(st ? [st] : []), ...(cam.others ?? [])]) {
+    const box = new THREE.BoxGeometry(s.maxX - s.minX, s.maxY - s.minY, s.top - s.bottom);
+    box.translate((s.minX + s.maxX) / 2, (s.minY + s.maxY) / 2, (s.bottom + s.top) / 2);
+    group.add(new THREE.LineSegments(new THREE.EdgesGeometry(box), new THREE.LineBasicMaterial({ color: STOCK_COLOR, transparent: s !== st, opacity: s === st ? 1 : 0.45 })));
     box.dispose();
+  }
+  if (cam.setup?.zero && st) {
+    const { at, dirs } = cam.setup.zero;
+    const reach = axisReach(st);
+    [theme.axisX, theme.axisY, theme.axisZ].forEach((color, i) => {
+      const from = new THREE.Vector3(...at);
+      const to = from.clone().setComponent(i, at[i]! + dirs[i]! * reach);
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([from, to]), new THREE.LineBasicMaterial({ color, depthTest: false }));
+      line.renderOrder = 4;
+      group.add(line);
+    });
   }
   for (const p of cam.paths) {
     const cut: number[] = [];
@@ -268,56 +362,71 @@ export function buildCam(cam: Cam3D): THREE.Group {
       return line;
     };
     group.add(seg(cut, PATH_COLOR, p.on ? 1 : 0.6));
-    if (p.on && !cam.sim) group.add(seg(rapid, theme.axisX, 0.5));
+    if (p.on) group.add(seg(rapid, theme.axisX, 0.5));
   }
-  if (cam.sim) group.add(simMesh(cam.sim));
+  if (cam.sim) group.add(cutMesh(cam.sim));
   return group;
 }
 
-/** The simulated stock: its cut top surface and its four sides. */
-export function simMesh(g: SimGrid): THREE.Mesh {
-  const { nx, ny } = g;
-  const pos = new Float32Array((nx * ny + 2 * (nx + ny) * 2) * 3);
-  const idx: number[] = [];
-  let v = 0;
-  const put = (x: number, y: number, z: number) => {
-    pos[v * 3] = x;
-    pos[v * 3 + 1] = y;
-    pos[v * 3 + 2] = z;
-    return v++;
-  };
-  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) put(g.x0 + i * g.cell, g.y0 + j * g.cell, g.h[j * nx + i]!);
-  for (let j = 0; j < ny - 1; j++)
-    for (let i = 0; i < nx - 1; i++) {
-      const a = j * nx + i;
-      idx.push(a, a + 1, a + nx + 1, a, a + nx + 1, a + nx);
-    }
-  // Sides: each edge row of the top joined down to the bottom.
-  const side = (cells: number[], outward: boolean) => {
-    const top = cells.map((k) => k);
-    const bottom = cells.map((k) => put(pos[k * 3]!, pos[k * 3 + 1]!, g.bottom));
-    for (let t = 0; t < cells.length - 1; t++) {
-      const [a, b, c, d] = [top[t]!, top[t + 1]!, bottom[t + 1]!, bottom[t]!];
-      if (outward) idx.push(a, d, c, a, c, b);
-      else idx.push(a, b, c, a, c, d);
-    }
-  };
-  side(Array.from({ length: nx }, (_, i) => i), false);
-  side(Array.from({ length: nx }, (_, i) => (ny - 1) * nx + i), true);
-  side(Array.from({ length: ny }, (_, j) => j * nx), true);
-  side(Array.from({ length: ny }, (_, j) => j * nx + nx - 1), false);
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos.subarray(0, v * 3), 3));
-  geo.setIndex(idx);
-  geo.computeVertexNormals();
-  return new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: WOOD, roughness: 0.85, side: THREE.DoubleSide }));
+/** Redraws only itself as the view turns, not the whole 3D view. */
+function Overlay3D({ draw, onRender }: { draw(): ReactNode; onRender: { current: (() => void) | null } }) {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    onRender.current = () => setTick((n) => n + 1);
+    onRender.current();
+    return () => {
+      onRender.current = null;
+    };
+  }, [onRender]);
+  return draw();
 }
 
-export function ModelView3D({ doc, model, projection, cam, ref }: Props) {
+function litScene(): THREE.Scene {
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xffffff, 0xb9c2cc, 2.2));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.4);
+  sun.position.set(-300, -500, 800);
+  scene.add(sun);
+  return scene;
+}
+
+/** The built part at an angle, apart from what the 3D view is showing: a PNG as a data URL. */
+export function pictureOfModel(doc: BilldDocument, model: BuiltModel, width: number, height: number): string {
+  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  const camera = new THREE.PerspectiveCamera(FOV, width / height, 1, 100000);
+  camera.up.set(0, 0, 1);
+  const controls = new OrbitControls(camera, renderer.domElement);
+  const scene = litScene();
+  const parts = [buildGrid(doc.units), buildSketch(doc), buildSolid(model), buildOrigin()];
+  try {
+    renderer.setSize(width, height, false);
+    renderer.setClearColor(theme.canvas);
+    scene.add(...parts);
+    placeCamera(camera, controls, 'iso', modelBounds(model));
+    renderer.render(scene, camera);
+    return renderer.domElement.toDataURL('image/png');
+  } finally {
+    parts.forEach(disposeGroup);
+    controls.dispose();
+    renderer.dispose();
+    // A page can only have a few of these at a time; let go of it now.
+    renderer.forceContextLoss();
+  }
+}
+
+export function ModelView3D({ doc, model, projection, cam, reliefs, onZero, overlay, ref }: Props) {
+  const onRender = useRef<(() => void) | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<Scene | null>(null);
-  const modelRef = useRef(model);
-  modelRef.current = model;
+  const meshes = useMemo(() => (reliefs ?? []).flatMap(({ relief, top }) => {
+    const m = relief.visible && meshOf(relief);
+    return m ? [placeMesh(relief, m, top)] : [];
+  }), [reliefs]);
+  const boundsRef = useRef<SceneBounds | null>(null);
+  const bounds = useMemo(() => sceneBounds(model, meshes, cam), [model, meshes, cam]);
+  boundsRef.current = bounds;
+  /** The marks lying over the picture, moved to their points each time it is drawn. */
+  const marksRef = useRef<HTMLDivElement>(null);
   /** Whether the camera has been framed on a model yet; the first model built is framed once. */
   const framed = useRef(false);
 
@@ -327,16 +436,13 @@ export function ModelView3D({ doc, model, projection, cam, ref }: Props) {
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(window.devicePixelRatio || 1);
     renderer.setClearColor(theme.canvas);
+    renderer.localClippingEnabled = true;
     renderer.domElement.style.display = 'block';
     renderer.domElement.setAttribute('aria-label', '3D model view');
     renderer.domElement.dataset.testid = 'view-3d';
     host.appendChild(renderer.domElement);
 
-    const scene = new THREE.Scene();
-    scene.add(new THREE.HemisphereLight(0xffffff, 0xb9c2cc, 2.2));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.4);
-    sun.position.set(-300, -500, 800);
-    scene.add(sun);
+    const scene = litScene();
 
     const camera = new THREE.PerspectiveCamera(FOV, 1, 1, 100000);
     camera.up.set(0, 0, 1);
@@ -357,12 +463,26 @@ export function ModelView3D({ doc, model, projection, cam, ref }: Props) {
       grid: new THREE.Group(),
       sketch: new THREE.Group(),
       solid: new THREE.Group(),
+      reliefs: new THREE.Group(),
       cam: new THREE.Group(),
-      render: () => renderer.render(scene, s.camera),
+      origin: buildOrigin(),
+      render: () => {
+        // From underneath, the grid would lie over the part.
+        s.grid.visible = s.camera.position.z >= 0;
+        renderer.render(scene, s.camera);
+        onRender.current?.();
+        const { clientWidth: w, clientHeight: h } = host;
+        for (const el of marksRef.current?.children ?? []) {
+          const [x, y, z] = (el as HTMLElement).dataset.at!.split(',').map(Number) as [number, number, number];
+          const p = new THREE.Vector3(x, y, z).project(s.camera);
+          (el as HTMLElement).style.transform = `translate(${((p.x + 1) / 2) * w}px, ${((1 - p.y) / 2) * h}px)`;
+        }
+      },
     };
+    scene.add(s.origin);
     sceneRef.current = s;
-    framed.current = modelBounds(modelRef.current) !== null;
-    placeCamera(camera, controls, 'iso', modelRef.current);
+    framed.current = boundsRef.current !== null;
+    placeCamera(camera, controls, 'iso', boundsRef.current);
     controls.addEventListener('change', s.render);
 
     const resize = () => {
@@ -414,12 +534,27 @@ export function ModelView3D({ doc, model, projection, cam, ref }: Props) {
     s.solid = buildSolid(model);
     s.solid.visible = !cam?.sim;
     s.scene.add(s.grid, s.sketch, s.solid);
-    if (!framed.current && modelBounds(model)) {
+    if (!framed.current && bounds) {
       framed.current = true;
-      placeCamera(s.camera, s.controls, 'iso', model);
+      placeCamera(s.camera, s.controls, 'iso', bounds);
     }
     s.render();
   }, [doc, model]);
+
+  useEffect(() => {
+    const s = sceneRef.current;
+    if (!s) return;
+    s.scene.remove(s.reliefs);
+    disposeGroup(s.reliefs);
+    s.reliefs = buildReliefs(meshes);
+    s.reliefs.visible = !cam?.sim;
+    s.scene.add(s.reliefs);
+    if (!framed.current && bounds) {
+      framed.current = true;
+      placeCamera(s.camera, s.controls, 'iso', bounds);
+    }
+    s.render();
+  }, [meshes]);
 
   // CAM: stock, toolpaths and the simulated cut.
   useEffect(() => {
@@ -428,9 +563,18 @@ export function ModelView3D({ doc, model, projection, cam, ref }: Props) {
     s.scene.remove(s.cam);
     disposeGroup(s.cam);
     s.cam = cam ? buildCam(cam) : new THREE.Group();
+    // Stock setup shows zero's own axes: only the dot is left here, so the two can't be mixed up.
+    for (const o of s.origin.children) o.visible = !cam?.setup || o instanceof THREE.Points;
     s.solid.visible = !cam?.sim;
+    s.reliefs.visible = !cam?.sim;
     s.sketch.visible = !cam?.sim;
     s.scene.add(s.cam);
+    // The stock being simulated can be far from what was last looked at.
+    if (cam?.sim && bounds) {
+      s.camera.updateMatrixWorld();
+      const middle = new THREE.Vector3(...([0, 1, 2].map((i) => (bounds.min[i]! + bounds.max[i]!) / 2) as [number, number, number])).project(s.camera);
+      if (Math.max(Math.abs(middle.x), Math.abs(middle.y), Math.abs(middle.z)) > 1) placeCamera(s.camera, s.controls, 'iso', bounds);
+    }
     s.render();
   }, [cam]);
 
@@ -439,21 +583,55 @@ export function ModelView3D({ doc, model, projection, cam, ref }: Props) {
     () => ({
       home: () => {
         const s = sceneRef.current;
-        if (s) placeCamera(s.camera, s.controls, 'iso', modelRef.current);
+        if (s) placeCamera(s.camera, s.controls, 'iso', boundsRef.current);
       },
       setView: (preset) => {
         const s = sceneRef.current;
-        if (s) placeCamera(s.camera, s.controls, preset, modelRef.current);
+        if (s) placeCamera(s.camera, s.controls, preset, boundsRef.current);
       },
     }),
     [],
   );
 
+  const setup = cam?.setup;
+  const zero = setup?.zero;
+  const reach = cam?.stock ? axisReach(cam.stock) * 1.15 : 0;
   return (
-    <div
-      ref={hostRef}
-      style={{ width: '100%', height: '100%', overflow: 'hidden' }}
-      onContextMenu={(e) => e.preventDefault()}
-    />
+    <>
+      <div
+        ref={hostRef}
+        style={{ width: '100%', height: '100%', overflow: 'hidden' }}
+        onContextMenu={(e) => e.preventDefault()}
+      />
+      {overlay && (
+        <Overlay3D
+          onRender={onRender}
+          draw={() => {
+            const s = sceneRef.current;
+            const host = hostRef.current;
+            if (!s || !host || host.clientWidth === 0) return null;
+            const size = { w: host.clientWidth, h: host.clientHeight };
+            return overlay((p) => {
+              const v = new THREE.Vector3(...p).project(s.camera);
+              return [((v.x + 1) / 2) * size.w, ((1 - v.y) / 2) * size.h];
+            }, size);
+          }}
+        />
+      )}
+      {setup && (
+        <div className="zero-marks" ref={marksRef}>
+          {zero &&
+            (['X', 'Y', 'Z'] as const).map((name, i) => (
+              <span key={name} className="zero-axis" style={{ color: theme[`axis${name}`] }} data-at={zero.at.map((v, k) => (k === i ? v + zero.dirs[i]! * reach : v)).join()}>
+                {name}
+              </span>
+            ))}
+          {setup.spots.map((s) => {
+            const name = `Zero at ${spotName(s).toLowerCase()}`;
+            return <button key={`${s.fx},${s.fy}`} className={'zero-spot' + (s.on ? ' on' : '')} aria-label={name} title={name} aria-pressed={s.on} data-at={s.at.join()} onClick={() => onZero?.(s.fx, s.fy)} />;
+          })}
+        </div>
+      )}
+    </>
   );
 }

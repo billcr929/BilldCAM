@@ -1,0 +1,35 @@
+name: Bug report
+description: Something in BilldCAM is wrong or broken
+title: ""
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The quickest way is **Help > Bugs and feedback** in BilldCAM. It takes the picture for you, sends the report privately and needs no account. It can also save one file to drop here.
+
+        **Everything here is public**, including pictures and job files. For a security problem, use [Report a vulnerability](https://github.com/billcr929/BilldCAM/security/advisories/new) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What went wrong
+      description: What you did, what you expected and what happened. For wrong G-code, stop using the job and say so here.
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Pictures and files
+      description: Drag in or paste pictures, or the report file BilldCAM saved. GitHub doesn't take .billd files as they are, so zip a job first.
+  - type: input
+    id: version
+    attributes:
+      label: BilldCAM version
+      description: Help > About BilldCAM
+    validations:
+      required: true
+  - type: input
+    id: machine
+    attributes:
+      label: Machine
+      description: Only if it is about G-code. For example, Mach3.

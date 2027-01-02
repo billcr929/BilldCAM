@@ -6,7 +6,7 @@ authors = ["BilldCAM contributors"]
 license = "Apache-2.0"
 repository = "https://github.com/billcr929/BilldCAM"
 edition = "2021"
-rust-version = "1.77"
+rust-version = "1.89"
 
 [lib]
 name = "billdcam_lib"
@@ -20,6 +20,18 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+fontdb = "0.24"
+sha2 = "0.11"
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default", "win-system-proxy"] }
+dirs = "7"
+getrandom = "0.3"
+percent-encoding = "2"
+open = { version = "5", features = ["shellexecute-on-windows"] }
+
+# The same versions Tauri uses, for a picture of the window in a bug report.
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_System_Com", "Win32_UI_Shell"] }
 
 [profile.release]
 codegen-units = 1

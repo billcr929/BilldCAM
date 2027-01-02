@@ -8,16 +8,22 @@
 // directly inside it, so two circles one inside the other make a ring and a
 // disc, as in the coaster.
 //
-// Curves that cross without sharing a point don't split each other yet; that
-// comes with Trim.
+// These are shapes as drawn: curves that cross without sharing a point don't
+// split each other here. areas.ts splits them.
 
-import { angleOf, dist, distToSegment, sub, type Vec } from './geometry';
+import { finishedSketch } from './fillets';
+import { angleOf, dist, distToSegment, inBox, sub, type Box, type Vec } from './geometry';
+import { remember } from './memo';
 import { curveEnds, type BilldDocument } from './model';
 import { curvePolyline, resolveCurve, visibleCurves, type ResolvedCurve } from './sketchQuery';
 
 export interface Loop {
-  /** Stable name: the loop's curve ids, sorted. */
+  /**
+   * Stable name: the loop's curve ids, sorted. Corner fillets go by the curves
+   * they join, so rounding a corner doesn't lose what was built on the shape.
+   */
   readonly key: string;
+  /** The sketch curves it runs along; not the arcs that fillets add. */
   readonly curveIds: readonly string[];
   /** Counter-clockwise outline, for drawing and inside tests. */
   readonly polygon: readonly Vec[];
@@ -38,7 +44,7 @@ interface HalfEdge {
   from: string;
   to: string;
   /** Points from `from` to `to`. */
-  pts: Vec[];
+  pts: readonly Vec[];
   /** Direction it leaves `from`, radians. */
   angle: number;
   twin: number;
@@ -66,7 +72,7 @@ export function pointInPolygon(p: Vec, poly: readonly Vec[]): boolean {
 }
 
 /** Leaving direction, measured a little way along the curve so tangent curves still sort apart. */
-function leaveAngle(pts: Vec[]): number {
+function leaveAngle(pts: readonly Vec[]): number {
   const start = pts[0]!;
   let total = 0;
   for (let i = 1; i < pts.length; i++) total += dist(pts[i - 1]!, pts[i]!);
@@ -80,11 +86,10 @@ function leaveAngle(pts: Vec[]): number {
 }
 
 function endpoints(doc: BilldDocument, c: ResolvedCurve): [string, string] | null {
-  const raw = doc.sketch.curves[c.id];
+  const raw = finishedSketch(doc).sketch.curves[c.id];
   return raw ? curveEnds(raw) : null;
 }
 
-/** Closed loops on the shown layers, or on every layer (`all`) for building, which ignores hiding. */
 /**
  * The closed shape at a click: one whose outline is within `tol`, else the
  * smallest one around the point.
@@ -95,8 +100,20 @@ export function loopAt(loops: readonly Loop[], p: Vec, tol: number): Loop | unde
   return smallest(loops.filter((l) => near(l.polygon))) ?? smallest(loops.filter((l) => pointInPolygon(p, l.polygon)));
 }
 
+/** Closed loops on the shown layers, or on every layer (`all`) for building, which ignores hiding. */
 export function findLoops(doc: BilldDocument, all = false): Loop[] {
-  const curves = all ? Object.values(doc.sketch.curves).map((c) => resolveCurve(doc.sketch, c)) : visibleCurves(doc);
+  // A list of its own each time, so the caller can sort it.
+  return Object.isFrozen(doc.sketch) ? [...knownLoops(doc, all)] : loopsIn(doc, all);
+}
+
+/** What finding shapes depends on: the lines, the finished corners, and unless it is `all` of them, which layers are shown. */
+export const shapesDependOn = (doc: BilldDocument, all = false): readonly unknown[] => [doc.sketch, doc.fillets, all ? null : doc.layers];
+
+const knownLoops = remember(6, shapesDependOn, loopsIn);
+
+function loopsIn(doc: BilldDocument, all: boolean): Loop[] {
+  const { sketch, corners } = finishedSketch(doc);
+  const curves = all ? Object.values(sketch.curves).map((c) => resolveCurve(sketch, c)) : visibleCurves(doc);
   const loops: Loop[] = [];
 
   // Circles close on themselves.
@@ -127,7 +144,16 @@ export function findLoops(doc: BilldDocument, all = false): Loop[] {
   // Outgoing half-edges at each point, sorted counter-clockwise.
   const out = new Map<string, number[]>();
   half.forEach((h, i) => out.set(h.from, [...(out.get(h.from) ?? []), i]));
-  for (const list of out.values()) list.sort((a, b) => half[a]!.angle - half[b]!.angle);
+  // Lines drawn on top of each other (two rectangles snapped side by side) leave
+  // both ends the same way. Keep them in opposite order at their two ends, so each
+  // shape gets one of them.
+  const order = (a: number, b: number) => {
+    const [p, q] = [half[a]!, half[b]!];
+    const d = p.angle - q.angle;
+    if (Math.abs(d) > 1e-9 || p.to !== q.to) return d;
+    return p.from < p.to ? a - b : b - a;
+  };
+  for (const list of out.values()) list.sort(order);
 
   for (let start = 0; start < half.length; start++) {
     if (half[start]!.used) continue;
@@ -148,13 +174,14 @@ export function findLoops(doc: BilldDocument, all = false): Loop[] {
     const area = signedArea(poly);
     if (area <= 1e-9) continue; // the outside of a group of curves
     const ids = face.map((i) => half[i]!.curveId);
-    loops.push({ key: [...ids].sort().join(','), curveIds: ids, polygon: poly, area });
+    const names = corners.size ? [...new Set(ids.flatMap((id) => corners.get(id)?.joins ?? [id]))] : ids;
+    loops.push({ key: [...names].sort().join(','), curveIds: ids.filter((id) => !corners.has(id)), polygon: poly, area });
   }
   return loops;
 }
 
 /** A point just inside a counter-clockwise loop. */
-function insidePoint(loop: Loop): Vec {
+export function insidePoint(loop: Loop): Vec {
   const poly = loop.polygon;
   // Step left from the middle of the longest edge, by a small fraction of its length.
   let best = 0;
@@ -174,16 +201,34 @@ function insidePoint(loop: Loop): Vec {
   return [(a[0] + b[0]) / 2 + n[0] * step, (a[1] + b[1]) / 2 + n[1] * step];
 }
 
+function boxAround(poly: readonly Vec[]): Box {
+  let [minX, minY, maxX, maxY] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const [x, y] of poly) {
+    minX = Math.min(minX, x);
+    minY = Math.min(minY, y);
+    maxX = Math.max(maxX, x);
+    maxY = Math.max(maxY, y);
+  }
+  return { minX, minY, maxX, maxY };
+}
+
 /** Does `outer` enclose `inner`? Loops don't cross, so one point decides. */
-function encloses(outer: Loop, inner: Loop): boolean {
+export function encloses(outer: Loop, inner: Loop): boolean {
   return outer !== inner && outer.area > inner.area && pointInPolygon(insidePoint(inner), outer.polygon);
 }
 
 export function findRegions(loops: readonly Loop[]): Region[] {
+  const boxes = new Map(loops.map((l) => [l, { box: boxAround(l.polygon), p: insidePoint(l) }]));
+  // As `encloses`, but most pairs are ruled out by their boxes: a pattern can have hundreds of shapes.
+  const within = (outer: Loop, l: Loop) => {
+    const b = boxes.get(outer)!.box;
+    const p = boxes.get(l)!.p;
+    return outer !== l && outer.area > l.area && inBox(p, b) && pointInPolygon(p, outer.polygon);
+  };
   return loops.map((outer) => {
-    const inside = loops.filter((l) => encloses(outer, l));
+    const inside = loops.filter((l) => within(outer, l));
     // Direct children only: not inside another loop that is also inside `outer`.
-    const holes = inside.filter((l) => !inside.some((m) => m !== l && encloses(m, l)));
+    const holes = inside.filter((l) => !inside.some((m) => within(m, l)));
     return { key: outer.key, outer, holes };
   });
 }
@@ -204,6 +249,17 @@ export function regionArea(r: Region): number {
   return r.outer.area - r.holes.reduce((s, h) => s + h.area, 0);
 }
 
+/** A loop and every loop inside it: a whole piece of artwork, letters and all. */
+export function loopsWithin(loops: readonly Loop[], outline: Loop): Loop[] {
+  return loops.filter((l) => l === outline || encloses(outline, l));
+}
+
+/** The loops made only of these curves, leaving out any inside another when `outer`. */
+export function loopsOf(loops: readonly Loop[], curveIds: ReadonlySet<string>, outer = false): Loop[] {
+  const whole = loops.filter((l) => l.curveIds.every((id) => curveIds.has(id)));
+  return outer ? whole.filter((l) => !whole.some((o) => o !== l && encloses(o, l))) : whole;
+}
+
 /**
  * Double-click: the closed shape a curve belongs to, and everything inside it.
  * A curve that is not part of a closed shape brings its connected chain.
@@ -217,10 +273,26 @@ export function shapeAndInside(doc: BilldDocument, loops: readonly Loop[], curve
   for (const l of loops) if (l === outline || encloses(outline, l)) for (const id of l.curveIds) ids.add(id);
   // Loose curves fully inside count too.
   for (const c of visibleCurves(doc)) {
-    if (ids.has(c.id)) continue;
+    if (ids.has(c.id) || !doc.sketch.curves[c.id]) continue;
     if (curvePolyline(c, 0.1).every((p) => pointInPolygon(p, outline.polygon))) ids.add(c.id);
   }
   return [...ids];
+}
+
+/**
+ * Picks that stand for whole shapes: a curve added on its own brings the closed
+ * shape it is on, and one taken away takes that shape with it. A curve two
+ * shapes share is left as it is.
+ */
+export function wholeShapes(loops: readonly Loop[], before: ReadonlySet<string>, next: ReadonlySet<string>): Set<string> {
+  const out = new Set(next);
+  const on = (id: string) => {
+    const mine = loops.filter((l) => l.curveIds.includes(id));
+    return mine.length === 1 ? mine[0]!.curveIds : [];
+  };
+  for (const id of before) if (!next.has(id)) for (const c of on(id)) out.delete(c);
+  for (const id of next) if (!before.has(id)) for (const c of on(id)) out.add(c);
+  return out;
 }
 
 /**
@@ -230,29 +302,37 @@ export function shapeAndInside(doc: BilldDocument, loops: readonly Loop[], curve
  * two connected squares picks just that square.
  */
 export function connectedChain(doc: BilldDocument, curveId: string): string[] {
+  return chainFinder(doc)(curveId);
+}
+
+/** connectedChain for asking about many curves of one drawing: the drawing is only gone through once. */
+export function chainFinder(doc: BilldDocument): (curveId: string) => string[] {
   const byPoint = new Map<string, string[]>();
-  const shown = new Set(visibleCurves(doc).map((c) => c.id));
+  const layers = new Set(doc.layers.filter((l) => l.visible).map((l) => l.id));
+  const shown = new Set(Object.values(doc.sketch.curves).filter((c) => layers.has(c.layerId)).map((c) => c.id));
   for (const c of Object.values(doc.sketch.curves)) {
     if (!shown.has(c.id)) continue;
     const pts = curveEnds(c) ?? [];
     for (const p of new Set(pts)) byPoint.set(p, [...(byPoint.get(p) ?? []), c.id]);
   }
-  const seen = new Set([curveId]);
-  const start = doc.sketch.curves[curveId];
-  for (const from of start ? curveEnds(start) ?? [] : []) {
-    let p = from;
-    for (;;) {
-      const here = byPoint.get(p) ?? [];
-      if (here.length !== 2) break;
-      const next = here.find((id) => !seen.has(id));
-      if (!next) break;
-      seen.add(next);
-      const ends = curveEnds(doc.sketch.curves[next]!) ?? [];
-      const other = ends.find((q) => q !== p);
-      if (!other) break;
-      p = other;
+  return (curveId) => {
+    const seen = new Set([curveId]);
+    const start = doc.sketch.curves[curveId];
+    for (const from of start ? curveEnds(start) ?? [] : []) {
+      let p = from;
+      for (;;) {
+        const here = byPoint.get(p) ?? [];
+        if (here.length !== 2) break;
+        const next = here.find((id) => !seen.has(id));
+        if (!next) break;
+        seen.add(next);
+        const ends = curveEnds(doc.sketch.curves[next]!) ?? [];
+        const other = ends.find((q) => q !== p);
+        if (!other) break;
+        p = other;
+      }
     }
-  }
-  return [...seen];
+    return [...seen];
+  };
 }
 

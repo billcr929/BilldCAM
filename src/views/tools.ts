@@ -3,11 +3,12 @@
 // Pure functions, so every tool is unit-tested without a browser.
 
 import { arcThrough, dist, polygonCorners, type Vec } from '../core/geometry';
-import type { AddCurves, CurveInput, PointInput } from '../core/sketchCommands';
+import type { Sketch } from '../core/model';
+import type { AddCurves, CurveInput, DrawnSize, PointInput } from '../core/sketchCommands';
 import { formatLength, type Units } from '../core/units';
 
 export type DrawTool = 'line' | 'arc' | 'circle' | 'rect' | 'poly' | 'curve';
-export type ToolId = 'select' | DrawTool;
+export type ToolId = 'select' | 'trim' | DrawTool;
 
 export const DRAW_TOOLS: readonly DrawTool[] = ['line', 'arc', 'circle', 'rect', 'poly', 'curve'];
 
@@ -24,6 +25,8 @@ export interface Pick {
 export interface ToolOptions {
   /** Polygon sides, 3 to 64. */
   readonly sides: number;
+  /** How each shape is drawn, where it isn't the first way (see shapeModes.ts). */
+  readonly modes?: Partial<Record<DrawTool, string>>;
 }
 
 export const DEFAULT_OPTIONS: ToolOptions = { sides: 6 };
@@ -275,6 +278,69 @@ export function pickFromValues(tool: DrawTool, p0: Vec, cursor: Vec, values: Fie
     case 'arc':
       return null;
   }
+}
+
+/** How a typed size was written, when it uses a variable. */
+export type FieldExprs = Partial<Record<ToolField['key'], string>>;
+
+/**
+ * Dimensions for the sizes typed for a shape from `p0` to `p1`, to go with its
+ * `addCurves`. Numbers sit `gap` mm off the shape, outside it: under and to
+ * the left of a rectangle. A polygon has no centre to measure from, so its radius isn't kept.
+ */
+export function drawnSizes(tool: DrawTool, p0: Vec, p1: Vec, typed: FieldValues, exprs: FieldExprs, gap: number): DrawnSize[] {
+  const out: DrawnSize[] = [];
+  const keep = (key: ToolField['key'], kind: DrawnSize['kind'], curve: number, at: Vec, value = typed[key]) => {
+    if (value === undefined) return;
+    const expr = value === typed[key] ? exprs[key] : undefined;
+    out.push({ kind, curve, value, at, ...(expr ? { expr } : {}) });
+  };
+  const [cx, cy] = [(p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2];
+  if (tool === 'rect') {
+    // buildCommand goes round counter-clockwise from the first click.
+    const right = p1[0] > p0[0];
+    const up = p1[1] > p0[1];
+    const bottom = right ? (up ? 0 : 1) : up ? 3 : 2;
+    keep('width', 'distance', bottom, [cx, Math.min(p0[1], p1[1]) - gap]);
+    keep('height', 'distance', (bottom + 3) % 4, [Math.min(p0[0], p1[0]) - gap, cy]);
+  } else if (tool === 'circle') {
+    const r = (dist(p0, p1) + gap) * Math.SQRT1_2;
+    keep('diameter', 'diameter', 0, [p0[0] + r, p0[1] + r]);
+  } else if (tool === 'line') {
+    const l = dist(p0, p1) || 1;
+    const [ux, uy] = [(p1[0] - p0[0]) / l, (p1[1] - p0[1]) / l];
+    // On the right going along: outside a shape drawn counter-clockwise.
+    keep('length', 'distance', 0, [cx + uy * gap, cy - ux * gap]);
+    if (typed.angle !== undefined) {
+      const a = ((typed.angle % 360) + 360) % 360;
+      const turn = d2r(a > 180 ? a - 360 : a);
+      // Between the line and the X axis, measured from where they meet: short of the line's start when there's room.
+      const start = p0[1] / Math.sin(turn);
+      const far = start > 3 * gap ? start - gap : Math.max(start, 0) + 2 * gap;
+      const corner = p0[0] - start * Math.cos(turn);
+      keep('angle', 'angle', 0, a % 180 === 0 ? p0 : [corner + far * Math.cos(turn / 2), far * Math.sin(turn / 2)], a > 180 ? 360 - a : a);
+    }
+  }
+  return out;
+}
+
+/**
+ * How far along a chain of lines the sketch goes: the last of `pts` still
+ * reached by lines drawn from the first one. Undo and redo move it.
+ */
+export function chainReach(sketch: Sketch, pts: readonly Vec[]): number {
+  const near = (id: string, p: Vec) => {
+    const q = sketch.points[id];
+    return q !== undefined && dist([q.x, q.y], p) < 1e-3;
+  };
+  const lines = Object.values(sketch.curves).filter((c) => c.kind === 'line');
+  let i = 0;
+  while (i + 1 < pts.length) {
+    const [a, b] = [pts[i]!, pts[i + 1]!];
+    if (!lines.some((c) => (near(c.a, a) && near(c.b, b)) || (near(c.a, b) && near(c.b, a)))) break;
+    i++;
+  }
+  return i;
 }
 
 const d2r = (deg: number) => (deg * Math.PI) / 180;
