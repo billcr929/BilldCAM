@@ -946,7 +946,7 @@ function SettingsForm(props: SettingsProps) {
         flutes={tool?.flutes ?? 2}
         pocket={needsStepover(tp)}
         noChip
-        noStepdown={!isCarve && !isClearing && !tp.carve && !tp.inlay}
+        noStepdown={!isClearing && !tp.carve && !tp.inlay}
         exprs={tp.exprs ?? {}}
         onChange={(k, v, e) => patch({ [k]: v === undefined || (v === base[k] && !e) ? undefined : v, exprs: { [k]: e } })}
       />}
@@ -1084,7 +1084,7 @@ function SettingsForm(props: SettingsProps) {
           )}
         </>
       )}
-      {!isCarve && !isClearing && !tp.carve && !tp.inlay && (
+      {!isClearing && !tp.carve && !tp.inlay && (
         // Bill's pocket panel (12-27), in place of Advanced: each part is a tick that opens its numbers.
         <>
           <label className="form-row check">
@@ -1133,11 +1133,11 @@ function SettingsForm(props: SettingsProps) {
               )}
             </>
           )}
-          <label className="form-row check">
+          {!isCarve && <label className="form-row check">
             <input type="checkbox" checked={!!sf} onChange={(e) => patch({ sideFinish: e.target.checked ? { passes: 1, reverse: false, step: Math.min(0.25, tool ? tool.diameter * 0.05 : 0.25) } : undefined })} />
             <span>Side finishing passes</span>
-          </label>
-          {sf && (
+          </label>}
+          {!isCarve && sf && (
             <>
               <div className="form-row sub">
                 <span className="form-label">Passes</span>

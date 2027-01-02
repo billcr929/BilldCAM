@@ -114,8 +114,8 @@ interface TipLine {
 const SMOOTH = 0.002;
 /** Tallest ridge the V-bit leaves where it finishes a floor an end mill cleared, mm. */
 const RIDGE = 0.1;
-/** Longest move between lines that stays down, mm. */
-const MAX_STAY = 25;
+/** Longest move between lines that stays down, mm. Anything longer is a lift and a rapid, which is as quick and cuts nothing. */
+const MAX_STAY = 8;
 
 /**
  * Centre lines already worked out, by part. They are most of the work of a
@@ -207,7 +207,8 @@ export function carveAlong(job: VCarveJob, parts: readonly CarvePart[], rMax: nu
           out.cut(start.x, start.y, over);
           out.cut(start.x, start.y, start.z);
         } else {
-          out.travelTo(start.x, start.y, Math.max(materialTop, job.clearTop ?? materialTop) + APPROACH);
+          // The pass before cut this same spot down to `above`, so the rapid goes that far.
+          out.travelTo(start.x, start.y, (k === 0 ? Math.max(materialTop, job.clearTop ?? materialTop) : above) + APPROACH);
           out.plunge(start.z);
         }
         for (const p of pts.slice(1)) out.cut(p.x, p.y, p.z);

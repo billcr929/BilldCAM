@@ -39,6 +39,21 @@ describe('V-carve toolpaths', () => {
     expect(row!.seconds).toBeGreaterThan(0);
   });
 
+  it('takes the pass depth as typed, even passes, or one pass', () => {
+    const { doc, frame } = art();
+    const firstPass = (over: Partial<ToolpathSpec>) => {
+      const [row] = planCam(add(doc, 'vcarve', frame, { stepdown: 2, ...over })).rows;
+      expect(row!.error).toBeNull();
+      const lifted = row!.moves.findIndex((m, i) => m.kind === 'rapid' && row!.moves[i - 1] && row!.moves[i - 1]!.kind !== 'rapid');
+      return { first: 0.594 * IN - Math.min(...row!.moves.slice(0, lifted).map((m) => m.z)), depth: row!.depth! };
+    };
+    expect(firstPass({}).first).toBeCloseTo(2, 2);
+    const even = firstPass({ evenPasses: true });
+    expect(even.first).toBeCloseTo(even.depth / Math.ceil(even.depth / 2), 2);
+    const one = firstPass({ singleDepth: true });
+    expect(one.first).toBeCloseTo(one.depth, 2);
+  });
+
   it('never sinks faster than the plunge rate', () => {
     const { doc, frame, square } = art();
     const [row] = planCam(add(doc, 'vcarve', [...frame, square])).rows;
