@@ -6,7 +6,7 @@ import type { BilldDocument, Material, Toolpath } from '../core/model';
 import { createDocument } from '../core/model';
 import { findLoops, pointInPolygon } from '../core/regions';
 import { exportGcode, postJob, simPrograms } from './export';
-import { passDepths } from './moves';
+import { APPROACH, MoveList, passDepths } from './moves';
 import { parseDocument, serializeDocument } from '../core/file';
 import { depthsForShapes, planCam } from './plan';
 import { camModel } from './recognize';
@@ -458,4 +458,34 @@ describe('pass depths (Bill 12-28)', () => {
     const deepest = (rows: typeof a) => Math.max(...rows[0]!.moves.flatMap((m, i) => (i && m.kind !== 'rapid' ? [rows[0]!.moves[i - 1]!.z - m.z] : [])));
     expect(deepest(b)).toBeLessThanOrEqual(deepest(a) + 1e-9);
   });
+});
+
+describe('rapids (Bill, 1-2: never below the stock top, even where the wood is gone)', () => {
+  it('come down only to just above the top, then feed down at the plunge rate', () => {
+    const list = new MoveList(10, 0);
+    list.travelTo(5, 5, -3 + APPROACH);
+    list.plunge(-4);
+    expect(list.moves.map((m) => [m.kind, m.z])).toEqual([
+      ['rapid', 10],
+      ['rapid', APPROACH],
+      ['plunge', -4],
+    ]);
+  });
+
+  it('on every toolpath of every practice job, only straight up below the top', async () => {
+    const { readdirSync, readFileSync } = await import('node:fs');
+    for (const f of readdirSync('guide/practice').filter((n) => n.endsWith('.billd'))) {
+      const doc = parseDocument(readFileSync(`guide/practice/${f}`, 'utf8'));
+      const plan = planCam(doc);
+      if (typeof plan.stock === 'string' || plan.two) continue;
+      for (const r of plan.rows) {
+        r.moves.forEach((m, i) => {
+          const a = r.moves[i - 1];
+          if (!a || m.kind !== 'rapid') return;
+          const up = m.z > a.z && Math.hypot(m.x - a.x, m.y - a.y) < 1e-6;
+          if (!up && Math.min(a.z, m.z) < (plan.stock as { top: number }).top - 1e-6) throw new Error(`${f} ${r.spec.name}: rapid below the top at move ${i}`);
+        });
+      }
+    }
+  }, 120_000);
 });

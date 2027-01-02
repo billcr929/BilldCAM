@@ -42,13 +42,31 @@ export class MoveList {
   /** A feed rate for the moves from here on (mm/min); unset: the toolpath's. */
   feed: number | undefined = undefined;
 
-  constructor(readonly safe: number) {}
+  /**
+   * `top`: the stock top. Bill (1-2): no rapid ever goes below it, even where the
+   * wood is gone. Rapids come down to just above it; the rest is fed at the
+   * plunge rate. Left out, rapids stop at safe height.
+   */
+  constructor(
+    readonly safe: number,
+    readonly top: number = safe,
+  ) {}
+
+  /** Lowest a rapid comes down to. */
+  get rapidFloor(): number {
+    return Math.min(this.safe, this.top + APPROACH);
+  }
 
   private push(kind: MoveKind, x: number, y: number, z: number) {
     // The same spot worked out twice can differ in the last digit, and then round to another number in the file.
     if (Math.abs(x - this.x) < 1e-7) x = this.x;
     if (Math.abs(y - this.y) < 1e-7) y = this.y;
     if (x === this.x && y === this.y && Math.abs(z - this.z) < 1e-7) return;
+    // Straight down twice running is one plunge.
+    const last = this.moves[this.moves.length - 1];
+    if (kind === 'plunge' && last?.kind === 'plunge' && last.x === x && last.y === y && z < last.z && (last.stage ?? 0) === this.stage && last.feed === this.feed) {
+      this.moves.pop();
+    }
     const m: Move = this.stage ? { kind, x, y, z, stage: this.stage } : { kind, x, y, z };
     this.moves.push(this.feed !== undefined && kind !== 'rapid' ? { ...m, feed: this.feed } : m);
     this.x = x;
@@ -56,11 +74,13 @@ export class MoveList {
     this.z = z;
   }
 
-  /** Lift to safe height, travel, and come down to `approach` ready to plunge. */
+  /** Lift to safe height, travel, and come down to `approach` ready to plunge: at rapid only to just above the stock top. */
   travelTo(x: number, y: number, approach: number) {
     if (!(this.z >= this.safe - 1e-9)) this.push('rapid', Number.isNaN(this.x) ? x : this.x, Number.isNaN(this.y) ? y : this.y, this.safe);
     this.push('rapid', x, y, this.safe);
-    this.push('rapid', x, y, Math.min(approach, this.safe));
+    const to = Math.min(approach, this.safe);
+    this.push('rapid', x, y, Math.max(to, this.rapidFloor));
+    if (to < this.rapidFloor - 1e-9) this.push('plunge', x, y, to);
   }
 
   plunge(z: number) {

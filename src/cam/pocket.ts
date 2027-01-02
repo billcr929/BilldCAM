@@ -39,6 +39,8 @@ export interface CutParams {
   readonly centres?: Paths64;
   /** The wood there is to clear, when some is already gone (rest machining). */
   readonly wood?: Paths64;
+  /** Feed, plunge and rapid rates, mm/min, to choose between staying down and lifting. Left out: always lift past a short step. */
+  readonly rates?: { readonly feed: number; readonly plunge: number; readonly rapid: number };
 }
 
 const toPts = (p: Path64): Pt[] => p.map((q) => [q.x / SCALE, q.y / SCALE] as const);
@@ -225,6 +227,21 @@ export function pocket(region: Paths64, top: number, bottom: number, p: CutParam
   return null;
 }
 
+/**
+ * Bill (1-2): rapids stop above the stock top, so coming back down is fed at
+ * the plunge rate. Across floor the last pass cleared, feeding straight over
+ * is quicker than lifting whenever it takes less time than the lift, the trip
+ * at rapid and the plunge back down. Not for rest machining or 3D roughing,
+ * where that floor may be another toolpath's.
+ */
+function staysDown(d: number, out: MoveList, p: CutParams): boolean {
+  if (!p.rates || p.wood || p.centres) return false;
+  const { feed, plunge, rapid } = p.rates;
+  const floor = out.rapidFloor;
+  const lift = (out.safe - out.z + d + out.safe - floor) / rapid + Math.max(0, floor - out.z) / plunge;
+  return d / feed < lift;
+}
+
 /** Every pass of one area the bit can go all over without lifting. */
 function clearArea({ tracks }: RingOrder, linkArea: Paths64, area: Paths64, passes: readonly number[], top: number, p: CutParams, out: MoveList) {
   // Rapids come down to just above wood known to be gone: before the first
@@ -237,7 +254,8 @@ function clearArea({ tracks }: RingOrder, linkArea: Paths64, area: Paths64, pass
         // A new way in. The next pass only stays down to get there when that is a short step: the
         // floor on the way is cut already, so further is a rapid.
         const goTo = (to: Pt) => {
-          const step = pass > 0 && i === 0 && Math.hypot(to[0] - out.x, to[1] - out.y) <= 2 * p.stepover;
+          const d = Math.hypot(to[0] - out.x, to[1] - out.y);
+          const step = pass > 0 && i === 0 && (d <= 2 * p.stepover || staysDown(d, out, p));
           if (step && segmentInside(linkArea, [out.x, out.y], to)) out.cut(to[0], to[1]);
           else out.travelTo(to[0], to[1], approach);
         };

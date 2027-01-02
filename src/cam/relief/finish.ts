@@ -76,7 +76,7 @@ export function finishMoves(a: CarveArea, s: FinishSpec, wood: HeightGrid, progr
     inside ? gridAt(inside, x, y) > -Infinity : x >= box.minX - past && x <= box.maxX + past && y >= box.minY - past && y <= box.maxY + past;
   const surface = (x: number, y: number) => index.drop(x, y, a.floor);
   const most = LIMIT * s.stepdown;
-  const out = new MoveList(a.safe);
+  const out = new MoveList(a.safe, a.top);
   // Spots this far apart catch everything a round tip can touch; between them the path is split until it fits.
   const step = Math.min(0.3, (cutter.tip || cutter.r) / 5);
 

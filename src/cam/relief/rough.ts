@@ -51,7 +51,7 @@ export function roughMoves(a: CarveArea, s: RoughSpec, layer?: (moves: readonly 
   const inside = a.area === 'box' ? null : spread(heightsAbove(a.own, rect, cell), past);
   const edge = grown(box, past);
   const lowest = a.floor + s.leave;
-  const out = new MoveList(a.safe);
+  const out = new MoveList(a.safe, a.top);
   let before: Paths64 | null = null;
   let prev = a.top;
   let any = false;

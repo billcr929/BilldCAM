@@ -259,7 +259,8 @@ export function check(files: readonly ProgramFile[], block: Block, cell: number,
 
       const low = Math.min(m.from.z, m.to.z);
       if (m.kind === 'rapid') {
-        if (low < block.top - Z_TOL && sideways) report('rapid-below-top', m.line, op, at('Rapid travel below the top of the stock'));
+        // Bill (1-2): no rapid below the stock top, even where the wood is gone. Only straight up out of a cut.
+        if (low < block.top - Z_TOL && (sideways || m.to.z < m.from.z)) report('rapid-below-top', m.line, op, at(sideways ? 'Rapid travel below the top of the stock' : 'Rapid down below the top of the stock'));
       } else {
         if (m.rpm <= 0) report('spindle', m.line, op, 'Cuts with the spindle off');
         else if (m.rpm !== Math.round(asked.rpm)) report('spindle', m.line, op, `Turns at ${m.rpm}, set to ${asked.rpm}`);

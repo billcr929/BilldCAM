@@ -31,8 +31,11 @@ describe('the checker catches bad moves', () => {
   it('passes a good program', () => expect(dangers(good).findings).toEqual([]));
 
   it.each([
-    ['a rapid down into wood', ['G0 X20 Y20', 'G0 Z-2'], ['rapid-into-wood']],
+    ['a rapid down into wood', ['G0 X20 Y20', 'G0 Z-2'], ['rapid-below-top', 'rapid-into-wood']],
     ['a rapid across below the top, even where it is cleared', [...good, 'G0 X40'], ['rapid-below-top', 'rapid-into-wood']],
+    // Bill (1-2): never at rapid below the stock top, even down into a cut already made. Straight up out of one is fine.
+    ['a rapid down into a cleared cut', [...good, 'G0 Z5', 'G0 Z-1', 'G1 Z-6 F300'], ['rapid-below-top']],
+    ['a rapid straight up out of the cut, then down above the top', [...good, 'G0 Z5', 'G0 Z1', 'G1 Z-6 F300'], []],
     ['a bite deeper than the pass depth', ['G0 X20 Y20', 'G1 Z-4 F300'], ['too-deep']],
     ['cutting below the stock', [...good, 'G1 Z-9 F300', 'G1 Z-11'], ['below-stock']],
     ['a plunge at the cutting feed', ['G0 X20 Y20', 'G1 Z-3 F1000'], ['plunge-too-fast']],

@@ -51,6 +51,8 @@ export interface VCarveJob {
   readonly clearing: CutParams | null;
   /** Height rapid moves travel at. */
   readonly safe: number;
+  /** The stock top: rapids stop just above it (Bill, 1-2). Left out: the highest top given. */
+  readonly stockTop?: number;
   /** Rapids come no lower than this before going down at the plunge rate: wood may stand up to it. */
   readonly clearTop?: number;
 }
@@ -143,7 +145,8 @@ export function carveAlong(job: VCarveJob, parts: readonly CarvePart[], rMax: nu
   const materialTop = job.materialTop ?? top;
   const flat = Number.isFinite(rMax) ? top - rMax / slope : -Infinity;
 
-  const clear = new MoveList(job.safe);
+  const stockTop = job.stockTop ?? Math.max(materialTop, job.clearTop ?? materialTop);
+  const clear = new MoveList(job.safe, stockTop);
   const floors = parts.flatMap((p) => p.floor);
   let milled: Paths64 = [];
   if (clearing && areaMm2(floors) >= MIN_AREA) {
@@ -173,7 +176,7 @@ export function carveAlong(job: VCarveJob, parts: readonly CarvePart[], rMax: nu
   const wide = (materialTop - bottom) * slope * 2;
   if (wide > cut.bit.diameter + 1e-6) return job.flatDepth === null ? 'The bit is too narrow for this shape; enter a flat depth' : 'The bit is too narrow to carve this deep';
 
-  const out = new MoveList(job.safe);
+  const out = new MoveList(job.safe, stockTop);
   const levels = passDepths(materialTop, bottom, cut.stepdown, cut.evenPasses);
   for (const w of nearestFirst(work, (x) => x.lines[0]?.pts[0])) {
     /** True when the tip can move straight from a to b at height z without touching a wall. */

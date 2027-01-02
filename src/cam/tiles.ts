@@ -346,7 +346,7 @@ function pinHoles(doc: BilldDocument, stock: StockBox, { pins, count }: TileLayo
   if (!pins || at.length === 0) return null;
   const { tool, cut, diameter } = pins;
   const bottom = stock.bottom - doc.stock!.tiling!.pins!.into;
-  const list = new MoveList(stock.safe);
+  const list = new MoveList(stock.safe, stock.top);
   for (const p of at) {
     const hole = discs([p], diameter / 2);
     if (Math.abs(diameter - tool.diameter) < PIN_FIT) drill(hole, stock.top, bottom, cut.stepdown, list);
@@ -427,7 +427,7 @@ export function clipMoves(moves: readonly Move[], u: (p: Point & { readonly kind
     if (t1 < 1 || (Math.abs(ub - to) < EPS && ub > ua)) live.leaves = true;
     if (t1 < 1) live = null;
   }
-  const list = new MoveList(how.safe);
+  const list = new MoveList(how.safe, how.top);
   const gone = new Gone();
   for (const run of runs) {
     list.stage = run.stage;

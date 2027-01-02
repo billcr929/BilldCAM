@@ -414,7 +414,7 @@ function carveOnce(job: VCarveJob): VCarveResult | string {
 /** How an end mill cuts with a toolpath's settings, before any finish passes. */
 export function millParams(spec: Pick<ToolpathSpec, 'direction' | 'plungeStraight' | 'rampAngle' | 'evenPasses'>, tool: Tool, cut: ResolvedCut, stock: StockBox): CutParams {
   // Nothing above the stock top is wood; below it nothing is assumed cleared by other toolpaths.
-  return { r: tool.diameter / 2, stepover: cut.stepover * tool.diameter, stepdown: cut.stepdown, ...(spec.evenPasses ? { evenPasses: true } : {}), climb: spec.direction === 'climb', clear: stock.woodTop ?? stock.top, ramp: spec.plungeStraight ? null : { angle: spec.rampAngle } };
+  return { r: tool.diameter / 2, stepover: cut.stepover * tool.diameter, stepdown: cut.stepdown, ...(spec.evenPasses ? { evenPasses: true } : {}), climb: spec.direction === 'climb', clear: stock.woodTop ?? stock.top, ramp: spec.plungeStraight ? null : { angle: spec.rampAngle }, rates: { feed: cut.feed, plunge: cut.plunge, rapid: RAPID_SPEED } };
 }
 
 /** V-carve the area: to its outline at the start depth, and no deeper than the cut depth when one is set. */
@@ -434,6 +434,7 @@ function carveTarget(target: Target, spec: ToolpathSpec, tool: Tool, cut: Resolv
     cut: { bit: { angle, diameter: tool.diameter }, stepdown: spec.singleDepth ? 1e6 : cut.stepdown, ...(spec.evenPasses ? { evenPasses: true } : {}), stepover: target.inlay ? floorStep(angle, step, target.inlay.inlay.glueGap) : step, climb: spec.direction === 'climb' },
     clearing,
     safe: stock.safe,
+    stockTop: stock.top,
     clearTop: stock.woodTop ?? stock.top,
   });
   return typeof r !== 'string' && r.bottom < stock.bottom - 1e-6 ? 'It cuts deeper than the stock' : r;
@@ -619,7 +620,7 @@ function planClearing(doc: BilldDocument, setup: Setup, toolpath: Toolpath, spec
 
 /** The pocket a bigger bit of radius `r` would cut in `region`: one level at the floor, all it can reach. */
 function biggerCut(region: Paths64, top: number, bottom: number, r: number, p: CutParams, stock: StockBox): EarlierCut[] {
-  const big = new MoveList(stock.safe);
+  const big = new MoveList(stock.safe, stock.top);
   const failed = pocket(region, top, bottom, { r, stepover: 0.4 * 2 * r, stepdown: top - bottom + 1, climb: p.climb, clear: stock.woodTop ?? stock.top, ramp: null }, big);
   return failed ? [] : [{ moves: big.moves, r }];
 }
@@ -683,7 +684,7 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
   if (sf && sf.step === undefined) return { ...empty, tool, cut, error: 'Enter the side finish step' };
   const sideLeave = sf ? sf.passes * sf.step! : 0;
   const floorLeave = bf ? Math.min(bf.leave, top - bottom) : 0;
-  const list = new MoveList(stock.safe);
+  const list = new MoveList(stock.safe, stock.top);
   if (feature?.kind === 'pins') {
     const width = 2 * Math.sqrt(areaMm2([region[0]!]) / Math.PI);
     let error: string | null = null;
@@ -796,7 +797,7 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
   const asManyTabs = (least: number, cutIt: (tabs: Tabs | null, list: MoveList) => string | null): string | null => {
     let failed: string | null = null;
     for (let n = tabs?.count ?? 0; n >= (tabs ? least : 0); n--) {
-      const tried = new MoveList(stock.safe);
+      const tried = new MoveList(stock.safe, stock.top);
       failed = cutIt(n && tabs ? { ...tabs, count: n } : null, tried);
       if (failed === null) {
         list.append(tried);
