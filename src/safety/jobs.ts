@@ -233,6 +233,7 @@ export function makeJob(seed: number, { drill = false } = {}): Job {
     if (t.tabs > 0) {
       if (r.chance(0.3)) patch.tabWidth = r.num(2, 12);
       if (r.chance(0.3)) patch.tabHeight = r.num(0.5, 6);
+      if (r.chance(0.4)) patch.tabShape = r.pick(['angled', 'domed'] as const);
       if (r.chance(0.35)) {
         const line = r.pick(row.region).map((p) => ({ x: p.x / 1000, y: p.y / 1000 }));
         const apart = 3 * (12 + row.tool!.diameter);

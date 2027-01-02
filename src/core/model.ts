@@ -561,6 +561,8 @@ export interface Toolpath {
   readonly tabHeight?: number;
   /** Tabs at these picked points (each goes on the nearest spot of the cut) instead of evenly spaced. Model mm. */
   readonly tabPoints?: readonly { readonly x: number; readonly y: number }[];
+  /** Bill (1-2): the bit slopes onto and off each tab, straight or rounded, instead of lifting. Square when unset. */
+  readonly tabShape?: 'angled' | 'domed';
   /** 3D toolpaths only. */
   readonly carve?: ReliefCut;
   /** Go straight down into the material instead of ramping. */

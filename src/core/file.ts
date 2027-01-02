@@ -568,6 +568,10 @@ function parseToolpaths(raw: unknown, stock: Stock | null): Toolpath[] {
     }
     if (t.singleDepth === true) Object.assign(extra, { singleDepth: true });
     Object.assign(extra, opt('tabWidth', p), opt('tabHeight', p), opt('restFrom', p));
+    if (t.tabShape !== undefined) {
+      if (t.tabShape !== 'angled' && t.tabShape !== 'domed') throw bad();
+      Object.assign(extra, { tabShape: t.tabShape });
+    }
     if (t.tabPoints !== undefined) {
       if (!Array.isArray(t.tabPoints) || t.tabPoints.length > 32 || !t.tabPoints.every((q) => isObject(q) && num(q.x) && num(q.y))) throw bad();
       Object.assign(extra, { tabPoints: t.tabPoints.map((q) => ({ x: q.x as number, y: q.y as number })) });

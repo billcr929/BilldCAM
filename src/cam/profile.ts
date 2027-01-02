@@ -18,7 +18,20 @@ export interface Tabs {
   readonly height: number;
   /** Picked spots, mm: a tab on the nearest spot of the loop each is beside, instead of `count` evenly spaced. */
   readonly at?: readonly Pt[];
+  /**
+   * Bill (1-2): the bit climbs onto the tab and down off it on a slope, straight
+   * (angled) or rounded (domed), instead of stopping to lift. The tab keeps its
+   * width at full height; the slopes stand on either side of it.
+   */
+  readonly shape?: 'angled' | 'domed';
 }
+
+/** How far along the cut a tab's slope runs, for each mm it climbs. */
+export const TAB_SLOPE_RUN = 2;
+/** Length of each sloped side of a tab, mm. */
+export const tabRun = (tabs: Pick<Tabs, 'shape' | 'height'>): number => (tabs.shape ? TAB_SLOPE_RUN * tabs.height : 0);
+/** Pieces each rounded side is cut in. */
+const DOME_STEPS = 8;
 
 /** A picked tab spot counts for a loop this close to it, mm (more for wide bits). */
 export const PICK_REACH = 10;
@@ -255,7 +268,7 @@ function measure(pts: readonly Pt[]): LoopGeo {
 
 /** Arc-length spans [from, to] along a loop of length L where tabs stand. */
 export function tabSpans(L: number, tabs: Tabs, r: number): [number, number][] {
-  const span = tabs.width + 2 * r;
+  const span = tabs.width + 2 * r + 2 * tabRun(tabs);
   // Keep at least one tab span of cut between tabs, and the start point clear.
   const n = Math.min(tabs.count, Math.floor(L / (2 * span)));
   const out: [number, number][] = [];
@@ -338,7 +351,7 @@ export function profile(
       }
     }
   } else if (wantTabs) {
-    const span = tabs.width + 2 * p.r;
+    const span = tabs.width + 2 * p.r + 2 * tabRun(tabs);
     for (let li = 0; li < geo.length; li++) {
       const g = geo[li]!;
       // Picked spots belong to the loop they are nearest, when it's near enough.
@@ -371,7 +384,7 @@ export function profile(
         : tabSpans(gl.L, tabs, p.r);
       // Two picked spots too close together make one tab.
       for (let i = 1; i < spans.length; i++) if (spans[i]![0] <= spans[i - 1]![1]) (spans[i - 1]![1] = Math.max(spans[i - 1]![1], spans[i]![1])), spans.splice(i--, 1);
-      const sp = keepOffCorners(gl, spans, region, side, p.r, tabs.width);
+      const sp = keepOffCorners(gl, spans, region, side, p.r, tabs.width + 2 * tabRun(tabs));
       if (sp === null) return mine ? 'A tab would land where the bit cuts it away. Pick another spot.' : 'A tab would land where the bit cuts it away. Use fewer tabs.';
       if (sp.length < (mine ? spans.length : want)) return sp.length === 0 ? 'No tabs fit on this shape. Turn tabs off.' : `Only ${sp.length} of ${want} tabs fit on this shape`;
       spansFor[li] = sp;
@@ -381,7 +394,7 @@ export function profile(
       const ms = wallSide(g, region, side, p.r);
       for (const [a, b] of spansFor[li]!) {
         const { p: c, dir } = pointAt(g, (a + b) / 2);
-        const strip = tabStrip(c, dir, [dir[1] * ms, -dir[0] * ms], tabs.width, p.r, tabTop, side === 'inside' ? region : null);
+        const strip = tabStrip(c, dir, [dir[1] * ms, -dir[0] * ms], tabs.width + 2 * tabRun(tabs), p.r, tabTop, side === 'inside' ? region : null);
         shared.centres.push(c);
         shared.strips.push(strip);
         besides.forEach((x, i) => i !== li && x.push(strip));
@@ -389,6 +402,8 @@ export function profile(
     });
   }
   // Lift over the tabs of the cuts beside this one, so they keep the wood they stand in.
+  /** Loops that lift over others' tabs too: their own tabs stay square (wider, so still holding). */
+  const square = geo.map(() => false);
   const liftFor = geo.map((g, li) => {
     const [x, y] = g.closed[0]!;
     const near = [...besides[li]!, ...others].filter((s) => {
@@ -399,6 +414,7 @@ export function profile(
     });
     const over = overTabs(g, near, p.r);
     if (over.length === 0) return tabTop;
+    square[li] = true;
     // Begin where the bit goes all the way down, so no span runs over the start.
     const all = joinSpans([...spansFor[li]!, ...over, ...over.map(([a, b]) => [a + g.L, b + g.L] as const), ...over.map(([a, b]) => [a - g.L, b - g.L] as const)]);
     const clear = joinSpans([[-g.L, 0], [g.L, 2 * g.L], ...all]);
@@ -429,6 +445,8 @@ export function profile(
     const path = new LoopPath(pts);
     const L = path.length;
     const tabTop = liftFor[li]!;
+    const run = wantTabs && !square[li] ? tabRun(tabs) : 0;
+    const slopes = run > 0 ? { run, base: bottom, round: tabs!.shape === 'domed' } : null;
     const depths = passDepths(top, bottom, p.stepdown, p.evenPasses);
     if (!depths.length) continue;
     // Come down only to just above wood known to be gone, then feed down.
@@ -441,7 +459,7 @@ export function profile(
       const ramp = p.ramp ? rampLength(z0 - z, L, p.r, p.ramp) : null;
       if (ramp === null) {
         out.plunge(z);
-        follow(path, from, from + L, z, z, spans, tabTop, out);
+        follow(path, from, from + L, z, z, spans, tabTop, out, slopes);
         slope = 0;
         from += L;
       } else {
@@ -449,15 +467,15 @@ export function profile(
         // down over the same stretch, so it never takes more than one pass depth.
         if (z0 === top) out.plunge(z0);
         const lap = Math.max(ramp, L);
-        follow(path, from, from + ramp, z0, z, spans, tabTop, out);
-        if (lap > ramp) follow(path, from + ramp, from + lap, z, z, spans, tabTop, out);
+        follow(path, from, from + ramp, z0, z, spans, tabTop, out, slopes);
+        if (lap > ramp) follow(path, from + ramp, from + lap, z, z, spans, tabTop, out, slopes);
         slope = Math.min(ramp, L);
         from += lap;
       }
       z0 = z;
     }
     // Clear what the last slope left standing.
-    if (slope > 0) follow(path, from, from + slope, bottom, bottom, spans, tabTop, out);
+    if (slope > 0) follow(path, from, from + slope, bottom, bottom, spans, tabTop, out, slopes);
     out.retract();
   }
   return null;
@@ -467,7 +485,8 @@ export function profile(
  * Cut along the loop between two distances, going evenly from z0 to z1 and
  * rising over any tabs that stand higher than that.
  */
-function follow(path: LoopPath, from: number, to: number, z0: number, z1: number, spans: readonly (readonly [number, number])[], tabTop: number, out: MoveList) {
+function follow(path: LoopPath, from: number, to: number, z0: number, z1: number, spans: readonly (readonly [number, number])[], tabTop: number, out: MoveList, slopes: Slopes | null = null) {
+  if (slopes) return followSlopes(path, from, to, z0, z1, spans, tabTop, out, slopes);
   const L = path.length;
   const zAt = (s: number) => (to - from < 1e-9 ? z1 : z0 + ((z1 - z0) * (s - from)) / (to - from));
   const stops = [...path.stops(from, to), to];
@@ -499,4 +518,100 @@ function follow(path: LoopPath, from: number, to: number, z0: number, z1: number
   const d = to - Math.floor(to / L) * L;
   const over = spans.some(([a, b]) => d > a + 1e-9 && d < b - 1e-9);
   out.cut(out.x, out.y, over ? Math.max(tabTop, z1) : z1);
+}
+
+/** Sloped tab sides: `run` long each, from `base` (the cut's bottom) up to the tab top, straight or rounded. */
+interface Slopes {
+  readonly run: number;
+  readonly base: number;
+  readonly round: boolean;
+}
+
+/**
+ * The same, with tabs the bit climbs onto and comes down off along the cut
+ * (Bill, 1-2), so it never stops to lift. A span [a, b] holds the slopes at
+ * its ends and the full-height top between them.
+ */
+function followSlopes(
+  path: LoopPath,
+  from: number,
+  to: number,
+  z0: number,
+  z1: number,
+  spans: readonly (readonly [number, number])[],
+  tabTop: number,
+  out: MoveList,
+  { run, base, round }: Slopes,
+) {
+  const L = path.length;
+  const zAt = (s: number) =>
+    to - from < 1e-9 ? z1 : z0 + ((z1 - z0) * (s - from)) / (to - from);
+  const rise = (t: number) =>
+    base + (tabTop - base) * (round ? Math.sin((t * Math.PI) / 2) : t);
+  // Each tab's height along the cut, as corners joined by straight pieces.
+  const tabs: [number, number][][] = [];
+  const steps = round ? DOME_STEPS : 1;
+  for (let lap = Math.floor(from / L) - 1; lap * L < to + L; lap++)
+    for (const [a0, b0] of spans) {
+      const a = lap * L + a0;
+      const b = lap * L + b0;
+      if (b < from - 1e-9 || a > to + 1e-9) continue;
+      const r = Math.min(run, (b - a) / 2);
+      const c: [number, number][] = [];
+      for (let i = 0; i <= steps; i++)
+        c.push([a + (r * i) / steps, rise(i / steps)]);
+      for (let i = steps; i >= 0; i--)
+        c.push([b - (r * i) / steps, rise(i / steps)]);
+      tabs.push(c);
+    }
+  const corners = tabs.flat();
+  const tabAt = (s: number): number => {
+    let z = -Infinity;
+    for (const c of tabs) {
+      if (s < c[0]![0] - 1e-9 || s > c[c.length - 1]![0] + 1e-9) continue;
+      for (let i = 1; i < c.length; i++) {
+        const [sa, za] = c[i - 1]!;
+        const [sb, zb] = c[i]!;
+        if (s < sa - 1e-9 || s > sb + 1e-9) continue;
+        z = Math.max(
+          z,
+          sb - sa < 1e-9
+            ? Math.max(za, zb)
+            : za + ((zb - za) * (s - sa)) / (sb - sa),
+        );
+      }
+    }
+    return z;
+  };
+  const h = (s: number) => Math.max(zAt(s), tabAt(s));
+  const stops = [
+    ...path.stops(from, to),
+    to,
+    // Only where the tab stands above the pass.
+    ...corners.map(([s]) => s).filter((s) => s > from && s < to && tabAt(s) >= zAt(s) - 1e-9),
+  ];
+  // Where the pass's own height meets a tab's slope.
+  for (const c of tabs)
+    for (let i = 1; i < c.length; i++) {
+      const [sa, za] = c[i - 1]!;
+      const [sb, zb] = c[i]!;
+      if (sb - sa < 1e-9) continue;
+      const da = za - zAt(sa);
+      const db = zb - zAt(sb);
+      if (da * db < 0) {
+        const s = sa + ((sb - sa) * da) / (da - db);
+        if (s > from && s < to) stops.push(s);
+      }
+    }
+  stops.sort((a, b) => a - b);
+  let at = from;
+  out.cut(out.x, out.y, h(from));
+  for (const s of stops) {
+    if (s - at < 1e-7) continue;
+    const [x, y] = path.at(s);
+    const z = h(s);
+    if (z < out.z - 1e-9) out.ramp(x, y, z);
+    else out.cut(x, y, z);
+    at = s;
+  }
 }

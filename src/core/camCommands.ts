@@ -159,6 +159,7 @@ export function checkToolpath(doc: BilldDocument, t: ToolpathPatch): string | nu
   if (t.tabs !== undefined && !(Number.isInteger(t.tabs) && t.tabs >= 0 && t.tabs <= 32)) return 'Tabs must be a whole number from 0 to 32';
   if (t.restFrom !== undefined && !(Number.isFinite(t.restFrom) && t.restFrom > 0)) return 'The bigger bit’s size must be more than zero';
   for (const k of ['tabWidth', 'tabHeight'] as const) if (t[k] !== undefined && !(Number.isFinite(t[k]) && t[k]! > 0)) return `Tab ${k === 'tabWidth' ? 'width' : 'height'} must be more than zero`;
+  if (t.tabShape !== undefined && t.tabShape !== 'angled' && t.tabShape !== 'domed') return 'Tab shape must be square, angled or domed';
   if (t.tabPoints !== undefined && !(t.tabPoints.length <= 32 && t.tabPoints.every((q) => Number.isFinite(q.x) && Number.isFinite(q.y)))) return 'Up to 32 tab points';
   if (t.shapes !== undefined && !(Array.isArray(t.shapes) && t.shapes.every((k) => typeof k === 'string'))) return 'Shapes are damaged';
   if (t.startDepth !== undefined && !(Number.isFinite(t.startDepth) && t.startDepth >= 0)) return 'Start depth can’t be less than zero';

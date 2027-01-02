@@ -283,6 +283,52 @@ describe('cutting the coaster, checked by simulating the G-code', () => {
   });
 });
 
+describe('angled and domed tabs (Bill, 1-2)', () => {
+  const base = accepted(run(coasterWayA(), { type: 'setStock', stock: centredStock(5 * IN) }));
+  const outline = base.toolpaths.find((t) => t.op === 'profileOutside')!;
+  const m = base.stock!.material;
+
+  for (const shape of ['angled', 'domed'] as const) {
+    it(`${shape}: the bit never stops to lift over a tab, and each tab keeps its width at full height`, () => {
+      const doc = run(base, { type: 'updateToolpath', id: outline.id, patch: { tabShape: shape } });
+      const { grid, plan, stock } = simulateJob(doc);
+      const row = plan.rows.find((r) => r.toolpath?.id === outline.id)!;
+      expect(row.error).toBeNull();
+      // Below the stock top, no move goes straight up: each climb moves along the cut.
+      const moves = row.moves;
+      const lifts = moves.filter((b, i) => {
+        const a = moves[i - 1];
+        return a && b.z > a.z + 1e-6 && b.z < stock.top && Math.hypot(b.x - a.x, b.y - a.y) < 1e-6;
+      });
+      expect(lifts).toHaveLength(0);
+      // The middle of the slot all the way round: four tabs, each full height for its width.
+      const rMid = 2 * IN + 0.125 * IN;
+      const n = 2880;
+      const hs = Array.from({ length: n }, (_, k) => heightAt(grid, rMid * Math.cos((k / n) * 2 * Math.PI), rMid * Math.sin((k / n) * 2 * Math.PI))!);
+      const top = stock.bottom + m.tabHeight;
+      expect(Math.max(...hs)).toBeCloseTo(top, 2);
+      let runs = 0;
+      hs.forEach((h, k) => {
+        if (h > top - 0.02 && hs[(k + n - 1) % n]! <= top - 0.02) runs++;
+      });
+      expect(runs).toBe(4);
+      const full = hs.filter((h) => h > top - 0.02).length * ((2 * Math.PI * rMid) / n);
+      expect(full / 4).toBeGreaterThan(m.tabWidth - 1);
+      // Nothing at all is left outside the tabs and their slopes.
+      const slope = hs.filter((h) => h > stock.bottom + 0.02).length * ((2 * Math.PI * rMid) / n);
+      expect(slope / 4).toBeLessThan(m.tabWidth + 2 * 2 * m.tabHeight + 1);
+    });
+  }
+
+  it('square tabs cut just as before', () => {
+    const plain = planCam(base).rows.find((r) => r.toolpath?.id === outline.id)!.moves;
+    const shaped = planCam(run(base, { type: 'updateToolpath', id: outline.id, patch: { tabShape: 'angled' } }));
+    const back = run(base, { type: 'updateToolpath', id: outline.id, patch: { tabShape: 'angled' } });
+    expect(shaped.rows.find((r) => r.toolpath?.id === outline.id)!.moves).not.toEqual(plain);
+    expect(planCam(run(back, { type: 'updateToolpath', id: outline.id, patch: { tabShape: undefined } })).rows.find((r) => r.toolpath?.id === outline.id)!.moves).toEqual(plain);
+  });
+});
+
 describe('pockets with corners and islands', () => {
   function pocketJob() {
     // A 100 x 60 part with an L-shaped pocket around a 10 x 10 island.

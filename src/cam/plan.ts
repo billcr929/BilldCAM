@@ -699,7 +699,7 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
   // Bill (12-27): tab width and height are the toolpath's own, and tabs can stand at picked spots.
   const tabHeight = spec.tabHeight ?? m.tabHeight;
   // Tabs go wherever they are ticked, through or not: Bill's cut stopped 0.005" short and lost them.
-  const tabs = spec.op !== 'pocket' && spec.tabs > 0 ? { count: spec.tabs, width: spec.tabWidth ?? m.tabWidth, height: tabHeight + Math.max(0, stock.bottom - bottom), ...(spec.tabPoints ? { at: [] } : {}) } : null;
+  const tabs = spec.op !== 'pocket' && spec.tabs > 0 ? { count: spec.tabs, width: spec.tabWidth ?? m.tabWidth, height: tabHeight + Math.max(0, stock.bottom - bottom), ...(spec.tabPoints ? { at: [] } : {}), ...(spec.tabShape ? { shape: spec.tabShape } : {}) } : null;
   const side = spec.op === 'profileOutside' ? 'outside' : 'inside';
   const areas = pieces(region);
   // Picked tabs, by the area each is on. They are picked on the drawing, so they turn over with the board.

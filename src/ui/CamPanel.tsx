@@ -1080,6 +1080,20 @@ function SettingsForm(props: SettingsProps) {
                 <span className={'form-label' + (tp.tabHeight !== undefined ? ' changed' : '')}>Height</span>
                 <OptLength label="Tab height" mm={tp.tabHeight ?? m.tabHeight} units={u} onValue={(v) => patch({ tabHeight: v === undefined || Math.abs(v - m.tabHeight) < 1e-9 ? undefined : v })} />
               </div>
+              {/* Bill (1-2): slopes on and off the tab keep the bit moving. */}
+              <div className="form-row sub">
+                <span className="form-label">Shape</span>
+                <Seg
+                  label="Tab shape"
+                  value={tp.tabShape ?? 'square'}
+                  options={[
+                    ['square', 'Square'],
+                    ['angled', 'Angled'],
+                    ['domed', 'Domed'],
+                  ]}
+                  onChange={(v) => patch({ tabShape: v === 'square' ? undefined : v })}
+                />
+              </div>
             </>
           )}
         </>
