@@ -911,6 +911,22 @@ describe('material to leave', () => {
     expect(planCam(add({ op: 'pocket', shapes: [inner], cutDepth: 0.2 * IN, leaveBottom: 0.2 * IN })).rows[0]!.error).toBe('Material to leave on the bottom is as deep as the cut');
   });
 
+  it('a hole the bit’s own size is drilled, and ticked tabs on it say why they can’t be (seed 7277)', () => {
+    let doc = run(createDocument('in'), { type: 'addCurves', points: [{ x: 0, y: 0 }], curves: [{ kind: 'circle', center: 0, r: 3.18 }] });
+    const [key] = findLoops(doc, true).map((l) => l.key) as [string];
+    doc = run(
+      doc,
+      { type: 'setStock', stock: centredStock(60, { thickness: { kind: 'custom', t: 0.5 * IN } }) },
+      { type: 'addToolpath', toolpath: { name: 'Hole', op: 'profileInside', toolId: 'em250', direction: 'climb', tabs: 2, enabled: true, shapes: [key], cutDepthExpr: 'Stock.thickness' } },
+    );
+    const row = planCam(doc).rows[0]!;
+    expect(row.error).toBe('This hole is the bit’s own size, so it is drilled and has nothing for a tab to hold. Turn tabs off.');
+    expect(row.moves).toEqual([]);
+    const off = planCam(run(doc, { type: 'updateToolpath', id: doc.toolpaths[0]!.id, patch: { tabs: 0 } })).rows[0]!;
+    expect(off.error).toBeNull();
+    expect(off.moves.filter((m) => m.kind !== 'rapid').every((m) => Math.hypot(m.x, m.y) < 0.01)).toBe(true);
+  });
+
   it('works on a job with no 3D steps: a cutout of a drawn shape, straight through, with tabs', () => {
     let doc = run(createDocument('in'), rectCommand(-40, -30, 40, 30));
     const [key] = findLoops(doc, true).map((l) => l.key) as [string];
@@ -975,8 +991,8 @@ describe('a round hole the bit’s own size', () => {
       }
     }
     const tabbed = row(shelf(0.25 * IN, [[0, 0]], null, { op: 'profileInside', tabs: 3, sideFinish: { passes: 1, step: 0.3, reverse: false } }));
-    expect(tabbed.error).toBeNull();
-    expect(r4(Math.min(...tabbed.moves.map((m) => m.z)))).toBe(0);
+    // Bill (12-27): ticked tabs are never dropped without a word.
+    expect(tabbed.error).toBe('This hole is the bit’s own size, so it is drilled and has nothing for a tab to hold. Turn tabs off.');
   });
 
   it('still refuses a bit bigger than the hole, and goes round a hole bigger than the bit', () => {
