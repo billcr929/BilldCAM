@@ -715,10 +715,16 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
       if (nearest > PICK_REACH + radius) return { ...empty, tool, cut, error: 'A tab spot is off the cut: pick the tabs again' };
       picked[far.indexOf(nearest)]!.push([x, y]);
     }
-    if (picked.some((on) => !on.length)) return { ...empty, tool, cut, error: 'Pick a tab spot on every shape' };
   }
   const drills = tool.type === 'flat' && spec.op !== 'profileOutside' ? areas.filter((a) => sameSize(a, tool.diameter)) : [];
   const isDrill = (area: Paths64) => drills.length > 0 && (areas.length === 1 || drills.includes(area));
+  // A hole the bit's own size is drilled and has nothing to hold, so it needs no spot.
+  if (tabs?.at && picked.some((on, i) => !on.length && !isDrill(areas[i]!))) return { ...empty, tool, cut, error: 'Pick a tab spot on every shape' };
+  // Bill (12-27): ticked tabs are never dropped without a word. A hole the bit's own size is drilled and has nothing for
+  // them to hold: evenly spaced tabs go on the toolpath's other holes, if it has any; a spot picked on it is refused.
+  if (tabs && (tabs.at ? picked.some((on, i) => on.length && isDrill(areas[i]!)) : areas.every(isDrill))) {
+    return { ...empty, tool, cut, error: 'This hole is the bit’s own size, so it is drilled and has nothing for a tab to hold. Turn tabs off.' };
+  }
   // Never cut into what the model keeps: a neighbouring part closer than the
   // bit, or a part standing inside a hole.
   const sweptOf = (reg: Paths64): Paths64 => {
@@ -757,9 +763,6 @@ function planRow(doc: BilldDocument, setup: Setup, feature: CamFeature | null, t
   // Separate areas are finished one at a time, nearest next, instead of hopping between them on every pass.
   const cutWith = (region: Paths64, tabs: Tabs | null, list: MoveList): string | null => {
     if (isDrill(region)) {
-      // Bill (12-27): ticked tabs are never dropped without a word. A hole the bit's own size has nothing for them to hold.
-      const wanted = tabs && tabs.count > 0 && (!tabs.at || (picked[Math.max(0, areas.indexOf(region))]?.length ?? 0) > 0);
-      if (wanted) return 'This hole is the bit’s own size, so it is drilled and has nothing for a tab to hold. Turn tabs off.';
       // The hole comes out whole: no loose middle to hold, and no wall left to finish.
       drill(region, from, bottom, cut.stepdown, list, stock.woodTop ?? stock.top, spec.evenPasses);
       return null;
